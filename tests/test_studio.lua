@@ -173,6 +173,8 @@ local inactive = request("/api/connection")
 check(inactive.status == 404, "inactive Studio answers a plain 404")
 check(inactive.body:find('"errorId"', 1, true) == nil, "inactive Studio does not raise an incident")
 check(#loggedEvents == 0, "inactive Studio requests are not logged")
+check(inactive.headers["X-Frame-Options"] == "DENY", "silent 404 denies framing like every other response")
+check(inactive.headers["Referrer-Policy"] == "no-referrer", "silent 404 disables referrer leakage like every other response")
 for _ = 1, 50 do request("/orvexorm/", "GET", {}, nil, "203.0.113.9:4000") end
 check(#loggedEvents == 0, "flooding an inactive Studio produces no log line")
 
