@@ -208,10 +208,10 @@ function QuickStart() {
   return (
     <section className={styles.quickStart}>
       <div className="container">
-        <Heading as="h2" className={styles.quickStartTitle}>
+        <Heading as="h2" className={styles.sectionTitle}>
           <Translate id="homepage.quickstart.title">Documentation</Translate>
         </Heading>
-        <p className={styles.quickStartSubtitle}>
+        <p className={styles.sectionSubtitle}>
           <Translate id="homepage.quickstart.subtitle">Choisis ton point de depart.</Translate>
         </p>
         <div className="row">
