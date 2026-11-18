@@ -78,8 +78,22 @@ local function decodeJsonColumn(value, fieldName)
     return value
 end
 
---- Note: oxmysql may return DATE/DATETIME/TIMESTAMP columns as Unix timestamp
---- numbers instead of formatted strings.
+--- Any epoch above this many seconds is past the year 5138, so it can only be
+--- a JavaScript timestamp in milliseconds.
+local MILLISECONDS_THRESHOLD = 1e11
+local MILLISECONDS_PER_SECOND = 1000
+
+--- oxmysql and mysql-async return DATE/DATETIME/TIMESTAMP columns as JavaScript
+--- timestamps (milliseconds); a custom driver may return Unix seconds.
+---@param value number
+---@return integer seconds
+local function toEpochSeconds(value)
+    local seconds = value > MILLISECONDS_THRESHOLD and value / MILLISECONDS_PER_SECOND or value
+    return math.floor(seconds)
+end
+
+--- Note: oxmysql may return DATE/DATETIME/TIMESTAMP columns as epoch numbers
+--- (milliseconds, or seconds for a custom driver) instead of formatted strings.
 ---@param value any
 ---@param fieldType? OrvexFieldType
 ---@param fieldName? string named in the warning of a malformed json value
@@ -95,11 +109,11 @@ function Serializer.decode(value, fieldType, fieldName)
     end
 
     if fieldType == "date" and type(value) == "number" then
-        return os.date("!%Y-%m-%d", value)
+        return os.date("!%Y-%m-%d", toEpochSeconds(value))
     end
 
     if (fieldType == "datetime" or fieldType == "timestamp") and type(value) == "number" then
-        return os.date("!%Y-%m-%d %H:%M:%S", value)
+        return os.date("!%Y-%m-%d %H:%M:%S", toEpochSeconds(value))
     end
 
     return value

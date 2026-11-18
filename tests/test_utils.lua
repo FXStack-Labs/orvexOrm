@@ -100,6 +100,13 @@ do
     T.match(tsResult, "^%d%d%d%d%-%d%d%-%d%d %d%d:%d%d:%d%d$", "timestamp decode: format YYYY-MM-DD HH:MM:SS")
 
     -- string values pass through unchanged
+    -- oxmysql returns JS timestamps in milliseconds
+    T.eq(Ser.decode(1710000000000, "datetime"), "2024-03-09 16:00:00", "datetime decode: milliseconds are converted to seconds")
+    T.eq(Ser.decode(1710000000000, "timestamp"), "2024-03-09 16:00:00", "timestamp decode: milliseconds are converted to seconds")
+    T.eq(Ser.decode(1710000000000, "date"), "2024-03-09", "date decode: milliseconds are converted to seconds")
+    T.eq(Ser.decode(1710000000, "datetime"), "2024-03-09 16:00:00", "datetime decode: seconds stay seconds")
+    T.eq(Ser.decode(1710000000123.0, "datetime"), "2024-03-09 16:00:00", "datetime decode: fractional milliseconds are floored")
+
     local strDate = Ser.decode("2024-01-15", "date")
     T.eq(strDate, "2024-01-15", "date decode: string passthrough unchanged")
 
