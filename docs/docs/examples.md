@@ -1,15 +1,18 @@
 ---
+title: "Exemples concrets — ORM Lua pour FiveM"
+sidebar_label: "Exemples concrets"
+description: "Exemples OrvexORM prêts à l'emploi pour un serveur FiveM : joueurs, véhicules, rôles, classement, pagination, transfert d'argent et transactions en Lua."
 sidebar_position: 10
 slug: /examples
 ---
 
 # Exemples concrets
 
-Des exemples prets a l'emploi pour les cas d'usage les plus courants sur un serveur FiveM. Les modeles sont definis au niveau superieur du script (aucune requete) ; les appels a la base sont faits dans des handlers d'event, des commandes ou des threads, qui peuvent attendre MySQL ([Async et threads](/docs/getting-started#async-et-threads)).
+Des exemples prêts à l'emploi pour les cas d'usage les plus courants sur un serveur FiveM. Les modèles sont définis au niveau supérieur du script (aucune requête) ; les appels à la base sont faits dans des handlers d'event, des commandes ou des threads, qui peuvent attendre MySQL ([Async et threads](/docs/getting-started#async-et-threads)).
 
 ---
 
-## Systeme de joueurs
+## Système de joueurs
 
 ### Tables SQL
 
@@ -46,13 +49,13 @@ AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
         money = 500,
         bank  = 5000,
         job   = "unemployed",
-        group = "user",   -- `group` est un mot reserve MySQL : l'ORM l'echappe
+        group = "user",   -- `group` est un mot réservé MySQL : l'ORM l'échappe
     })
 
     deferrals.done()
 end)
 
--- Sauvegarder a la deconnexion
+-- Sauvegarder à la déconnexion
 AddEventHandler("playerDropped", function()
     local src = source
     local license = GetPlayerIdentifierByType(src, "license")
@@ -70,7 +73,7 @@ RegisterCommand("givemoney", function(src, args)
     local amount = tonumber(args[2])
     local license = GetPlayerIdentifierByType(targetId, "license")
 
-    -- increment calcule dans MySQL (money = money + ?) : aucune ecriture concurrente n'est perdue
+    -- increment calculé dans MySQL (money = money + ?) : aucune écriture concurrente n'est perdue
     if amount and User.increment("money", amount, { identifier = license }) > 0 then
         print("Donne " .. amount .. "$ a " .. license)
     end
@@ -79,7 +82,7 @@ end, true)
 
 ---
 
-## Systeme de vehicules
+## Système de véhicules
 
 ### Tables SQL
 
@@ -107,11 +110,11 @@ local Vehicle = OrvexORM.model("vehicles", {
     fuel   = "number",
 })
 
--- Relation : un joueur a plusieurs vehicules
+-- Relation : un joueur a plusieurs véhicules
 User.hasMany("vehicles", Vehicle, { foreignKey = "owner" })
 Vehicle.belongsTo("owner_player", User, { foreignKey = "owner" })
 
--- Acheter un vehicule
+-- Acheter un véhicule
 RegisterCommand("buycar", function(src, args)
     local license = GetPlayerIdentifierByType(src, "license")
     local modelName = args[1]
@@ -128,7 +131,7 @@ RegisterCommand("buycar", function(src, args)
     print(license .. " a achete un " .. modelName .. " (" .. plate .. ")")
 end, false)
 
--- Voir mes vehicules
+-- Voir mes véhicules
 RegisterCommand("mygarage", function(src)
     local license = GetPlayerIdentifierByType(src, "license")
 
@@ -139,7 +142,7 @@ RegisterCommand("mygarage", function(src)
     end
 end, false)
 
--- Chercher les vehicules d'un joueur avec la relation
+-- Chercher les véhicules d'un joueur avec la relation
 RegisterCommand("checkvehicles", function(src)
     local license = GetPlayerIdentifierByType(src, "license")
     local player = User.find({ identifier = license })
@@ -153,7 +156,7 @@ end, false)
 
 ---
 
-## Systeme de roles (permissions)
+## Système de rôles (permissions)
 
 ### Tables SQL
 
@@ -186,7 +189,7 @@ User.belongsToMany("roles", Role, {
     otherKey   = "role_id",
 })
 
--- Donner un role
+-- Donner un rôle
 RegisterCommand("giverole", function(src, args)
     local targetLicense = args[1]
     local roleName = args[2]
@@ -200,7 +203,7 @@ RegisterCommand("giverole", function(src, args)
     end
 end, true)
 
--- Retirer un role
+-- Retirer un rôle
 RegisterCommand("removerole", function(src, args)
     local targetLicense = args[1]
     local roleName = args[2]
@@ -214,7 +217,7 @@ RegisterCommand("removerole", function(src, args)
     end
 end, true)
 
--- Verifier si un joueur a un role
+-- Vérifier si un joueur a un rôle
 RegisterCommand("checkadmin", function(src)
     local license = GetPlayerIdentifierByType(src, "license")
     local player = User.find({ identifier = license })
@@ -278,10 +281,10 @@ end, false)
 
 ---
 
-## Recherche avancee
+## Recherche avancée
 
 ```lua
--- Chercher des joueurs avec des filtres combines
+-- Chercher des joueurs avec des filtres combinés
 RegisterCommand("search", function(src, args)
     local results = User.query()
         :where({ job = OrvexORM.op("IN", { "police", "medic" }) })
@@ -325,7 +328,7 @@ end, false)
 
 ## Transfert d'argent
 
-Une transaction ne verifie pas le nombre de lignes touchees entre deux requetes : un debit conditionnel qui ne trouve pas assez d'argent n'empeche pas le credit qui suit. Le transfert se fait donc en **une seule requete conditionnelle**, dont on verifie le resultat (details dans le [guide Transactions](/docs/guides/transactions#transfert-dargent)).
+Une transaction ne vérifie pas le nombre de lignes touchées entre deux requêtes : un débit conditionnel qui ne trouve pas assez d'argent n'empêche pas le crédit qui suit. Le transfert se fait donc en **une seule requête conditionnelle**, dont on vérifie le résultat (détails dans le [guide Transactions](/docs/guides/transactions#transfert-dargent)).
 
 ```lua
 local function transferMoney(fromId, toId, amount)
@@ -341,7 +344,7 @@ local function transferMoney(fromId, toId, amount)
         WHERE sender.identifier = ? AND sender.money >= ?
     ]], { toId, amount, amount, fromId, amount })
 
-    return affected == 2  -- debiteur + crediteur modifies
+    return affected == 2  -- débiteur + créditeur modifiés
 end
 
 RegisterCommand("pay", function(src, args)
@@ -359,7 +362,7 @@ end, false)
 
 ## Transaction callback
 
-Pour plusieurs ecritures **inconditionnelles** qui doivent reussir ensemble :
+Pour plusieurs écritures **inconditionnelles** qui doivent réussir ensemble :
 
 ```lua
 local function resetPlayer(identifier)
@@ -376,7 +379,7 @@ end
 ## findOrFail, exists, pluck
 
 ```lua
--- findOrFail : pas besoin de verifier nil
+-- findOrFail : pas besoin de vérifier nil
 RegisterCommand("getplayer", function(src, args)
     local ok, err = pcall(function()
         local player = User.findOrFail({ identifier = args[1] })
@@ -387,7 +390,7 @@ RegisterCommand("getplayer", function(src, args)
     end
 end, true)
 
--- exists : verifier rapidement sans charger les donnees
+-- exists : vérifier rapidement sans charger les données
 RegisterCommand("checkplayer", function(src, args)
     if User.exists({ identifier = args[1] }) then
         print("Le joueur existe")
@@ -402,7 +405,7 @@ RegisterCommand("alljobs", function()
     print("Jobs : " .. table.concat(jobs, ", "))
 end, false)
 
--- chunkById : traiter par lots (cout constant, meme sur une grosse table)
+-- chunkById : traiter par lots (coût constant, même sur une grosse table)
 RegisterCommand("resetall", function()
     User.query():chunkById(50, function(players, idx)
         print("Traitement lot " .. idx .. " (" .. #players .. " joueurs)")
@@ -416,10 +419,10 @@ end, true)
 
 ---
 
-## Scopes reutilisables
+## Scopes réutilisables
 
 ```lua
--- Definir des scopes pour filtrer facilement
+-- Définir des scopes pour filtrer facilement
 local User = OrvexORM.model("users", {
     identifier = "string",
     money      = "number",
@@ -435,11 +438,11 @@ local User = OrvexORM.model("users", {
 })
 
 RegisterCommand("vipcops", function()
-    -- Utiliser les scopes comme methodes
+    -- Utiliser les scopes comme méthodes
     local richPlayers = User.rich():orderBy("money", "DESC"):get()
     local vipCops     = User.vip():where("job", "police"):get()
 
-    -- Combiner avec findAll et operateurs
+    -- Combiner avec findAll et opérateurs
     local richCops = User.findAll({
         job   = "police",
         money = OrvexORM.op(">", 10000),
@@ -452,10 +455,10 @@ end, true)
 
 ## OrvexORM Studio
 
-Pour visualiser et gerer ta base de donnees sans ecrire de code, tape dans la console txAdmin :
+Pour visualiser et gérer ta base de données sans écrire de code, tape dans la console txAdmin :
 
 ```
 orvexstudio
 ```
 
-Le studio s'ouvre dans ton navigateur avec un lien securise. Zero installation, c'est integre a la ressource. Voir le guide complet : [Studio](/docs/guides/studio).
+Le studio s'ouvre dans ton navigateur avec un lien sécurisé. Zéro installation, c'est intégré à la ressource. Voir le guide complet : [Studio](/docs/guides/studio).

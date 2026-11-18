@@ -1,5 +1,8 @@
 ---
 sidebar_position: 4
+title: "Query Builder API: methods and SQL — Lua FiveM ORM"
+sidebar_label: "Builder (Query Builder)"
+description: "OrvexORM Query Builder reference for FiveM: where conditions, ordering, joins, aggregates, pagination and chunking, with the SQL each Lua call generates."
 ---
 
 # Builder (Query Builder)
@@ -10,7 +13,7 @@ The Query Builder lets you build complex queries by chaining methods. You get on
 local builder = User.query()
 ```
 
-:::info Identifiers and values
+:::info[Identifiers and values]
 - **Values** always go through `?` parameters: never concatenated into the SQL. A condition value (including `IN` / `BETWEEN` elements and `after` / `before` cursors) must be a string, a boolean or a finite number: a table, `NaN` or infinity raise an error. See [Values coming from the client](/docs/guides/query-builder#values-coming-from-the-client).
 - Column and table **names** are validated (letters, digits, `_` and `.` only, with no empty segment: `a..b`, `.a` or `a.` are refused; otherwise `Invalid SQL identifier`) then wrapped in backticks: `` `group` ``, `` `users`.`money` ``. MySQL reserved words (`group`, `key`, `order`, `rank`...) can therefore be used as column names.
 - Operators are limited to `=`, `!=`, `<>`, `>`, `<`, `>=`, `<=`, `LIKE`, `NOT LIKE`, `IN`, `NOT IN`, `BETWEEN`, `IS`, `IS NOT`.
@@ -53,15 +56,15 @@ Adds a WHERE condition (joined with AND).
 :where({ job = OrvexORM.op("IS NOT", "NULL") })
 ```
 
-:::caution No plain table as a value
+:::caution[No plain table as a value]
 In the table form, only a value created by `OrvexORM.op` (alias `OrvexBuilder.op`) is read as an operator. A plain table, such as the old `{ money = { ">", 1000 } }` syntax, raises an error (`a plain table is not a value; build operator conditions with ORM.op(operator, value)`). A client therefore cannot turn an equality into `LIKE '%'` by sending `{ "LIKE", "%" }` instead of a string.
 :::
 
-:::tip 2-argument shortcut
+:::tip[2-argument shortcut]
 `:where("job", "police")` is equivalent to `:where({ job = "police" })`. It is shorter when you only have one condition.
 :::
 
-:::caution `nil` value
+:::caution[`nil` value]
 `:where("job", nil)` or `:where("job", "=", nil)` raises an error (`value is nil, use whereNull() / whereNotNull()`) instead of generating a silently wrong condition. Use `:whereNull("job")`. In the table form, a key set to `nil` does not exist in Lua and is therefore ignored.
 :::
 
@@ -80,7 +83,7 @@ Adds a condition joined with OR. Same forms as `:where()`.
 -- WHERE `deleted_at` IS NULL AND (`job` = ? OR `job` = ?)
 ```
 
-:::caution AND / OR precedence
+:::caution[AND / OR precedence]
 Your conditions are joined in the order you add them, and MySQL evaluates `AND` before `OR`: `:where(a):where(b):orWhere(c)` gives `a AND b OR c`, that is `(a AND b) OR c`. For another grouping, write it with `:whereRaw("(job = ? OR job = ?)", { "police", "medic" })`.
 :::
 
@@ -217,7 +220,7 @@ Adds a RIGHT JOIN.
 :rightJoin("users", "users.identifier", "vehicles.owner_id")
 ```
 
-:::caution Default select with a join
+:::caution[Default select with a join]
 On a model query (`Model.query()`) with a join, the default select is `table.*` of the model's table, not `*`: otherwise a same-named column of the joined table (`id`...) would overwrite the instance's primary key, and its writes would hit another row. Columns of the joined table are read only when you list them with `:select()`.
 :::
 
@@ -378,7 +381,7 @@ Adds a free SQL clause, wrapped in parentheses and combined with AND with the ot
 -- SQL: WHERE (LOWER(name) = ?)
 ```
 
-:::caution SQL injection
+:::caution[SQL injection]
 **Always** pass values through `params`, never by string concatenation. `:whereRaw("name = '" .. input .. "'")` is an open door to SQL injection.
 :::
 
@@ -525,7 +528,7 @@ User.query():chunk(100, function(rows, chunkIndex)
 end)
 ```
 
-:::caution Prefer `chunkById` on large tables
+:::caution[Prefer `chunkById` on large tables]
 With `OFFSET`, MySQL rereads every previous row for each batch: the cost grows with the table. And if the callback changes rows so that they no longer match the filter (or deletes them), the following batches **skip rows**.
 :::
 

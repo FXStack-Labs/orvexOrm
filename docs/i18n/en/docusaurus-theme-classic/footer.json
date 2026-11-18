@@ -7,10 +7,6 @@
     "message": "Guides",
     "description": "The title of the footer links column with title=Guides in the footer"
   },
-  "link.title.Reference API": {
-    "message": "API Reference",
-    "description": "The title of the footer links column with title=Reference API in the footer"
-  },
   "link.item.label.Introduction": {
     "message": "Introduction",
     "description": "The label of footer link with label=Introduction linking to /docs/introduction"
@@ -20,7 +16,7 @@
     "description": "The label of footer link with label=Installation linking to /docs/installation"
   },
   "link.item.label.Premier pas": {
-    "message": "Quick Start",
+    "message": "Getting Started",
     "description": "The label of footer link with label=Premier pas linking to /docs/getting-started"
   },
   "link.item.label.Exemples": {
@@ -59,8 +55,12 @@
     "message": "Builder",
     "description": "The label of footer link with label=Builder linking to /docs/api/builder"
   },
-  "copyright": {
-    "message": "Copyright © 2026 OrvexORM",
-    "description": "The footer copyright"
+  "link.title.Référence API": {
+    "message": "API Reference",
+    "description": "The title of the footer links column with title=Référence API in the footer"
+  },
+  "link.item.label.Studio": {
+    "message": "Studio",
+    "description": "The label of footer link with label=Studio linking to /docs/guides/studio"
   }
 }

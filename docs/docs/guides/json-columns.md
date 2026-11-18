@@ -1,14 +1,17 @@
 ---
 sidebar_position: 9
+title: "Colonnes JSON automatiques — ORM Lua FiveM"
+sidebar_label: "Colonnes JSON automatiques"
+description: "Stocke des tables Lua en JSON avec OrvexORM sur FiveM : types json et auto, leurs différences, écriture, lecture et colonne MySQL recommandée."
 ---
 
 # Colonnes JSON automatiques
 
-OrvexORM peut automatiquement convertir des **tables Lua** en **JSON** pour le stockage en base de donnees, et les reconvertir quand tu les lis. C'est parfait pour sauvegarder des positions, inventaires, configurations, etc.
+OrvexORM peut automatiquement convertir des **tables Lua** en **JSON** pour le stockage en base de données, et les reconvertir quand tu les lis. C'est parfait pour sauvegarder des positions, inventaires, configurations, etc.
 
 ## Le type `"json"` (explicite)
 
-Quand tu declares un champ comme `"json"`, OrvexORM sait qu'il faut convertir les tables en JSON :
+Quand tu déclares un champ comme `"json"`, OrvexORM sait qu'il faut convertir les tables en JSON :
 
 ```lua
 local Player = ORM.model("players", {
@@ -31,7 +34,7 @@ Player.create({
 })
 ```
 
-En base de donnees, `position` est stocke comme :
+En base de données, `position` est stocké comme :
 ```json
 {"x":100.5,"y":200.3,"z":50.0}
 ```
@@ -46,23 +49,23 @@ print(player.position.x)            -- 100.5
 print(player.inventory[1].item)     -- "bread"
 ```
 
-Tu n'as **rien a faire** — la conversion est transparente.
+Tu n'as **rien à faire** — la conversion est transparente.
 
-:::caution JSON invalide en base
-Si une colonne `"json"` contient un texte qui n'est pas du JSON valide (ecrit par du SQL brut ou un outil externe), la lecture ne leve pas d'erreur : le champ garde la **chaine brute** (comme avec `"auto"`) et un avertissement nommant le champ (jamais son contenu) est journalise. Verifie `type(player.position) == "table"` avant de l'utiliser si la colonne peut etre ecrite hors de l'ORM.
+:::caution[JSON invalide en base]
+Si une colonne `"json"` contient un texte qui n'est pas du JSON valide (écrit par du SQL brut ou un outil externe), la lecture ne lève pas d'erreur : le champ garde la **chaîne brute** (comme avec `"auto"`) et un avertissement nommant le champ (jamais son contenu) est journalisé. Vérifie `type(player.position) == "table"` avant de l'utiliser si la colonne peut être écrite hors de l'ORM.
 :::
 
-## Le type `"auto"` (detection automatique)
+## Le type `"auto"` (détection automatique)
 
-Le type `"auto"` detecte automatiquement si une valeur doit etre convertie :
+Le type `"auto"` détecte automatiquement si une valeur doit être convertie :
 
-- **A l'ecriture** : si la valeur est une table → encode en JSON
-- **A la lecture** : si la valeur ressemble a du JSON (commence par `{` ou `[`) → decode en table
+- **À l'écriture** : si la valeur est une table → encodé en JSON
+- **À la lecture** : si la valeur ressemble à du JSON (commence par `{` ou `[`) → décodé en table
 
 ```lua
 local Config = ORM.model("configs", {
     key   = "string",
-    value = "auto",     -- detecte automatiquement
+    value = "auto",     -- détecte automatiquement
 })
 
 -- Sauvegarder une table → stocke en JSON
@@ -74,7 +77,7 @@ Config.create({ key = "server_name", value = "Mon Serveur RP" })
 -- Sauvegarder un nombre → reste un nombre
 Config.create({ key = "max_players", value = 64 })
 
--- A la lecture, tout est reconverti correctement
+-- À la lecture, tout est reconverti correctement
 local spawn = Config.find({ key = "spawn_point" })
 print(spawn.value.x)  -- 100 (table Lua)
 
@@ -82,19 +85,19 @@ local name = Config.find({ key = "server_name" })
 print(name.value)  -- "Mon Serveur RP" (string)
 ```
 
-## Difference entre `"json"` et `"auto"`
+## Différence entre `"json"` et `"auto"`
 
 | | `"json"` | `"auto"` |
 |---|---|---|
-| Ecriture d'une table | Encode en JSON | Encode en JSON |
-| Ecriture d'un string | Pas de conversion | Pas de conversion |
-| Lecture d'un JSON string | Decode en table | Decode en table |
-| Lecture d'un string normal | Decode en table (peut casser) | Reste un string |
-| Validation | Verifie que c'est une table | Pas de validation stricte |
+| Écriture d'une table | Encodé en JSON | Encodé en JSON |
+| Écriture d'un string | Pas de conversion | Pas de conversion |
+| Lecture d'un JSON string | Décodé en table | Décodé en table |
+| Lecture d'un string normal | Décodé en table (peut casser) | Reste un string |
+| Validation | Vérifie que c'est une table | Pas de validation stricte |
 
-:::tip Lequel choisir ?
-- **`"json"`** : quand la colonne contient **toujours** du JSON (position, inventaire, mods vehicule)
-- **`"auto"`** : quand la colonne peut contenir **differents types** de valeurs (configurations, metadata)
+:::tip[Lequel choisir ?]
+- **`"json"`** : quand la colonne contient **toujours** du JSON (position, inventaire, mods véhicule)
+- **`"auto"`** : quand la colonne peut contenir **différents types** de valeurs (configurations, metadata)
 :::
 
 ## Exemples de colonnes JSON
@@ -114,7 +117,7 @@ Player.upsert({
 })
 ```
 
-### Modifications d'un vehicule
+### Modifications d'un véhicule
 
 ```lua
 local Vehicle = ORM.model("vehicles", {
@@ -158,11 +161,11 @@ for _, item in ipairs(inv.items) do
 end
 ```
 
-:::caution Transactions et SQL brut
-L'encodage JSON est fait par le modele. Les methodes `tx:insert` / `tx:update` des [transactions](/docs/guides/transactions) et `OrvexORM.raw` / `rawExec` ne passent pas par le modele : encode toi-meme avec `json.encode(valeur)`, et decode les lignes de `OrvexORM.raw` avec `json.decode`.
+:::caution[Transactions et SQL brut]
+L'encodage JSON est fait par le modèle. Les méthodes `tx:insert` / `tx:update` des [transactions](/docs/guides/transactions) et `OrvexORM.raw` / `rawExec` ne passent pas par le modèle : encode toi-même avec `json.encode(valeur)`, et décode les lignes de `OrvexORM.raw` avec `json.decode`.
 :::
 
-### Table SQL recommandee
+### Table SQL recommandée
 
 Pour les colonnes JSON, utilise le type `JSON` ou `LONGTEXT` en MySQL :
 

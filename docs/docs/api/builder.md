@@ -1,49 +1,52 @@
 ---
 sidebar_position: 4
+title: "Query Builder : méthodes et SQL — ORM Lua FiveM"
+sidebar_label: "Builder (Query Builder)"
+description: "Référence du Query Builder d'OrvexORM pour FiveM : conditions where, tris, jointures, agrégats, pagination et chunks, avec le SQL généré en Lua."
 ---
 
 # Builder (Query Builder)
 
-Le Query Builder te permet de construire des requetes complexes en chainant des methodes. Tu l'obtiens avec `Model.query()`.
+Le Query Builder te permet de construire des requêtes complexes en chaînant des méthodes. Tu l'obtiens avec `Model.query()`.
 
 ```lua
 local builder = User.query()
 ```
 
-:::info Identifiants et valeurs
-- Les **valeurs** passent toujours par des parametres `?` : jamais concatenees au SQL. Une valeur de condition (y compris les elements de `IN` / `BETWEEN` et les curseurs `after` / `before`) doit etre une chaine, un booleen ou un nombre fini : une table, `NaN` ou l'infini levent une erreur. Voir [Valeurs venues du client](/docs/guides/query-builder#valeurs-venues-du-client).
-- Les **noms** de colonnes et de tables sont valides (lettres, chiffres, `_` et `.` uniquement, sans segment vide : `a..b`, `.a` ou `a.` sont refuses ; sinon `Invalid SQL identifier`) puis entoures de backticks : `` `group` ``, `` `users`.`money` ``. Les mots reserves de MySQL (`group`, `key`, `order`, `rank`...) sont donc utilisables comme noms de colonnes.
-- Les operateurs sont limites a `=`, `!=`, `<>`, `>`, `<`, `>=`, `<=`, `LIKE`, `NOT LIKE`, `IN`, `NOT IN`, `BETWEEN`, `IS`, `IS NOT`.
-- `:whereRaw()`, `:having()`, `:whereExists()`, `:whereInSub()` et `:whereNotInSub()` sont inseres **tels quels** : n'y mets jamais de donnees du joueur, passe-les en parametres. `:whereIn()` / `:whereNotIn()` n'acceptent qu'un tableau, toujours lie en parametres : une chaine (par exemple un payload d'event client mal forme) leve une erreur au lieu d'etre inseree comme sous-requete.
+:::info[Identifiants et valeurs]
+- Les **valeurs** passent toujours par des paramètres `?` : jamais concaténées au SQL. Une valeur de condition (y compris les éléments de `IN` / `BETWEEN` et les curseurs `after` / `before`) doit être une chaîne, un booléen ou un nombre fini : une table, `NaN` ou l'infini lèvent une erreur. Voir [Valeurs venues du client](/docs/guides/query-builder#valeurs-venues-du-client).
+- Les **noms** de colonnes et de tables sont validés (lettres, chiffres, `_` et `.` uniquement, sans segment vide : `a..b`, `.a` ou `a.` sont refusés ; sinon `Invalid SQL identifier`) puis entourés de backticks : `` `group` ``, `` `users`.`money` ``. Les mots réservés de MySQL (`group`, `key`, `order`, `rank`...) sont donc utilisables comme noms de colonnes.
+- Les opérateurs sont limités à `=`, `!=`, `<>`, `>`, `<`, `>=`, `<=`, `LIKE`, `NOT LIKE`, `IN`, `NOT IN`, `BETWEEN`, `IS`, `IS NOT`.
+- `:whereRaw()`, `:having()`, `:whereExists()`, `:whereInSub()` et `:whereNotInSub()` sont insérés **tels quels** : n'y mets jamais de données du joueur, passe-les en paramètres. `:whereIn()` / `:whereNotIn()` n'acceptent qu'un tableau, toujours lié en paramètres : une chaîne (par exemple un payload d'event client mal formé) lève une erreur au lieu d'être insérée comme sous-requête.
 
-Un modele avec `softDelete` ajoute le filtre `deleted_at IS NULL` comme une **contrainte** : elle est toujours combinee en `AND` devant tes conditions, qu'un `orWhere` ne peut pas contourner.
+Un modèle avec `softDelete` ajoute le filtre `deleted_at IS NULL` comme une **contrainte** : elle est toujours combinée en `AND` devant tes conditions, qu'un `orWhere` ne peut pas contourner.
 :::
 
 ---
 
-## Methodes chainables
+## Méthodes chaînables
 
-Toutes ces methodes retournent le builder, ce qui permet de les chainer.
+Toutes ces méthodes retournent le builder, ce qui permet de les chaîner.
 
 ### `:where(conditions)`
 
-Ajoute une condition WHERE (reliee par AND).
+Ajoute une condition WHERE (reliée par AND).
 
-**4 facons de l'utiliser :**
+**4 façons de l'utiliser :**
 
 ```lua
--- 1. Egalite simple (table)
+-- 1. Égalité simple (table)
 :where({ job = "police" })
 
--- 2. Raccourci egalite (2 arguments, = implicite)
+-- 2. Raccourci égalité (2 arguments, = implicite)
 :where("job", "police")
 
--- 3. Avec operateur (3 arguments), y compris IN / BETWEEN / IS
+-- 3. Avec opérateur (3 arguments), y compris IN / BETWEEN / IS
 :where("money", ">", 1000)
 :where("id", "IN", { 1, 2, 3 })
 :where("money", "BETWEEN", { 500, 5000 })
 
--- 4. Operateur dans la table, avec OrvexORM.op(operateur, valeur)
+-- 4. Opérateur dans la table, avec OrvexORM.op(opérateur, valeur)
 :where({ money = OrvexORM.op(">", 1000) })
 :where({ job = OrvexORM.op("LIKE", "%poli%") })
 :where({ id = OrvexORM.op("IN", { 1, 2, 3 }) })
@@ -53,42 +56,42 @@ Ajoute une condition WHERE (reliee par AND).
 :where({ job = OrvexORM.op("IS NOT", "NULL") })
 ```
 
-:::caution Pas de table ordinaire comme valeur
-Dans la forme table, seule une valeur creee par `OrvexORM.op` (alias `OrvexBuilder.op`) est lue comme un operateur. Une table ordinaire, comme l'ancienne syntaxe `{ money = { ">", 1000 } }`, leve une erreur (`a plain table is not a value; build operator conditions with ORM.op(operator, value)`). Un client ne peut donc pas transformer une egalite en `LIKE '%'` en envoyant `{ "LIKE", "%" }` a la place d'une chaine.
+:::caution[Pas de table ordinaire comme valeur]
+Dans la forme table, seule une valeur créée par `OrvexORM.op` (alias `OrvexBuilder.op`) est lue comme un opérateur. Une table ordinaire, comme l'ancienne syntaxe `{ money = { ">", 1000 } }`, lève une erreur (`a plain table is not a value; build operator conditions with ORM.op(operator, value)`). Un client ne peut donc pas transformer une égalité en `LIKE '%'` en envoyant `{ "LIKE", "%" }` à la place d'une chaîne.
 :::
 
-:::tip Raccourci 2 arguments
-`:where("job", "police")` est equivalent a `:where({ job = "police" })`. C'est plus court quand tu n'as qu'une seule condition.
+:::tip[Raccourci 2 arguments]
+`:where("job", "police")` est équivalent à `:where({ job = "police" })`. C'est plus court quand tu n'as qu'une seule condition.
 :::
 
-:::caution Valeur `nil`
-`:where("job", nil)` ou `:where("job", "=", nil)` leve une erreur (`value is nil, use whereNull() / whereNotNull()`) au lieu de generer une condition silencieusement fausse. Utilise `:whereNull("job")`. Dans la forme table, une cle a `nil` n'existe pas en Lua et est donc ignoree.
+:::caution[Valeur `nil`]
+`:where("job", nil)` ou `:where("job", "=", nil)` lève une erreur (`value is nil, use whereNull() / whereNotNull()`) au lieu de générer une condition silencieusement fausse. Utilise `:whereNull("job")`. Dans la forme table, une clé à `nil` n'existe pas en Lua et est donc ignorée.
 :::
 
 ---
 
 ### `:orWhere(conditions)`
 
-Ajoute une condition reliee par OR. Memes formes que `:where()`.
+Ajoute une condition reliée par OR. Mêmes formes que `:where()`.
 
 ```lua
 :where({ job = "police" })
 :orWhere({ job = "medic" })
 -- SQL: WHERE `job` = ? OR `job` = ?
 
--- Sur un modele avec softDelete, tes conditions sont groupees apres le filtre :
+-- Sur un modèle avec softDelete, tes conditions sont groupées après le filtre :
 -- WHERE `deleted_at` IS NULL AND (`job` = ? OR `job` = ?)
 ```
 
-:::caution Priorite de AND / OR
-Tes conditions sont jointes dans l'ordre ou tu les ajoutes, et MySQL evalue `AND` avant `OR` : `:where(a):where(b):orWhere(c)` donne `a AND b OR c`, c'est-a-dire `(a AND b) OR c`. Pour un autre groupement, ecris-le avec `:whereRaw("(job = ? OR job = ?)", { "police", "medic" })`.
+:::caution[Priorité de AND / OR]
+Tes conditions sont jointes dans l'ordre où tu les ajoutes, et MySQL évalue `AND` avant `OR` : `:where(a):where(b):orWhere(c)` donne `a AND b OR c`, c'est-à-dire `(a AND b) OR c`. Pour un autre groupement, écris-le avec `:whereRaw("(job = ? OR job = ?)", { "police", "medic" })`.
 :::
 
 ---
 
 ### `:whereColumn(first, operator?, second)`
 
-Compare deux colonnes (sans parametre). Seuls les operateurs de comparaison sont acceptes : `=`, `!=`, `<>`, `>`, `<`, `>=`, `<=`. `IN`, `BETWEEN`, `LIKE` ou `IS` levent une erreur.
+Compare deux colonnes (sans paramètre). Seuls les opérateurs de comparaison sont acceptés : `=`, `!=`, `<>`, `>`, `<`, `>=`, `<=`. `IN`, `BETWEEN`, `LIKE` ou `IS` lèvent une erreur.
 
 ```lua
 :whereColumn("updated_at", ">", "created_at")
@@ -99,16 +102,16 @@ Compare deux colonnes (sans parametre). Seuls les operateurs de comparaison sont
 
 ### `:orderBy(column, direction?)`
 
-Trie les resultats. Un seul tri a la fois : un nouvel appel remplace le precedent.
+Trie les résultats. Un seul tri à la fois : un nouvel appel remplace le précédent.
 
-| Parametre | Type | Defaut | Description |
+| Paramètre | Type | Défaut | Description |
 |---|---|---|---|
 | `column` | `string` | — | Colonne de tri |
-| `direction` | `"ASC" \| "DESC"` | `"ASC"` | Sens du tri (insensible a la casse ; toute autre valeur leve une erreur) |
+| `direction` | `"ASC" \| "DESC"` | `"ASC"` | Sens du tri (insensible à la casse ; toute autre valeur lève une erreur) |
 
 ```lua
 :orderBy("money", "DESC")
-:orderBy("name")  -- ASC par defaut
+:orderBy("name")  -- ASC par défaut
 ```
 
 ---
@@ -135,7 +138,7 @@ Raccourci pour ORDER BY ... ASC.
 
 ### `:latest(column?)`
 
-Trie par la colonne donnee en DESC. Defaut : `"created_at"`.
+Trie par la colonne donnée en DESC. Défaut : `"created_at"`.
 
 ```lua
 :latest()              -- ORDER BY created_at DESC
@@ -146,7 +149,7 @@ Trie par la colonne donnee en DESC. Defaut : `"created_at"`.
 
 ### `:oldest(column?)`
 
-Trie par la colonne donnee en ASC. Defaut : `"created_at"`.
+Trie par la colonne donnée en ASC. Défaut : `"created_at"`.
 
 ```lua
 :oldest()  -- ORDER BY created_at ASC
@@ -156,7 +159,7 @@ Trie par la colonne donnee en ASC. Defaut : `"created_at"`.
 
 ### `:limit(n)`
 
-Limite le nombre de resultats. `n` doit etre un entier >= 0 (un nombre entier ou une chaine numerique comme `"10"`) ; toute autre valeur leve une erreur, si bien qu'une saisie du joueur ne peut jamais atteindre le SQL.
+Limite le nombre de résultats. `n` doit être un entier >= 0 (un nombre entier ou une chaîne numérique comme `"10"`) ; toute autre valeur lève une erreur, si bien qu'une saisie du joueur ne peut jamais atteindre le SQL.
 
 ```lua
 :limit(10)
@@ -166,7 +169,7 @@ Limite le nombre de resultats. `n` doit etre un entier >= 0 (un nombre entier ou
 
 ### `:offset(n)`
 
-Saute les N premiers resultats (pour la pagination). Memes regles que `:limit()`. Fonctionne aussi sans `:limit()`.
+Saute les N premiers résultats (pour la pagination). Mêmes règles que `:limit()`. Fonctionne aussi sans `:limit()`.
 
 ```lua
 :offset(20)
@@ -176,7 +179,7 @@ Saute les N premiers resultats (pour la pagination). Memes regles que `:limit()`
 
 ### `:select(columns)`
 
-Specifie les colonnes a selectionner (defaut: `"*"`), sous forme de **chaine** separee par des virgules (alors que `opts.select` de `find` prend un tableau). Les noms simples (`money`, `users.money`, `users.*`) sont echappes ; les expressions (`COUNT(*) AS nb`, `SUM(money) AS total`) sont gardees telles quelles : ne construis jamais cette chaine avec une saisie du joueur.
+Spécifie les colonnes à sélectionner (défaut: `"*"`), sous forme de **chaîne** séparée par des virgules (alors que `opts.select` de `find` prend un tableau). Les noms simples (`money`, `users.money`, `users.*`) sont échappés ; les expressions (`COUNT(*) AS nb`, `SUM(money) AS total`) sont gardées telles quelles : ne construis jamais cette chaîne avec une saisie du joueur.
 
 ```lua
 :select("identifier, money")
@@ -217,15 +220,15 @@ Ajoute un RIGHT JOIN.
 :rightJoin("users", "users.identifier", "vehicles.owner_id")
 ```
 
-:::caution Selection par defaut avec une jointure
-Sur une requete de modele (`Model.query()`) avec une jointure, la selection par defaut est `table.*` de la table du modele, pas `*` : sinon une colonne de meme nom de la table jointe (`id`...) ecraserait la cle primaire de l'instance, et ses ecritures viseraient une autre ligne. Les colonnes de la table jointe ne sont lues que si tu les listes avec `:select()`.
+:::caution[Sélection par défaut avec une jointure]
+Sur une requête de modèle (`Model.query()`) avec une jointure, la sélection par défaut est `table.*` de la table du modèle, pas `*` : sinon une colonne de même nom de la table jointe (`id`...) écraserait la clé primaire de l'instance, et ses écritures viseraient une autre ligne. Les colonnes de la table jointe ne sont lues que si tu les listes avec `:select()`.
 :::
 
 ---
 
 ### `:groupBy(columns)`
 
-Regroupe les resultats.
+Regroupe les résultats.
 
 ```lua
 :groupBy("job")
@@ -236,7 +239,7 @@ Regroupe les resultats.
 
 ### `:having(clause, ...params)`
 
-Filtre les groupes (utilise avec `groupBy`).
+Filtre les groupes (utilisé avec `groupBy`).
 
 ```lua
 :having("COUNT(*) > ?", 5)
@@ -247,7 +250,7 @@ Filtre les groupes (utilise avec `groupBy`).
 
 ### `:distinct()`
 
-Active `SELECT DISTINCT` sur la requete.
+Active `SELECT DISTINCT` sur la requête.
 
 ```lua
 :distinct()
@@ -258,7 +261,7 @@ Active `SELECT DISTINCT` sur la requete.
 
 ### `:whereNull(column)`
 
-Filtre les lignes ou la colonne est NULL.
+Filtre les lignes où la colonne est NULL.
 
 ```lua
 :whereNull("deleted_at")
@@ -269,7 +272,7 @@ Filtre les lignes ou la colonne est NULL.
 
 ### `:whereNotNull(column)`
 
-Filtre les lignes ou la colonne n'est pas NULL.
+Filtre les lignes où la colonne n'est pas NULL.
 
 ```lua
 :whereNotNull("email")
@@ -280,7 +283,7 @@ Filtre les lignes ou la colonne n'est pas NULL.
 
 ### `:whereIn(column, values)`
 
-Filtre avec une liste de valeurs, liees en parametres. Une liste vide leve une erreur (`whereIn requires a non-empty array`) : teste `#values > 0` avant d'appeler. Tout autre type qu'un tableau leve une erreur : pour une sous-requete, utilise `:whereInSub()`. La liste est limitee a `OrvexBuilder.MAX_IN_VALUES` valeurs (10 000 par defaut) : au-dela, une erreur est levee avant tout envoi.
+Filtre avec une liste de valeurs, liées en paramètres. Une liste vide lève une erreur (`whereIn requires a non-empty array`) : teste `#values > 0` avant d'appeler. Tout autre type qu'un tableau lève une erreur : pour une sous-requête, utilise `:whereInSub()`. La liste est limitée à `OrvexBuilder.MAX_IN_VALUES` valeurs (10 000 par défaut) : au-delà, une erreur est levée avant tout envoi.
 
 ```lua
 :whereIn("job", { "police", "medic", "fire" })
@@ -302,7 +305,7 @@ Filtre avec NOT IN (tableau uniquement, comme `:whereIn()`).
 
 ### `:whereInSub(column, subSQL, params?)`
 
-Filtre avec une sous-requete IN. `subSQL` est insere tel quel : passe les valeurs dans `params`.
+Filtre avec une sous-requête IN. `subSQL` est inséré tel quel : passe les valeurs dans `params`.
 
 ```lua
 :whereInSub("id", "SELECT user_id FROM active_users WHERE last_login > ?", { "2024-01-01" })
@@ -313,7 +316,7 @@ Filtre avec une sous-requete IN. `subSQL` est insere tel quel : passe les valeur
 
 ### `:whereNotInSub(column, subSQL, params?)`
 
-Filtre avec une sous-requete NOT IN.
+Filtre avec une sous-requête NOT IN.
 
 ```lua
 :whereNotInSub("id", "SELECT user_id FROM banned_users")
@@ -357,7 +360,7 @@ Raccourci pour LIKE.
 
 ### `:whereExists(subSQL, params?)`
 
-Filtre avec `WHERE EXISTS` (sous-requete).
+Filtre avec `WHERE EXISTS` (sous-requête).
 
 ```lua
 :whereExists("SELECT 1 FROM vehicles WHERE vehicles.owner_id = users.id")
@@ -368,7 +371,7 @@ Filtre avec `WHERE EXISTS` (sous-requete).
 
 ### `:whereRaw(clause, params?)`
 
-Ajoute une clause SQL libre, entouree de parentheses et combinee en AND avec les autres conditions.
+Ajoute une clause SQL libre, entourée de parenthèses et combinée en AND avec les autres conditions.
 
 ```lua
 :whereRaw("money > ? OR job = ?", { 1000, "police" })
@@ -378,18 +381,18 @@ Ajoute une clause SQL libre, entouree de parentheses et combinee en AND avec les
 -- SQL: WHERE (LOWER(name) = ?)
 ```
 
-:::caution Injection SQL
-Passe **toujours** les valeurs via `params`, jamais par concatenation de chaine. `:whereRaw("name = '" .. input .. "'")` est une porte ouverte a l'injection SQL.
+:::caution[Injection SQL]
+Passe **toujours** les valeurs via `params`, jamais par concaténation de chaîne. `:whereRaw("name = '" .. input .. "'")` est une porte ouverte à l'injection SQL.
 :::
 
 ---
 
 ### `:after(column, value, direction?)`
 
-Pagination par curseur : recupere les lignes apres une valeur donnee, et trie sur la colonne. `direction` vaut `"ASC"` (defaut) ou `"DESC"` ; en `DESC`, "apres" signifie "plus petit".
+Pagination par curseur : récupère les lignes après une valeur donnée, et trie sur la colonne. `direction` vaut `"ASC"` (défaut) ou `"DESC"` ; en `DESC`, "après" signifie "plus petit".
 
 ```lua
--- Recuperer les 10 joueurs apres l'ID 50
+-- Récupérer les 10 joueurs après l'ID 50
 User.query():after("id", 50):limit(10):get()
 -- SQL: WHERE `id` > ? ORDER BY `id` ASC LIMIT 10
 
@@ -401,7 +404,7 @@ User.query():after("id", 50, "DESC"):limit(10):get()
 
 ### `:before(column, value, direction?)`
 
-Pagination par curseur : recupere les lignes avant une valeur donnee.
+Pagination par curseur : récupère les lignes avant une valeur donnée.
 
 ```lua
 User.query():before("id", 50):limit(10):get()
@@ -410,13 +413,13 @@ User.query():before("id", 50):limit(10):get()
 
 ---
 
-## Methodes terminales
+## Méthodes terminales
 
-Ces methodes **executent** la requete et retournent un resultat. Elles attendent la base : appelle-les depuis un thread, un event ou une commande ([Async et threads](/docs/getting-started#async-et-threads)).
+Ces méthodes **exécutent** la requête et retournent un résultat. Elles attendent la base : appelle-les depuis un thread, un event ou une commande ([Async et threads](/docs/getting-started#async-et-threads)).
 
 ### `:get()` → `OrvexInstance[]`
 
-Execute la requete et retourne toutes les lignes.
+Exécute la requête et retourne toutes les lignes.
 
 ```lua
 local results = User.query()
@@ -429,7 +432,7 @@ local results = User.query()
 
 ### `:first()` → `OrvexInstance | nil`
 
-Execute la requete et retourne la premiere ligne (ajoute automatiquement `LIMIT 1`).
+Exécute la requête et retourne la première ligne (ajoute automatiquement `LIMIT 1`).
 
 ```lua
 local richest = User.query()
@@ -441,7 +444,7 @@ local richest = User.query()
 
 ### `:count()` → `integer`
 
-Compte les lignes que la requete retournerait, en ignorant `orderBy`, `limit` et `offset`. Avec `:distinct()`, `:groupBy()` ou `:having()`, la requete est comptee comme une table derivee : `count()` retourne le nombre de lignes distinctes ou de groupes, pas le nombre de lignes brutes. Avec la selection par defaut, la table derivee selectionne les colonnes du `groupBy`, ou sinon `table.*` de la table principale, pour eviter les noms de colonnes en double d'une jointure.
+Compte les lignes que la requête retournerait, en ignorant `orderBy`, `limit` et `offset`. Avec `:distinct()`, `:groupBy()` ou `:having()`, la requête est comptée comme une table dérivée : `count()` retourne le nombre de lignes distinctes ou de groupes, pas le nombre de lignes brutes. Avec la sélection par défaut, la table dérivée sélectionne les colonnes du `groupBy`, ou sinon `table.*` de la table principale, pour éviter les noms de colonnes en double d'une jointure.
 
 ```lua
 local nb = User.query()
@@ -495,7 +498,7 @@ local max = User.query():max("money")
 
 ### `:pluck(column)` → `any[]`
 
-Retourne un tableau des valeurs d'une seule colonne. Une colonne qualifiee (`"users.job"`) fonctionne aussi.
+Retourne un tableau des valeurs d'une seule colonne. Une colonne qualifiée (`"users.job"`) fonctionne aussi.
 
 ```lua
 local jobs = User.query():pluck("job")
@@ -506,7 +509,7 @@ local jobs = User.query():pluck("job")
 
 ### `:exists()` → `boolean`
 
-Verifie si au moins une ligne correspond. Ne charge pas les donnees.
+Vérifie si au moins une ligne correspond. Ne charge pas les données.
 
 ```lua
 local hasCops = User.query():where("job", "police"):exists()
@@ -516,30 +519,30 @@ local hasCops = User.query():where("job", "police"):exists()
 
 ### `:chunk(size, callback)`
 
-Traite les resultats par lots avec `LIMIT` / `OFFSET`, pour eviter de tout charger en memoire. La callback recoit `(rows, chunkIndex)` ; retourner `false` arrete le parcours. Les lots ne sont pas mis en cache. Un `:limit(n)` pose sur le builder borne le nombre total de lignes parcourues, et le parcours commence a son `:offset()`.
+Traite les résultats par lots avec `LIMIT` / `OFFSET`, pour éviter de tout charger en mémoire. La callback reçoit `(rows, chunkIndex)` ; retourner `false` arrête le parcours. Les lots ne sont pas mis en cache. Un `:limit(n)` posé sur le builder borne le nombre total de lignes parcourues, et le parcours commence à son `:offset()`.
 
 ```lua
 User.query():chunk(100, function(rows, chunkIndex)
     -- traiter le lot...
-    return false -- retourner false pour arreter
+    return false -- retourner false pour arrêter
 end)
 ```
 
-:::caution Prefere `chunkById` sur les grosses tables
-Avec `OFFSET`, MySQL relit toutes les lignes precedentes a chaque lot : le cout grandit avec la table. Et si la callback modifie les lignes de facon qu'elles ne correspondent plus au filtre (ou les supprime), les lots suivants **sautent des lignes**.
+:::caution[Préfère `chunkById` sur les grosses tables]
+Avec `OFFSET`, MySQL relit toutes les lignes précédentes à chaque lot : le coût grandit avec la table. Et si la callback modifie les lignes de façon qu'elles ne correspondent plus au filtre (ou les supprime), les lots suivants **sautent des lignes**.
 :::
 
 ---
 
 ### `:chunkById(size, callback, column?)`
 
-Traite par lots en pagination **keyset** : `WHERE column > dernierCle ORDER BY column LIMIT size`. Cout constant par lot quelle que soit la taille de la table, et aucune ligne sautee si la callback modifie ou supprime les lignes du lot.
+Traite par lots en pagination **keyset** : `WHERE column > dernierCle ORDER BY column LIMIT size`. Coût constant par lot quelle que soit la taille de la table, et aucune ligne sautée si la callback modifie ou supprime les lignes du lot.
 
-| Parametre | Type | Defaut | Description |
+| Paramètre | Type | Défaut | Description |
 |---|---|---|---|
 | `size` | `integer` | — | Taille d'un lot (>= 1) |
-| `callback` | `function(rows, chunkIndex)` | — | Retourner `false` arrete le parcours |
-| `column` | `string` | `"id"` | Colonne **unique** et presente dans les colonnes selectionnees (souvent la cle primaire) |
+| `callback` | `function(rows, chunkIndex)` | — | Retourner `false` arrête le parcours |
+| `column` | `string` | `"id"` | Colonne **unique** et présente dans les colonnes sélectionnées (souvent la clé primaire) |
 
 ```lua
 User.query():where("job", "police"):chunkById(200, function(cops)
@@ -547,18 +550,18 @@ User.query():where("job", "police"):chunkById(200, function(cops)
 end, "identifier")
 ```
 
-Le tri du builder est remplace par celui de `column`. Un `:limit(n)` pose sur le builder borne le nombre total de lignes parcourues ; `:offset()` est refuse (une page keyset ne saute pas de lignes : filtre avec `:where(column, ">", cle)`).
+Le tri du builder est remplacé par celui de `column`. Un `:limit(n)` posé sur le builder borne le nombre total de lignes parcourues ; `:offset()` est refusé (une page keyset ne saute pas de lignes : filtre avec `:where(column, ">", cle)`).
 
 ---
 
 ### `:paginate(page, perPage?)` → `table`
 
-Pagine les resultats automatiquement (2 requetes : un `count()` et la page). Retourne un objet avec les donnees et les metadonnees de pagination. Le total est juste aussi avec `distinct`, `groupBy` et `having`. `page` et `perPage` doivent etre des entiers >= 1 ; une page si grande que l'`OFFSET` deborderait leve une erreur. `perPage` est limite a `OrvexBuilder.MAX_PER_PAGE` (1000 par defaut) : une valeur venue d'un joueur ne peut pas faire charger une table entiere.
+Pagine les résultats automatiquement (2 requêtes : un `count()` et la page). Retourne un objet avec les données et les métadonnées de pagination. Le total est juste aussi avec `distinct`, `groupBy` et `having`. `page` et `perPage` doivent être des entiers >= 1 ; une page si grande que l'`OFFSET` déborderait lève une erreur. `perPage` est limité à `OrvexBuilder.MAX_PER_PAGE` (1000 par défaut) : une valeur venue d'un joueur ne peut pas faire charger une table entière.
 
-| Parametre | Type | Defaut | Description |
+| Paramètre | Type | Défaut | Description |
 |---|---|---|---|
-| `page` | `integer` | — | Numero de la page (commence a 1) |
-| `perPage` | `integer` | `15` | Nombre d'elements par page |
+| `page` | `integer` | — | Numéro de la page (commence à 1) |
+| `perPage` | `integer` | `15` | Nombre d'éléments par page |
 
 ```lua
 local page = User.query()
@@ -566,7 +569,7 @@ local page = User.query()
     :orderBy("money", "DESC")
     :paginate(2, 10)
 
--- page.data     → OrvexInstance[] (les resultats)
+-- page.data     → OrvexInstance[] (les résultats)
 -- page.total    → nombre total d'enregistrements
 -- page.page     → 2
 -- page.perPage  → 10
@@ -577,7 +580,7 @@ local page = User.query()
 
 ### `:toSQL()` → `string, table`
 
-Retourne le SQL genere et les parametres **sans executer** la requete.
+Retourne le SQL généré et les paramètres **sans exécuter** la requête.
 
 ```lua
 local sql, params = User.query()
@@ -593,7 +596,7 @@ print(params)  -- { "police", 500 }
 
 ### `:clone()` → `OrvexBuilder`
 
-Retourne une copie independante du builder : les conditions ajoutees a la copie n'affectent pas l'original.
+Retourne une copie indépendante du builder : les conditions ajoutées à la copie n'affectent pas l'original.
 
 ```lua
 local cops = User.query():where("job", "police")

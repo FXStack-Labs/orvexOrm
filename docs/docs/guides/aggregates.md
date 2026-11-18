@@ -1,17 +1,20 @@
 ---
+title: "Agrégations count, sum, avg — ORM Lua FiveM"
+sidebar_label: "Agrégations"
+description: "Calcule count, sum, avg, min et max avec OrvexORM sur FiveM : raccourcis du modèle, Query Builder avec groupBy et having, et SQL généré en Lua."
 sidebar_position: 5
 ---
 
-# Agregations
+# Agrégations
 
-Les **agregations** te permettent de faire des calculs sur tes donnees : compter, additionner, faire une moyenne, etc.
+Les **agrégations** te permettent de faire des calculs sur tes données : compter, additionner, faire une moyenne, etc.
 
-## Les methodes rapides
+## Les méthodes rapides
 
-OrvexORM propose des raccourcis simples qui fonctionnent directement sur le modele.
+OrvexORM propose des raccourcis simples qui fonctionnent directement sur le modèle.
 
-:::caution Ordre des arguments
-`count(where?)` prend le filtre en premier, alors que `sum`, `avg`, `min` et `max` prennent **la colonne d'abord** : `User.sum("money", { job = "police" })`. Les lignes supprimees en douceur (`softDelete`) sont exclues.
+:::caution[Ordre des arguments]
+`count(where?)` prend le filtre en premier, alors que `sum`, `avg`, `min` et `max` prennent **la colonne d'abord** : `User.sum("money", { job = "police" })`. Les lignes supprimées en douceur (`softDelete`) sont exclues.
 :::
 
 ### `count` — Compter
@@ -26,7 +29,7 @@ local cops = User.count({ job = "police" })
 print(cops)  -- 12
 ```
 
-**SQL genere :**
+**SQL généré :**
 ```sql
 SELECT COUNT(*) as cnt FROM users
 SELECT COUNT(*) as cnt FROM users WHERE job = ?
@@ -51,7 +54,7 @@ print(copMoney)  -- 250000
 local average = User.avg("money")
 print(average)  -- 10000
 
--- Argent moyen des medecins
+-- Argent moyen des médecins
 local medicAvg = User.avg("money", { job = "medic" })
 ```
 
@@ -75,7 +78,7 @@ print(richest)  -- 999999
 
 ## Via le Query Builder
 
-Pour plus de controle, tu peux utiliser les agregations dans le Query Builder :
+Pour plus de contrôle, tu peux utiliser les agrégations dans le Query Builder :
 
 ```lua
 -- Compter les joueurs riches non bannis
@@ -106,9 +109,9 @@ end
 
 ---
 
-## Recapitulatif
+## Récapitulatif
 
-| Methode | Raccourci | Via Builder | Retourne |
+| Méthode | Raccourci | Via Builder | Retourne |
 |---|---|---|---|
 | Compter | `User.count(where?)` | `:count()` | `integer` |
 | Additionner | `User.sum("col", where?)` | `:sum("col")` | `number` |

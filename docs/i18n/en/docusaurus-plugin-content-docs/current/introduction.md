@@ -1,6 +1,9 @@
 ---
 sidebar_position: 1
 slug: /introduction
+title: "Introduction — Lua ORM for FiveM Servers"
+sidebar_label: "Introduction"
+description: "Discover OrvexORM, a Lua ORM for FiveM servers: define a model, read and write MySQL data without hand-written SQL, and check the requirements."
 ---
 
 # Introduction

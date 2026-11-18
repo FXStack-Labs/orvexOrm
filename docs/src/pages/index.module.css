@@ -50,7 +50,10 @@
 }
 
 .heroButtonPrimary {
-  padding: 0.68rem 1.5rem;
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 1.5rem;
   font-weight: 600;
   font-size: 0.9rem;
   border-radius: 10px;
@@ -69,6 +72,10 @@
 }
 
 .heroButtonSecondary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 0.75rem;
   font-weight: 550;
   font-size: 0.9rem;
   color: var(--orvex-subtle-text) !important;
@@ -77,7 +84,7 @@
 }
 
 .heroButtonSecondary::after {
-  content: "→";
+  content: "→" / "";
   display: inline-block;
   margin-left: 0.4rem;
   transition: transform 120ms cubic-bezier(0.2, 0, 0, 1);
@@ -156,6 +163,7 @@
 }
 
 .featureTitle {
+  margin-top: 0;
   font-size: 0.95rem;
   font-weight: 650;
   letter-spacing: -0.01em;
@@ -249,4 +257,34 @@
   margin-top: 0.9rem;
   display: inline-block;
   transition: transform 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.heroFacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.1rem;
+  margin: 1.6rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.82rem;
+  color: var(--orvex-subtle-text);
+}
+
+.heroFacts a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.about {
+  padding: 4.5rem 0;
+  border-top: 1px solid var(--orvex-hairline);
+}
+
+.aboutText {
+  max-width: 46rem;
+  color: var(--orvex-subtle-text);
+  font-size: 1rem;
+  line-height: 1.7;
+  margin: 0;
 }

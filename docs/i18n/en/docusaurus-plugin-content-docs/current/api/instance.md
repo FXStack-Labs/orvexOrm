@@ -1,5 +1,8 @@
 ---
 sidebar_position: 3
+title: "Model Instance — Lua ORM API for FiveM"
+sidebar_label: "Instance"
+description: "Reference for OrvexORM instance methods on FiveM: update, delete, relations, attach, increment, restore, toTable and refresh, with the generated SQL."
 ---
 
 # Instance
@@ -21,7 +24,7 @@ print(player.job)          -- "police"
 
 An instance only holds the row's columns (plus the loaded relations and `_count_*` values): `pairs(player)` only walks your data. The methods and the model context are shared by every instance through a single metatable.
 
-:::caution Columns named like a method
+:::caution[Columns named like a method]
 A column named like an instance method (`update`, `delete`, `get`, `refresh`, `restore`, `increment`, `toTable`...) no longer hides the method: `player:update()` always calls the method. Read the column's value with `player:getAttribute("update")`; `toTable()` includes it.
 :::
 
@@ -199,7 +202,7 @@ TriggerClientEvent("myresource:playerData", src, player:toTable())
 local jsonStr = json.encode(player:toTable())
 ```
 
-:::tip Why toTable?
+:::tip[Why toTable?]
 An instance has a metatable, which does not survive the network (msgpack): the methods would be lost, and a column named like a method would be missing. `toTable()` gives you a clean table, ready to send.
 :::
 

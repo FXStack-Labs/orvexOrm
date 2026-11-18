@@ -1,5 +1,8 @@
 ---
 sidebar_position: 3
+title: "Query Builder: chained Lua queries for FiveM"
+sidebar_label: "Query Builder"
+description: "Build SQL queries with the OrvexORM Query Builder for FiveM: where, operators, orWhere, sorting, pagination, joins, GROUP BY and chunked processing."
 ---
 
 # Query Builder
@@ -202,7 +205,7 @@ User.query()
 -- SQL: WHERE status = ? AND (money > ? OR job = ?)
 ```
 
-:::caution SQL injection
+:::caution[SQL injection]
 **Always** pass values through `params`, never by string concatenation. `:whereRaw("name = '" .. input .. "'")` is an open door to SQL injection.
 :::
 
@@ -237,7 +240,7 @@ On a model with `softDelete`, your conditions are **grouped in parentheses** aft
 WHERE deleted_at IS NULL AND (job = ? OR job = ? OR job = ?)
 ```
 
-:::caution AND binds before OR
+:::caution[AND binds before OR]
 Conditions are joined in call order and MySQL evaluates `AND` before `OR`:
 
 ```lua
@@ -320,7 +323,7 @@ User.query()
     :get()
 ```
 
-:::tip Pagination formula
+:::tip[Pagination formula]
 For a given page:
 - `limit` = number of results per page
 - `offset` = (page number - 1) * limit
@@ -419,13 +422,13 @@ Vehicle.query()
     :get()
 ```
 
-:::info Which join to choose?
+:::info[Which join to choose?]
 - **LEFT JOIN**: "I want all players, with or without a vehicle"
 - **INNER JOIN**: "I want only players who have a vehicle"
 - **RIGHT JOIN**: rarely used, prefer LEFT JOIN by swapping the tables
 :::
 
-:::caution Columns of joined tables
+:::caution[Columns of joined tables]
 On a model query with a join, the default select is `users.*` (the model's table), not `*`: a same-named column (`id`...) of the joined table cannot overwrite the instance's primary key. To read columns of the joined table, list them with `:select()`, as in the examples above.
 :::
 
@@ -497,7 +500,7 @@ print(params[1], params[2])
 -- police    500
 ```
 
-:::tip Useful for debugging
+:::tip[Useful for debugging]
 Use `:toSQL()` when something isn't working as expected. It shows you exactly what SQL query would be generated.
 :::
 

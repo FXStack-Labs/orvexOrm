@@ -3,6 +3,23 @@ import type {Config} from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
 import {readOrvexVersion} from './scripts/orvex-version';
 
+// Docusaurus loads this file once per locale: llms.txt must describe the docs of that locale.
+const isEnglishBuild = process.env.DOCUSAURUS_CURRENT_LOCALE === 'en';
+
+const ORVEX_VERSION = readOrvexVersion();
+
+const LLMS_TXT_OPTIONS = isEnglishBuild
+  ? {
+      docsDir: 'i18n/en/docusaurus-plugin-content-docs/current',
+      description:
+        'Lua 5.4 ORM for FiveM servers (oxmysql or mysql-async): models, CRUD, query builder, relations, migrations, caching and transactions.',
+    }
+  : {
+      docsDir: 'docs',
+      description:
+        'ORM Lua 5.4 pour serveurs FiveM (oxmysql ou mysql-async) : modèles, CRUD, query builder, relations, migrations, cache et transactions.',
+    };
+
 const config: Config = {
   title: 'OrvexORM',
   tagline: 'Un ORM simple et puissant pour FiveM',
@@ -10,10 +27,17 @@ const config: Config = {
 
   future: {
     v4: true,
+    faster: true,
   },
 
   url: 'https://slayercode1.github.io',
   baseUrl: '/orvexOrm/',
+  // GitHub Pages redirects /page to /page/: canonical, hreflang and sitemap URLs must match.
+  trailingSlash: true,
+
+  customFields: {
+    orvexVersion: ORVEX_VERSION,
+  },
 
   organizationName: 'slayercode1',
   projectName: 'orvexOrm',
@@ -25,7 +49,7 @@ const config: Config = {
     locales: ['fr', 'en'],
     localeConfigs: {
       fr: {
-        label: 'Francais',
+        label: 'Français',
       },
       en: {
         label: 'English',
@@ -47,6 +71,20 @@ const config: Config = {
     ],
   ],
 
+  plugins: [
+    [
+      'docusaurus-plugin-llms',
+      {
+        title: 'OrvexORM',
+        ...LLMS_TXT_OPTIONS,
+        generateLLMsTxt: true,
+        generateLLMsFullTxt: true,
+        excludeImports: true,
+        removeDuplicateHeadings: true,
+      },
+    ],
+  ],
+
   presets: [
     [
       'classic',
@@ -55,14 +93,24 @@ const config: Config = {
           sidebarPath: './sidebars.ts',
           routeBasePath: 'docs',
           lastVersion: 'current',
+          editUrl: 'https://github.com/slayercode1/orvexOrm/edit/main/docs/',
+          editLocalizedFiles: true,
+          showLastUpdateTime: true,
+          showLastUpdateAuthor: true,
           versions: {
             current: {
-              label: readOrvexVersion(),
+              label: ORVEX_VERSION,
               badge: true,
             },
           },
         },
         blog: false,
+        sitemap: {
+          lastmod: 'date',
+          changefreq: null,
+          priority: null,
+          ignorePatterns: ['**/search', '**/search/**'],
+        },
         theme: {
           customCss: './src/css/custom.css',
         },
@@ -78,6 +126,12 @@ const config: Config = {
     },
     navbar: {
       title: 'OrvexORM',
+      logo: {
+        alt: 'Logo OrvexORM',
+        src: 'img/logo.svg',
+        width: 28,
+        height: 28,
+      },
       items: [
         {
           type: 'docSidebar',
@@ -123,7 +177,7 @@ const config: Config = {
           ],
         },
         {
-          title: 'Reference API',
+          title: 'Référence API',
           items: [
             { label: 'ORM', to: '/docs/api/orm' },
             { label: 'Model', to: '/docs/api/model' },
@@ -132,7 +186,7 @@ const config: Config = {
           ],
         },
       ],
-      copyright: `Copyright © ${new Date().getFullYear()} OrvexORM`,
+      copyright: `Copyright © ${new Date().getFullYear()} OrvexORM · ${isEnglishBuild ? 'MIT License' : 'Licence MIT'}`,
     },
     prism: {
       theme: prismThemes.github,

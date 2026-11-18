@@ -28,7 +28,7 @@ function listMarkdownPages(dir: string): string[] {
 }
 
 function stripFencedCode(markdown: string): string {
-  return markdown.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, "");
+  return markdown.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[`~]*[ \t]*$/gm, "");
 }
 
 function countHeadings(markdown: string): HeadingCounts {

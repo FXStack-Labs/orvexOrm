@@ -1,6 +1,9 @@
 ---
 sidebar_position: 2
 slug: /installation
+title: "Installation on a FiveM server — Lua ORM"
+sidebar_label: "Installation"
+description: "Install OrvexORM on your FiveM server: oxmysql or mysql-async prerequisites, start order, MySQL driver detection, resource import and table creation."
 ---
 
 # Installation
@@ -11,7 +14,7 @@ slug: /installation
 - **oxmysql** or **mysql-async** installed and configured (either one works)
 - A **MySQL** or **MariaDB** database
 
-:::info Compatibility
+:::info[Compatibility]
 OrvexORM picks the MySQL driver by itself, on the first call. The details are in [MySQL driver](#mysql-driver).
 :::
 
@@ -48,7 +51,7 @@ ensure mysql-async
 ensure orvexorm
 ```
 
-:::caution Important
+:::caution[Important]
 Your MySQL library (`oxmysql` or `mysql-async`) must **always** be started before `orvexorm`: detection happens on the first call, and if neither is running the call fails with `No MySQL library found. Ensure oxmysql or mysql-async is started before orvexorm.`
 :::
 
@@ -106,7 +109,7 @@ Every FiveM resource has its own Lua state. `lib/import.lua` reads the `server_s
 - Importing twice reloads nothing. Included on the client (`shared_script`), the file does nothing: the ORM is server only.
 - If the `orvexorm` resource is missing, the import fails with a message asking you to add `dependency 'orvexorm'`.
 
-:::danger Stop using `exports.orvexorm:lib()`
+:::danger[Stop using `exports.orvexorm:lib()`]
 The export is kept for backward compatibility, but FiveM exports go through msgpack, which **drops metatables**: rows returned by `find`/`findAll`, `User.query()` builders and the transaction `tx` arrive **without their methods** (`player:update` is `nil`). The first call prints a warning in the console. Replace it with `server_script '@orvexorm/lib/import.lua'`.
 :::
 
@@ -154,7 +157,7 @@ For a serious project, use **migrations**:
 ```lua
 OrvexORM.migrations({
     {
-        name = "001_create_users",
+        name = "myresource_001_create_users",
         up = function(schema)
             schema:create("users", function(t)
                 t:primaryString("identifier", 60)
@@ -200,7 +203,7 @@ CREATE TABLE IF NOT EXISTS `users` (
 );
 ```
 
-:::tip Tip
+:::tip[Tip]
 You can use **HeidiSQL**, **phpMyAdmin**, or **DBeaver** to create your tables visually.
 :::
 
@@ -225,9 +228,9 @@ Citizen.CreateThread(function()
 end)
 ```
 
-You should see in the console (the first line comes from the `orvexorm` resource itself, at startup):
+You should see in the console (the first line comes from the `orvexorm` resource itself, at startup, and `vX.Y.Z` there is the installed version):
 ```
-[OrvexORM] v1.3.0 loaded — ready to use
+[OrvexORM] vX.Y.Z loaded — ready to use
 [OrvexORM] Installation OK !
 ```
 

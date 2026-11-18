@@ -1,5 +1,8 @@
 ---
 sidebar_position: 10
+title: "Migrations and Table Creation — FiveM Lua ORM"
+sidebar_label: "Migrations & Table Creation"
+description: "Create MySQL tables with sync() or versioned OrvexORM migrations: Schema Builder columns, indexes, foreign keys and per-resource rollback on FiveM."
 ---
 
 # Migrations & Table Creation
@@ -23,7 +26,7 @@ CreateThread(function()
 end)
 ```
 
-:::tip When to use sync()?
+:::tip[When to use sync()?]
 `sync()` is perfect for **development** and **initial testing**. It creates the table if it doesn't exist, but doesn't modify it if it already exists. For structural changes, use **migrations**.
 :::
 
@@ -62,7 +65,7 @@ Migrations let you version your database changes. Each migration has a unique na
 ```lua
 OrvexORM.migrations({
     {
-        name = "001_create_users",
+        name = "myresource_001_create_users",
         up = function(schema)
             schema:create("users", function(t)
                 t:primaryString("identifier", 60)
@@ -77,7 +80,7 @@ OrvexORM.migrations({
         end,
     },
     {
-        name = "002_create_vehicles",
+        name = "myresource_002_create_vehicles",
         up = function(schema)
             schema:create("vehicles", function(t)
                 t:id()
@@ -110,7 +113,7 @@ OrvexORM keeps track of already applied migrations in an `orvex_migrations` tabl
 
 `orvex_migrations` is shared by every resource using the database. Each row records the **resource** that applied it (`resource` column, added automatically to a table created by an earlier version; older rows have no resource and belong to the resource that lists them).
 
-:::caution Prefix your migration names
+:::caution[Prefix your migration names]
 A migration name is **unique across the whole database**. If two resources each have a `001_create_users` migration, the second one to call `migrate()` gets an error before anything runs:
 
 ```
@@ -127,7 +130,7 @@ Two resources calling `migrate()` at the same instant may get the same batch num
 `migrate()` stops at the **first** failing migration and **raises an error**:
 
 ```
-[OrvexORM] Migration of migration '003_create_roles' failed (2 migration(s) applied before it): <MySQL error>
+[OrvexORM] Migration of migration 'myresource_003_create_roles' failed (2 migration(s) applied before it): <MySQL error>
 ```
 
 - the failing migration is **not** recorded in `orvex_migrations`: it will be retried on the next `migrate()`;
@@ -149,7 +152,7 @@ CreateThread(function()
 end)
 ```
 
-:::caution MySQL cannot roll back DDL
+:::caution[MySQL cannot roll back DDL]
 `CREATE TABLE`, `ALTER TABLE` and `DROP TABLE` are committed immediately by MySQL, even inside a transaction. If a migration has several statements and the third one fails, the first two **stay applied**. Fix the database by hand (or write an idempotent `up`, for example with `dropIfExists`) before running it again. One change per migration limits the problem.
 :::
 
@@ -284,7 +287,7 @@ schema:raw("ALTER TABLE users ADD INDEX idx_job (job)")
 ```lua
 OrvexORM.migrations({
     {
-        name = "001_create_users",
+        name = "myresource_001_create_users",
         up = function(schema)
             schema:create("users", function(t)
                 t:primaryString("identifier", 60)
@@ -300,7 +303,7 @@ OrvexORM.migrations({
         end,
     },
     {
-        name = "002_create_vehicles",
+        name = "myresource_002_create_vehicles",
         up = function(schema)
             schema:create("vehicles", function(t)
                 t:id()
@@ -316,7 +319,7 @@ OrvexORM.migrations({
         end,
     },
     {
-        name = "003_create_roles",
+        name = "myresource_003_create_roles",
         up = function(schema)
             schema:create("roles", function(t)
                 t:id()
@@ -347,7 +350,7 @@ end)
 OrvexORM.migrations({
     -- ... previous migrations ...
     {
-        name = "004_add_email_to_users",
+        name = "myresource_004_add_email_to_users",
         up = function(schema)
             schema:table("users", function(t)
                 t:string("email", 255)
@@ -377,6 +380,6 @@ end)
 
 `OrvexORM.migrate()` and `rollback()` use the current resource's name (`GetCurrentResourceName()`). The low-level module accepts an explicit name: `OrvexMigration.migrate(migrations, adapter, resource?)` and `OrvexMigration.rollback(migrations, adapter, resource?)`.
 
-:::caution In production
+:::caution[In production]
 Migrations modify your database structure. Always make a **backup** before applying migrations in production. And test your migrations on a development server first!
 :::

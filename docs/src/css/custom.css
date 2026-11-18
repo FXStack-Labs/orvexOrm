@@ -4,10 +4,10 @@
 
 :root {
   /* Accent — emerald, text-safe on light */
-  --ifm-color-primary: #0b8a5c;
-  --ifm-color-primary-dark: #0a7c53;
-  --ifm-color-primary-darker: #09754e;
-  --ifm-color-primary-darkest: #076040;
+  --ifm-color-primary: #0a7c53;
+  --ifm-color-primary-dark: #09704b;
+  --ifm-color-primary-darker: #086744;
+  --ifm-color-primary-darkest: #065536;
   --ifm-color-primary-light: #10b981;
   --ifm-color-primary-lighter: #34d399;
   --ifm-color-primary-lightest: #6ee7b7;
@@ -20,7 +20,7 @@
   --orvex-hairline-strong: rgba(17, 24, 28, 0.12);
   --orvex-text: #17181a;
   --orvex-subtle-text: #6c6f75;
-  --orvex-faint-text: #9a9da3;
+  --orvex-faint-text: #6c6f75;
   --orvex-shadow-card: 0 1px 2px rgba(17, 24, 28, 0.04), 0 8px 24px -12px rgba(17, 24, 28, 0.1);
   --orvex-shadow-float: 0 2px 6px rgba(17, 24, 28, 0.05), 0 24px 64px -24px rgba(17, 24, 28, 0.18);
 
@@ -56,7 +56,7 @@
   --orvex-hairline-strong: rgba(255, 255, 255, 0.13);
   --orvex-text: #ececee;
   --orvex-subtle-text: #9a9ca3;
-  --orvex-faint-text: #6a6c73;
+  --orvex-faint-text: #85878e;
   --orvex-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px -12px rgba(0, 0, 0, 0.4);
   --orvex-shadow-float: 0 2px 6px rgba(0, 0, 0, 0.35), 0 24px 64px -24px rgba(0, 0, 0, 0.6);
 
@@ -81,7 +81,7 @@ html {
 }
 
 :focus-visible {
-  outline: 2px solid var(--orvex-accent-solid);
+  outline: 2px solid var(--ifm-color-primary);
   outline-offset: 2px;
 }
 

@@ -1,20 +1,23 @@
 ---
 sidebar_position: 3
+title: "Query Builder : requêtes chaînées en Lua pour FiveM"
+sidebar_label: "Query Builder"
+description: "Construis des requêtes SQL avec le Query Builder d'OrvexORM pour FiveM : where, opérateurs, orWhere, tri, pagination, jointures, GROUP BY et lots."
 ---
 
 # Query Builder
 
-Le **Query Builder** te permet de construire des requetes avancees en chainant des methodes. C'est comme construire une phrase piece par piece.
+Le **Query Builder** te permet de construire des requêtes avancées en chaînant des méthodes. C'est comme construire une phrase pièce par pièce.
 
 ## Le principe
 
-Au lieu d'ecrire du SQL a la main, tu chaines des methodes :
+Au lieu d'écrire du SQL à la main, tu chaînes des méthodes :
 
 ```lua
 -- Au lieu de :
 -- SELECT * FROM users WHERE job = 'police' AND money > 1000 ORDER BY money DESC LIMIT 10
 
--- Tu ecris :
+-- Tu écris :
 local results = User.query()
     :where({ job = "police" })
     :where("money", ">", 1000)
@@ -23,13 +26,13 @@ local results = User.query()
     :get()
 ```
 
-Chaque methode ajoute une piece a la requete. A la fin, `:get()` execute la requete et retourne les resultats.
+Chaque méthode ajoute une pièce à la requête. À la fin, `:get()` exécute la requête et retourne les résultats.
 
 ---
 
 ## Filtrer avec `:where()`
 
-### Egalite simple
+### Égalité simple
 
 ```lua
 -- Tous les policiers (table)
@@ -45,7 +48,7 @@ User.query()
 -- SQL: WHERE job = ?
 ```
 
-### Avec un operateur
+### Avec un opérateur
 
 ```lua
 -- Joueurs avec plus de 1000$
@@ -66,35 +69,35 @@ User.query()
 -- SQL: WHERE job = ? AND money > ?
 ```
 
-Quand tu chaines plusieurs `:where()`, ils sont relies par **AND** (les deux conditions doivent etre vraies).
+Quand tu chaînes plusieurs `:where()`, ils sont reliés par **AND** (les deux conditions doivent être vraies).
 
 ---
 
-## Tous les operateurs
+## Tous les opérateurs
 
-Un operateur s'ecrit de deux facons : en 3 arguments (`:where("money", ">", 1000)`), ou dans une table de conditions avec `OrvexORM.op(operateur, valeur)` :
+Un opérateur s'écrit de deux façons : en 3 arguments (`:where("money", ">", 1000)`), ou dans une table de conditions avec `OrvexORM.op(operateur, valeur)` :
 
 ```lua
 User.query():where({ job = "police", money = OrvexORM.op(">", 1000) }):get()
 -- SQL: WHERE `job` = ? AND `money` > ?
 ```
 
-Dans une table, une valeur simple est une egalite ; seule une valeur construite par `OrvexORM.op` est lue comme un operateur. Une table ordinaire (`{ money = { ">", 1000 } }`, l'ancienne syntaxe) **leve une erreur**. La meme regle vaut pour `orWhere`, et pour les `where` en table de `find`, `findAll`, `findOrFail`, `first`, `exists`, `count`, `pluck`, des agregations, de `countByRelation` et des scopes.
+Dans une table, une valeur simple est une égalité ; seule une valeur construite par `OrvexORM.op` est lue comme un opérateur. Une table ordinaire (`{ money = { ">", 1000 } }`, l'ancienne syntaxe) **lève une erreur**. La même règle vaut pour `orWhere`, et pour les `where` en table de `find`, `findAll`, `findOrFail`, `first`, `exists`, `count`, `pluck`, des agrégations, de `countByRelation` et des scopes.
 
 ### Plus grand / plus petit
 
 ```lua
 :where("money", ">", 1000)    -- plus grand que 1000
-:where("money", ">=", 1000)   -- plus grand ou egal a 1000
+:where("money", ">=", 1000)   -- plus grand ou égal à 1000
 :where("money", "<", 500)     -- plus petit que 500
-:where("money", "<=", 500)    -- plus petit ou egal a 500
+:where("money", "<=", 500)    -- plus petit ou égal à 500
 ```
 
-### Different de
+### Différent de
 
 ```lua
 :where("status", "!=", "banned")
-:where({ status = OrvexORM.op("!=", "banned") })  -- meme condition, forme table
+:where({ status = OrvexORM.op("!=", "banned") })  -- même condition, forme table
 -- SQL: WHERE status != ?
 ```
 
@@ -107,14 +110,14 @@ Dans une table, une valeur simple est une egalite ; seule une valeur construite 
 ```
 
 Le `%` est un joker qui remplace n'importe quel texte :
-- `"%poli%"` → contient "poli" n'importe ou
+- `"%poli%"` → contient "poli" n'importe où
 - `"poli%"` → commence par "poli"
 - `"%poli"` → finit par "poli"
 
 ### IN (parmi une liste)
 
 ```lua
--- Policiers, medecins ou pompiers
+-- Policiers, médecins ou pompiers
 :where({ job = OrvexORM.op("IN", { "police", "medic", "firefighter" }) })
 -- SQL: WHERE job IN (?, ?, ?)
 ```
@@ -143,7 +146,7 @@ Le `%` est un joker qui remplace n'importe quel texte :
 
 ### Raccourcis pour les filtres courants
 
-Au lieu d'utiliser `{ col = OrvexORM.op("OP", val) }`, tu peux utiliser des methodes dediees :
+Au lieu d'utiliser `{ col = OrvexORM.op("OP", val) }`, tu peux utiliser des méthodes dédiées :
 
 ```lua
 -- whereIn : parmi une liste de valeurs
@@ -166,9 +169,9 @@ User.query():whereLike("name", "%john%"):get()
 
 ## Valeurs venues du client
 
-Une valeur de condition (`where`, `orWhere`, elements de `IN` / `BETWEEN`, curseurs `after` / `before`) doit etre une **chaine, un booleen ou un nombre fini**. Une table, `nil`, `NaN` ou l'infini levent une erreur avant que la requete parte.
+Une valeur de condition (`where`, `orWhere`, éléments de `IN` / `BETWEEN`, curseurs `after` / `before`) doit être une **chaîne, un booléen ou un nombre fini**. Une table, `nil`, `NaN` ou l'infini lèvent une erreur avant que la requête parte.
 
-N'envoie jamais un argument d'event reseau tel quel dans un `where` : un client peut envoyer une table a la place de la chaine attendue. Convertis et verifie d'abord :
+N'envoie jamais un argument d'event réseau tel quel dans un `where` : un client peut envoyer une table à la place de la chaîne attendue. Convertis et vérifie d'abord :
 
 ```lua
 RegisterNetEvent("garage:spawn", function(plate)
@@ -179,13 +182,13 @@ RegisterNetEvent("garage:spawn", function(plate)
 end)
 ```
 
-Un client ne peut pas non plus fabriquer un operateur : un argument decode depuis le reseau peut avoir la forme `{ "LIKE", "%" }`, mais seule une valeur creee par `OrvexORM.op` cote serveur est lue comme un operateur. `User.find({ identifier = payload })` avec une table leve donc une erreur au lieu de devenir `identifier LIKE '%'`.
+Un client ne peut pas non plus fabriquer un opérateur : un argument décodé depuis le réseau peut avoir la forme `{ "LIKE", "%" }`, mais seule une valeur créée par `OrvexORM.op` côté serveur est lue comme un opérateur. `User.find({ identifier = payload })` avec une table lève donc une erreur au lieu de devenir `identifier LIKE '%'`.
 
 ---
 
 ## SQL libre avec `:whereRaw()`
 
-Quand aucune methode ne couvre ton besoin, `:whereRaw(clause, params?)` te permet d'ecrire une clause SQL libre. Elle est entouree de parentheses et combinee en **AND** avec les autres conditions.
+Quand aucune méthode ne couvre ton besoin, `:whereRaw(clause, params?)` te permet d'écrire une clause SQL libre. Elle est entourée de parenthèses et combinée en **AND** avec les autres conditions.
 
 ```lua
 -- Fonction SQL dans la condition
@@ -194,7 +197,7 @@ User.query()
     :get()
 -- SQL: WHERE (LOWER(job) = ?)
 
--- OR imbrique dans un groupe
+-- OR imbriqué dans un groupe
 User.query()
     :where({ status = "active" })
     :whereRaw("money > ? OR job = ?", { 10000, "police" })
@@ -202,18 +205,18 @@ User.query()
 -- SQL: WHERE status = ? AND (money > ? OR job = ?)
 ```
 
-:::caution Injection SQL
-Passe **toujours** les valeurs via `params`, jamais par concatenation de chaine. `:whereRaw("name = '" .. input .. "'")` est une porte ouverte a l'injection SQL.
+:::caution[Injection SQL]
+Passe **toujours** les valeurs via `params`, jamais par concaténation de chaîne. `:whereRaw("name = '" .. input .. "'")` est une porte ouverte à l'injection SQL.
 :::
 
 ---
 
 ## OR WHERE (ou)
 
-Par defaut, les conditions sont reliees par **AND**. Pour utiliser **OR** :
+Par défaut, les conditions sont reliées par **AND**. Pour utiliser **OR** :
 
 ```lua
--- Policiers OU medecins
+-- Policiers OU médecins
 User.query()
     :where({ job = "police" })
     :orWhere({ job = "medic" })
@@ -222,7 +225,7 @@ User.query()
 ```
 
 ```lua
--- Policiers OU medecins OU pompiers
+-- Policiers OU médecins OU pompiers
 User.query()
     :where({ job = "police" })
     :orWhere({ job = "medic" })
@@ -231,22 +234,22 @@ User.query()
 -- SQL: WHERE job = ? OR job = ? OR job = ?
 ```
 
-Sur un modele avec `softDelete`, tes conditions sont **groupees entre parentheses** derriere le filtre du soft delete : un `orWhere` ne peut pas faire revenir les lignes supprimees.
+Sur un modèle avec `softDelete`, tes conditions sont **groupées entre parenthèses** derrière le filtre du soft delete : un `orWhere` ne peut pas faire revenir les lignes supprimées.
 
 ```sql
 WHERE deleted_at IS NULL AND (job = ? OR job = ? OR job = ?)
 ```
 
-:::caution AND passe avant OR
-Les conditions sont jointes dans l'ordre d'appel et MySQL evalue `AND` avant `OR` :
+:::caution[AND passe avant OR]
+Les conditions sont jointes dans l'ordre d'appel et MySQL évalue `AND` avant `OR` :
 
 ```lua
 User.query():where("money", ">", 1000):where("job", "police"):orWhere("job", "medic")
 -- WHERE money > ? AND job = ? OR job = ?
--- = (money > 1000 ET policier) OU medecin (quel que soit son argent)
+-- = (money > 1000 ET policier) OU médecin (quel que soit son argent)
 ```
 
-Pour « plus de 1000$ ET (policier OU medecin) », groupe toi-meme :
+Pour « plus de 1000$ ET (policier OU médecin) », groupe toi-même :
 
 ```lua
 User.query()
@@ -267,26 +270,26 @@ User.query()
     :get()
 -- SQL: ORDER BY money DESC
 
--- Par ordre alphabetique de job
+-- Par ordre alphabétique de job
 User.query()
-    :orderBy("job")  -- ASC par defaut
+    :orderBy("job")  -- ASC par défaut
     :get()
 -- SQL: ORDER BY job ASC
 ```
 
 | Direction | Signification |
 |---|---|
-| `"ASC"` | Croissant (A → Z, 0 → 9). C'est le defaut. |
+| `"ASC"` | Croissant (A → Z, 0 → 9). C'est le défaut. |
 | `"DESC"` | Decroissant (Z → A, 9 → 0) |
 
 ### Raccourcis de tri
 
 ```lua
--- Raccourcis sans preciser la direction
+-- Raccourcis sans préciser la direction
 User.query():orderByDesc("money"):get()   -- ORDER BY money DESC
 User.query():orderByAsc("name"):get()     -- ORDER BY name ASC
 
--- Les plus recents / les plus anciens (utilise created_at par defaut)
+-- Les plus récents / les plus anciens (utilise created_at par défaut)
 User.query():latest():get()               -- ORDER BY created_at DESC
 User.query():oldest():get()               -- ORDER BY created_at ASC
 
@@ -298,10 +301,10 @@ User.query():latest("updated_at"):get()   -- ORDER BY updated_at DESC
 
 ## Paginer avec `:limit()` et `:offset()`
 
-La pagination permet d'afficher les resultats par "pages".
+La pagination permet d'afficher les résultats par "pages".
 
 ```lua
--- Page 1 : les 10 premiers resultats
+-- Page 1 : les 10 premiers résultats
 User.query()
     :limit(10)
     :offset(0)
@@ -320,19 +323,19 @@ User.query()
     :get()
 ```
 
-:::tip Formule de pagination
-Pour une page donnee :
-- `limit` = nombre de resultats par page
-- `offset` = (numero de page - 1) * limit
+:::tip[Formule de pagination]
+Pour une page donnée :
+- `limit` = nombre de résultats par page
+- `offset` = (numéro de page - 1) * limit
 
-Exemple : page 3, 10 resultats par page → `offset = (3-1) * 10 = 20`
+Exemple : page 3, 10 résultats par page → `offset = (3-1) * 10 = 20`
 
-`limit` et `offset` n'acceptent que des entiers positifs (ou des chaines numeriques comme `"20"`). Toute autre valeur leve une erreur : tu peux leur passer un numero de page venu du client sans risque d'injection, mais convertis-le et borne-le quand meme (`math.min(tonumber(x) or 1, 100)`).
+`limit` et `offset` n'acceptent que des entiers positifs (ou des chaînes numériques comme `"20"`). Toute autre valeur lève une erreur : tu peux leur passer un numéro de page venu du client sans risque d'injection, mais convertis-le et borne-le quand même (`math.min(tonumber(x) or 1, 100)`).
 :::
 
 ### Raccourci : `:paginate(page, perPage)`
 
-Au lieu de calculer limit/offset toi-meme, utilise `:paginate()` :
+Au lieu de calculer limit/offset toi-même, utilise `:paginate()` :
 
 ```lua
 local page = User.query()
@@ -340,11 +343,11 @@ local page = User.query()
     :orderBy("money", "DESC")
     :paginate(2, 10)
 
-print(page.total)     -- nombre total de resultats (ex: 25)
+print(page.total)     -- nombre total de résultats (ex: 25)
 print(page.page)      -- 2
 print(page.perPage)   -- 10
 print(page.lastPage)  -- 3 (ceil(25/10))
-print(#page.data)     -- 10 (les resultats de la page 2)
+print(#page.data)     -- 10 (les résultats de la page 2)
 
 for _, player in ipairs(page.data) do
     print(player.identifier .. " — " .. player.money .. "$")
@@ -353,17 +356,17 @@ end
 
 | Champ | Type | Description |
 |---|---|---|
-| `data` | `OrvexInstance[]` | Les resultats de la page |
+| `data` | `OrvexInstance[]` | Les résultats de la page |
 | `total` | `integer` | Nombre total d'enregistrements |
-| `page` | `integer` | Numero de la page actuelle |
-| `perPage` | `integer` | Nombre d'elements par page (defaut: 15) |
-| `lastPage` | `integer` | Numero de la derniere page |
+| `page` | `integer` | Numéro de la page actuelle |
+| `perPage` | `integer` | Nombre d'éléments par page (défaut: 15) |
+| `lastPage` | `integer` | Numéro de la dernière page |
 
-`page` et `perPage` doivent etre des entiers positifs ; une page si grande que l'`OFFSET` deborderait leve une erreur.
+`page` et `perPage` doivent être des entiers positifs ; une page si grande que l'`OFFSET` déborderait lève une erreur.
 
 ### Raccourci : `:first()`
 
-Si tu veux juste le **premier** resultat :
+Si tu veux juste le **premier** résultat :
 
 ```lua
 local richest = User.query()
@@ -380,11 +383,11 @@ end
 
 ## Jointures
 
-Les jointures permettent de **combiner des donnees de plusieurs tables** dans une seule requete.
+Les jointures permettent de **combiner des données de plusieurs tables** dans une seule requête.
 
 ### LEFT JOIN
 
-Retourne toutes les lignes de la table principale, meme si elles n'ont pas de correspondance dans la table jointe.
+Retourne toutes les lignes de la table principale, même si elles n'ont pas de correspondance dans la table jointe.
 
 ```lua
 -- Tous les joueurs, avec leur profil (si ils en ont un)
@@ -401,7 +404,7 @@ User.query()
 Retourne **uniquement** les lignes qui ont une correspondance dans les deux tables.
 
 ```lua
--- Seulement les joueurs qui ont au moins un vehicule
+-- Seulement les joueurs qui ont au moins un véhicule
 User.query()
     :select("users.identifier, vehicles.plate")
     :innerJoin("vehicles", "vehicles.owner_id", "users.identifier")
@@ -419,14 +422,14 @@ Vehicle.query()
     :get()
 ```
 
-:::info Quelle jointure choisir ?
-- **LEFT JOIN** : "Je veux tous les joueurs, avec ou sans vehicule"
-- **INNER JOIN** : "Je veux seulement les joueurs qui ont un vehicule"
-- **RIGHT JOIN** : rarement utilise, prefere LEFT JOIN en inversant les tables
+:::info[Quelle jointure choisir ?]
+- **LEFT JOIN** : "Je veux tous les joueurs, avec ou sans véhicule"
+- **INNER JOIN** : "Je veux seulement les joueurs qui ont un véhicule"
+- **RIGHT JOIN** : rarement utilisé, préfère LEFT JOIN en inversant les tables
 :::
 
-:::caution Colonnes des tables jointes
-Sur une requete de modele avec une jointure, la selection par defaut est `users.*` (la table du modele), pas `*` : une colonne de meme nom (`id`...) de la table jointe ne peut pas ecraser la cle primaire de l'instance. Pour lire des colonnes de la table jointe, liste-les avec `:select()`, comme dans les exemples ci-dessus.
+:::caution[Colonnes des tables jointes]
+Sur une requête de modèle avec une jointure, la sélection par défaut est `users.*` (la table du modèle), pas `*` : une colonne de même nom (`id`...) de la table jointe ne peut pas écraser la clé primaire de l'instance. Pour lire des colonnes de la table jointe, liste-les avec `:select()`, comme dans les exemples ci-dessus.
 :::
 
 ---
@@ -435,7 +438,7 @@ Sur une requete de modele avec une jointure, la selection par defaut est `users.
 
 ### GROUP BY
 
-Regroupe les resultats par une colonne, utile avec les fonctions d'agregation.
+Regroupe les résultats par une colonne, utile avec les fonctions d'agrégation.
 
 ```lua
 -- Compter le nombre de joueurs par job
@@ -443,7 +446,7 @@ User.query()
     :select("job, COUNT(*) as nb_joueurs")
     :groupBy("job")
     :get()
--- Resultat : { { job = "police", nb_joueurs = 5 }, { job = "medic", nb_joueurs = 3 } }
+-- Résultat : { { job = "police", nb_joueurs = 5 }, { job = "medic", nb_joueurs = 3 } }
 ```
 
 ### HAVING
@@ -461,9 +464,9 @@ User.query()
 
 ---
 
-## Selectionner des colonnes specifiques
+## Sélectionner des colonnes spécifiques
 
-Par defaut, OrvexORM selectionne toutes les colonnes (`*`). Tu peux choisir lesquelles :
+Par défaut, OrvexORM sélectionne toutes les colonnes (`*`). Tu peux choisir lesquelles :
 
 ```lua
 -- Seulement identifier et money
@@ -474,13 +477,13 @@ User.query()
 -- SQL: SELECT `identifier`, `money` FROM `users` WHERE `job` = ?
 ```
 
-Les noms simples sont echappes, les expressions (`COUNT(*) AS nb`) gardees telles quelles. Ne construis jamais cette chaine a partir d'une saisie du joueur. Note : `:select()` prend une **chaine**, alors que l'option `select` de `find` / `findAll` prend un **tableau** (`{ "identifier", "money" }`).
+Les noms simples sont échappés, les expressions (`COUNT(*) AS nb`) gardées telles quelles. Ne construis jamais cette chaîne à partir d'une saisie du joueur. Note : `:select()` prend une **chaîne**, alors que l'option `select` de `find` / `findAll` prend un **tableau** (`{ "identifier", "money" }`).
 
 ---
 
 ## Debugger avec `:toSQL()`
 
-Tu peux voir le SQL genere sans executer la requete :
+Tu peux voir le SQL généré sans exécuter la requête :
 
 ```lua
 local sql, params = User.query()
@@ -497,17 +500,17 @@ print(params[1], params[2])
 -- police    500
 ```
 
-:::tip Utile pour le debug
-Utilise `:toSQL()` quand quelque chose ne fonctionne pas comme prevu. Ca te montre exactement quelle requete SQL serait generee.
+:::tip[Utile pour le debug]
+Utilise `:toSQL()` quand quelque chose ne fonctionne pas comme prévu. Ça te montre exactement quelle requête SQL serait générée.
 :::
 
 ---
 
-## Methodes utilitaires
+## Méthodes utilitaires
 
 ### `:pluck(column)` — Extraire une colonne
 
-Retourne un tableau avec uniquement les valeurs d'une colonne, sans creer d'instances.
+Retourne un tableau avec uniquement les valeurs d'une colonne, sans créer d'instances.
 
 ```lua
 local jobs = User.query():pluck("job")
@@ -516,9 +519,9 @@ local jobs = User.query():pluck("job")
 local richJobs = User.query():where("money", ">", 10000):pluck("job")
 ```
 
-### `:exists()` — Verifier l'existence
+### `:exists()` — Vérifier l'existence
 
-Retourne `true` ou `false` sans charger les donnees. Plus rapide que `:get()`.
+Retourne `true` ou `false` sans charger les données. Plus rapide que `:get()`.
 
 ```lua
 local hasCops = User.query():where("job", "police"):exists()
@@ -527,26 +530,26 @@ if hasCops then
 end
 ```
 
-### `:chunkById(size, callback, column?)` — Traiter par lots (recommande)
+### `:chunkById(size, callback, column?)` — Traiter par lots (recommandé)
 
-Traite les resultats par paquets pour eviter de tout charger en memoire. Chaque lot reprend apres la derniere cle vue (`WHERE id > ? ORDER BY id LIMIT 100`) : le cout est le meme pour le premier et le millieme lot, et modifier ou supprimer les lignes dans la callback ne fait sauter aucune ligne.
+Traite les résultats par paquets pour éviter de tout charger en mémoire. Chaque lot reprend après la dernière clé vue (`WHERE id > ? ORDER BY id LIMIT 100`) : le coût est le même pour le premier et le millième lot, et modifier ou supprimer les lignes dans la callback ne fait sauter aucune ligne.
 
 ```lua
--- Traiter tous les joueurs par lots de 100, sur leur cle primaire
+-- Traiter tous les joueurs par lots de 100, sur leur clé primaire
 User.query():chunkById(100, function(players, chunkIndex)
     print("Lot " .. chunkIndex .. " : " .. #players .. " joueurs")
     for _, player in ipairs(players) do
         player:update({ money = 0 })
     end
-    -- Retourner false pour arreter
-end, "identifier")  -- colonne unique ; "id" par defaut
+    -- Retourner false pour arrêter
+end, "identifier")  -- colonne unique ; "id" par défaut
 ```
 
 Un `:limit(n)` pose sur le builder borne le nombre total de lignes parcourues. `chunkById` refuse `:offset()` (une page keyset ne saute pas de lignes) : filtre plutot avec `:where(colonne, ">", cle)`.
 
 ### `:chunk(size, callback)` — Traiter par lots (OFFSET)
 
-Meme principe avec `LIMIT` / `OFFSET`. Plus simple, mais MySQL relit toutes les lignes precedentes a chaque lot (lent sur une grosse table), et si la callback modifie les lignes de facon qu'elles ne correspondent plus au filtre, des lignes sont **sautees**. Reserve-le aux petites tables en lecture seule.
+Même principe avec `LIMIT` / `OFFSET`. Plus simple, mais MySQL relit toutes les lignes précédentes à chaque lot (lent sur une grosse table), et si la callback modifie les lignes de façon qu'elles ne correspondent plus au filtre, des lignes sont **sautées**. Réserve-le aux petites tables en lecture seule.
 
 ```lua
 User.query():chunk(100, function(players, chunkIndex)
@@ -556,13 +559,13 @@ User.query():chunk(100, function(players, chunkIndex)
 end)
 ```
 
-Ici aussi, un `:limit(n)` borne le nombre total de lignes parcourues, et le parcours commence a l'`:offset()` du builder.
+Ici aussi, un `:limit(n)` borne le nombre total de lignes parcourues, et le parcours commence à l'`:offset()` du builder.
 
 ---
 
 ## Exemple complet
 
-Voici un exemple realiste — un systeme de classement des joueurs les plus riches :
+Voici un exemple réaliste — un système de classement des joueurs les plus riches :
 
 ```lua
 -- Top 10 des joueurs les plus riches qui ne sont pas bannis

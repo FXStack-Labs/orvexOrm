@@ -1,4 +1,7 @@
 ---
+title: "Practical Examples — Lua ORM for FiveM"
+sidebar_label: "Practical Examples"
+description: "Ready-to-use OrvexORM examples for a FiveM server: players, vehicles, roles, leaderboards, pagination, money transfers and transactions in Lua."
 sidebar_position: 10
 slug: /examples
 ---

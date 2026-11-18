@@ -1,5 +1,8 @@
 ---
 sidebar_position: 6
+title: "Data Validation — Lua ORM for FiveM"
+sidebar_label: "Validation"
+description: "How OrvexORM validates types and columns on every write on FiveM: expected Lua types, unknown columns, ORM-managed columns and handling errors."
 ---
 
 # Validation
@@ -114,7 +117,7 @@ Imported.create({ identifier = "license:abc", created_at = "2024-01-01 00:00:00"
 
 Without the option, these columns are ordinary columns: they must be declared. If you declare them yourself, your type is kept.
 
-:::caution Hooks are validated too
+:::caution[Hooks are validated too]
 `before*` hooks run **before** validation: a column a hook adds must be declared (or be one of the managed columns above), otherwise the write fails with `Unknown field`.
 :::
 
@@ -167,6 +170,6 @@ if not ok then
 end
 ```
 
-:::tip Advice
+:::tip[Advice]
 In general, you don't need to catch validation errors. They're there to signal a bug in your code — if you're sending the wrong type, something is wrong with your logic.
 :::

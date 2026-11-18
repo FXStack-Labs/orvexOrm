@@ -1,23 +1,26 @@
 ---
 sidebar_position: 7
+title: "Transactions MySQL atomiques — ORM Lua FiveM"
+sidebar_label: "Transactions"
+description: "Regroupe des écritures MySQL atomiques avec OrvexORM sur FiveM : syntaxes callback et builder, méthodes tx:*, leurs limites et un transfert d'argent sûr."
 ---
 
 # Transactions
 
-Une **transaction** execute plusieurs requetes de maniere **atomique** : soit elles reussissent toutes, soit aucune n'est appliquee. C'est indispensable quand plusieurs ecritures doivent rester coherentes entre elles.
+Une **transaction** exécute plusieurs requêtes de manière **atomique** : soit elles réussissent toutes, soit aucune n'est appliquée. C'est indispensable quand plusieurs écritures doivent rester cohérentes entre elles.
 
-## Comment ca marche
+## Comment ça marche
 
-Une transaction OrvexORM est une **liste de requetes** : tu les ajoutes avec les methodes `tx:*`, puis elles partent ensemble au driver (`transactionSync` d'oxmysql, `MySQL.Async.transaction` de mysql-async) au moment du `commit()`. Si l'une d'elles **echoue** (erreur SQL), MySQL annule toutes les autres.
+Une transaction OrvexORM est une **liste de requêtes** : tu les ajoutes avec les méthodes `tx:*`, puis elles partent ensemble au driver (`transactionSync` d'oxmysql, `MySQL.Async.transaction` de mysql-async) au moment du `commit()`. Si l'une d'elles **échoue** (erreur SQL), MySQL annule toutes les autres.
 
-Deux consequences importantes :
+Deux conséquences importantes :
 
-1. **Rien n'est execute avant le commit.** Tu ne peux donc pas lire une valeur ni verifier le resultat d'une requete au milieu d'une transaction.
-2. **Une requete qui ne touche aucune ligne n'est pas un echec.** Un `UPDATE ... WHERE money >= ?` qui ne trouve rien reussit (0 ligne modifiee) : les requetes suivantes s'executent quand meme et `commit()` retourne `true`. Voir [Transfert d'argent](#transfert-dargent) pour la bonne facon de faire.
+1. **Rien n'est exécuté avant le commit.** Tu ne peux donc pas lire une valeur ni vérifier le résultat d'une requête au milieu d'une transaction.
+2. **Une requête qui ne touche aucune ligne n'est pas un échec.** Un `UPDATE ... WHERE money >= ?` qui ne trouve rien réussit (0 ligne modifiée) : les requêtes suivantes s'exécutent quand même et `commit()` retourne `true`. Voir [Transfert d'argent](#transfert-dargent) pour la bonne façon de faire.
 
-### Syntaxe callback (recommandee)
+### Syntaxe callback (recommandée)
 
-Passe une fonction : le commit est automatique a la fin.
+Passe une fonction : le commit est automatique à la fin.
 
 ```lua
 local success = OrvexORM.transaction(function(tx)
@@ -25,7 +28,7 @@ local success = OrvexORM.transaction(function(tx)
     tx:update("users", { money = 1000 }, { identifier = "license:def" })
     tx:delete("logs", { identifier = "license:old" })
 end)
--- Auto-commit a la fin de la fonction !
+-- Auto-commit à la fin de la fonction !
 
 if success then
     print("Transaction reussie !")
@@ -34,53 +37,53 @@ else
 end
 ```
 
-Si la fonction **leve une erreur**, rien n'est envoye : la transaction n'est pas commitee et l'erreur remonte a l'appelant.
+Si la fonction **lève une erreur**, rien n'est envoyé : la transaction n'est pas commitée et l'erreur remonte à l'appelant.
 
 ### Syntaxe builder (manuelle)
 
 ```lua
 local tx = OrvexORM.transaction()
 
--- Ajoute des operations (rien n'est execute pour l'instant)
+-- Ajoute des opérations (rien n'est exécuté pour l'instant)
 tx:insert("users", { identifier = "license:abc", money = 500 })
 tx:update("users", { money = 1000 }, { identifier = "license:def" })
 tx:delete("logs", { identifier = "license:old" })
 
--- Tout est execute d'un coup, de maniere atomique
+-- Tout est exécuté d'un coup, de manière atomique
 local success = tx:commit()
 ```
 
-:::tip Quelle syntaxe choisir ?
-La **syntaxe callback** est recommandee : tu n'oublies jamais le `commit()`. La syntaxe builder est utile pour construire la transaction dynamiquement (boucles, conditions...).
+:::tip[Quelle syntaxe choisir ?]
+La **syntaxe callback** est recommandée : tu n'oublies jamais le `commit()`. La syntaxe builder est utile pour construire la transaction dynamiquement (boucles, conditions...).
 :::
 
 ## Ce qui fait partie de la transaction (et ce qui n'en fait pas partie)
 
-:::danger Seules les methodes `tx:*` sont transactionnelles
-Dans la callback, un appel de modele (`User.create`, `User.update`, `player:update`, `player:delete`...) est **execute tout de suite, hors transaction**. Il n'est pas annule si la transaction echoue.
+:::danger[Seules les méthodes `tx:*` sont transactionnelles]
+Dans la callback, un appel de modèle (`User.create`, `User.update`, `player:update`, `player:delete`...) est **exécuté tout de suite, hors transaction**. Il n'est pas annulé si la transaction échoue.
 
 ```lua
 OrvexORM.transaction(function(tx)
     tx:delete("vehicles", { owner = id })      -- dans la transaction
-    User.update({ money = 0 }, { identifier = id })  -- PAS dans la transaction : deja execute
+    User.update({ money = 0 }, { identifier = id })  -- PAS dans la transaction : déjà exécuté
 end)
 ```
 :::
 
-Les methodes `tx:insert`, `tx:update`, `tx:upsert` et `tx:delete` generent le SQL directement a partir de la table et des donnees. Elles **ne passent pas** par le modele, donc :
+Les méthodes `tx:insert`, `tx:update`, `tx:upsert` et `tx:delete` génèrent le SQL directement à partir de la table et des données. Elles **ne passent pas** par le modèle, donc :
 
-| Fonctionnalite du modele | Avec `tx:*` |
+| Fonctionnalité du modèle | Avec `tx:*` |
 |---|---|
 | Validation des types et refus des colonnes inconnues | Non |
-| Encodage JSON des colonnes `json` / `auto` | Non : encode toi-meme avec `json.encode` |
-| `created_at` / `updated_at` (timestamps) | Non : renseigne-les toi-meme |
+| Encodage JSON des colonnes `json` / `auto` | Non : encode toi-même avec `json.encode` |
+| `created_at` / `updated_at` (timestamps) | Non : renseigne-les toi-même |
 | Soft delete (`tx:delete` fait un vrai `DELETE`) | Non |
 | Hooks (`beforeCreate`, `afterUpdate`...) | Non |
-| Invalidation du cache | Oui, apres un commit reussi (cache global) |
+| Invalidation du cache | Oui, après un commit réussi (cache global) |
 
-Le cache partage par les modeles (`OrvexORM.enableCache`) est invalide pour chaque table ecrite, **une fois le commit reussi** (et vide entierement pour un `addRaw` dont la table ne peut pas etre determinee). Un modele cree avec son propre `opts.cache` n'est pas couvert : appelle `Model.flushCache()` apres la transaction.
+Le cache partagé par les modèles (`OrvexORM.enableCache`) est invalidé pour chaque table écrite, **une fois le commit réussi** (et vidé entièrement pour un `addRaw` dont la table ne peut pas être déterminée). Un modèle créé avec son propre `opts.cache` n'est pas couvert : appelle `Model.flushCache()` après la transaction.
 
-## Les methodes disponibles
+## Les méthodes disponibles
 
 ### `tx:insert(table, data)`
 
@@ -108,7 +111,7 @@ tx:upsert("users", { identifier = "license:abc", money = 2000 })
 
 ### `tx:addRaw(sql, params)`
 
-Pour les requetes SQL personnalisees (toujours avec des `?`, jamais de concatenation) :
+Pour les requêtes SQL personnalisées (toujours avec des `?`, jamais de concaténation) :
 
 ```lua
 tx:addRaw("UPDATE users SET money = money + ? WHERE job = ?", { 100, "police" })
@@ -116,10 +119,10 @@ tx:addRaw("UPDATE users SET money = money + ? WHERE job = ?", { 100, "police" })
 
 ### `tx:commit()` → `boolean`
 
-Execute toutes les requetes d'un coup. Retourne `true` si le driver a tout applique, `false` sinon. Une transaction vide retourne `true` sans rien envoyer.
+Exécute toutes les requêtes d'un coup. Retourne `true` si le driver a tout appliqué, `false` sinon. Une transaction vide retourne `true` sans rien envoyer.
 
-:::caution Un echec peut aussi lever une erreur
-Selon le driver, un echec peut remonter comme une **erreur Lua** plutot que `false` (l'export `transactionSync` d'oxmysql leve l'erreur SQL ; mysql-async < 3.3 leve `atomic transactions need mysql-async >= 3.3`). Si tu dois toujours obtenir un booleen, entoure l'appel d'un `pcall` :
+:::caution[Un échec peut aussi lever une erreur]
+Selon le driver, un échec peut remonter comme une **erreur Lua** plutôt que `false` (l'export `transactionSync` d'oxmysql lève l'erreur SQL ; mysql-async < 3.3 lève `atomic transactions need mysql-async >= 3.3`). Si tu dois toujours obtenir un booléen, entoure l'appel d'un `pcall` :
 
 ```lua
 local ok, result = pcall(OrvexORM.transaction, function(tx) ... end)
@@ -129,19 +132,19 @@ local success = ok and result == true
 
 ### `tx:getQueries()` → `table`
 
-Retourne la liste des requetes en attente (`{ query = "...", values = {...} }`), utile pour le debug.
+Retourne la liste des requêtes en attente (`{ query = "...", values = {...} }`), utile pour le debug.
 
-### Adaptateur personnalise
+### Adaptateur personnalisé
 
-`OrvexORM.transaction(fn, adapter)` et `OrvexORM.transaction(adapter)` utilisent l'adaptateur donne au lieu de celui par defaut. Si son driver n'implemente pas `transaction`, `commit()` **leve une erreur**, sauf si l'adaptateur a ete cree avec `OrvexAdapter.new(driver, { allowNonAtomicTransactions = true })` : les requetes partent alors **une par une, sans atomicite** ; si l'une echoue apres d'autres deja appliquees, `commit()` retourne `false` mais invalide le cache des tables touchees. Voir [setAdapter](/docs/api/orm#ormsetadapteradapter).
+`OrvexORM.transaction(fn, adapter)` et `OrvexORM.transaction(adapter)` utilisent l'adaptateur donné au lieu de celui par défaut. Si son driver n'implémente pas `transaction`, `commit()` **lève une erreur**, sauf si l'adaptateur a été créé avec `OrvexAdapter.new(driver, { allowNonAtomicTransactions = true })` : les requêtes partent alors **une par une, sans atomicité** ; si l'une échoue après d'autres déjà appliquées, `commit()` retourne `false` mais invalide le cache des tables touchées. Voir [setAdapter](/docs/api/orm#ormsetadapteradapter).
 
 ## Exemples concrets
 
 ### Transfert d'argent
 
-Le piege classique : un debit conditionnel (`AND money >= ?`) suivi d'un credit. Si le joueur A n'a pas assez d'argent, le debit touche 0 ligne **sans erreur**, le credit s'execute quand meme et de l'argent apparait de nulle part. Une transaction ne peut pas l'empecher, puisqu'elle ne lit pas le nombre de lignes touchees entre deux requetes.
+Le piège classique : un débit conditionnel (`AND money >= ?`) suivi d'un crédit. Si le joueur A n'a pas assez d'argent, le débit touche 0 ligne **sans erreur**, le crédit s'exécute quand même et de l'argent apparaît de nulle part. Une transaction ne peut pas l'empêcher, puisqu'elle ne lit pas le nombre de lignes touchées entre deux requêtes.
 
-La solution sure : **une seule requete conditionnelle** qui debite et credite en meme temps, puis la verification de son resultat. Une requete unique est atomique par nature (InnoDB) : soit les deux lignes changent, soit aucune.
+La solution sûre : **une seule requête conditionnelle** qui débite et crédite en même temps, puis la vérification de son résultat. Une requête unique est atomique par nature (InnoDB) : soit les deux lignes changent, soit aucune.
 
 ```lua
 --- Retourne true si le transfert a eu lieu.
@@ -158,25 +161,25 @@ local function transferMoney(fromId, toId, amount)
         WHERE sender.identifier = ? AND sender.money >= ?
     ]], { toId, amount, amount, fromId, amount })
 
-    -- 2 lignes modifiees (debiteur + crediteur) : transfert fait.
-    -- 0 : solde insuffisant ou joueur introuvable, rien n'a change.
+    -- 2 lignes modifiées (débiteur + créditeur) : transfert fait.
+    -- 0 : solde insuffisant ou joueur introuvable, rien n'a changé.
     return affected == 2
 end
 ```
 
-`OrvexORM.rawExec` retourne ce que le driver renvoie pour un `UPDATE` : le nombre de lignes modifiees (oxmysql et mysql-async). Il invalide aussi le cache partage : ici tout le cache, car OrvexORM ne sait pas lire la table d'un `UPDATE ... JOIN` (une requete simple n'invalide que sa table).
+`OrvexORM.rawExec` retourne ce que le driver renvoie pour un `UPDATE` : le nombre de lignes modifiées (oxmysql et mysql-async). Il invalide aussi le cache partagé : ici tout le cache, car OrvexORM ne sait pas lire la table d'un `UPDATE ... JOIN` (une requête simple n'invalide que sa table).
 
-### Achat d'un vehicule
+### Achat d'un véhicule
 
-Ici il faut deux requetes (un `INSERT` et un `UPDATE`) : impossible de tout faire en une. On rend donc **chaque requete conditionnelle a la meme verification**, et on **verrouille** la ligne du joueur avec `FOR UPDATE` pour qu'aucun autre achat ne modifie son solde entre les deux :
+Ici il faut deux requêtes (un `INSERT` et un `UPDATE`) : impossible de tout faire en une. On rend donc **chaque requête conditionnelle à la même vérification**, et on **verrouille** la ligne du joueur avec `FOR UPDATE` pour qu'aucun autre achat ne modifie son solde entre les deux :
 
 ```lua
---- Retourne true si le vehicule a ete achete.
+--- Retourne true si le véhicule a été acheté.
 local function buyVehicle(playerId, vehicleModel, price)
     local plate = GeneratePlate()  -- ta fonction, plaques uniques
 
     local committed = OrvexORM.transaction(function(tx)
-        -- 1. Cree le vehicule seulement si le joueur peut payer, et verrouille sa ligne
+        -- 1. Crée le véhicule seulement si le joueur peut payer, et verrouille sa ligne
         tx:addRaw([[
             INSERT INTO vehicles (owner, model, plate, fuel)
             SELECT identifier, ?, ?, 100 FROM users
@@ -184,28 +187,28 @@ local function buyVehicle(playerId, vehicleModel, price)
             FOR UPDATE
         ]], { vehicleModel, plate, playerId, price })
 
-        -- 2. Debite avec la meme condition (la ligne est verrouillee depuis l'etape 1)
+        -- 2. Débite avec la même condition (la ligne est verrouillée depuis l'étape 1)
         tx:addRaw(
             "UPDATE users SET money = money - ? WHERE identifier = ? AND money >= ?",
             { price, playerId, price }
         )
     end)
 
-    -- Solde insuffisant : les deux requetes ont touche 0 ligne, rien n'a change.
-    -- On verifie donc que le vehicule existe bien.
+    -- Solde insuffisant : les deux requêtes ont touché 0 ligne, rien n'a changé.
+    -- On vérifie donc que le véhicule existe bien.
     return committed and Vehicle.exists({ plate = plate })
 end
 ```
 
-Si le solde est insuffisant, aucune des deux requetes ne trouve de ligne : rien n'est cree ni debite, et `Vehicle.exists` retourne `false`. Si deux achats arrivent en meme temps, le second attend le verrou du premier puis voit le nouveau solde. Si MySQL detecte un interblocage, la transaction echoue en entier.
+Si le solde est insuffisant, aucune des deux requêtes ne trouve de ligne : rien n'est créé ni débité, et `Vehicle.exists` retourne `false`. Si deux achats arrivent en même temps, le second attend le verrou du premier puis voit le nouveau solde. Si MySQL détecte un interblocage, la transaction échoue en entier.
 
-:::tip Alternative sans verrou
-Quand l'ordre le permet, debite d'abord avec une requete conditionnelle **hors transaction**, verifie le nombre de lignes touchees, puis cree le vehicule ; en cas d'echec de la creation, rembourse. C'est plus simple a lire, mais ce n'est pas atomique : prefere la version ci-dessus.
+:::tip[Alternative sans verrou]
+Quand l'ordre le permet, débite d'abord avec une requête conditionnelle **hors transaction**, vérifie le nombre de lignes touchées, puis crée le véhicule ; en cas d'échec de la création, rembourse. C'est plus simple à lire, mais ce n'est pas atomique : préfère la version ci-dessus.
 :::
 
-### Suppression d'un joueur et de ses donnees
+### Suppression d'un joueur et de ses données
 
-Ici chaque requete est inconditionnelle : la transaction suffit.
+Ici chaque requête est inconditionnelle : la transaction suffit.
 
 ```lua
 local function deletePlayer(identifier)
@@ -220,10 +223,10 @@ local function deletePlayer(identifier)
 end
 ```
 
-:::tip Quand utiliser une transaction ?
-Utilise une transaction quand plusieurs ecritures doivent reussir ou echouer **ensemble** et qu'aucune ne depend du resultat d'une autre. Quand une ecriture depend d'une condition (solde suffisant, stock disponible...), mets la condition **dans chaque requete** et verifie le resultat, comme dans les exemples ci-dessus.
+:::tip[Quand utiliser une transaction ?]
+Utilise une transaction quand plusieurs écritures doivent réussir ou échouer **ensemble** et qu'aucune ne dépend du résultat d'une autre. Quand une écriture dépend d'une condition (solde suffisant, stock disponible...), mets la condition **dans chaque requête** et vérifie le résultat, comme dans les exemples ci-dessus.
 :::
 
-:::info Async
-`commit()` attend la reponse de la base : appelle-le depuis un thread, un event ou une commande. Voir [Async et threads](/docs/getting-started#async-et-threads).
+:::info[Async]
+`commit()` attend la réponse de la base : appelle-le depuis un thread, un event ou une commande. Voir [Async et threads](/docs/getting-started#async-et-threads).
 :::

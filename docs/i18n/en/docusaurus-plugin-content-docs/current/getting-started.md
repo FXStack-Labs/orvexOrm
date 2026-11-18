@@ -1,6 +1,9 @@
 ---
 sidebar_position: 3
 slug: /getting-started
+title: "Getting Started — Lua ORM for FiveM Servers"
+sidebar_label: "Getting Started"
+description: "Get started with OrvexORM on your FiveM server: define a Lua model, call the database from a thread, then create, read, update and delete players."
 ---
 
 # Getting Started
@@ -30,7 +33,7 @@ Let's break down this code:
 | `money = "number"` | The `money` column contains a number |
 | `primaryKey = "identifier"` | The column that uniquely identifies each player |
 
-:::info What is a primaryKey?
+:::info[What is a primaryKey?]
 The **primaryKey** (primary key) is the column that uniquely identifies each row. For FiveM players, it's often `identifier` (the player's license). For other tables, it can be `id` (an auto-incrementing number).
 
 If you don't set a `primaryKey`, OrvexORM will use `id` by default.
@@ -82,11 +85,11 @@ RegisterNetEvent("myScript:getMoney", function()
 end)
 ```
 
-:::tip Migrations before the first queries
+:::tip[Migrations before the first queries]
 Threads run concurrently: a handler can run before `migrate()` has finished. If your handlers need the tables, wait for the migrations (a flag like `ready` above, or run migrations in a resource started earlier).
 :::
 
-:::caution playerConnecting
+:::caution[playerConnecting]
 `playerConnecting` lets the player in as soon as the handler yields, unless you use **deferrals**. To read the database while the player connects:
 
 ```lua
@@ -148,7 +151,7 @@ else
 end
 ```
 
-:::tip Always check if the player exists
+:::tip[Always check if the player exists]
 `User.find()` returns `nil` if no player matches. Always check with `if player then` before using the result.
 :::
 
@@ -167,7 +170,7 @@ if player then
 end
 ```
 
-:::caution Watch the syntax
+:::caution[Watch the syntax]
 Notice the `:` (colon) in `player:update()`. This is because `update` is an **instance** method — it applies to a specific player that has already been found.
 
 - `player:update()` = update THIS player (with `:`)

@@ -4,6 +4,9 @@ import Layout from '@theme/Layout';
 import Heading from '@theme/Heading';
 import CodeBlock from '@theme/CodeBlock';
 import Translate, {translate} from '@docusaurus/Translate';
+import Head from '@docusaurus/Head';
+import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
+import useBaseUrl from '@docusaurus/useBaseUrl';
 
 import styles from './index.module.css';
 
@@ -17,6 +20,91 @@ local player = User.find({ identifier = id })
 player:update({ money = 1000 })
 player:increment("money", 500)`;
 
+const REPOSITORY_URL = 'https://github.com/slayercode1/orvexOrm';
+
+function homepageDescription(): string {
+  return translate({
+    id: 'homepage.layout.description',
+    message: 'OrvexORM est un ORM Lua 5.4 open source pour FiveM : modèles, CRUD, query builder, relations, migrations et cache, sur oxmysql ou mysql-async.',
+  });
+}
+
+function useOrvexVersion(): string {
+  const {siteConfig} = useDocusaurusContext();
+  return String(siteConfig.customFields?.orvexVersion ?? '');
+}
+
+function HeroFacts() {
+  const version = useOrvexVersion();
+  return (
+    <ul className={styles.heroFacts}>
+      <li>v{version}</li>
+      <li>
+        <Translate id="homepage.facts.license">Licence MIT</Translate>
+      </li>
+      <li>oxmysql · mysql-async</li>
+      <li>
+        <Link href={REPOSITORY_URL}>GitHub</Link>
+      </li>
+    </ul>
+  );
+}
+
+function StructuredData() {
+  const version = useOrvexVersion();
+  const siteUrl = useBaseUrl('/', {absolute: true});
+  const imageUrl = useBaseUrl('/img/social-card.jpg', {absolute: true});
+  const description = homepageDescription();
+  const data = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'WebSite',
+        '@id': `${siteUrl}#website`,
+        url: siteUrl,
+        name: 'OrvexORM',
+        description,
+      },
+      {
+        '@type': 'SoftwareSourceCode',
+        '@id': `${siteUrl}#software`,
+        name: 'OrvexORM',
+        description,
+        url: siteUrl,
+        image: imageUrl,
+        codeRepository: REPOSITORY_URL,
+        programmingLanguage: {'@type': 'ComputerLanguage', name: 'Lua', version: '5.4'},
+        runtimePlatform: 'FiveM',
+        version,
+        license: 'https://opensource.org/licenses/MIT',
+        keywords: 'FiveM, ORM, Lua, oxmysql, mysql-async, MySQL',
+      },
+    ],
+  };
+  return (
+    <Head>
+      <script type="application/ld+json">{JSON.stringify(data)}</script>
+    </Head>
+  );
+}
+
+function About() {
+  return (
+    <section className={styles.about}>
+      <div className="container">
+        <Heading as="h2" className={styles.sectionTitle}>
+          <Translate id="homepage.about.title">Qu'est-ce qu'OrvexORM ?</Translate>
+        </Heading>
+        <p className={styles.aboutText}>
+          <Translate id="homepage.about.text">
+            OrvexORM est un ORM (Object-Relational Mapping) open source, sous licence MIT, pour les serveurs FiveM. Écrit en Lua 5.4, il tourne côté serveur et s'appuie sur oxmysql ou mysql-async, détectés automatiquement. Tu décris une table sous forme de modèle Lua et OrvexORM génère le SQL : création, lecture, mise à jour et suppression, query builder chaînable, relations entre modèles, agrégations, transactions, migrations versionnées et cache avec invalidation automatique. Les valeurs passent par des paramètres liés au lieu d'être concaténées dans la requête. Un studio web intégré permet aussi d'explorer la base depuis le navigateur.
+          </Translate>
+        </p>
+      </div>
+    </section>
+  );
+}
+
 function HomepageHeader() {
   return (
     <header className={styles.heroBanner}>
@@ -27,11 +115,11 @@ function HomepageHeader() {
               <Translate id="homepage.eyebrow">Open source · FiveM · Lua 5.4</Translate>
             </span>
             <Heading as="h1" className={styles.heroTitle}>
-              <Translate id="homepage.headline">L'ORM qui fait disparaitre le SQL.</Translate>
+              <Translate id="homepage.headline">L'ORM qui fait disparaître le SQL.</Translate>
             </Heading>
             <p className={styles.heroSubtitle}>
               <Translate id="homepage.subtitle">
-                Un ORM leger pour FiveM. Transforme tes requetes SQL en code Lua lisible.
+                Un ORM léger pour FiveM. Transforme tes requêtes SQL en code Lua lisible.
               </Translate>
             </p>
             <div className={styles.buttons}>
@@ -42,6 +130,7 @@ function HomepageHeader() {
                 <Translate id="homepage.examples">Exemples</Translate>
               </Link>
             </div>
+            <HeroFacts />
           </div>
           <div className={styles.heroCode}>
             <CodeBlock language="lua" title="server.lua">{heroCode}</CodeBlock>
@@ -56,7 +145,7 @@ function Features() {
   const features = [
     {
       title: translate({id: 'homepage.feature.crud.title', message: 'CRUD'}),
-      desc: translate({id: 'homepage.feature.crud.desc', message: 'create, find, update, delete — OrvexORM genere le SQL automatiquement.'}),
+      desc: translate({id: 'homepage.feature.crud.desc', message: 'create, find, update, delete — OrvexORM génère le SQL automatiquement.'}),
     },
     {
       title: translate({id: 'homepage.feature.relations.title', message: 'Relations'}),
@@ -64,19 +153,19 @@ function Features() {
     },
     {
       title: translate({id: 'homepage.feature.queryBuilder.title', message: 'Query Builder'}),
-      desc: translate({id: 'homepage.feature.queryBuilder.desc', message: 'Chainable. WHERE, LIKE, IN, BETWEEN, JOIN, GROUP BY, ORDER BY.'}),
+      desc: translate({id: 'homepage.feature.queryBuilder.desc', message: 'Chaînable. WHERE, LIKE, IN, BETWEEN, JOIN, GROUP BY, ORDER BY.'}),
     },
     {
       title: translate({id: 'homepage.feature.migrations.title', message: 'Migrations'}),
-      desc: translate({id: 'homepage.feature.migrations.desc', message: 'Cree tes tables avec sync() ou des migrations versionnees.'}),
+      desc: translate({id: 'homepage.feature.migrations.desc', message: 'Crée tes tables avec sync() ou des migrations versionnées.'}),
     },
     {
       title: translate({id: 'homepage.feature.cache.title', message: 'Cache'}),
-      desc: translate({id: 'homepage.feature.cache.desc', message: 'Cache TTL integre avec invalidation automatique sur les ecritures.'}),
+      desc: translate({id: 'homepage.feature.cache.desc', message: 'Cache TTL intégré avec invalidation automatique sur les écritures.'}),
     },
     {
       title: translate({id: 'homepage.feature.json.title', message: 'JSON'}),
-      desc: translate({id: 'homepage.feature.json.desc', message: 'Colonnes JSON et auto-detection. Tables Lua converties automatiquement.'}),
+      desc: translate({id: 'homepage.feature.json.desc', message: 'Colonnes JSON et auto-détection. Tables Lua converties automatiquement.'}),
     },
   ];
 
@@ -84,18 +173,18 @@ function Features() {
     <section className={styles.features}>
       <div className="container">
         <Heading as="h2" className={styles.sectionTitle}>
-          <Translate id="homepage.features.title">Fonctionnalites</Translate>
+          <Translate id="homepage.features.title">Fonctionnalités</Translate>
         </Heading>
         <p className={styles.sectionSubtitle}>
           <Translate id="homepage.features.subtitle">
-            Tout ce dont tu as besoin pour gerer ta base de donnees sur FiveM.
+            Tout ce dont tu as besoin pour gérer ta base de données sur FiveM.
           </Translate>
         </p>
         <div className="row">
           {features.map((f, i) => (
             <div key={i} className="col col--4 margin-bottom--md">
               <div className={styles.featureCard}>
-                <div className={styles.featureTitle}>{f.title}</div>
+                <Heading as="h3" className={styles.featureTitle}>{f.title}</Heading>
                 <p className={styles.featureDesc}>{f.desc}</p>
               </div>
             </div>
@@ -145,28 +234,28 @@ function CodeShowcase() {
         <div className="row">
           <div className="col col--6">
             <span className={styles.codeTag}>
-              <Translate id="homepage.code.models.tag">MODELES</Translate>
+              <Translate id="homepage.code.models.tag">MODÈLES</Translate>
             </span>
             <Heading as="h3" className={styles.codeShowcaseTitle}>
-              <Translate id="homepage.code.models.title">Definis, cree, utilise</Translate>
+              <Translate id="homepage.code.models.title">Définis, crée, utilise</Translate>
             </Heading>
             <p className={styles.codeShowcaseSubtitle}>
               <Translate id="homepage.code.models.subtitle">
-                Un modele = une table. Le SQL est genere automatiquement.
+                Un modèle = une table. Le SQL est généré automatiquement.
               </Translate>
             </p>
             <CodeBlock language="lua">{codeLeft}</CodeBlock>
           </div>
           <div className="col col--6">
             <span className={styles.codeTag}>
-              <Translate id="homepage.code.queries.tag">REQUETES</Translate>
+              <Translate id="homepage.code.queries.tag">REQUÊTES</Translate>
             </span>
             <Heading as="h3" className={styles.codeShowcaseTitle}>
-              <Translate id="homepage.code.queries.title">Query builder chainable</Translate>
+              <Translate id="homepage.code.queries.title">Query builder chaînable</Translate>
             </Heading>
             <p className={styles.codeShowcaseSubtitle}>
               <Translate id="homepage.code.queries.subtitle">
-                Filtres, tri, pagination, jointures, aggregations, relations.
+                Filtres, tri, pagination, jointures, agrégations, relations.
               </Translate>
             </p>
             <CodeBlock language="lua">{codeRight}</CodeBlock>
@@ -188,7 +277,7 @@ function QuickStart() {
     {
       num: '2',
       title: translate({id: 'homepage.path.start.title', message: 'Premier pas'}),
-      desc: translate({id: 'homepage.path.start.desc', message: 'Les bases : modeles, CRUD, premier joueur.'}),
+      desc: translate({id: 'homepage.path.start.desc', message: 'Les bases : modèles, CRUD, premier joueur.'}),
       link: '/docs/getting-started',
     },
     {
@@ -200,7 +289,7 @@ function QuickStart() {
     {
       num: '4',
       title: translate({id: 'homepage.path.api.title', message: 'API'}),
-      desc: translate({id: 'homepage.path.api.desc', message: 'Reference complete de chaque methode.'}),
+      desc: translate({id: 'homepage.path.api.desc', message: 'Référence complète de chaque méthode.'}),
       link: '/docs/api/orm',
     },
   ];
@@ -212,16 +301,16 @@ function QuickStart() {
           <Translate id="homepage.quickstart.title">Documentation</Translate>
         </Heading>
         <p className={styles.sectionSubtitle}>
-          <Translate id="homepage.quickstart.subtitle">Choisis ton point de depart.</Translate>
+          <Translate id="homepage.quickstart.subtitle">Choisis ton point de départ.</Translate>
         </p>
         <div className="row">
           {paths.map((p, i) => (
             <div key={i} className="col col--3 margin-bottom--md">
               <Link to={p.link} className={styles.pathCard}>
-                <span className={styles.pathNumber}>{'0' + p.num}</span>
+                <span className={styles.pathNumber} aria-hidden="true">{'0' + p.num}</span>
                 <div className={styles.pathTitle}>{p.title}</div>
                 <p className={styles.pathDesc}>{p.desc}</p>
-                <span className={styles.pathArrow}>&rarr;</span>
+                <span className={styles.pathArrow} aria-hidden="true">&rarr;</span>
               </Link>
             </div>
           ))}
@@ -234,10 +323,12 @@ function QuickStart() {
 export default function Home(): ReactNode {
   return (
     <Layout
-      title={translate({id: 'homepage.layout.title', message: 'ORM pour FiveM'})}
-      description={translate({id: 'homepage.layout.description', message: 'OrvexORM — un ORM leger pour FiveM construit sur oxmysql'})}>
-      <HomepageHeader />
+      title={translate({id: 'homepage.layout.title', message: 'ORM Lua pour FiveM (oxmysql, mysql-async)'})}
+      description={homepageDescription()}>
+      <StructuredData />
       <main>
+        <HomepageHeader />
+        <About />
         <Features />
         <CodeShowcase />
         <QuickStart />

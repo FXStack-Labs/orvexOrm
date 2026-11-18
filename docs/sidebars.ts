@@ -28,11 +28,12 @@ const sidebars: SidebarsConfig = {
         'guides/cache',
         'guides/json-columns',
         'guides/migrations',
+        'guides/studio',
       ],
     },
     {
       type: 'category',
-      label: 'Reference API',
+      label: 'Référence API',
       collapsed: false,
       items: [
         'api/orm',

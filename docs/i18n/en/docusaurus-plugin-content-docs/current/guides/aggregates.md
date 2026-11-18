@@ -1,4 +1,7 @@
 ---
+title: "Aggregations count, sum, avg — Lua ORM FiveM"
+sidebar_label: "Aggregations"
+description: "Compute count, sum, avg, min and max with OrvexORM on FiveM: model shortcuts, the Query Builder with groupBy and having, and the generated SQL in Lua."
 sidebar_position: 5
 ---
 
@@ -10,7 +13,7 @@ sidebar_position: 5
 
 OrvexORM provides simple shortcuts that work directly on the model.
 
-:::caution Argument order
+:::caution[Argument order]
 `count(where?)` takes the filter first, whereas `sum`, `avg`, `min` and `max` take **the column first**: `User.sum("money", { job = "police" })`. Soft-deleted rows (`softDelete`) are excluded.
 :::
 

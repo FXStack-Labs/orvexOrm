@@ -1,5 +1,8 @@
 ---
 sidebar_position: 8
+title: "Query Cache — FiveM Lua ORM"
+sidebar_label: "Cache"
+description: "Enable the OrvexORM query cache on FiveM: TTL, LRU eviction, automatic invalidation on writes, hit-rate stats and a dedicated cache per model."
 ---
 
 # Cache
@@ -19,7 +22,7 @@ The **TTL** (Time To Live) is the duration in seconds that data remains in the c
 
 The global cache holds at most **1000 entries**. When it is full, the **least recently read** entry is evicted (LRU). Expired entries are purged as writes happen, at most once per TTL: memory does not grow forever. A result of more than **5000 rows** is not cached (`maxRows` option of a [per-model cache](#one-cache-per-model)): a single large read cannot take over the memory.
 
-:::info One cache per resource
+:::info[One cache per resource]
 The cache lives in the resource's memory. With `@orvexorm/lib/import.lua`, each resource has **its own** cache: `enableCache()` in resource A enables nothing in resource B, and a write made by B does not invalidate A's cache. If several resources (or another script, or a tool such as HeidiSQL) write to the same tables, keep a short TTL or leave the cache off for those models.
 :::
 
@@ -77,7 +80,7 @@ Operations that invalidate the cache:
 
 Invalidation is **exact**: writing to `users` only drops the entries that read `users` (including through a join or a subquery), not those of `users_logs`. It only costs the number of entries of that table. A qualified or backticked name (`` `users` ``, `db.users`, `` `db`.`users` ``) matches the same `users` table. A read with a comma-separated table list (`FROM users, vehicles`) is invalidated by **any** write, since its tables cannot be listed reliably.
 
-:::caution What the cache cannot see
+:::caution[What the cache cannot see]
 A write made **outside this resource** (another resource, another SQL script, the Studio, an external tool) invalidates nothing: reads can stay stale until the TTL. Transactions and `raw` only invalidate the **global** cache: a model with its own `opts.cache` must be flushed by hand (`Model.flushCache()`).
 :::
 
@@ -115,7 +118,7 @@ print(stats.entries)  -- number of entries currently cached
 print(stats.maxEntries) -- maximum size (1000 for the global cache)
 ```
 
-:::tip Reading the hitRate
+:::tip[Reading the hitRate]
 A `hitRate` close to 1 means most reads come from the cache. If it is very low, your TTL may be too short, or your queries are too varied to benefit from the cache.
 :::
 
@@ -127,7 +130,7 @@ A `hitRate` close to 1 means most reads come from the cache. If it is very low, 
 | Data that changes often (money, inventory) | `10` - `30` seconds |
 | Real-time data (position, health) | Don't use the cache |
 
-:::caution Beware of caching critical data
+:::caution[Beware of caching critical data]
 The cache may return slightly stale data (up to the TTL). For critical operations like money transfers, it's safer to **not** cache this data or to use a very short TTL.
 :::
 
@@ -181,6 +184,6 @@ local Config = OrvexORM.model("server_config", { key = "string", value = "json" 
 
 This cache is not affected by `OrvexORM.enableCache`, `disableCache`, `flushCache` or `cacheStats`. Use its methods: `cache:setEnabled(bool)`, `cache:flush()`, `cache:stats()`, `cache:purgeExpired()` (returns the number of entries removed), or `Model.flushCache()`.
 
-:::warning Joins and separate caches
+:::warning[Joins and separate caches]
 A write only invalidates the cache **of the model that writes**. If model A has its own cache and one of its queries joins table B (`A.query():join("b", ...)`, `whereHas`), the result is stored in A's cache: a write made through model B (or its cache) does not purge it, and A can serve stale B rows until the `ttl` expires. Keep related models on the same cache (the global cache by default), or call `A.flushCache()` after writing to B.
 :::

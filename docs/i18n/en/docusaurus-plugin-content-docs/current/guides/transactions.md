@@ -1,5 +1,8 @@
 ---
 sidebar_position: 7
+title: "Atomic MySQL transactions — FiveM Lua ORM"
+sidebar_label: "Transactions"
+description: "Group atomic MySQL writes with OrvexORM on FiveM: callback and builder syntaxes, tx:* methods, their limits, and a safe money transfer in Lua."
 ---
 
 # Transactions
@@ -50,13 +53,13 @@ tx:delete("logs", { identifier = "license:old" })
 local success = tx:commit()
 ```
 
-:::tip Which syntax should I choose?
+:::tip[Which syntax should I choose?]
 The **callback syntax** is recommended: you never forget the `commit()`. The builder syntax is useful to build the transaction dynamically (loops, conditions...).
 :::
 
 ## What is part of the transaction (and what is not)
 
-:::danger Only `tx:*` methods are transactional
+:::danger[Only `tx:*` methods are transactional]
 Inside the callback, a model call (`User.create`, `User.update`, `player:update`, `player:delete`...) is **executed immediately, outside the transaction**. It is not rolled back if the transaction fails.
 
 ```lua
@@ -118,7 +121,7 @@ tx:addRaw("UPDATE users SET money = money + ? WHERE job = ?", { 100, "police" })
 
 Executes all the queries at once. Returns `true` if the driver applied everything, `false` otherwise. An empty transaction returns `true` without sending anything.
 
-:::caution A failure can also raise an error
+:::caution[A failure can also raise an error]
 Depending on the driver, a failure can surface as a **Lua error** instead of `false` (oxmysql's `transactionSync` export raises the SQL error; mysql-async < 3.3 raises `atomic transactions need mysql-async >= 3.3`). If you always need a boolean, wrap the call in `pcall`:
 
 ```lua
@@ -199,7 +202,7 @@ end
 
 If the balance is too low, neither statement finds a row: nothing is created or debited, and `Vehicle.exists` returns `false`. If two purchases arrive at the same time, the second waits for the first one's lock, then sees the new balance. If MySQL detects a deadlock, the whole transaction fails.
 
-:::tip Lock-free alternative
+:::tip[Lock-free alternative]
 When the order allows it, debit first with a conditional statement **outside a transaction**, check the affected row count, then create the vehicle; if the creation fails, refund. It is easier to read, but not atomic: prefer the version above.
 :::
 
@@ -220,10 +223,10 @@ local function deletePlayer(identifier)
 end
 ```
 
-:::tip When should I use a transaction?
+:::tip[When should I use a transaction?]
 Use a transaction when several writes must succeed or fail **together** and none depends on the result of another. When a write depends on a condition (enough money, stock available...), put the condition **in every statement** and check the result, as in the examples above.
 :::
 
-:::info Async
+:::info[Async]
 `commit()` waits for the database: call it from a thread, an event or a command. See [Async and threads](/docs/getting-started#async-and-threads).
 :::

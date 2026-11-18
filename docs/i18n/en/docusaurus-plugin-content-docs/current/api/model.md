@@ -1,5 +1,8 @@
 ---
 sidebar_position: 2
+title: "Model API Reference — Lua ORM for FiveM"
+sidebar_label: "Model"
+description: "Reference for every OrvexORM model method on FiveM: CRUD, where conditions, aggregates, relations, soft delete, hooks and scopes in Lua."
 ---
 
 # Model
@@ -325,7 +328,7 @@ User.restore({ identifier = "license:abc" })
 
 Creates a record with nested relations (nested writes). Relation keys are detected automatically.
 
-:::danger Never raw client data
+:::danger[Never raw client data]
 **Any** key of `data` named like a relation is treated as a nested write: a client that adds `roles = { { name = "admin" } }` to its table creates related rows. Never pass a table received from a client to `createWith` unfiltered: copy only the fields you expect.
 :::
 
@@ -357,7 +360,7 @@ How it runs:
 
 If the transaction fails, the rows already created (the parent and the `belongsToMany` rows) are **deleted**, then the error is raised: `createWith('users'): nested rows were not written, created rows removed: ...`. If one of those deletes fails in turn, the message says so and lists the rows left in the database (`these created rows could not be removed: users#12: ...`). `belongsTo` entries are ignored.
 
-:::warning Not fully atomic
+:::warning[Not fully atomic]
 Only the `hasOne` / `hasMany` rows and the pivot rows are in the transaction. The parent and the `belongsToMany` rows are created **before** it, each by its own query: during that short window other queries can read them, and on failure they are removed by compensating `DELETE`s, not by a rollback. If everything must be atomic, write the rows yourself inside `OrvexORM.transaction(function(tx) ... end)`.
 :::
 

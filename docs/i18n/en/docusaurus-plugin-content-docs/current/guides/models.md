@@ -1,5 +1,8 @@
 ---
 sidebar_position: 1
+title: "Defining models — FiveM Lua ORM"
+sidebar_label: "Models"
+description: "Declare an OrvexORM model for a MySQL table in Lua on FiveM: column types, json fields, primary key, options, inline hooks, scopes and relations."
 ---
 
 # Models
@@ -81,7 +84,7 @@ local Vehicle = OrvexORM.model("vehicles", {
 -- No need to specify primaryKey, it defaults to "id"
 ```
 
-:::info Why does this matter?
+:::info[Why does this matter?]
 The primary key is automatically used by `:update()` and `:delete()` to know **which row** to modify or delete. If you set the primary key incorrectly, OrvexORM could modify the wrong row!
 :::
 
@@ -216,6 +219,6 @@ local User = OrvexORM.model("users", {
 User.applyRelations()
 ```
 
-:::tip Why `applyRelations()`?
+:::tip[Why `applyRelations()`?]
 Relations reference other models. When you declare them inline, those models must already exist. Call `applyRelations()` once all your models are created.
 :::

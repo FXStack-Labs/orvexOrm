@@ -1,5 +1,8 @@
 ---
 sidebar_position: 11
+title: "Studio — Web MySQL Interface for FiveM"
+sidebar_label: "OrvexORM Studio"
+description: "Launch OrvexORM Studio on your FiveM server to browse and edit your MySQL database in the browser: token, SSH tunnel, address allowlist and protections."
 ---
 
 # OrvexORM Studio
@@ -94,11 +97,11 @@ set orvex_studio_allow "*"
 
 Entries are separated by commas or spaces. An invalid entry is ignored (a message is printed in the console); if no entry is valid, **nobody** is allowed. An empty value falls back to the default.
 
-:::danger Traffic is plain HTTP
+:::danger[Traffic is plain HTTP]
 The Studio has no HTTPS: when you widen the list, the token and your database contents travel **in cleartext** over the network. Always prefer the SSH tunnel.
 :::
 
-:::caution Behind a proxy (txAdmin, reverse proxy)
+:::caution[Behind a proxy (txAdmin, reverse proxy)]
 The allowlist, the request limit and the brute-force lockout use the **TCP peer address** (`req.address`), not a header such as `X-Forwarded-For`. Behind a proxy, that is **the proxy's** address, for every client. With a reverse proxy on the **same host**, everyone therefore arrives as `127.0.0.1`: the default (loopback) allowlist admits **every** client the proxy serves, and a single lockout blocks everyone. Never expose the Studio's `/orvexorm/` path through a public proxy, and never allow the address of a proxy exposed to the internet.
 :::
 
@@ -126,7 +129,7 @@ orvex_studio_token is too weak: use at least 32 random characters (128 bits or m
 
 `openssl rand -hex 32` (64 hex characters) and `openssl rand -base64 32` pass comfortably.
 
-:::info Host without `/dev/urandom` (Windows)
+:::info[Host without `/dev/urandom` (Windows)]
 The page's CSP nonce, which only guards against script injection, then comes from `math.random` (seeded from the clock and the token) and the console prints a warning: `No /dev/urandom on this host: the CSP nonce is weaker on this host ...`. The token itself never falls back to that source: it comes from `orvex_studio_token`.
 :::
 

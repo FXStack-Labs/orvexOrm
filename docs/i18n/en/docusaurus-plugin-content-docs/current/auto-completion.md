@@ -1,6 +1,9 @@
 ---
 sidebar_position: 4
 slug: /auto-completion
+title: "Lua auto-completion (LuaLS) for FiveM"
+sidebar_label: "Auto-completion (IDE)"
+description: "Set up LuaLS in VS Code, Neovim or IntelliJ to get auto-completion and type checking for OrvexORM, the Lua ORM for FiveM servers."
 ---
 
 # Auto-completion (IDE)
@@ -53,7 +56,7 @@ Create a `.luarc.json` file at the root of your resource:
 }
 ```
 
-:::caution Adjust the path
+:::caution[Adjust the path]
 The path `"../orvexorm"` depends on where your resource is relative to OrvexORM inside the `resources/` folder. If your structure is:
 
 ```

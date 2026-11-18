@@ -1,5 +1,8 @@
 ---
 sidebar_position: 2
+title: "CRUD Operations — Lua ORM for FiveM"
+sidebar_label: "CRUD (Create, Read, Update, Delete)"
+description: "Create, read, update and delete rows with OrvexORM on FiveM: create, upsert, find, findAll, update, delete, soft delete and automatic timestamps."
 ---
 
 # CRUD (Create, Read, Update, Delete)
@@ -21,7 +24,7 @@ local User = ORM.model("users", {
 }, { primaryKey = "identifier" })
 ```
 
-:::info Before you start
+:::info[Before you start]
 - All these calls wait for the database: they must run in a thread, an event or a command ([Async and threads](/docs/getting-started#async-and-threads)).
 - Writes (`update`, `delete`, `increment`...) return the **number of affected rows** (`0` = nothing changed).
 - The SQL shown here is simplified: in reality every column and table name is wrapped in backticks (`` `users`.`money` ``), which lets you use reserved words such as `group` or `key` as column names.
@@ -74,11 +77,11 @@ INSERT INTO users (identifier, money) VALUES (?, ?)
 ON DUPLICATE KEY UPDATE identifier = VALUES(identifier), money = VALUES(money)
 ```
 
-:::tip When should I use upsert?
+:::tip[When should I use upsert?]
 Use `upsert` when you want to save data without knowing whether the row already exists. It is perfect for auto-save systems.
 :::
 
-:::info upsert and timestamps
+:::info[upsert and timestamps]
 With `timestamps = true`, `created_at` is not overwritten when the row already exists: only the other fields are updated.
 :::
 
@@ -146,7 +149,7 @@ local players = User.findAll({
 
 A plain table as a value (the old `{ money = { ">", 1000 } }` syntax) raises an error: only a value created by `OrvexORM.op` is read as an operator, so a client's net-event argument cannot change the condition. See [Values coming from the client](/docs/guides/query-builder#values-coming-from-the-client).
 
-:::info Difference between find and findAll
+:::info[Difference between find and findAll]
 - `find()` returns **a single** result (the first) or `nil`
 - `findAll()` returns **a list** (which can be empty `{}`)
 :::
@@ -258,7 +261,7 @@ local n = User.delete({ job = "unemployed" })
 DELETE FROM users WHERE job = ?
 ```
 
-:::caution Watch out for bulk deletes
+:::caution[Watch out for bulk deletes]
 `User.delete({ job = "unemployed" })` deletes **every** matching row. Double-check your condition before running a bulk delete.
 :::
 
@@ -396,7 +399,7 @@ player:increment("kills")
 -- SQL: UPDATE users SET money = money + ? WHERE identifier = ?
 ```
 
-:::tip Prefer increment over update for counters
+:::tip[Prefer increment over update for counters]
 `player:update({ money = player.money + 100 })` writes a value computed from a read: if another write happened in between, it is overwritten. `increment` does the math inside MySQL (`money = money + ?`) and loses nothing. On the class, `amount` is **required**: `User.increment("money", 100, where)`. It must be a finite number: a string, `NaN` or infinity raise an error (convert an amount coming from the client with `tonumber` and bound it).
 :::
 

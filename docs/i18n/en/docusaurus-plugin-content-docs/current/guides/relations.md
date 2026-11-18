@@ -1,5 +1,8 @@
 ---
 sidebar_position: 4
+title: "Model Relations — Lua ORM for FiveM"
+sidebar_label: "Relations"
+description: "Link your tables with OrvexORM on FiveM: hasOne, hasMany, belongsTo, belongsToMany, pivot tables, eager loading, whereHas and nested writes in Lua."
 ---
 
 # Relations
@@ -50,13 +53,13 @@ local Role = ORM.model("roles", {
 }, { primaryKey = "id" })
 ```
 
-:::info What is a foreignKey?
+:::info[What is a foreignKey?]
 A **foreignKey** (foreign key) is a column that creates the link between two tables.
 
 For example, in the `vehicles` table, the `owner_id` column contains the player's identifier. It's the foreignKey that links a vehicle to its owner.
 :::
 
-:::info Rules shared by every relation
+:::info[Rules shared by every relation]
 - Declaring a relation (`User.hasMany(...)`) runs no query: you can do it at the top level of the script. Loading it (`:get()`, `include`, `whereHas`) waits for the database: in a thread, an event or a command.
 - If the linking key is `nil` (for example a vehicle without `owner_id`), no query runs: `nil` for `hasOne` / `belongsTo`, `{}` for `hasMany` / `belongsToMany`.
 - If the related model has `softDelete = true`, its soft-deleted rows are excluded everywhere: `:get()`, `include`, `whereHas` and `countByRelation`.
@@ -175,7 +178,7 @@ print(owner.money)        -- 500
 SELECT * FROM users WHERE identifier = 'license:abc'
 ```
 
-:::tip hasMany and belongsTo go together
+:::tip[hasMany and belongsTo go together]
 If `User` **hasMany** `Vehicle`, then `Vehicle` **belongsTo** `User`. It's the same relation viewed from both sides.
 :::
 
@@ -326,7 +329,7 @@ SELECT * FROM profiles WHERE user_id IN (?, ?, ?)
 SELECT * FROM vehicles WHERE owner_id IN (?, ?, ?)
 ```
 
-:::info belongsToMany
+:::info[belongsToMany]
 Batched loading works for all 4 relation types. For `belongsToMany`, a single join on the pivot table loads the related rows of every parent:
 
 ```sql
@@ -422,7 +425,7 @@ The parent and the related rows of a `belongsToMany` (created with `create`) fir
 
 The parent and the `belongsToMany` rows are written **before** the transaction: this is not a fully atomic write (see [`Model.createWith`](/docs/api/model#modelcreatewithdata--orvexinstance)).
 
-:::danger Filter client data
+:::danger[Filter client data]
 Any key named like a relation is a nested write. Never pass a table received from a client to `createWith` as is: a `roles` field added by the client would create related rows. Build `data` from the fields you expect only.
 :::
 

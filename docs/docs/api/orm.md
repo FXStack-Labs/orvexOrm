@@ -1,10 +1,13 @@
 ---
 sidebar_position: 1
+title: "Module ORM : API principale — ORM Lua FiveM"
+sidebar_label: "ORM"
+description: "Référence du module principal d'OrvexORM pour FiveM : model, transaction, cache, migrations, SQL brut, introspection et adaptateur MySQL en Lua."
 ---
 
 # ORM
 
-Le module principal. C'est le point d'entree de la librairie.
+Le module principal. C'est le point d'entrée de la librairie.
 
 ```lua
 -- OrvexORM est une table globale, dans orvexorm et dans chaque ressource
@@ -12,37 +15,37 @@ Le module principal. C'est le point d'entree de la librairie.
 print(OrvexORM.version)  -- version lue dans le fxmanifest.lua d'orvexorm
 ```
 
-:::info Async
-Toutes les fonctions qui touchent la base (`transaction`, `migrate`, `rollback`, `raw`, `rawExec`, `seed` selon son contenu, `introspect`, `fromTable`) attendent la reponse de MySQL : appelle-les depuis un thread, un event ou une commande. Voir [Async et threads](/docs/getting-started#async-et-threads). `model`, `enableCache`, `debug`, `setAdapter`, `migrations` et `schema` ne font aucune requete.
+:::info[Async]
+Toutes les fonctions qui touchent la base (`transaction`, `migrate`, `rollback`, `raw`, `rawExec`, `seed` selon son contenu, `introspect`, `fromTable`) attendent la réponse de MySQL : appelle-les depuis un thread, un event ou une commande. Voir [Async et threads](/docs/getting-started#async-et-threads). `model`, `enableCache`, `debug`, `setAdapter`, `migrations` et `schema` ne font aucune requête.
 :::
 
 ---
 
 ## `ORM.model(tableName, fields, opts?)`
 
-Cree un nouveau modele lie a une table MySQL.
+Crée un nouveau modèle lié à une table MySQL.
 
-### Parametres
+### Paramètres
 
-| Parametre | Type | Requis | Description |
+| Paramètre | Type | Requis | Description |
 |---|---|---|---|
 | `tableName` | `string` | Oui | Nom de la table MySQL |
-| `fields` | `table` | Oui | Schema : `{ colonne = "type", ... }` |
+| `fields` | `table` | Oui | Schéma : `{ colonne = "type", ... }` |
 | `opts` | `table` | Non | Options (voir ci-dessous) |
 
 ### Options (`opts`)
 
-| Option | Type | Defaut | Description |
+| Option | Type | Défaut | Description |
 |---|---|---|---|
-| `primaryKey` | `string` | `"id"` | Nom de la colonne cle primaire |
-| `timestamps` | `boolean` | `false` | Remplit `created_at` / `updated_at` ; ces colonnes sont acceptees meme si elles ne sont pas dans `fields` |
-| `softDelete` | `boolean` | `false` | `delete()` remplit `deleted_at` au lieu de supprimer ; les lectures et les ecritures de classe excluent ces lignes |
-| `allowManagedColumns` | `boolean` | `false` | Autorise `created_at` / `updated_at` dans les donnees de `create`, `createMany`, `upsert`, `update` (sinon erreur). `deleted_at` reste toujours refuse |
-| `hooks` | `table` | `nil` | Un hook par evenement : `{ beforeCreate = fn, afterBulkUpdate = fn, ... }` (voir [Hooks](/docs/api/model#hooks-lifecycle)) |
-| `scopes` | `table` | `nil` | Filtres reutilisables : `{ rich = function(b) b:where(...) end }`, appelables comme `User.rich()` |
-| `relations` | `function` | `nil` | `function(M) M.hasMany(...) end`, executee par `Model.applyRelations()` |
-| `adapter` | `OrvexAdapter` | adaptateur par defaut | Adaptateur de ce modele (autre base, driver de test...) |
-| `cache` | `OrvexCache` | cache global | Cache propre a ce modele (voir [Cache](/docs/guides/cache#un-cache-par-modele)) |
+| `primaryKey` | `string` | `"id"` | Nom de la colonne clé primaire |
+| `timestamps` | `boolean` | `false` | Remplit `created_at` / `updated_at` ; ces colonnes sont acceptées même si elles ne sont pas dans `fields` |
+| `softDelete` | `boolean` | `false` | `delete()` remplit `deleted_at` au lieu de supprimer ; les lectures et les écritures de classe excluent ces lignes |
+| `allowManagedColumns` | `boolean` | `false` | Autorise `created_at` / `updated_at` dans les données de `create`, `createMany`, `upsert`, `update` (sinon erreur). `deleted_at` reste toujours refusé |
+| `hooks` | `table` | `nil` | Un hook par événement : `{ beforeCreate = fn, afterBulkUpdate = fn, ... }` (voir [Hooks](/docs/api/model#hooks-lifecycle)) |
+| `scopes` | `table` | `nil` | Filtres réutilisables : `{ rich = function(b) b:where(...) end }`, appelables comme `User.rich()` |
+| `relations` | `function` | `nil` | `function(M) M.hasMany(...) end`, exécutée par `Model.applyRelations()` |
+| `adapter` | `OrvexAdapter` | adaptateur par défaut | Adaptateur de ce modèle (autre base, driver de test...) |
+| `cache` | `OrvexCache` | cache global | Cache propre à ce modèle (voir [Cache](/docs/guides/cache#un-cache-par-modèle)) |
 
 ### Types de champs disponibles
 
@@ -55,13 +58,13 @@ Cree un nouveau modele lie a une table MySQL.
 | `"date"` | Date (`"2024-03-15"`) |
 | `"datetime"` | Date et heure (`"2024-03-15 14:30:00"`) |
 | `"timestamp"` | Horodatage (`"2024-03-15 14:30:00"`) |
-| `"auto"` | Detection automatique (table → JSON, JSON string → table) |
+| `"auto"` | Détection automatique (table → JSON, JSON string → table) |
 
-Un autre type (une faute de frappe comme `"int"` ou `"text"`) leve une erreur des la definition du modele : `Field 'x': unknown type 'int' (supported: string, number, boolean, json, auto, date, datetime, timestamp)`.
+Un autre type (une faute de frappe comme `"int"` ou `"text"`) lève une erreur dès la définition du modèle : `Field 'x': unknown type 'int' (supported: string, number, boolean, json, auto, date, datetime, timestamp)`.
 
 ### Retour
 
-`OrvexModel` — Un objet modele avec toutes les methodes CRUD, le query builder, et les relations.
+`OrvexModel` — Un objet modèle avec toutes les méthodes CRUD, le query builder, et les relations.
 
 ### Exemple
 
@@ -79,9 +82,9 @@ local User = OrvexORM.model("users", {
 
 ## `ORM.transaction(fn, adapter?)` / `ORM.transaction(adapter?)`
 
-Cree un nouveau builder de transaction, ou execute une callback transactionnelle avec auto-commit. Seules les methodes `tx:*` font partie de la transaction ; lis le [guide Transactions](/docs/guides/transactions) avant d'ecrire une operation conditionnelle (transfert, achat).
+Crée un nouveau builder de transaction, ou exécute une callback transactionnelle avec auto-commit. Seules les méthodes `tx:*` font partie de la transaction ; lis le [guide Transactions](/docs/guides/transactions) avant d'écrire une opération conditionnelle (transfert, achat).
 
-### Mode callback (recommande)
+### Mode callback (recommandé)
 
 ```lua
 local success = OrvexORM.transaction(function(tx)
@@ -99,31 +102,31 @@ tx:update("vehicles", { owner = "license:abc" }, { plate = "ABC123" })
 local success = tx:commit()
 ```
 
-### Parametres
+### Paramètres
 
-| Parametre | Type | Requis | Description |
+| Paramètre | Type | Requis | Description |
 |---|---|---|---|
-| `fn` | `function` | Non | Callback recevant le transaction builder. Si fourni, auto-commit a la fin. Si elle leve une erreur, rien n'est envoye et l'erreur remonte. |
-| `adapter` | `OrvexAdapter` | Non | Adaptateur personnalise (utilise le defaut sinon). En mode callback, c'est le **2e** argument : `ORM.transaction(fn, adapter)`. |
+| `fn` | `function` | Non | Callback recevant le transaction builder. Si fourni, auto-commit à la fin. Si elle lève une erreur, rien n'est envoyé et l'erreur remonte. |
+| `adapter` | `OrvexAdapter` | Non | Adaptateur personnalisé (utilise le défaut sinon). En mode callback, c'est le **2e** argument : `ORM.transaction(fn, adapter)`. |
 
 ### Retour
 
-- Mode callback : `boolean` — `true` si la transaction a reussi. Selon le driver, un echec peut aussi lever une erreur (voir [commit](/docs/guides/transactions#txcommit--boolean)).
-- Mode builder : `OrvexTransaction` — Un objet transaction avec les methodes `insert`, `update`, `delete`, `upsert`, `addRaw`, `getQueries`, `commit`
+- Mode callback : `boolean` — `true` si la transaction a réussi. Selon le driver, un échec peut aussi lever une erreur (voir [commit](/docs/guides/transactions#txcommit--boolean)).
+- Mode builder : `OrvexTransaction` — Un objet transaction avec les méthodes `insert`, `update`, `delete`, `upsert`, `addRaw`, `getQueries`, `commit`
 
-Apres un commit reussi, le cache global est invalide pour chaque table ecrite.
+Après un commit réussi, le cache global est invalidé pour chaque table écrite.
 
 ---
 
 ## `ORM.enableCache(opts?)`
 
-Active le cache global avec un TTL optionnel. Le cache global garde au plus **1000 entrees** ; au-dela, les moins recemment lues sont evincees (LRU). Un resultat de plus de **5000 lignes** n'est pas mis en cache. Pour d'autres limites (`maxEntries`, `maxRows`), donne a un modele son propre cache (`opts.cache`, voir [Cache](/docs/guides/cache#un-cache-par-modele)).
+Active le cache global avec un TTL optionnel. Le cache global garde au plus **1000 entrées** ; au-delà, les moins récemment lues sont évincées (LRU). Un résultat de plus de **5000 lignes** n'est pas mis en cache. Pour d'autres limites (`maxEntries`, `maxRows`), donne à un modèle son propre cache (`opts.cache`, voir [Cache](/docs/guides/cache#un-cache-par-modèle)).
 
-### Parametres
+### Paramètres
 
-| Option | Type | Defaut | Description |
+| Option | Type | Défaut | Description |
 |---|---|---|---|
-| `ttl` | `number` | `60` | Duree de vie en secondes |
+| `ttl` | `number` | `60` | Durée de vie en secondes |
 
 Le cache vit dans la ressource qui l'active : avec `lib/import.lua`, chaque ressource a le sien.
 
@@ -137,7 +140,7 @@ OrvexORM.enableCache({ ttl = 30 })
 
 ## `ORM.disableCache()`
 
-Desactive et vide le cache global.
+Désactive et vide le cache global.
 
 ```lua
 OrvexORM.disableCache()
@@ -147,7 +150,7 @@ OrvexORM.disableCache()
 
 ## `ORM.flushCache()`
 
-Vide toutes les entrees du cache sans le desactiver.
+Vide toutes les entrées du cache sans le désactiver.
 
 ```lua
 OrvexORM.flushCache()
@@ -164,9 +167,9 @@ Retourne les statistiques du cache global.
 | Champ | Type | Description |
 |---|---|---|
 | `hits` | `number` | Nombre de lectures servies depuis le cache |
-| `misses` | `number` | Nombre de lectures qui ont interroge la base |
+| `misses` | `number` | Nombre de lectures qui ont interrogé la base |
 | `hitRate` | `number` | Ratio hits / (hits + misses) |
-| `entries` | `number` | Nombre d'entrees actuellement en cache |
+| `entries` | `number` | Nombre d'entrées actuellement en cache |
 | `maxEntries` | `number` | Taille maximale du cache (1000 pour le cache global) |
 
 ### Exemple
@@ -181,7 +184,7 @@ print(("Cache : %d hits, %d misses (%.0f%%), %d entrees")
 
 ## `ORM.setAdapter(adapter)`
 
-Remplace l'adaptateur de base de donnees par defaut (utilise par les modeles crees **apres** l'appel, les transactions, `raw`, `rawExec` et les migrations). Un adaptateur se construit avec la classe globale `OrvexAdapter`, disponible dans orvexorm et dans chaque ressource qui utilise `lib/import.lua` : `OrvexAdapter.new(driver, opts?)`.
+Remplace l'adaptateur de base de données par défaut (utilisé par les modèles créés **après** l'appel, les transactions, `raw`, `rawExec` et les migrations). Un adaptateur se construit avec la classe globale `OrvexAdapter`, disponible dans orvexorm et dans chaque ressource qui utilise `lib/import.lua` : `OrvexAdapter.new(driver, opts?)`.
 
 ```lua
 local MyDriver = {}
@@ -191,7 +194,7 @@ function MyDriver:execute(sql, params)   -- SELECT : retourne une liste de ligne
     return exports.oxmysql:executeSync(sql, params) or {}
 end
 
-function MyDriver:scalar(sql, params)    -- INSERT : id insere ; UPDATE / DELETE : lignes touchees
+function MyDriver:scalar(sql, params)    -- INSERT : id inséré ; UPDATE / DELETE : lignes touchées
     if sql:match("^%s*[Ii][Nn][Ss][Ee][Rr][Tt]") then
         return exports.oxmysql:insertSync(sql, params)
     end
@@ -207,33 +210,33 @@ OrvexORM.setAdapter(OrvexAdapter.new(setmetatable({}, MyDriver)))
 
 ### Contrat d'un driver
 
-| Methode | Obligatoire | Recoit | Retourne |
+| Méthode | Obligatoire | Reçoit | Retourne |
 |---|---|---|---|
-| `driver:execute(sql, params)` | Oui | requete et tableau de parametres | `table[]` : les lignes (`{}` si aucune) |
-| `driver:scalar(sql, params)` | Oui | requete d'ecriture | `INSERT` : l'id insere ; `UPDATE`/`DELETE` : le nombre de lignes touchees (`number` ou `{ affectedRows = n }`) |
-| `driver:transaction(queries)` | Non | `{ { query, values }, ... }` | `boolean` : `true` si tout a ete applique |
+| `driver:execute(sql, params)` | Oui | requête et tableau de paramètres | `table[]` : les lignes (`{}` si aucune) |
+| `driver:scalar(sql, params)` | Oui | requête d'écriture | `INSERT` : l'id inséré ; `UPDATE`/`DELETE` : le nombre de lignes touchées (`number` ou `{ affectedRows = n }`) |
+| `driver:transaction(queries)` | Non | `{ { query, values }, ... }` | `boolean` : `true` si tout a été appliqué |
 
-Sans `transaction`, l'adaptateur **refuse** les transactions : `OrvexORM.transaction`, `createMany` avec plusieurs jeux de cles et `createWith` levent une erreur (`this driver has no :transaction(), so a transaction cannot be atomic`). Pour accepter quand meme une execution requete par requete, **non atomique**, active-la explicitement :
+Sans `transaction`, l'adaptateur **refuse** les transactions : `OrvexORM.transaction`, `createMany` avec plusieurs jeux de clés et `createWith` lèvent une erreur (`this driver has no :transaction(), so a transaction cannot be atomic`). Pour accepter quand même une exécution requête par requête, **non atomique**, active-la explicitement :
 
 ```lua
 OrvexORM.setAdapter(OrvexAdapter.new(setmetatable({}, MyDriver), {
-    allowNonAtomicTransactions = true,  -- une requete en echec n'annule pas les precedentes
+    allowNonAtomicTransactions = true,  -- une requête en échec n'annule pas les précédentes
 }))
 ```
 
-Dans ce mode, un echec retourne `false`. Si des requetes etaient deja passees avant l'echec (commit partiel), la transaction invalide quand meme le cache de toutes les tables qu'elle touche (tout le cache pour une requete brute dont les tables sont inconnues) : aucune lecture ne peut servir de ligne perimee. La base, elle, garde ces modifications partielles. Les methodes du driver peuvent *yield* (`Citizen.Await`).
+Dans ce mode, un échec retourne `false`. Si des requêtes étaient déjà passées avant l'échec (commit partiel), la transaction invalide quand même le cache de toutes les tables qu'elle touche (tout le cache pour une requête brute dont les tables sont inconnues) : aucune lecture ne peut servir de ligne périmée. La base, elle, garde ces modifications partielles. Les méthodes du driver peuvent *yield* (`Citizen.Await`).
 
-Le driver livre est `OrvexMySQLDriver` (`OrvexAdapter.new(OrvexMySQLDriver.new())`), voir [Driver MySQL](/docs/installation#driver-mysql).
+Le driver livré est `OrvexMySQLDriver` (`OrvexAdapter.new(OrvexMySQLDriver.new())`), voir [Driver MySQL](/docs/installation#driver-mysql).
 
 ---
 
 ## `ORM.migrations(migrations)`
 
-Enregistre une liste de migrations a appliquer.
+Enregistre une liste de migrations à appliquer.
 
-### Parametres
+### Paramètres
 
-| Parametre | Type | Requis | Description |
+| Paramètre | Type | Requis | Description |
 |---|---|---|---|
 | `migrations` | `table[]` | Oui | Liste de migrations avec `name`, `up`, `down` |
 
@@ -242,7 +245,7 @@ Enregistre une liste de migrations a appliquer.
 ```lua
 OrvexORM.migrations({
     {
-        name = "001_create_users",
+        name = "maressource_001_create_users",
         up = function(schema)
             schema:create("users", function(t)
                 t:primaryString("identifier", 60)
@@ -261,17 +264,17 @@ OrvexORM.migrations({
 
 ## `ORM.migrate(adapter?)`
 
-Execute toutes les migrations en attente, dans l'ordre, dans un nouveau lot enregistre au nom de la ressource qui appelle (`GetCurrentResourceName()`). Le nom d'une migration est **unique sur toute la base** : un nom deja enregistre par une autre ressource leve une erreur avant toute execution. Prefixe donc tes noms avec le nom de ta ressource (`"garage_001_create_vehicles"`). **A la premiere migration en echec**, elle n'est pas enregistree, les suivantes ne sont pas lancees, et une erreur est levee : `[OrvexORM] Migration of migration '<nom>' failed (N migration(s) applied before it): <erreur du driver>`. Une requete pour laquelle le driver retourne `nil` compte comme un echec. Une migration appliquee dont la ligne de suivi ne peut pas etre ecrite leve aussi une erreur.
+Exécute toutes les migrations en attente, dans l'ordre, dans un nouveau lot enregistré au nom de la ressource qui appelle (`GetCurrentResourceName()`). Le nom d'une migration est **unique sur toute la base** : un nom déjà enregistré par une autre ressource lève une erreur avant toute exécution. Préfixe donc tes noms avec le nom de ta ressource (`"garage_001_create_vehicles"`). **À la première migration en échec**, elle n'est pas enregistrée, les suivantes ne sont pas lancées, et une erreur est levée : `[OrvexORM] Migration of migration '<nom>' failed (N migration(s) applied before it): <erreur du driver>`. Une requête pour laquelle le driver retourne `nil` compte comme un échec. Une migration appliquée dont la ligne de suivi ne peut pas être écrite lève aussi une erreur.
 
-### Parametres
+### Paramètres
 
-| Parametre | Type | Requis | Description |
+| Paramètre | Type | Requis | Description |
 |---|---|---|---|
-| `adapter` | `OrvexAdapter` | Non | Adaptateur personnalise (utilise le defaut sinon) |
+| `adapter` | `OrvexAdapter` | Non | Adaptateur personnalisé (utilise le défaut sinon) |
 
 ### Retour
 
-`number` — Le nombre de migrations appliquees.
+`number` — Le nombre de migrations appliquées.
 
 ### Exemple
 
@@ -286,25 +289,25 @@ CreateThread(function()
 end)
 ```
 
-:::caution DDL non transactionnel
-MySQL valide chaque `CREATE` / `ALTER` immediatement : si une migration contient plusieurs requetes et que la 3e echoue, les 2 premieres restent appliquees. Corrige la base a la main ou ecris des migrations d'une seule requete.
+:::caution[DDL non transactionnel]
+MySQL valide chaque `CREATE` / `ALTER` immédiatement : si une migration contient plusieurs requêtes et que la 3e échoue, les 2 premières restent appliquées. Corrige la base à la main ou écris des migrations d'une seule requête.
 :::
 
 ---
 
 ## `ORM.rollback(adapter?)`
 
-Annule le dernier lot de migrations **de la ressource qui appelle** (la plus recente d'abord). Seules les migrations que cette ressource a enregistrees (`OrvexORM.migrations`) et appliquees sont annulees : `rollback()` ne touche jamais les migrations d'une autre ressource. Si un `down` echoue, sa migration reste enregistree et une erreur est levee, comme pour `migrate()`.
+Annule le dernier lot de migrations **de la ressource qui appelle** (la plus récente d'abord). Seules les migrations que cette ressource a enregistrées (`OrvexORM.migrations`) et appliquées sont annulées : `rollback()` ne touche jamais les migrations d'une autre ressource. Si un `down` échoue, sa migration reste enregistrée et une erreur est levée, comme pour `migrate()`.
 
-### Parametres
+### Paramètres
 
-| Parametre | Type | Requis | Description |
+| Paramètre | Type | Requis | Description |
 |---|---|---|---|
-| `adapter` | `OrvexAdapter` | Non | Adaptateur personnalise (utilise le defaut sinon) |
+| `adapter` | `OrvexAdapter` | Non | Adaptateur personnalisé (utilise le défaut sinon) |
 
 ### Retour
 
-`number` — Le nombre de migrations annulees.
+`number` — Le nombre de migrations annulées.
 
 ### Exemple
 
@@ -317,21 +320,46 @@ end)
 
 ---
 
+## `ORM.schema()`
+
+Crée un `OrvexSchemaBuilder` autonome, le même objet que reçoivent les fonctions `up(schema)` et `down(schema)` d'une migration. Ses méthodes (`create`, `table`, `drop`, `dropIfExists`, `raw`) ne lancent aucune requête : elles collectent les instructions SQL, que `toSQL()` renvoie. Pratique pour relire le SQL d'une migration avant de l'appliquer.
+
+### Retour
+
+`OrvexSchemaBuilder` — Le builder de schéma. `toSQL()` renvoie une copie de la liste des instructions (`string[]`).
+
+### Exemple
+
+```lua
+local schema = OrvexORM.schema()
+schema:create("garages", function(t)
+    t:id()
+    t:string("name")
+end)
+schema:dropIfExists("old_garages")
+
+for _, sql in ipairs(schema:toSQL()) do
+    print(sql)  -- CREATE TABLE `garages` (...), puis DROP TABLE IF EXISTS `old_garages`
+end
+```
+
+---
+
 ## `ORM.raw(sql, params?)`
 
-Execute une requete SQL brute (SELECT) et retourne les lignes (`{}` si aucune). Les lignes sont des tables simples, pas des instances.
+Exécute une requête SQL brute (SELECT) et retourne les lignes (`{}` si aucune). Les lignes sont des tables simples, pas des instances.
 
 ```lua
 local rows = OrvexORM.raw("SELECT * FROM users WHERE money > ?", { 1000 })
 ```
 
-Si la requete ecrit (`INSERT`, `UPDATE`, `DELETE`...), le cache global est invalide pour la table ecrite, ou vide entierement quand la table ne peut pas etre determinee (jointures, sous-requetes complexes).
+Si la requête écrit (`INSERT`, `UPDATE`, `DELETE`...), le cache global est invalidé pour la table écrite, ou vidé entièrement quand la table ne peut pas être déterminée (jointures, sous-requêtes complexes).
 
 ---
 
 ## `ORM.rawExec(sql, params?)`
 
-Execute une requete SQL brute (INSERT/UPDATE/DELETE) et retourne ce que le driver renvoie : l'id insere pour un `INSERT`, le nombre de lignes touchees pour un `UPDATE` / `DELETE`. Invalide le cache global comme `ORM.raw`.
+Exécute une requête SQL brute (INSERT/UPDATE/DELETE) et retourne ce que le driver renvoie : l'id inséré pour un `INSERT`, le nombre de lignes touchées pour un `UPDATE` / `DELETE`. Invalide le cache global comme `ORM.raw`.
 
 ```lua
 local affected = OrvexORM.rawExec("UPDATE users SET money = money + ? WHERE job = ?", { 100, "police" })
@@ -342,18 +370,18 @@ print(affected .. " policier(s) paye(s)")
 
 ## `ORM.debug(enabled)`
 
-Active ou desactive le mode debug. Quand active, toutes les requetes SQL sont affichees dans la console.
+Active ou désactive le mode debug. Quand activé, toutes les requêtes SQL sont affichées dans la console.
 
 ```lua
 OrvexORM.debug(true)   -- Active les logs SQL
-OrvexORM.debug(false)  -- Desactive les logs
+OrvexORM.debug(false)  -- Désactive les logs
 ```
 
 ---
 
 ## `ORM.seed(fn)`
 
-Execute une fonction de seed pour remplir la base de donnees avec des donnees initiales.
+Exécute une fonction de seed pour remplir la base de données avec des données initiales.
 
 ```lua
 CreateThread(function()
@@ -369,18 +397,18 @@ end)
 
 ## `ORM.introspect(tableName, adapter?)`
 
-Analyse une table MySQL existante et retourne sa definition de champs et sa cle primaire. Utilise `DESCRIBE` en interne.
+Analyse une table MySQL existante et retourne sa définition de champs et sa clé primaire. Utilise `DESCRIBE` en interne.
 
-### Parametres
+### Paramètres
 
-| Parametre | Type | Requis | Description |
+| Paramètre | Type | Requis | Description |
 |---|---|---|---|
-| `tableName` | `string` | Oui | Nom de la table MySQL a analyser |
-| `adapter` | `OrvexAdapter` | Non | Adaptateur personnalise |
+| `tableName` | `string` | Oui | Nom de la table MySQL à analyser |
+| `adapter` | `OrvexAdapter` | Non | Adaptateur personnalisé |
 
 ### Retour
 
-`table<string, OrvexFieldType>, string` — Les champs detectes et le nom de la cle primaire.
+`table<string, OrvexFieldType>, string` — Les champs détectés et le nom de la clé primaire.
 
 ### Mapping des types MySQL
 
@@ -401,7 +429,7 @@ local fields, pk = OrvexORM.introspect("users")
 -- fields = { id = "number", name = "string", money = "number", ... }
 -- pk = "id"
 
--- Creer un modele automatiquement
+-- Créer un modèle automatiquement
 local User = OrvexORM.model("users", fields, { primaryKey = pk })
 ```
 
@@ -409,11 +437,11 @@ local User = OrvexORM.model("users", fields, { primaryKey = pk })
 
 ## `ORM.fromTable(tableName, opts?)`
 
-Raccourci qui combine `introspect()` et `model()` : analyse la table et cree le modele automatiquement.
+Raccourci qui combine `introspect()` et `model()` : analyse la table et crée le modèle automatiquement.
 
 ```lua
 local User = OrvexORM.fromTable("users")
--- Equivalent a :
+-- Équivalent à :
 -- local fields, pk = OrvexORM.introspect("users")
 -- local User = OrvexORM.model("users", fields, { primaryKey = pk })
 ```
@@ -422,7 +450,7 @@ local User = OrvexORM.fromTable("users")
 
 ## `ORM.unpack()`
 
-Retourne les fonctions les plus courantes pour eviter de repeter `OrvexORM.` partout.
+Retourne les fonctions les plus courantes pour éviter de répéter `OrvexORM.` partout.
 
 ### Retour
 

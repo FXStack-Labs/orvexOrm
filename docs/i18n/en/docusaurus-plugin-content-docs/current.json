@@ -7,8 +7,8 @@
     "message": "Guides",
     "description": "The label for category 'Guides' in sidebar 'docsSidebar'"
   },
-  "sidebar.docsSidebar.category.Reference API": {
+  "sidebar.docsSidebar.category.Référence API": {
     "message": "API Reference",
-    "description": "The label for category 'Reference API' in sidebar 'docsSidebar'"
+    "description": "The label for category 'Référence API' in sidebar 'docsSidebar'"
   }
 }

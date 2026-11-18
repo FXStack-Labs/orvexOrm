@@ -1,5 +1,8 @@
 ---
 sidebar_position: 9
+title: "Automatic JSON Columns — Lua ORM for FiveM"
+sidebar_label: "Automatic JSON Columns"
+description: "Store Lua tables as JSON with OrvexORM on FiveM: the json and auto field types, how they differ, writing, reading and the recommended MySQL column."
 ---
 
 # Automatic JSON Columns
@@ -48,7 +51,7 @@ print(player.inventory[1].item)     -- "bread"
 
 You don't have to do **anything** — the conversion is transparent.
 
-:::caution Invalid JSON in the database
+:::caution[Invalid JSON in the database]
 If a `"json"` column holds text that is not valid JSON (written by raw SQL or an external tool), reading it does not raise an error: the field keeps the **raw string** (as with `"auto"`) and a warning naming the field (never its content) is logged. Check `type(player.position) == "table"` before using it if the column can be written outside the ORM.
 :::
 
@@ -92,7 +95,7 @@ print(name.value)  -- "My RP Server" (string)
 | Reading a regular string | Decodes to table (may break) | Stays a string |
 | Validation | Checks that it's a table | No strict validation |
 
-:::tip Which one to choose?
+:::tip[Which one to choose?]
 - **`"json"`**: when the column **always** contains JSON (position, inventory, vehicle mods)
 - **`"auto"`**: when the column can contain **different types** of values (configurations, metadata)
 :::
@@ -158,7 +161,7 @@ for _, item in ipairs(inv.items) do
 end
 ```
 
-:::caution Transactions and raw SQL
+:::caution[Transactions and raw SQL]
 JSON encoding is done by the model. The `tx:insert` / `tx:update` methods of [transactions](/docs/guides/transactions) and `OrvexORM.raw` / `rawExec` do not go through the model: encode yourself with `json.encode(value)`, and decode the rows of `OrvexORM.raw` with `json.decode`.
 :::
 

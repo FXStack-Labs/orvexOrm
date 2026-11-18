@@ -1,5 +1,8 @@
 ---
 sidebar_position: 1
+title: "ORM Module: Main API — Lua ORM for FiveM"
+sidebar_label: "ORM"
+description: "Reference for the main OrvexORM module on FiveM: model, transaction, cache, migrations, raw SQL, introspection and the MySQL adapter in Lua."
 ---
 
 # ORM
@@ -12,7 +15,7 @@ The main module. This is the entry point of the library.
 print(OrvexORM.version)  -- version read from orvexorm's fxmanifest.lua
 ```
 
-:::info Async
+:::info[Async]
 Every function that touches the database (`transaction`, `migrate`, `rollback`, `raw`, `rawExec`, `seed` depending on its content, `introspect`, `fromTable`) waits for MySQL's answer: call them from a thread, an event or a command. See [Async and threads](/docs/getting-started#async-and-threads). `model`, `enableCache`, `debug`, `setAdapter`, `migrations` and `schema` run no query.
 :::
 
@@ -242,7 +245,7 @@ Registers a list of migrations to apply.
 ```lua
 OrvexORM.migrations({
     {
-        name = "001_create_users",
+        name = "myresource_001_create_users",
         up = function(schema)
             schema:create("users", function(t)
                 t:primaryString("identifier", 60)
@@ -286,7 +289,7 @@ CreateThread(function()
 end)
 ```
 
-:::caution DDL is not transactional
+:::caution[DDL is not transactional]
 MySQL commits each `CREATE` / `ALTER` immediately: if a migration has several statements and the 3rd one fails, the first 2 stay applied. Fix the database by hand or write single-statement migrations.
 :::
 
@@ -313,6 +316,31 @@ CreateThread(function()
     local count = OrvexORM.rollback()
     print(count .. " migration(s) rolled back")
 end)
+```
+
+---
+
+## `ORM.schema()`
+
+Creates a standalone `OrvexSchemaBuilder`, the same object that a migration's `up(schema)` and `down(schema)` functions receive. Its methods (`create`, `table`, `drop`, `dropIfExists`, `raw`) run no query: they collect SQL statements, which `toSQL()` returns. Handy for reading a migration's SQL before applying it.
+
+### Return
+
+`OrvexSchemaBuilder` — The schema builder. `toSQL()` returns a copy of the statement list (`string[]`).
+
+### Example
+
+```lua
+local schema = OrvexORM.schema()
+schema:create("garages", function(t)
+    t:id()
+    t:string("name")
+end)
+schema:dropIfExists("old_garages")
+
+for _, sql in ipairs(schema:toSQL()) do
+    print(sql)  -- CREATE TABLE `garages` (...), then DROP TABLE IF EXISTS `old_garages`
+end
 ```
 
 ---
