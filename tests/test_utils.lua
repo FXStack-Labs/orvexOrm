@@ -153,4 +153,19 @@ T.eq(okFloat, true, "float accepts a decimal number")
 local okFloatString = Validator.validate({ price = "cheap" }, { price = "float" })
 T.eq(okFloatString, false, "float rejects a string")
 
+-- ─── Test: error prefix ────────────────────────────────────────────
+
+T.section("error prefix")
+
+local HelpersLib = require("utils.helpers")
+local _, rawError = pcall(HelpersLib.raise, "something broke")
+T.eq(tostring(rawError):find("[OrvexORM] something broke", 1, true) ~= nil, true,
+    "Helpers.raise adds the [OrvexORM] prefix")
+local _, prefixedError = pcall(HelpersLib.raise, "[OrvexORM] already prefixed")
+local _, prefixCount = tostring(prefixedError):gsub("%[OrvexORM%]", "")
+T.eq(prefixCount, 1, "Helpers.raise does not repeat an existing prefix")
+local _, ensureError = pcall(HelpersLib.ensure, false, "check failed")
+T.eq(tostring(ensureError):find("[OrvexORM] check failed", 1, true) ~= nil, true,
+    "Helpers.ensure adds the [OrvexORM] prefix")
+
 T.finish()

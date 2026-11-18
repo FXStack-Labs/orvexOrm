@@ -40,6 +40,8 @@ T.section("adapter: driver without transaction, no opt-in")
 local refused = plainDriver()
 T.raises(function() Adapter.new(refused):transaction(queries) end,
     "transaction is refused with an error naming the opt-in", "allowNonAtomicTransactions")
+T.raises(function() Adapter.new(plainDriver()):transaction(queries) end,
+    "the refusal carries the [OrvexORM] prefix", "[OrvexORM] this driver has no :transaction()")
 T.eq(#refused.sent, 0, "nothing is sent when the transaction is refused")
 
 T.section("adapter: driver without transaction, explicit opt-in")

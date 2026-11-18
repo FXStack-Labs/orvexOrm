@@ -14,6 +14,9 @@ et le projet respecte le [versionnage semantique](https://semver.org/lang/fr/).
 
 ### Changements cassants
 
+- **Toutes les erreurs de la librairie commencent par `[OrvexORM]`**, y compris celles du query
+  builder, des migrations, de l'adaptateur et des drivers (avant : sans prefixe, ou `OrvexORM:`).
+  Du code qui compare un message d'erreur en entier doit etre adapte.
 - **Ecritures sans resultat.** Une ecriture de modele (`create`, `update`, `delete`, `increment`,
   `restore`...) dont le driver retourne `nil` leve maintenant
   `[OrvexORM] write on '<table>' failed: the driver returned no result`, au lieu de renvoyer une

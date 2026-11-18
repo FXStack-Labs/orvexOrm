@@ -39,7 +39,7 @@ end
 ---@return string[]
 local function libraryScripts()
     local count = GetNumResourceMetadata(ORVEX_RESOURCE, MANIFEST_KEY) or 0
-    assert(count > 0, ("OrvexORM: resource '%s' not found, add `dependency '%s'` to your fxmanifest")
+    assert(count > 0, ("[OrvexORM] resource '%s' not found, add `dependency '%s'` to your fxmanifest")
         :format(ORVEX_RESOURCE, ORVEX_RESOURCE))
     local scripts = {}
     for index = 0, count - 1 do
@@ -52,7 +52,7 @@ end
 ---@param path string
 local function runScript(path)
     local source = LoadResourceFile(ORVEX_RESOURCE, path)
-    assert(source, ("OrvexORM: cannot read @%s/%s"):format(ORVEX_RESOURCE, path))
+    assert(source, ("[OrvexORM] cannot read @%s/%s"):format(ORVEX_RESOURCE, path))
     local chunk = assert(load(source, ("@@%s/%s"):format(ORVEX_RESOURCE, path), "t", _ENV))
     chunk()
 end

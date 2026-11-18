@@ -52,7 +52,7 @@ ensure orvexorm
 ```
 
 :::caution[Important]
-Ta librairie MySQL (`oxmysql` ou `mysql-async`) doit **toujours** être démarrée avant `orvexorm` : la détection a lieu au premier appel, et si aucune des deux ne tourne, l'appel échoue avec `No MySQL library found. Ensure oxmysql or mysql-async is started before orvexorm.`
+Ta librairie MySQL (`oxmysql` ou `mysql-async`) doit **toujours** être démarrée avant `orvexorm` : la détection a lieu au premier appel, et si aucune des deux ne tourne, l'appel échoue avec `[OrvexORM] No MySQL library found. Ensure oxmysql or mysql-async is started before orvexorm.`
 :::
 
 ## Driver MySQL

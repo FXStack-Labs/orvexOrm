@@ -56,7 +56,7 @@ Every call that touches the database (`create`, `find`, `update`, `query():get()
 Outside a thread, the call fails with an explicit message:
 
 ```
-OrvexORM: database calls yield and must run inside Citizen.CreateThread, an event handler or another thread (...)
+[OrvexORM] database calls yield and must run inside Citizen.CreateThread, an event handler or another thread (...)
 ```
 
 ### Shape of a server script

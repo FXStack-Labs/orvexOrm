@@ -64,7 +64,7 @@ end
 ---@param opts? OrvexSchemaOpts
 ---@return OrvexSchema
 function Schema.new(fields, opts)
-    assert(type(fields) == "table", "Schema fields must be a table")
+    Helpers.ensure(type(fields) == "table", "Schema fields must be a table")
 
     local self = setmetatable({}, Schema)
     self.fields = fields

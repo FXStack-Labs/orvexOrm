@@ -68,10 +68,10 @@ end
 ---@return string
 local function nestedFailureMessage(tableName, cause, leftovers)
     if #leftovers == 0 then
-        return ("createWith('%s'): nested rows were not written, created rows removed: %s")
+        return ("[OrvexORM] createWith('%s'): nested rows were not written, created rows removed: %s")
             :format(tableName, tostring(cause))
     end
-    return ("createWith('%s'): nested rows were not written: %s; these created rows could not be removed: %s")
+    return ("[OrvexORM] createWith('%s'): nested rows were not written: %s; these created rows could not be removed: %s")
         :format(tableName, tostring(cause), table.concat(leftovers, "; "))
 end
 

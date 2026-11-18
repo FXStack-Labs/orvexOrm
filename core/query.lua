@@ -93,7 +93,7 @@ end
 local function whereKeysOf(method, where)
     local keys = sortedKeys(where)
     validateKeys(keys)
-    assert(#keys > 0, method .. " requires at least one WHERE condition")
+    Helpers.ensure(#keys > 0, method .. " requires at least one WHERE condition")
     checkWhereValues(method, keys, where)
     return keys
 end
@@ -106,7 +106,7 @@ local function sharedKeys(rows)
     local keys = sortedKeys(rows[1])
     local signature = table_concat(keys, ",")
     for i = 2, #rows do
-        assert(table_concat(sortedKeys(rows[i]), ",") == signature,
+        Helpers.ensure(table_concat(sortedKeys(rows[i]), ",") == signature,
             ("insertMany: row %d has a different key set than row 1 (group rows with Query.groupByKeySet)"):format(i))
     end
     return keys
@@ -142,7 +142,7 @@ end
 ---@return OrvexQueryResult
 function Query.insertMany(table_name, rows)
     assertId(table_name)
-    assert(#rows > 0, "insertMany requires at least one row")
+    Helpers.ensure(#rows > 0, "insertMany requires at least one row")
     local keys = sharedKeys(rows)
     validateKeys(keys)
     local rowPlace = "(" .. placeholders(#keys) .. ")"
@@ -219,7 +219,7 @@ end
 ---@return string
 local function limitClause(limit)
     if limit == nil then return "" end
-    assert(math.type(limit) == "integer" and limit > 0,
+    Helpers.ensure(math.type(limit) == "integer" and limit > 0,
         ("select limit must be a positive integer, got '%s'"):format(tostring(limit)))
     return " LIMIT " .. limit
 end

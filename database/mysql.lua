@@ -13,13 +13,13 @@
 
 -- luacheck: read globals GetResourceState
 
-local THREAD_REQUIRED = "OrvexORM: database calls yield and must run inside Citizen.CreateThread, "
+local THREAD_REQUIRED = "[OrvexORM] database calls yield and must run inside Citizen.CreateThread, "
     .. "an event handler or another thread"
 
-local MYSQL_ASYNC_TRANSACTION_REQUIRED = "OrvexORM: atomic transactions need mysql-async >= 3.3 "
+local MYSQL_ASYNC_TRANSACTION_REQUIRED = "[OrvexORM] atomic transactions need mysql-async >= 3.3 "
     .. "(MySQL.Async.transaction); upgrade mysql-async or switch to oxmysql"
 
-local MYSQL_ASYNC_READ_FAILED = "OrvexORM: mysql-async returned no result for a read query "
+local MYSQL_ASYNC_READ_FAILED = "[OrvexORM] mysql-async returned no result for a read query "
     .. "(the query most likely failed): %s"
 
 local Helpers = OrvexHelpers or require("utils.helpers")
@@ -200,7 +200,7 @@ function AutoDriver:_detect()
     elseif hasExport("mysql-async", "mysql_execute") then
         self._mode, self._async = "mysql-async", mysqlAsyncFromExports()
     else
-        error("No MySQL library found. Ensure oxmysql or mysql-async is started before orvexorm.")
+        error("[OrvexORM] No MySQL library found. Ensure oxmysql or mysql-async is started before orvexorm.")
     end
 end
 

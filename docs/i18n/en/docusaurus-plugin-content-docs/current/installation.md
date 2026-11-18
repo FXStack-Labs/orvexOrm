@@ -52,7 +52,7 @@ ensure orvexorm
 ```
 
 :::caution[Important]
-Your MySQL library (`oxmysql` or `mysql-async`) must **always** be started before `orvexorm`: detection happens on the first call, and if neither is running the call fails with `No MySQL library found. Ensure oxmysql or mysql-async is started before orvexorm.`
+Your MySQL library (`oxmysql` or `mysql-async`) must **always** be started before `orvexorm`: detection happens on the first call, and if neither is running the call fails with `[OrvexORM] No MySQL library found. Ensure oxmysql or mysql-async is started before orvexorm.`
 :::
 
 ## MySQL driver

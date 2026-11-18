@@ -106,7 +106,7 @@ end
 local function toNonNegativeInteger(n, label)
     local number = tonumber(n)
     local integer = number and math.tointeger(number)
-    assert(integer and integer >= 0, label .. " must be a non-negative integer")
+    Helpers.ensure(integer and integer >= 0, label .. " must be a non-negative integer")
     return integer
 end
 
@@ -115,7 +115,7 @@ end
 ---@return integer
 local function toPositiveInteger(n, label)
     local integer = toNonNegativeInteger(n, label)
-    assert(integer >= 1, label .. " must be >= 1")
+    Helpers.ensure(integer >= 1, label .. " must be >= 1")
     return integer
 end
 
@@ -124,7 +124,7 @@ end
 ---@return "ASC"|"DESC"
 local function normalizeDirection(direction, method)
     direction = type(direction) == "string" and direction:upper() or direction or "ASC"
-    assert(direction == "ASC" or direction == "DESC", method .. " direction must be ASC or DESC")
+    Helpers.ensure(direction == "ASC" or direction == "DESC", method .. " direction must be ASC or DESC")
     return direction
 end
 
@@ -160,23 +160,23 @@ end
 ---@return any[] params
 local function buildCondition(field, operator, value)
     assertId(field)
-    assert(type(operator) == "string", ("Invalid SQL operator: '%s'"):format(tostring(operator)))
+    Helpers.ensure(type(operator) == "string", ("Invalid SQL operator: '%s'"):format(tostring(operator)))
     local op = operator:upper()
     assertOp(op)
     local column = quoteId(field)
 
     if op == "IN" or op == "NOT IN" then
-        assert(type(value) == "table" and #value > 0, op .. " requires a non-empty array")
+        Helpers.ensure(type(value) == "table" and #value > 0, op .. " requires a non-empty array")
         ensure(#value <= Builder.MAX_IN_VALUES,
             ("%s('%s') accepts at most %d values (Builder.MAX_IN_VALUES), got %d")
                 :format(op, field, Builder.MAX_IN_VALUES, #value))
         local list = bindableList(field, op, value)
         return column .. " " .. op .. " (" .. Helpers.placeholders(#list) .. ")", list
     elseif op == "BETWEEN" then
-        assert(type(value) == "table" and #value == 2, "BETWEEN requires a table with 2 values")
+        Helpers.ensure(type(value) == "table" and #value == 2, "BETWEEN requires a table with 2 values")
         return column .. " BETWEEN ? AND ?", bindableList(field, op, value)
     elseif op == "IS" or op == "IS NOT" then
-        assert(value == "NULL", "IS/IS NOT only supports NULL (use whereNull / whereNotNull)")
+        Helpers.ensure(value == "NULL", "IS/IS NOT only supports NULL (use whereNull / whereNotNull)")
         return column .. " " .. op .. " NULL", {}
     end
     ensureBindable(value, ("where('%s', '%s')"):format(field, op))
@@ -234,17 +234,17 @@ local function addWhere(self, method, orFlag, field, ...)
         return self
     end
 
-    assert(type(field) == "string" and argc >= 1, ("Invalid %s() arguments"):format(method))
+    Helpers.ensure(type(field) == "string" and argc >= 1, ("Invalid %s() arguments"):format(method))
 
     if argc == 1 then
         local value = ...
-        assert(value ~= nil, ("%s('%s'): value is nil, use whereNull() / whereNotNull() for NULL checks")
+        Helpers.ensure(value ~= nil, ("%s('%s'): value is nil, use whereNull() / whereNotNull() for NULL checks")
             :format(method, field))
         return pushWhere(self, orFlag, equalityOrMarker(field, value))
     end
 
     local operator, value = ...
-    assert(value ~= nil, ("%s('%s'): value is nil, use whereNull() / whereNotNull() for NULL checks")
+    Helpers.ensure(value ~= nil, ("%s('%s'): value is nil, use whereNull() / whereNotNull() for NULL checks")
         :format(method, field))
     return pushWhere(self, orFlag, buildCondition(field, operator, value))
 end
@@ -335,10 +335,10 @@ end
 ---@param values any[]
 local function addIn(self, method, operator, column, values)
     assertId(column)
-    assert(type(values) == "table",
+    Helpers.ensure(type(values) == "table",
         ("%s('%s') requires an array of values, got %s (use %sSub() for a subquery)")
             :format(method, column, type(values), method))
-    assert(#values > 0, method .. " requires a non-empty array")
+    Helpers.ensure(#values > 0, method .. " requires a non-empty array")
     return andWhere(self, buildCondition(column, operator, values))
 end
 
@@ -352,7 +352,7 @@ end
 ---@param subParams? any[]
 local function addInSub(self, method, operator, column, subSQL, subParams)
     assertId(column)
-    assert(type(subSQL) == "string", ("%s('%s') requires a SQL string"):format(method, column))
+    Helpers.ensure(type(subSQL) == "string", ("%s('%s') requires a SQL string"):format(method, column))
     return andWhere(self, quoteId(column) .. " " .. operator .. " (" .. subSQL .. ")", subParams or {})
 end
 
@@ -969,7 +969,7 @@ function Builder:chunkById(size, callback, column)
         if remaining then remaining = remaining - limit end
 
         lastKey = results[#results][key]
-        assert(lastKey ~= nil, ("chunkById: column '%s' is missing from the results"):format(key))
+        Helpers.ensure(lastKey ~= nil, ("chunkById: column '%s' is missing from the results"):format(key))
     end
 end
 

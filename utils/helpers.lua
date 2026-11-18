@@ -79,9 +79,15 @@ local function callerLevel()
     end
 end
 
---- Raises `message` at the caller's position (see above).
+local ERROR_PREFIX = "[OrvexORM] "
+
+--- Raises `message` at the caller's position (see above), with the
+--- "[OrvexORM] " prefix every library error carries.
 ---@param message string
 function Helpers.raise(message)
+    if message:sub(1, #ERROR_PREFIX) ~= ERROR_PREFIX then
+        message = ERROR_PREFIX .. message
+    end
     error(message, callerLevel() - 1)
 end
 
@@ -111,7 +117,7 @@ end
 ---@param name string
 function Helpers.assertSafeIdentifier(name)
     if _safeIdentifiers[name] then return end
-    assert(isSafeIdentifier(name), ("Invalid SQL identifier: '%s'"):format(tostring(name)))
+    Helpers.ensure(isSafeIdentifier(name), ("Invalid SQL identifier: '%s'"):format(tostring(name)))
     _safeIdentifiers[name] = true
 end
 
@@ -126,7 +132,7 @@ Helpers.VALID_OPERATORS = {
 
 ---@param op string
 function Helpers.assertValidOperator(op)
-    assert(Helpers.VALID_OPERATORS[string_upper(op)],
+    Helpers.ensure(Helpers.VALID_OPERATORS[string_upper(op)],
         ("Invalid SQL operator: '%s'"):format(tostring(op)))
 end
 
@@ -230,7 +236,7 @@ end
 function Helpers.quoteId(name)
     local cached = _quotedIdentifiers[name]
     if cached then return cached end
-    assert(type(name) == "string" and name ~= "",
+    Helpers.ensure(type(name) == "string" and name ~= "",
         ("Invalid SQL identifier: '%s'"):format(tostring(name)))
 
     local parts = {}

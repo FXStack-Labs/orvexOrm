@@ -1,5 +1,7 @@
 -- database/adapter.lua
 
+local Helpers = OrvexHelpers or require("utils.helpers")
+
 ---@class OrvexAdapterOptions
 ---@field allowNonAtomicTransactions? boolean run transactions query by query when the driver has no :transaction()
 
@@ -9,7 +11,7 @@
 local Adapter = {}
 Adapter.__index = Adapter
 
-local NON_ATOMIC_REFUSED = "OrvexORM: this driver has no :transaction(), so a transaction cannot be atomic. "
+local NON_ATOMIC_REFUSED = "[OrvexORM] this driver has no :transaction(), so a transaction cannot be atomic. "
     .. "Implement driver:transaction(queries), or accept partial commits explicitly with "
     .. "Adapter.new(driver, { allowNonAtomicTransactions = true })"
 
@@ -17,9 +19,9 @@ local NON_ATOMIC_REFUSED = "OrvexORM: this driver has no :transaction(), so a tr
 ---@param opts? OrvexAdapterOptions
 ---@return OrvexAdapter
 function Adapter.new(driver, opts)
-    assert(driver, "Adapter requires a driver")
-    assert(driver.execute, "Driver must implement :execute()")
-    assert(driver.scalar, "Driver must implement :scalar()")
+    Helpers.ensure(driver, "Adapter requires a driver")
+    Helpers.ensure(driver.execute, "Driver must implement :execute()")
+    Helpers.ensure(driver.scalar, "Driver must implement :scalar()")
     return setmetatable({
         driver = driver,
         allowNonAtomicTransactions = (opts and opts.allowNonAtomicTransactions) == true,

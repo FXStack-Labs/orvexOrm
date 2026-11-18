@@ -101,6 +101,9 @@ print("\n== oxmysql_export: detection ==")
 assert_error(function() newDriver():_detect() end, "No MySQL library found",
     "no database resource started -> clear error (export proxies are not enough)")
 
+assert_error(function() newDriver():_detect() end, "[OrvexORM] No MySQL library found",
+    "the detection error carries the [OrvexORM] prefix")
+
 resourceStates.oxmysql = "started"
 local driver = newDriver()
 driver:_detect()

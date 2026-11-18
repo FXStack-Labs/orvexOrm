@@ -66,7 +66,7 @@ local function defaultLiteral(columnName, default)
     elseif Helpers.isFiniteNumber(default) then
         return tostring(default)
     end
-    error(("Invalid DEFAULT for column '%s': expected a string, a boolean or a finite number, got %s"):format(
+    error(("[OrvexORM] Invalid DEFAULT for column '%s': expected a string, a boolean or a finite number, got %s"):format(
         columnName, type(default) == "number" and tostring(default) or type(default)
     ), 0)
 end
@@ -295,7 +295,7 @@ end
 ---@return OrvexTableBuilder
 function TableBuilder:string(name, length)
     assertId(name)
-    assert(not length or isVarcharLength(length), VARCHAR_LENGTH_MESSAGE)
+    Helpers.ensure(not length or isVarcharLength(length), VARCHAR_LENGTH_MESSAGE)
     local colType = length and ("VARCHAR(%d)"):format(length) or "VARCHAR(255)"
     self._columns[#self._columns + 1] = {
         name = name,
@@ -442,7 +442,7 @@ end
 function TableBuilder:primaryString(name, length)
     length = length or 60
     assertId(name)
-    assert(isVarcharLength(length), VARCHAR_LENGTH_MESSAGE)
+    Helpers.ensure(isVarcharLength(length), VARCHAR_LENGTH_MESSAGE)
     self._columns[#self._columns + 1] = {
         name    = name,
         primary = true,
@@ -456,7 +456,7 @@ end
 ---@return OrvexTableBuilder
 function TableBuilder:enum(name, values)
     assertId(name)
-    assert(type(values) == "table" and #values > 0, "enum requires at least one value")
+    Helpers.ensure(type(values) == "table" and #values > 0, "enum requires at least one value")
     local quoted = {}
     for _, v in ipairs(values) do
         quoted[#quoted + 1] = Helpers.quoteLiteral(v)
@@ -538,8 +538,8 @@ function TableBuilder:foreignKey(column, refTable, refColumn, opts)
     local VALID_ACTIONS = { CASCADE = true, RESTRICT = true, ["SET NULL"] = true, ["NO ACTION"] = true, ["SET DEFAULT"] = true }
     local onDelete = (opts.onDelete or "CASCADE"):upper()
     local onUpdate = (opts.onUpdate or "CASCADE"):upper()
-    assert(VALID_ACTIONS[onDelete], ("Invalid ON DELETE action: '%s'"):format(onDelete))
-    assert(VALID_ACTIONS[onUpdate], ("Invalid ON UPDATE action: '%s'"):format(onUpdate))
+    Helpers.ensure(VALID_ACTIONS[onDelete], ("Invalid ON DELETE action: '%s'"):format(onDelete))
+    Helpers.ensure(VALID_ACTIONS[onUpdate], ("Invalid ON UPDATE action: '%s'"):format(onUpdate))
     self._foreignKeys[#self._foreignKeys + 1] = {
         column    = column,
         refTable  = refTable,
