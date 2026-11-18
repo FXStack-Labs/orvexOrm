@@ -2,6 +2,7 @@
 
 local Helpers   = OrvexHelpers or require("utils.helpers")
 local CacheLib  = OrvexCache or require("utils.cache")
+local Logger    = OrvexLogger or require("utils.logger")
 
 local assertId = Helpers.assertSafeIdentifier
 local assertOp = Helpers.assertValidOperator
@@ -38,6 +39,9 @@ local UNBOUNDED_LIMIT = "18446744073709551615"
 ---@field private _having? string
 ---@field private _havingParams any[]
 ---@field private _orderBy? string
+---@field private _orderColumn? string column of the last orderBy, for the paging tie-breaker
+---@field private _orderDirection? "ASC"|"DESC"
+---@field private _primaryKey? string unique key that makes OFFSET paging deterministic
 ---@field private _limit? integer
 ---@field private _offset? integer
 ---@field private _cache? OrvexCache
@@ -59,8 +63,9 @@ Builder.MAX_IN_VALUES = 10000
 ---@param adapter OrvexAdapter
 ---@param wrapFn? fun(row: table): OrvexInstance
 ---@param cache? OrvexCache
+---@param primaryKey? string orders chunk() / paginate() when no order makes them deterministic
 ---@return OrvexBuilder
-function Builder.new(tableName, adapter, wrapFn, cache)
+function Builder.new(tableName, adapter, wrapFn, cache, primaryKey)
     assertId(tableName)
     local self = setmetatable({}, Builder)
     self._table     = tableName
@@ -78,6 +83,7 @@ function Builder.new(tableName, adapter, wrapFn, cache)
     self._limit     = nil
     self._offset    = nil
     self._cache     = cache
+    self._primaryKey = primaryKey
     return self
 end
 
@@ -161,6 +167,9 @@ local function buildCondition(field, operator, value)
 
     if op == "IN" or op == "NOT IN" then
         assert(type(value) == "table" and #value > 0, op .. " requires a non-empty array")
+        ensure(#value <= Builder.MAX_IN_VALUES,
+            ("%s('%s') accepts at most %d values (Builder.MAX_IN_VALUES), got %d")
+                :format(op, field, Builder.MAX_IN_VALUES, #value))
         local list = bindableList(field, op, value)
         return column .. " " .. op .. " (" .. Helpers.placeholders(#list) .. ")", list
     elseif op == "BETWEEN" then
@@ -330,9 +339,6 @@ local function addIn(self, method, operator, column, values)
         ("%s('%s') requires an array of values, got %s (use %sSub() for a subquery)")
             :format(method, column, type(values), method))
     assert(#values > 0, method .. " requires a non-empty array")
-    assert(#values <= Builder.MAX_IN_VALUES,
-        ("%s('%s') accepts at most %d values (Builder.MAX_IN_VALUES), got %d")
-            :format(method, column, Builder.MAX_IN_VALUES, #values))
     return andWhere(self, buildCondition(column, operator, values))
 end
 
@@ -484,6 +490,8 @@ end
 local function setOrder(self, column, direction)
     assertId(column)
     self._orderBy = quoteId(column) .. " " .. direction
+    self._orderColumn = column
+    self._orderDirection = direction
     return self
 end
 
@@ -718,53 +726,69 @@ end
 
 -- ─── Terminal methods ──────────────────────────────────────────────
 
----@private
-function Builder:_cachedExecute(sql, params)
-    if self._cache and self._cache:isEnabled() then
-        local cacheKey = CacheLib.makeKey(sql, params)
-        local cached, hit = self._cache:get(cacheKey)
-        if hit then
-            return cached or {}, true
-        end
-
-        local rows = self._adapter:execute(sql, params)
-        self._cache:set(cacheKey, rows)
-        return rows or {}, true
+--- Read-through SELECT shared by the builder and the model's fast path.
+--- Only statements that reach the driver are logged: cache hits stay quiet.
+---@param cache? OrvexCache
+---@param adapter OrvexAdapter
+---@param sql string
+---@param params any[]
+---@return table[] rows
+---@return boolean shared true when the rows live in the cache
+function Builder.fetchRows(cache, adapter, sql, params)
+    if not (cache and cache:isEnabled()) then
+        Logger.query(sql, params)
+        return adapter:execute(sql, params) or {}, false
     end
 
-    return self._adapter:execute(sql, params) or {}, false
+    local cacheKey = CacheLib.makeKey(sql, params)
+    local cached, hit = cache:get(cacheKey)
+    if hit then return cached or {}, true end
+
+    -- The driver call yields: a write may invalidate the table meanwhile,
+    -- and the snapshot then keeps these pre-write rows out of the cache.
+    local snapshot = cacheKey and cache:snapshot(cacheKey)
+    Logger.query(sql, params)
+    local rows = adapter:execute(sql, params) or {}
+    if not snapshot then return rows, false end
+    return rows, cache:setIfFresh(cacheKey, rows, snapshot)
+end
+
+--- Wraps every row. Shared rows live in the cache, so copies are wrapped:
+--- wrapping decodes JSON fields and attaches a metatable in place, which
+--- would corrupt the cached entry for subsequent hits.
+---@param rows table[]
+---@param shared boolean
+---@param wrapFn fun(row: table): OrvexInstance
+---@return OrvexInstance[]
+function Builder.wrapRows(rows, shared, wrapFn)
+    local results = {}
+    for i, row in ipairs(rows) do
+        results[i] = wrapFn(shared and Helpers.shallowCopy(row) or row)
+    end
+    return results
+end
+
+---@private
+function Builder:_cachedExecute(sql, params)
+    return Builder.fetchRows(self._cache, self._adapter, sql, params)
 end
 
 ---@return OrvexInstance[]
 function Builder:get()
     local sql, params = self:_buildSQL()
     local rows, shared = self:_cachedExecute(sql, params)
-
     if self._wrapFn then
-        local results = {}
-        -- When rows live in the cache, wrap copies: wrapping decodes JSON
-        -- fields and attaches a metatable in place, which would corrupt
-        -- the cached entry for subsequent hits.
-        if shared then
-            for i, row in ipairs(rows) do
-                results[i] = self._wrapFn(Helpers.shallowCopy(row))
-            end
-        else
-            for i, row in ipairs(rows) do
-                results[i] = self._wrapFn(row)
-            end
-        end
-        return results
+        return Builder.wrapRows(rows, shared, self._wrapFn)
     end
-
     return rows
 end
 
+--- Runs on a clone: the builder keeps no LIMIT and can be reused.
 ---@return OrvexInstance|nil
 function Builder:first()
-    self._limit = 1
-    local results = self:get()
-    return results[1] or nil
+    local probe = self:clone()
+    probe._limit = 1
+    return probe:get()[1]
 end
 
 ---@return integer
@@ -840,6 +864,25 @@ function Builder:exists()
     return #rows > 0
 end
 
+--- Without a total order, MySQL may return rows in a different order for
+--- each OFFSET page, repeating or skipping rows. Pages are ordered by the
+--- primary key, or by it after the caller's column to break ties. Grouped,
+--- DISTINCT and HAVING queries keep their own order: MySQL rejects an ORDER BY
+--- on a column outside the GROUP BY or the select list (errors 1055 and 3065).
+---@param self OrvexBuilder a clone the paging owns
+---@return OrvexBuilder
+local function withStableOrder(self)
+    local pk = self._primaryKey
+    if not pk or self._groupBy or self._distinct or self._having then return self end
+    local qualifiedKey = self._table .. "." .. pk
+    local column = self._orderColumn
+    if not column then return setOrder(self, qualifiedKey, "ASC") end
+    if column ~= pk and column ~= qualifiedKey then
+        self._orderBy = self._orderBy .. ", " .. quoteId(qualifiedKey) .. " " .. self._orderDirection
+    end
+    return self
+end
+
 --- Scans run on uncached clones: caching every chunk of a full-table scan
 --- would only evict useful entries.
 ---@private
@@ -867,7 +910,7 @@ end
 ---@param callback fun(rows: OrvexInstance[], chunkIndex: integer): boolean?
 function Builder:chunk(size, callback)
     size = toPositiveInteger(size, "chunk size")
-    local scanner = self:_scanner()
+    local scanner = withStableOrder(self:_scanner())
     local chunkIndex = 0
     local currentOffset = self._offset or 0
     local remaining = self._limit
@@ -945,9 +988,10 @@ function Builder:paginate(page, perPage)
 
     local total = self:count()
 
-    self._limit = perPage
-    self._offset = (page - 1) * perPage
-    local data = self:get()
+    local pageQuery = withStableOrder(self:clone())
+    pageQuery._limit = perPage
+    pageQuery._offset = (page - 1) * perPage
+    local data = pageQuery:get()
 
     local lastPage = math.ceil(total / perPage)
     if lastPage < 1 then lastPage = 1 end

@@ -233,5 +233,39 @@ local disabled = Cache.new({ enabled = false })
 disabled:set("k", 1)
 check(not isHit(disabled, "k") and disabled:size() == 0, "disabled cache stores nothing")
 
+local fresh = Cache.new({ ttl = 60, enabled = true })
+local usersKey = "SELECT * FROM users WHERE id = ?:1"
+local token = fresh:snapshot(usersKey)
+check(fresh:setIfFresh(usersKey, { "rows" }, token) and isHit(fresh, usersKey),
+    "setIfFresh stores when nothing was invalidated since the snapshot")
+
+token = fresh:snapshot(usersKey)
+fresh:invalidateTable("users")
+check(not fresh:setIfFresh(usersKey, { "stale" }, token) and not isHit(fresh, usersKey),
+    "setIfFresh drops a result whose table was invalidated since the snapshot")
+
+token = fresh:snapshot(usersKey)
+fresh:invalidateTable("vehicles")
+check(fresh:setIfFresh(usersKey, { "rows" }, token), "invalidating another table keeps the snapshot fresh")
+
+local anyKey = "SHOW TABLES"
+token = fresh:snapshot(anyKey)
+fresh:invalidateTable("vehicles")
+check(not fresh:setIfFresh(anyKey, { "stale" }, token),
+    "a key with unknown tables goes stale on any table invalidation")
+
+token = fresh:snapshot(usersKey)
+fresh:flush()
+check(not fresh:setIfFresh(usersKey, { "stale" }, token), "a flush makes every snapshot stale")
+
+local joinKey = "SELECT * FROM orders JOIN users ON users.id = orders.user_id"
+token = fresh:snapshot(joinKey)
+fresh:invalidateTable("`db`.`users`")
+check(not fresh:setIfFresh(joinKey, { "stale" }, token), "a joined table invalidation makes the snapshot stale")
+
+token = fresh:snapshot("custom", { "Vehicles" })
+fresh:invalidateTable("vehicles")
+check(not fresh:setIfFresh("custom", { "stale" }, token), "explicit snapshot tables are honoured")
+
 print(("\n== Results: %d passed, %d failed ==\n"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

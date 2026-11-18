@@ -203,15 +203,6 @@ function ModelRelations.installQueries(M, ctx)
         return byKey
     end
 
-    ---@param instance OrvexInstance
-    ---@param relationNames string[]
-    function M._eagerLoad(instance, relationNames)
-        for _, name in ipairs(relationNames) do
-            if relations[name] then
-                instance[name] = instance:get(name)
-            end
-        end
-    end
 
     ---@param instances OrvexInstance[]
     ---@param name string
@@ -240,9 +231,15 @@ function ModelRelations.installQueries(M, ctx)
     ---@param relationNames string[]
     function M._eagerLoadMany(instances, relationNames)
         for _, name in ipairs(relationNames) do
-            local rel = relations[name]
-            if rel then eagerLoadRelation(instances, name, rel) end
+            eagerLoadRelation(instances, name, requireRelation(name))
         end
+    end
+
+    --- Same path as findAll: one eager-loading implementation.
+    ---@param instance OrvexInstance
+    ---@param relationNames string[]
+    function M._eagerLoad(instance, relationNames)
+        M._eagerLoadMany({ instance }, relationNames)
     end
 
     ---@param relationName string

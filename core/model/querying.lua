@@ -50,7 +50,7 @@ end
 ---@param where? table<string, any>
 ---@return OrvexBuilder
 local function filtered(M, where)
-    local b = M.query()
+    local b = M._queryFor(where)
     if where then b:where(where) end
     return b
 end
@@ -58,11 +58,16 @@ end
 ---@param M OrvexModel
 ---@param ctx OrvexInstanceContext
 function Querying.install(M, ctx)
-    local tableName, adapter, cache = ctx.tableName, ctx.adapter, ctx.cache
+    local tableName, adapter, cache, primaryKey = ctx.tableName, ctx.adapter, ctx.cache, ctx.primaryKey
+
+    ---@return OrvexBuilder
+    local function newBuilder()
+        return Builder.new(tableName, adapter, M._wrapRow, cache, primaryKey)
+    end
 
     ---@return OrvexBuilder
     function M.query()
-        local b = Builder.new(tableName, adapter, M._wrapRow, cache)
+        local b = newBuilder()
         if ctx.softDelete then
             b:constrain(function(q) q:whereNull("deleted_at") end)
         end
@@ -71,12 +76,22 @@ function Querying.install(M, ctx)
 
     ---@return OrvexBuilder
     function M.withTrashed()
-        return Builder.new(tableName, adapter, M._wrapRow, cache)
+        return newBuilder()
+    end
+
+    --- Base builder for a where table: an explicit `deleted_at` condition
+    --- means the caller is looking at trashed rows on purpose, so the soft
+    --- delete filter is not added. Shared by find/findAll and the shortcuts.
+    ---@param where? table<string, any>
+    ---@return OrvexBuilder
+    function M._queryFor(where)
+        if where and where.deleted_at ~= nil then return M.withTrashed() end
+        return M.query()
     end
 
     ---@return OrvexBuilder
     function M.onlyTrashed()
-        local b = Builder.new(tableName, adapter, M._wrapRow, cache)
+        local b = newBuilder()
         b:constrain(function(q) q:whereNotNull("deleted_at") end)
         return b
     end

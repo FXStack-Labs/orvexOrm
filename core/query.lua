@@ -73,6 +73,20 @@ local function whereClause(keys, where, params, nullColumns)
     return " WHERE " .. table_concat(parts, " AND ")
 end
 
+--- `` , `k` = ?`` for each extra SET column (e.g. updated_at stamped by
+--- the ORM), values appended to `params`.
+---@param extraSet? table<string, any>
+---@param params any[] appended in place
+---@return string
+local function extraAssignments(extraSet, params)
+    if not extraSet then return "" end
+    local keys = sortedKeys(extraSet)
+    validateKeys(keys)
+    local parts = equalities(keys, extraSet, params)
+    if #parts == 0 then return "" end
+    return ", " .. table_concat(parts, ", ")
+end
+
 ---@param method string
 ---@param where table<string, any>
 ---@return string[] keys
@@ -169,6 +183,38 @@ function Query.groupByKeySet(rows)
     return groups
 end
 
+--- Rows per multi-row INSERT. MySQL refuses a prepared statement with more
+--- than MAX_PLACEHOLDERS placeholders, and a huge VALUES list can exceed
+--- max_allowed_packet: insertBatches splits below both.
+Query.MAX_INSERT_ROWS = 1000
+local MAX_PLACEHOLDERS = 65535
+
+---@param group table[] rows sharing one key set
+---@param rowsPerSlice integer
+---@param out table[][] appended in place
+local function appendSlices(group, rowsPerSlice, out)
+    for first = 1, #group, rowsPerSlice do
+        out[#out + 1] = table.move(group, first, math.min(first + rowsPerSlice - 1, #group), 1, {})
+    end
+end
+
+--- `groupByKeySet(rows)`, with each group split into insertMany-sized
+--- slices: at most `Query.MAX_INSERT_ROWS` rows and `maxPlaceholders`
+--- (default 65535) bound values per slice.
+---@param rows table[]
+---@param maxPlaceholders? integer
+---@return table[][]
+function Query.insertBatches(rows, maxPlaceholders)
+    maxPlaceholders = maxPlaceholders or MAX_PLACEHOLDERS
+    local slices = {}
+    for _, group in ipairs(Query.groupByKeySet(rows)) do
+        local columns = math.max(#sortedKeys(group[1]), 1)
+        local rowsPerSlice = math.max(math.min(Query.MAX_INSERT_ROWS, maxPlaceholders // columns), 1)
+        appendSlices(group, rowsPerSlice, slices)
+    end
+    return slices
+end
+
 ---@param limit any
 ---@return string
 local function limitClause(limit)
@@ -206,6 +252,7 @@ function Query.update(table_name, data, where, nullColumns)
     assertId(table_name)
     local setKeys   = sortedKeys(data)
     validateKeys(setKeys)
+    Helpers.ensure(#setKeys > 0, ("update('%s') requires at least one column to set"):format(table_name))
     local whereKeys = whereKeysOf("update", where)
 
     local params = {}
@@ -237,16 +284,19 @@ end
 --- Clears `deleted_at` on the soft-deleted rows matching `where`.
 ---@param table_name string
 ---@param where table<string, any>
+---@param extraSet? table<string, any> other columns to set, e.g. { updated_at = now }
 ---@return OrvexQueryResult
-function Query.restore(table_name, where)
+function Query.restore(table_name, where, extraSet)
     assertId(table_name)
     local keys = whereKeysOf("restore", where)
 
     local params = {}
+    local extra = extraAssignments(extraSet, params)
     local clauses = equalities(keys, where, params)
 
     return {
-        sql = "UPDATE " .. quoteId(table_name) .. " SET `deleted_at` = NULL WHERE " .. table_concat(clauses, " AND "),
+        sql = "UPDATE " .. quoteId(table_name) .. " SET `deleted_at` = NULL" .. extra
+            .. " WHERE " .. table_concat(clauses, " AND "),
         params = params,
     }
 end
@@ -316,8 +366,9 @@ end
 ---@param amount number
 ---@param where table<string, any>
 ---@param nullColumns? string[]
+---@param extraSet? table<string, any>
 ---@return OrvexQueryResult
-local function buildAdjust(table_name, column, op, amount, where, nullColumns)
+local function buildAdjust(table_name, column, op, amount, where, nullColumns, extraSet)
     assertId(table_name)
     assertId(column)
     local method = Query.adjustMethod(op)
@@ -326,21 +377,24 @@ local function buildAdjust(table_name, column, op, amount, where, nullColumns)
     local whereKeys = whereKeysOf(method, where)
     local params = { amount }
     local target = quoteId(column)
+    local extra = extraAssignments(extraSet, params)
     return {
-        sql = "UPDATE " .. quoteId(table_name) .. " SET " .. target .. " = " .. target .. " " .. op .. " ?"
+        sql = "UPDATE " .. quoteId(table_name) .. " SET " .. target .. " = " .. target .. " " .. op .. " ?" .. extra
             .. whereClause(whereKeys, where, params, nullColumns),
         params = params,
     }
 end
 
 ---@param nullColumns? string[] columns that must also be NULL, e.g. { "deleted_at" }
-function Query.increment(table_name, column, amount, where, nullColumns)
-    return buildAdjust(table_name, column, "+", amount, where, nullColumns)
+---@param extraSet? table<string, any> other columns to set, e.g. { updated_at = now }
+function Query.increment(table_name, column, amount, where, nullColumns, extraSet)
+    return buildAdjust(table_name, column, "+", amount, where, nullColumns, extraSet)
 end
 
 ---@param nullColumns? string[] columns that must also be NULL, e.g. { "deleted_at" }
-function Query.decrement(table_name, column, amount, where, nullColumns)
-    return buildAdjust(table_name, column, "-", amount, where, nullColumns)
+---@param extraSet? table<string, any> other columns to set, e.g. { updated_at = now }
+function Query.decrement(table_name, column, amount, where, nullColumns, extraSet)
+    return buildAdjust(table_name, column, "-", amount, where, nullColumns, extraSet)
 end
 
 -- ─── Written tables (cache invalidation) ───────────────────────────

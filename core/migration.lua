@@ -2,7 +2,9 @@
 -- Migration system for creating and managing database tables.
 
 local Helpers = OrvexHelpers or require("utils.helpers")
+local Logger  = OrvexLogger or require("utils.logger")
 local assertId = Helpers.assertSafeIdentifier
+local ensure   = Helpers.ensure
 
 ---@alias OrvexColumnDef { type: string, length?: number, nullable?: boolean, default?: any, primary?: boolean, unique?: boolean, autoIncrement?: boolean, unsigned?: boolean, references?: { table: string, column: string } }
 
@@ -35,19 +37,33 @@ local TYPE_MAP = {
     timestamp = "TIMESTAMP",
 }
 
---- DEFAULT clause for a declared default. Only strings, booleans and finite
+--- Column types MySQL only lets default to an expression: `DEFAULT ('x')`
+--- (MySQL 8.0.13+, MariaDB 10.2+); a plain literal is refused (ERROR 1101).
+local EXPRESSION_DEFAULT_TYPES = { TEXT = true, JSON = true }
+
+--- VARCHAR length accepted by MySQL.
+local MAX_VARCHAR_LENGTH = 65535
+local VARCHAR_LENGTH_MESSAGE = "VARCHAR length must be an integer between 1 and 65535"
+
+---@param length any
+---@return boolean
+local function isVarcharLength(length)
+    return type(length) == "number" and length % 1 == 0 and length >= 1 and length <= MAX_VARCHAR_LENGTH
+end
+
+--- SQL literal of a declared default. Only strings, booleans and finite
 --- numbers are accepted: anything else (a table with __tostring, NaN, ...)
 --- would be spliced into the DDL verbatim.
 ---@param columnName string
 ---@param default any
 ---@return string
-local function defaultClause(columnName, default)
+local function defaultLiteral(columnName, default)
     if type(default) == "string" then
-        return "DEFAULT " .. Helpers.quoteLiteral(default)
+        return Helpers.quoteLiteral(default)
     elseif type(default) == "boolean" then
-        return ("DEFAULT %s"):format(default and "1" or "0")
+        return default and "1" or "0"
     elseif Helpers.isFiniteNumber(default) then
-        return ("DEFAULT %s"):format(tostring(default))
+        return tostring(default)
     end
     error(("Invalid DEFAULT for column '%s': expected a string, a boolean or a finite number, got %s"):format(
         columnName, type(default) == "number" and tostring(default) or type(default)
@@ -69,6 +85,7 @@ local function columnToSQL(name, def, isPrimaryKey)
     elseif type(def) == "table" then
         local baseType = TYPE_MAP[def.type] or "TEXT"
         if def.length and (def.type == "string") then
+            ensure(isVarcharLength(def.length), ("column '%s': %s"):format(name, VARCHAR_LENGTH_MESSAGE))
             colType = ("VARCHAR(%d)"):format(def.length)
         else
             colType = baseType
@@ -101,7 +118,9 @@ local function columnToSQL(name, def, isPrimaryKey)
     end
 
     if default ~= nil then
-        parts[#parts + 1] = defaultClause(name, default)
+        local literal = defaultLiteral(name, default)
+        if EXPRESSION_DEFAULT_TYPES[colType] then literal = "(" .. literal .. ")" end
+        parts[#parts + 1] = "DEFAULT " .. literal
     elseif nullable and not autoIncrement then
         parts[#parts + 1] = "DEFAULT NULL"
     end
@@ -141,6 +160,8 @@ local function buildCreateTableSQL(tableName, tb)
     for _, col in ipairs(tb._columns) do
         colParts[#colParts + 1] = "  " .. col.sql
         if col.primary then
+            ensure(pkName == nil, ("[OrvexORM] create('%s'): only one primary column is supported, got '%s' and '%s'")
+                :format(tableName, tostring(pkName), col.name))
             pkName = col.name
         end
     end
@@ -273,7 +294,7 @@ end
 ---@return OrvexTableBuilder
 function TableBuilder:string(name, length)
     assertId(name)
-    assert(not length or (type(length) == "number" and length >= 1 and length <= 65535 and length % 1 == 0), "VARCHAR length must be an integer between 1 and 65535")
+    assert(not length or isVarcharLength(length), VARCHAR_LENGTH_MESSAGE)
     local colType = length and ("VARCHAR(%d)"):format(length) or "VARCHAR(255)"
     self._columns[#self._columns + 1] = {
         name = name,
@@ -282,26 +303,35 @@ function TableBuilder:string(name, length)
     return self
 end
 
+---@class OrvexIntegerOpts
+---@field unsigned? boolean required for a foreign key to t:id() (INT UNSIGNED)
+
+---@param self OrvexTableBuilder
 ---@param name string
----@return OrvexTableBuilder
-function TableBuilder:integer(name)
+---@param sqlType "INT"|"BIGINT"
+---@param opts? OrvexIntegerOpts
+local function addInteger(self, name, sqlType, opts)
     assertId(name)
+    local unsigned = opts and opts.unsigned and " UNSIGNED" or ""
     self._columns[#self._columns + 1] = {
         name = name,
-        sql  = ("`%s` INT NULL DEFAULT NULL"):format(name),
+        sql  = ("`%s` %s%s NULL DEFAULT NULL"):format(name, sqlType, unsigned),
     }
     return self
 end
 
 ---@param name string
+---@param opts? OrvexIntegerOpts
 ---@return OrvexTableBuilder
-function TableBuilder:bigInteger(name)
-    assertId(name)
-    self._columns[#self._columns + 1] = {
-        name = name,
-        sql  = ("`%s` BIGINT NULL DEFAULT NULL"):format(name),
-    }
-    return self
+function TableBuilder:integer(name, opts)
+    return addInteger(self, name, "INT", opts)
+end
+
+---@param name string
+---@param opts? OrvexIntegerOpts
+---@return OrvexTableBuilder
+function TableBuilder:bigInteger(name, opts)
+    return addInteger(self, name, "BIGINT", opts)
 end
 
 ---@param name string
@@ -411,7 +441,7 @@ end
 function TableBuilder:primaryString(name, length)
     length = length or 60
     assertId(name)
-    assert(type(length) == "number" and length >= 1 and length <= 65535 and length % 1 == 0, "VARCHAR length must be an integer between 1 and 65535")
+    assert(isVarcharLength(length), VARCHAR_LENGTH_MESSAGE)
     self._columns[#self._columns + 1] = {
         name    = name,
         primary = true,
@@ -446,15 +476,18 @@ function TableBuilder:softDeletes()
     return self
 end
 
+--- No CURRENT_TIMESTAMP default or ON UPDATE: MySQL would fill them in the
+--- session time zone, while the ORM stamps them in UTC (Helpers.nowUtc),
+--- and one table would mix both clocks.
 ---@return OrvexTableBuilder
 function TableBuilder:timestamps()
     self._columns[#self._columns + 1] = {
         name = "created_at",
-        sql  = "`created_at` DATETIME NULL DEFAULT CURRENT_TIMESTAMP",
+        sql  = "`created_at` DATETIME NULL DEFAULT NULL",
     }
     self._columns[#self._columns + 1] = {
         name = "updated_at",
-        sql  = "`updated_at` DATETIME NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP",
+        sql  = "`updated_at` DATETIME NULL DEFAULT NULL",
     }
     return self
 end
@@ -609,6 +642,7 @@ local ADD_RESOURCE_COLUMN_SQL = "ALTER TABLE `orvex_migrations` ADD COLUMN `reso
 ---@param params any[]
 ---@param failureMessage string
 local function runCheckedWrite(adapter, sql, params, failureMessage)
+    Logger.query(sql, params)
     local ok, result = pcall(adapter.scalar, adapter, sql, params)
     if not ok or result == nil then
         error(("[OrvexORM] %s: %s"):format(failureMessage, ok and "driver returned no result" or tostring(result)), 0)
@@ -620,6 +654,7 @@ end
 ---@param adapter OrvexAdapter
 function Migration.ensureTrackingTable(adapter)
     runCheckedWrite(adapter, TRACKING_TABLE_SQL, {}, "cannot create the orvex_migrations table")
+    Logger.query(RESOURCE_COLUMN_EXISTS_SQL, {})
     local rows = adapter:execute(RESOURCE_COLUMN_EXISTS_SQL, {})
     if not (rows and rows[1]) then
         runCheckedWrite(adapter, ADD_RESOURCE_COLUMN_SQL, {}, "cannot add the resource column to orvex_migrations")
@@ -635,8 +670,11 @@ end
 --- Every tracking row, oldest first.
 ---@param adapter OrvexAdapter
 ---@return OrvexMigrationRecord[]
+local READ_RECORDS_SQL = "SELECT id, name, batch, resource FROM orvex_migrations ORDER BY id"
+
 local function readRecords(adapter)
-    local rows = adapter:execute("SELECT id, name, batch, resource FROM orvex_migrations ORDER BY id", {}) or {}
+    Logger.query(READ_RECORDS_SQL, {})
+    local rows = adapter:execute(READ_RECORDS_SQL, {}) or {}
     local records = {}
     for i, row in ipairs(rows) do
         records[i] = {
@@ -703,6 +741,24 @@ end
 
 -- ─── migrate / rollback ─────────────────────────────────────────────
 
+--- Checks the list before anything runs: a nil name would crash the
+--- lookups, a duplicate would run `up` twice, and a missing `down` would
+--- only show up at rollback time.
+---@param migrations OrvexMigration[]
+local function validateMigrations(migrations)
+    ensure(type(migrations) == "table", "[OrvexORM] migrations must be an array")
+    local seen = {}
+    for index, mig in ipairs(migrations) do
+        local label = ("[OrvexORM] Migration #%d"):format(index)
+        ensure(type(mig) == "table", ("%s must be a table"):format(label))
+        ensure(type(mig.name) == "string" and mig.name ~= "", ("%s needs a non-empty string name"):format(label))
+        ensure(not seen[mig.name], ("%s: the name '%s' is listed twice"):format(label, mig.name))
+        ensure(type(mig.up) == "function", ("%s ('%s') needs an up function"):format(label, mig.name))
+        ensure(type(mig.down) == "function", ("%s ('%s') needs a down function"):format(label, mig.name))
+        seen[mig.name] = true
+    end
+end
+
 --- Runs one schema step (`up` or `down`) and every statement it produces.
 --- A driver that swallows a query error returns nil (oxmysql), so a nil
 --- result is treated as a failure too.
@@ -712,6 +768,7 @@ local function runSchemaStep(step, adapter)
     local sb = SchemaBuilder.new()
     step(sb)
     for _, sql in ipairs(sb:toSQL()) do
+        Logger.query(sql, {})
         if adapter:scalar(sql, {}) == nil then
             error(("statement failed (driver returned no result): %s"):format(sql), 0)
         end
@@ -765,6 +822,7 @@ end
 ---@param resource? string defaults to GetCurrentResourceName()
 ---@return number count applied migrations
 function Migration.migrate(migrations, adapter, resource)
+    validateMigrations(migrations)
     resource = resource or currentResourceName()
     Migration.ensureTrackingTable(adapter)
     local records = readRecords(adapter)
@@ -812,6 +870,7 @@ end
 ---@param resource? string defaults to GetCurrentResourceName()
 ---@return number count rolled back migrations
 function Migration.rollback(migrations, adapter, resource)
+    validateMigrations(migrations)
     resource = resource or currentResourceName()
     Migration.ensureTrackingTable(adapter)
     local migByName = indexByName(migrations)
@@ -837,7 +896,7 @@ end
 ---@param adapter OrvexAdapter
 function Migration.sync(tableName, fields, primaryKey, adapter)
     local sql = Migration.generateCreateSQL(tableName, fields, primaryKey)
-    adapter:scalar(sql, {})
+    runCheckedWrite(adapter, sql, {}, ("Model.sync('%s') could not create the table"):format(tableName))
 end
 
 Migration.columnToSQL    = columnToSQL

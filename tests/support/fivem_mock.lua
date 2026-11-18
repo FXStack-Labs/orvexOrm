@@ -5,12 +5,14 @@
 -- Usage:
 --   local Mock = require("tests.support.fivem_mock")
 --   Mock.results[1] = { { id = 1 } }  -- rows returned by the 1st statement
+--   Mock.results[2] = function(sql, params) return rows end
+--                                      -- computed while the 2nd statement runs
 --   ... Mock.log[1].sql, Mock.txLog[1] ...
 --   Mock.reset()                       -- clears log, results and txLog in place
 
 local Mock = {
     log     = {}, ---@type { sql: string, params: any[] }[] statements, in order
-    results = {}, ---@type table<integer, any> result of the n-th statement
+    results = {}, ---@type table<integer, any> result of the n-th statement, or a function computing it
     txLog   = {}, ---@type table[] query batches sent to MySQL.transaction
 }
 
@@ -37,10 +39,12 @@ exports = setmetatable({}, {
 })
 
 --- Driver call: logs the statement, then answers with the queued result,
---- or 1 (insert id / affected rows) and {} for a SELECT.
+--- or 1 (insert id / affected rows) and {} for a SELECT. A queued function
+--- runs before the answer, like work interleaved during a yielding call.
 local function driverCall(query, params, cb)
     Mock.log[#Mock.log + 1] = { sql = query, params = params }
     local result = Mock.results[#Mock.log]
+    if type(result) == "function" then result = result(query, params) end
     if result ~= nil then return cb(result) end
     if query:match("^SELECT") then return cb({}) end
     return cb(1)

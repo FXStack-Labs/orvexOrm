@@ -231,13 +231,15 @@ assertErrors(function() Post.restore(nil) end, "Model.restore rejects a nil wher
 
 db:reset()
 Post.restore({ id = 3 })
-assertEq(db.log[1].sql, "UPDATE `posts` SET `deleted_at` = NULL WHERE `id` = ?", "Model.restore runs the statement")
+assertEq(db.log[1].sql, "UPDATE `posts` SET `deleted_at` = NULL, `updated_at` = ? WHERE `id` = ?",
+    "Model.restore runs the statement (and stamps updated_at)")
 
 db:reset()
 local trashed = Post._wrapRow({ id = 4, deleted_at = "2024-01-01 00:00:00" })
 trashed:restore()
-assertEq(db.log[1].sql, "UPDATE `posts` SET `deleted_at` = NULL WHERE `id` = ?", "Instance:restore runs the statement")
-assertEq(db.log[1].params[1], 4, "Instance:restore targets its row")
+assertEq(db.log[1].sql, "UPDATE `posts` SET `deleted_at` = NULL, `updated_at` = ? WHERE `id` = ?",
+    "Instance:restore runs the statement (and stamps updated_at)")
+assertEq(db.log[1].params[2], 4, "Instance:restore targets its row")
 assertEq(trashed.deleted_at, nil, "Instance:restore clears deleted_at")
 assertErrors(function() User._wrapRow({ id = 1 }):restore() end, "restore requires soft delete")
 

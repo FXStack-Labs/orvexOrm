@@ -3,6 +3,7 @@
 local Query   = OrvexQuery or require("core.query")
 local Builder = OrvexBuilder or require("core.builder")
 local Helpers = OrvexHelpers or require("utils.helpers")
+local Logger  = OrvexLogger or require("utils.logger")
 
 ---@alias OrvexRelationType "hasOne"|"hasMany"|"belongsTo"|"belongsToMany"
 
@@ -141,13 +142,25 @@ local function pivotKeys(instance, rel, relatedInstance, method)
     }
 end
 
+--- A nil result means the driver swallowed the error (oxmysql exports,
+--- mysql-async): the pivot write failed.
+---@param rel OrvexRelationDef
+---@param q OrvexQueryResult
+---@param method string
+local function runPivotWrite(rel, q, method)
+    Logger.query(q.sql, q.params)
+    local result = rel.model._adapter:scalar(q.sql, q.params)
+    if result == nil then
+        error(("[OrvexORM] %s() on '%s' failed: the driver returned no result"):format(method, rel.pivot), 0)
+    end
+end
+
 ---@param instance OrvexInstance
 ---@param rel OrvexRelationDef
 ---@param relatedInstance OrvexInstance|table
 ---@return boolean
 function Relations.attach(instance, rel, relatedInstance)
-    local q = Query.insert(rel.pivot, pivotKeys(instance, rel, relatedInstance, "attach"))
-    rel.model._adapter:scalar(q.sql, q.params)
+    runPivotWrite(rel, Query.insert(rel.pivot, pivotKeys(instance, rel, relatedInstance, "attach")), "attach")
     return true
 end
 
@@ -156,8 +169,7 @@ end
 ---@param relatedInstance OrvexInstance|table
 ---@return boolean
 function Relations.detach(instance, rel, relatedInstance)
-    local q = Query.delete(rel.pivot, pivotKeys(instance, rel, relatedInstance, "detach"))
-    rel.model._adapter:scalar(q.sql, q.params)
+    runPivotWrite(rel, Query.delete(rel.pivot, pivotKeys(instance, rel, relatedInstance, "detach")), "detach")
     return true
 end
 

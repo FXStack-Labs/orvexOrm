@@ -92,4 +92,21 @@ txBuilder:insert("users", { identifier = "license:builder", money = 0 })
 local txCommit = txBuilder:commit()
 T.eq(txCommit, true, "tx builder mode: still works")
 
+-- ─── Test: commit that raises ──────────────────────────────────────
+
+T.section("Commit that raises")
+
+-- The driver may raise after the server applied the commit (timeout,
+-- connection reset): the touched tables must not keep serving old rows.
+local CacheLib = require("utils.cache")
+local raisingCache = CacheLib.new({ enabled = true, ttl = 60 })
+raisingCache:set("SELECT * FROM `users`", { { money = 1 } })
+local raisingAdapter = { transaction = function() error("connection reset", 0) end }
+local raisingTx = Transaction.new(raisingAdapter, raisingCache)
+raisingTx:update("users", { money = 2 }, { identifier = "license:raise" })
+local ok, err = pcall(raisingTx.commit, raisingTx)
+T.eq(ok, false, "commit re-raises the driver error")
+T.eq(tostring(err):find("connection reset", 1, true) ~= nil, true, "commit keeps the driver error message")
+T.eq(raisingCache:get("SELECT * FROM `users`"), nil, "commit that raises invalidates the touched tables")
+
 T.finish()

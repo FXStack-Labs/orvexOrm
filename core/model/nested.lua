@@ -5,7 +5,6 @@
 local Query       = OrvexQuery or require("core.query")
 local Helpers     = OrvexHelpers or require("utils.helpers")
 local Relations   = OrvexRelations or require("core.relations")
-local Logger      = OrvexLogger or require("utils.logger")
 local Transaction = OrvexTransaction or require("core.transaction")
 local Write       = OrvexModelWrite or require("core.model.write")
 
@@ -30,16 +29,17 @@ end
 ---@param targetTable string
 ---@param rows table[] encoded rows
 local function queueInserts(tx, targetTable, rows)
-    Write.queueInsertGroups(tx, targetTable, Query.groupByKeySet(rows))
+    Write.queueInsertGroups(tx, targetTable, Query.insertBatches(rows))
 end
 
+--- The row was just created, so a DELETE that matches nothing (or that
+--- the driver reports as failed) leaves it in the database.
 ---@param entry { model: OrvexModel, key: any }
 local function deleteCreated(entry)
     local model = entry.model
     local q = Query.delete(model._tableName, { [model._primaryKey] = entry.key })
-    Logger.query(q.sql, q.params)
-    model._adapter:scalar(q.sql, q.params)
-    model._cache:invalidateTable(model._tableName)
+    local affected = Write.run(model._adapter, model._cache, model._tableName, q)
+    if affected == 0 then error("the DELETE matched no row", 0) end
 end
 
 --- Compensates a failed nested write: the transaction cannot include the
@@ -163,7 +163,8 @@ function Nested.install(M, ctx)
     end
 
     --- Writes every nested row in one transaction, then invalidates the
-    --- caches of the tables it touched.
+    --- caches of the tables it touched, whatever the outcome: the adapter's
+    --- non-atomic fallback may have committed part of the batch.
     ---@param instance OrvexInstance
     ---@param nestedData table<string, any>
     ---@param created { model: OrvexModel, key: any }[]
@@ -183,10 +184,12 @@ function Nested.install(M, ctx)
             end
         end
 
-        assert(tx:commit(), "transaction failed")
+        local ok, committed = pcall(tx.commit, tx)
         for _, entry in ipairs(touched) do
             entry.cache:invalidateTable(entry.table)
         end
+        if not ok then error(committed, 0) end
+        ensure(committed, "transaction failed")
         return childBatches
     end
 

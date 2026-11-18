@@ -233,6 +233,24 @@ assertEq(page.total, 4, "paginate total uses grouped count")
 assertEq(page.lastPage, 2, "paginate lastPage uses grouped count")
 assertContains(adapter.log[2].sql, "GROUP BY `job` LIMIT 3 OFFSET 0", "paginate data query keeps groupBy")
 
+-- MySQL rejects an ORDER BY on a column outside GROUP BY / DISTINCT (errors
+-- 1055 and 3065), so the stable primary-key order must not be added there.
+local function keyed(adapter)
+    return Builder.new("users", adapter, nil, nil, "id")
+end
+
+adapter = fakeAdapter({ { { cnt = 4 } }, {} })
+keyed(adapter):select("job"):groupBy("job"):paginate(1, 3)
+assertEq(adapter.log[2].sql:find("ORDER BY", 1, true), nil, "paginate with groupBy adds no primary-key order")
+
+adapter = fakeAdapter({ { { cnt = 4 } }, {} })
+keyed(adapter):select("job"):distinct():paginate(1, 3)
+assertEq(adapter.log[2].sql:find("ORDER BY", 1, true), nil, "paginate with distinct adds no primary-key order")
+
+adapter = fakeAdapter({ { { cnt = 4 } }, {} })
+keyed(adapter):paginate(1, 3)
+assertContains(adapter.log[2].sql, "ORDER BY `users`.`id` ASC", "paginate on a plain query orders by the primary key")
+
 -- A derived table rejects duplicate column names (MySQL error 1060), so a
 -- `*` select over joined tables must not be copied into it.
 adapter = fakeAdapter({ { { cnt = 5 } } })

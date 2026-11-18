@@ -3,7 +3,8 @@
 -- When given a cache, it records the tables its queries write and
 -- invalidates them once the commit succeeds (or partially commits).
 
-local Query = OrvexQuery or require("core.query")
+local Query  = OrvexQuery or require("core.query")
+local Logger = OrvexLogger or require("utils.logger")
 
 ---@class OrvexTransactionQuery
 ---@field query string
@@ -126,13 +127,22 @@ end
 --- An atomic commit that failed changed nothing, so the cache is kept. The
 --- adapter's non-atomic fallback may fail after committing some queries:
 --- every table the transaction touches is then invalidated, so no stale
---- row can be served.
+--- row can be served. A driver that raises may have committed before failing
+--- (timeout, connection reset): the cache is invalidated before re-raising.
+--- Queries are logged here, when they are sent.
 ---@return boolean success
 function Transaction:commit()
     if #self._queries == 0 then
         return true
     end
-    local success, partiallyCommitted = self._adapter:transaction(self._queries)
+    for _, q in ipairs(self._queries) do
+        Logger.query(q.query, q.values)
+    end
+    local ok, success, partiallyCommitted = pcall(self._adapter.transaction, self._adapter, self._queries)
+    if not ok then
+        invalidateTouched(self)
+        error(success, 0)
+    end
     if success or partiallyCommitted then invalidateTouched(self) end
     return success
 end

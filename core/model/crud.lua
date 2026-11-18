@@ -12,9 +12,8 @@
 local Query        = OrvexQuery or require("core.query")
 local Serializer   = OrvexSerializer or require("utils.serializer")
 local Helpers      = OrvexHelpers or require("utils.helpers")
-local CacheLib     = OrvexCache or require("utils.cache")
+local Builder      = OrvexBuilder or require("core.builder")
 local MigrationLib = OrvexMigration or require("core.migration")
-local Logger       = OrvexLogger or require("utils.logger")
 local Hooks        = OrvexModelHooks or require("core.model.hooks")
 local Write        = OrvexModelWrite or require("core.model.write")
 local Transaction  = OrvexTransaction or require("core.transaction")
@@ -155,15 +154,12 @@ local function installCreate(M, ctx, execWrite)
         Hooks.fire(hooks, "beforeCreate", data)
 
         local row, encoded = prepareInsert(data)
-        local q = Query.insert(tableName, encoded)
-        Logger.query(q.sql, q.params)
-        local insertId = ctx.adapter:scalar(q.sql, q.params)
-
-        if row[ctx.primaryKey] == nil and insertId then
+        -- A successful INSERT always reports a number (0 without
+        -- AUTO_INCREMENT): Write.execute raises on a nil result.
+        local insertId = Write.execute(ctx.adapter, ctx.cache, tableName, Query.insert(tableName, encoded))
+        if row[ctx.primaryKey] == nil then
             row[ctx.primaryKey] = insertId
         end
-
-        ctx.cache:invalidateTable(tableName)
 
         local instance = M._wrapRow(row)
         Hooks.fire(hooks, "afterCreate", instance)
@@ -188,10 +184,10 @@ local function installCreate(M, ctx, execWrite)
         Hooks.fire(hooks, "afterBulkCreate", rows)
     end
 
-    --- Rows with different key sets need one INSERT each (an insertMany
-    --- takes its columns from its first row); they run in one transaction,
-    --- which invalidates the model's cache once it commits.
-    ---@param groups table[][] encoded rows grouped by key set
+    --- Rows with different key sets, or too many rows for one statement,
+    --- need one INSERT each (see `Query.insertBatches`); they run in one
+    --- transaction, which invalidates the model's cache once it commits.
+    ---@param groups table[][] encoded rows, one slice per INSERT
     local function insertGroups(groups)
         if #groups == 1 then
             execWrite(Query.insertMany(tableName, groups[1]))
@@ -213,7 +209,7 @@ local function installCreate(M, ctx, execWrite)
             Write.refuseManagedColumns(row, schema, "createMany")
         end
         local copies = M._beforeBulkCreate(rows)
-        insertGroups(Query.groupByKeySet(M._prepareInsertRows(copies)))
+        insertGroups(Query.insertBatches(M._prepareInsertRows(copies)))
         M._afterBulkCreate(copies)
         return true
     end
@@ -297,7 +293,9 @@ local function installUpdateDelete(M, ctx, execWrite)
     function M.delete(where)
         requireWhere(where, "delete")
         if ctx.softDelete then
-            return bulkDelete(where, Query.update(tableName, { deleted_at = nowUtc() }, where, liveRowsOnly(where)))
+            local data = Write.touchStamp(ctx.timestamps) or {}
+            data.deleted_at = nowUtc()
+            return bulkDelete(where, Query.update(tableName, data, where, liveRowsOnly(where)))
         end
         return bulkDelete(where, Query.delete(tableName, where))
     end
@@ -314,14 +312,15 @@ local function installUpdateDelete(M, ctx, execWrite)
     function M.restore(where)
         ensure(ctx.softDelete, "restore() requires soft delete to be enabled")
         requireWhere(where, "restore")
-        return execWrite(Query.restore(tableName, where))
+        return execWrite(Query.restore(tableName, where, Write.touchStamp(ctx.timestamps)))
     end
 
     ---@param method "increment"|"decrement"
     ---@return integer affected
     local function classAdjust(column, amount, where, method)
         requireWhere(where, method)
-        return execWrite(Query[method](tableName, column, amount, where, liveRowsOnly(where)))
+        return execWrite(Query[method](tableName, column, amount, where, liveRowsOnly(where),
+            Write.touchStamp(ctx.timestamps)))
     end
 
     --- The amount is required here, unlike `Instance:increment(column, amount?)`
@@ -372,13 +371,11 @@ local function installFind(M, ctx)
         return ctx.softDelete or hasOperatorValues(where)
     end
 
-    --- An explicit `deleted_at` condition means the caller is looking at
-    --- trashed rows on purpose, so the soft delete filter is not added.
     ---@param where table<string, any>
     ---@param columns string
     ---@return OrvexBuilder
     local function builderFor(where, columns)
-        local b = where.deleted_at == nil and M.query() or M.withTrashed()
+        local b = M._queryFor(where)
         if columns ~= "*" then b:select(columns) end
         if next(where) then b:where(where) end
         return b
@@ -391,28 +388,14 @@ local function installFind(M, ctx)
     ---@return boolean shared true when the rows live in the cache
     local function selectRows(where, columns, limit)
         local q = Query.select(tableName, where, columns, limit)
-
-        local cacheKey = CacheLib.makeKey(q.sql, q.params)
-        local cached, hit = cache:get(cacheKey)
-        if hit then return cached or {}, true end
-
-        Logger.query(q.sql, q.params)
-        local rows = ctx.adapter:execute(q.sql, q.params) or {}
-        cache:set(cacheKey, rows)
-        return rows, cache:isEnabled()
+        return Builder.fetchRows(cache, ctx.adapter, q.sql, q.params)
     end
 
-    --- Wraps copies of shared rows: wrapping decodes JSON and attaches a
-    --- metatable in place, which would corrupt the cached rows.
     ---@param rows table[]
     ---@param shared boolean
     ---@return OrvexInstance[]
     local function wrapRows(rows, shared)
-        local results = {}
-        for i, row in ipairs(rows) do
-            results[i] = M._wrapRow(shared and Helpers.shallowCopy(row) or row)
-        end
-        return results
+        return Builder.wrapRows(rows, shared, M._wrapRow)
     end
 
     ---@param where? table<string, any> omitted: the first row

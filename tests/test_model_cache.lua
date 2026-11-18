@@ -132,4 +132,64 @@ T.eq(type(second.position), "table", "cache integrity: cached read decodes json"
 T.eq(second.position.x, 1, "cache integrity: cached json value intact")
 T.eq(second._tableName ~= nil, true, "cache integrity: cached read is a full instance")
 
+-- A write landing while a read is in flight must not let that read cache
+-- its pre-write rows.
+T.section("Write during an in-flight read")
+
+--- Queues, as the next statement, a read whose driver call runs `write`
+--- before answering with the pre-write rows.
+---@param write fun()
+---@param staleRows table[]
+local function readInterleavedWith(write, staleRows)
+    mockResults[#dbLog + 1] = function()
+        write()
+        return staleRows
+    end
+end
+
+reset()
+local RaceUser = ORM.model("race_users", {
+    id    = "number",
+    money = "number",
+}, { primaryKey = "id", cache = CacheLib.new({ ttl = 60, enabled = true }) })
+
+readInterleavedWith(function()
+    RaceUser.update({ money = 1000 }, { id = 1 })
+end, { { id = 1, money = 500 } })
+local inFlight = RaceUser.find({ id = 1 })
+T.eq(inFlight.money, 500, "race: in-flight read returns what the DB answered")
+
+mockResults[#dbLog + 1] = { { id = 1, money = 1000 } }
+local afterWrite = RaceUser.find({ id = 1 })
+T.eq(#dbLog, 3, "race: next read goes back to the DB")
+T.eq(afterWrite.money, 1000, "race: next read sees the write")
+
+local settled = RaceUser.find({ id = 1 })
+T.eq(#dbLog, 3, "race: an undisturbed read is cached again")
+T.eq(settled.money, 1000, "race: cached read holds the fresh rows")
+
+reset()
+ORM.enableCache({ ttl = 60 })
+local RaceItem = ORM.model("race_items", {
+    id    = "number",
+    label = "string",
+}, { primaryKey = "id" })
+
+readInterleavedWith(function()
+    RaceItem.update({ label = "new" }, { id = 1 })
+end, { { id = 1, label = "old" } })
+RaceItem.query():where({ id = 1 }):get()
+
+mockResults[#dbLog + 1] = { { id = 1, label = "new" } }
+local rows = RaceItem.query():where({ id = 1 }):get()
+T.eq(#dbLog, 3, "race (builder, global cache): next read goes back to the DB")
+T.eq(rows[1] and rows[1].label, "new", "race (builder, global cache): next read sees the write")
+
+readInterleavedWith(function() ORM.flushCache() end, { { id = 2, label = "old" } })
+RaceItem.query():where({ id = 2 }):get()
+mockResults[#dbLog + 1] = { { id = 2, label = "new" } }
+local afterFlush = RaceItem.query():where({ id = 2 }):get()
+T.eq(afterFlush[1] and afterFlush[1].label, "new", "race: a flush during a read also discards its rows")
+ORM.disableCache()
+
 T.finish()

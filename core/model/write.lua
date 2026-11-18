@@ -21,6 +21,27 @@ function Write.affectedRows(result)
     return 0
 end
 
+--- Runs a write and returns the driver's result. The table's cache is
+--- invalidated whatever the outcome: a driver error raised after the
+--- server applied the statement (timeout, connection reset) must not
+--- leave stale rows. A nil result means the driver swallowed the error
+--- (oxmysql exports, mysql-async), so it raises too.
+---@param adapter OrvexAdapter
+---@param cache OrvexCache
+---@param tableName string
+---@param q OrvexQueryResult
+---@return any result
+function Write.execute(adapter, cache, tableName, q)
+    Logger.query(q.sql, q.params)
+    local ok, result = pcall(adapter.scalar, adapter, q.sql, q.params)
+    cache:invalidateTable(tableName)
+    if not ok then error(result, 0) end
+    if result == nil then
+        error(("[OrvexORM] write on '%s' failed: the driver returned no result"):format(tableName), 0)
+    end
+    return result
+end
+
 --- Runs a write, invalidates the table's cache and returns the affected rows.
 ---@param adapter OrvexAdapter
 ---@param cache OrvexCache
@@ -28,10 +49,17 @@ end
 ---@param q OrvexQueryResult
 ---@return integer affected
 function Write.run(adapter, cache, tableName, q)
-    Logger.query(q.sql, q.params)
-    local result = adapter:scalar(q.sql, q.params)
-    cache:invalidateTable(tableName)
-    return Write.affectedRows(result)
+    return Write.affectedRows(Write.execute(adapter, cache, tableName, q))
+end
+
+--- `{ updated_at = now }` for the writes that do not go through update()
+--- (soft delete, restore, increment), nil when timestamps are off. The
+--- schema leaves the column without ON UPDATE: the ORM stamps it in UTC.
+---@param timestamps boolean
+---@return table<string, string>|nil
+function Write.touchStamp(timestamps)
+    if not timestamps then return nil end
+    return { updated_at = Helpers.nowUtc() }
 end
 
 --- Raises the first validation error, located at the caller's line.
@@ -72,7 +100,6 @@ end
 function Write.queueInsertGroups(tx, tableName, groups)
     for _, group in ipairs(groups) do
         local q = Query.insertMany(tableName, group)
-        Logger.query(q.sql, q.params)
         tx:addRaw(q.sql, q.params)
     end
 end

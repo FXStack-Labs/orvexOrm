@@ -2,6 +2,10 @@
 --
 -- Query result cache with TTL, bounded size (LRU eviction) and a per-table
 -- index so a write only purges the entries of the tables it touches.
+-- Per-table generations let a read that yielded across a write refuse to
+-- cache its pre-write rows (see `snapshot` / `setIfFresh`).
+
+local Helpers = OrvexHelpers or require("utils.helpers")
 
 ---@class OrvexCacheEntry
 ---@field key string
@@ -10,6 +14,11 @@
 ---@field tables string[]
 ---@field prev OrvexCacheEntry
 ---@field next OrvexCacheEntry
+
+---@class OrvexCacheSnapshot
+---@field tables string[] tables the pending result depends on
+---@field generations integer[] generation of each table, same order
+---@field epoch integer cache epoch, bumped by every flush
 
 ---@class OrvexCache
 ---@field private _store table<string, OrvexCacheEntry>
@@ -21,6 +30,8 @@
 ---@field private _maxRows integer
 ---@field private _nextSweep number
 ---@field private _enabled boolean
+---@field private _generations table<string, integer> bumped on each table invalidation
+---@field private _epoch integer bumped on each flush or key invalidation
 local Cache = {}
 Cache.__index = Cache
 
@@ -142,6 +153,8 @@ function Cache.new(opts)
     self._enabled       = opts.enabled ~= false
     self._hits          = 0
     self._misses        = 0
+    self._generations   = {}
+    self._epoch         = 0
     self:_reset()
     return self
 end
@@ -249,6 +262,32 @@ function Cache:_sweepIfDue(now)
     self._nextSweep = now + math.max(1, self._sweepInterval or self._ttl)
 end
 
+-- ─── Generations ──────────────────────────────────────────────────
+
+---@private
+---@param name string normalised table name
+---@return integer
+function Cache:_generation(name)
+    return self._generations[name] or 0
+end
+
+---@private
+---@param name string normalised table name
+function Cache:_bumpGeneration(name)
+    self._generations[name] = self:_generation(name) + 1
+end
+
+---@private
+---@param token OrvexCacheSnapshot
+---@return boolean
+function Cache:_isFresh(token)
+    if token.epoch ~= self._epoch then return false end
+    for i, name in ipairs(token.tables) do
+        if self:_generation(name) ~= token.generations[i] then return false end
+    end
+    return true
+end
+
 -- ─── Public API ────────────────────────────────────────────────────
 
 ---@param key string|nil nil (uncacheable query) always misses silently
@@ -305,13 +344,48 @@ function Cache:set(key, value, ttl, tables)
     self:_evictOverflow()
 end
 
+--- Captures the state of the tables `key` depends on, before running the
+--- query whose result `setIfFresh` will store. Tables are detected from
+--- the key when `tables` is omitted, as in `set`.
+---@param key string
+---@param tables? string|string[] tables the result will depend on
+---@return OrvexCacheSnapshot
+function Cache:snapshot(key, tables)
+    local names = normaliseTables(tables) or tablesReferencedBy(key)
+    local generations = {}
+    for i, name in ipairs(names) do
+        generations[i] = self:_generation(name)
+    end
+    return { tables = names, generations = generations, epoch = self._epoch }
+end
+
+--- `set`, unless a table of the snapshot was invalidated (or the cache
+--- flushed) since `snapshot`: the result may predate that write, so it
+--- is dropped rather than served until its TTL expires.
+---@param key string|nil nil (uncacheable query) is ignored
+---@param value any
+---@param token OrvexCacheSnapshot returned by `snapshot` for this key
+---@param ttl? number
+---@return boolean stored false when the snapshot went stale or the cache is off
+function Cache:setIfFresh(key, value, token, ttl)
+    Helpers.ensure(type(token) == "table" and type(token.tables) == "table",
+        "[OrvexORM] Cache:setIfFresh: the token must come from Cache:snapshot")
+    if not self._enabled or key == nil or not self:_isFresh(token) then
+        return false
+    end
+    self:set(key, value, ttl, token.tables)
+    return self._store[key] ~= nil
+end
+
 ---@param key string
 function Cache:invalidate(key)
+    self._epoch = self._epoch + 1
     self:_remove(key)
 end
 
 ---@param prefix string
 function Cache:invalidatePrefix(prefix)
+    self._epoch = self._epoch + 1
     local matching = {}
     for key in pairs(self._store) do
         if key:sub(1, #prefix) == prefix then
@@ -326,6 +400,8 @@ end
 --- schema-qualified name matches its bare table, like the index.
 ---@param tableName string e.g. users, `users`, db.users, `db`.`users`
 function Cache:invalidateTable(tableName)
+    self:_bumpGeneration(bareTableName(tableName:lower()))
+    self:_bumpGeneration(ANY_TABLE)
     self:_removeAll(self._byTable[bareTableName(tableName:lower())])
     self:_removeAll(self._byTable[ANY_TABLE])
 end
@@ -345,6 +421,7 @@ function Cache:purgeExpired()
 end
 
 function Cache:flush()
+    self._epoch = self._epoch + 1
     self:_reset()
 end
 

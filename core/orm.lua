@@ -102,17 +102,27 @@ function ORM.setAdapter(adapter)
     defaultAdapter = adapter
 end
 
+--- Runs a raw statement, then invalidates what it may have written even
+--- when the driver raises: the server may have applied it before the error.
+---@param method "execute"|"scalar"
+---@param sql string
+---@param params any[]
+---@return any
+local function runRaw(method, sql, params)
+    Logger.query(sql, params)
+    local ok, result = pcall(defaultAdapter[method], defaultAdapter, sql, params)
+    Transaction.invalidateWritten(globalCache, sql)
+    if not ok then error(result, 0) end
+    return result
+end
+
 --- Raw SQL bypasses the models, so a write invalidates the shared cache
 --- for the table it names, or flushes it when the table cannot be told.
 ---@param sql string
 ---@param params? any[]
 ---@return table[] rows
 function ORM.raw(sql, params)
-    params = params or {}
-    Logger.query(sql, params)
-    local rows = defaultAdapter:execute(sql, params) or {}
-    Transaction.invalidateWritten(globalCache, sql)
-    return rows
+    return runRaw("execute", sql, params or {}) or {}
 end
 
 --- See `ORM.raw` for the cache invalidation.
@@ -120,11 +130,7 @@ end
 ---@param params? any[]
 ---@return any
 function ORM.rawExec(sql, params)
-    params = params or {}
-    Logger.query(sql, params)
-    local result = defaultAdapter:scalar(sql, params)
-    Transaction.invalidateWritten(globalCache, sql)
-    return result
+    return runRaw("scalar", sql, params or {})
 end
 
 ---@param enabled boolean
@@ -142,16 +148,28 @@ function ORM.migrations(migrations)
     end
 end
 
+--- Migrations change table shapes and may rewrite data: the shared cache
+--- is flushed once the run ends, including when it fails partway.
+---@param run fun(migrations: OrvexMigration[], adapter: OrvexAdapter): number
+---@param adapter OrvexAdapter
+---@return number count
+local function runMigrations(run, adapter)
+    local ok, result = pcall(run, registeredMigrations, adapter)
+    globalCache:flush()
+    if not ok then error(result, 0) end
+    return result
+end
+
 ---@param adapter? OrvexAdapter
 ---@return number count
 function ORM.migrate(adapter)
-    return Migration.migrate(registeredMigrations, adapter or defaultAdapter)
+    return runMigrations(Migration.migrate, adapter or defaultAdapter)
 end
 
 ---@param adapter? OrvexAdapter
 ---@return number count
 function ORM.rollback(adapter)
-    return Migration.rollback(registeredMigrations, adapter or defaultAdapter)
+    return runMigrations(Migration.rollback, adapter or defaultAdapter)
 end
 
 ---@return OrvexSchemaBuilder

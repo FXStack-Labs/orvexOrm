@@ -156,9 +156,10 @@ function Instance:delete()
     local where = identityOf(self, "delete")
     local affected
     if self._softDelete then
-        local now = Helpers.nowUtc()
-        affected = exec(self, Query.update(self._tableName, { deleted_at = now }, where))
-        self.deleted_at = now
+        local data = Write.touchStamp(self._timestamps) or {}
+        data.deleted_at = Helpers.nowUtc()
+        affected = exec(self, Query.update(self._tableName, data, where))
+        assignColumns(self, data)
     else
         affected = exec(self, Query.delete(self._tableName, where))
     end
@@ -179,8 +180,10 @@ end
 ---@return integer affected
 function Instance:restore()
     ensure(self._softDelete, "restore() requires soft delete to be enabled")
-    local affected = exec(self, Query.restore(self._tableName, identityOf(self, "restore")))
+    local stamp = Write.touchStamp(self._timestamps)
+    local affected = exec(self, Query.restore(self._tableName, identityOf(self, "restore"), stamp))
     self.deleted_at = nil
+    if stamp then assignColumns(self, stamp) end
     return affected
 end
 
@@ -191,8 +194,10 @@ end
 ---@return integer affected
 local function adjustColumn(self, column, amount, op)
     local method = Query.adjustMethod(op)
-    local q = Query[method](self._tableName, column, amount, identityOf(self, method))
+    local stamp = Write.touchStamp(self._timestamps)
+    local q = Query[method](self._tableName, column, amount, identityOf(self, method), nil, stamp)
     local affected = exec(self, q)
+    if stamp then assignColumns(self, stamp) end
     local current = self:getAttribute(column)
     if current then
         self[column] = current + (op == "+" and amount or -amount)

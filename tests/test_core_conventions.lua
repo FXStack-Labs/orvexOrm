@@ -129,7 +129,8 @@ db.writeResult = 0
 assertEq(User.update({ money = 1 }, { name = "nobody" }), 0, "M.update returns 0 when nothing matched")
 
 db.writeResult = nil
-assertEq(User.delete({ name = "nobody" }), 0, "a nil driver result counts as 0 rows")
+assertContains(errorOf(function() User.delete({ name = "nobody" }) end), "driver returned no result",
+    "a nil driver result is a failed write")
 
 db.writeResult = { affectedRows = 2 }
 assertEq(User.update({ money = 1 }, { name = "x" }), 2, "a result table's affectedRows is used")
