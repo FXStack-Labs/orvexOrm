@@ -14,7 +14,8 @@
     --hairline-strong: rgba(255,255,255,0.1);
     --text: #ececee;
     --text-2: #9a9ca3;
-    --text-3: #75777f;
+    --text-3: #85878e;
+    --text-null: #808289;
     --text-disabled: #4c4e55;
     --accent: #34d399;
     --accent-strong: #6ee7b7;
@@ -264,10 +265,10 @@ table.grid { width: 100%; border-collapse: collapse; }
     color: var(--text-2);
 }
 .grid td:first-child { padding-left: 28px; color: var(--text); }
-.grid tbody tr { cursor: pointer; transition: background var(--t-fast) var(--ease); }
+.grid tbody tr { transition: background var(--t-fast) var(--ease); }
 .grid tbody tr:hover { background: var(--raised); }
-.grid td .null-val { color: var(--text-disabled); font-style: italic; }
-.grid td .json-val { color: var(--accent); opacity: 0.6; }
+.grid td .null-val { color: var(--text-null); font-style: italic; }
+.grid td .json-val { color: var(--accent); opacity: 0.8; }
 .grid td.row-actions { width: 44px; padding: 4px 16px 4px 4px; }
 .grid .action-btn {
     width: 28px; height: 28px;
@@ -277,7 +278,8 @@ table.grid { width: 100%; border-collapse: collapse; }
     opacity: 0;
     transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
-.grid tbody tr:hover .action-btn, .grid .action-btn:focus-visible { opacity: 1; }
+.grid tbody tr:hover .action-btn, .grid tbody tr:focus-within .action-btn, .grid .action-btn:focus-visible { opacity: 1; }
+@media (hover: none) { .grid .action-btn { opacity: 1; } }
 .grid .action-btn:hover { background: var(--danger-dim); color: var(--danger); }
 .grid .action-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -309,7 +311,7 @@ table.grid { width: 100%; border-collapse: collapse; }
 .schema-view td:first-child { color: var(--text); font-weight: 550; font-family: var(--font-mono); }
 .schema-view .type-badge { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-2); background: var(--bg); padding: 2px 8px; border-radius: var(--r-sm); }
 .schema-view .pk-badge { font-size: 10.5px; font-weight: 650; letter-spacing: 0.05em; color: var(--accent); }
-.schema-view .null-val { color: var(--text-disabled); font-style: italic; }
+.schema-view .null-val { color: var(--text-null); font-style: italic; }
 
 /* ─── Pagination ─────────────────────────────────────────────────── */
 .pagination {
@@ -391,8 +393,8 @@ table.grid { width: 100%; border-collapse: collapse; }
 .modal-footer .btn-danger-solid:hover { filter: brightness(1.1); }
 
 .form-group { margin-bottom: 14px; }
-.form-group label { display: flex; align-items: baseline; gap: 8px; font-size: 12px; font-weight: 550; margin-bottom: 6px; color: var(--text-2); }
-.form-group label .type-hint { color: var(--text-3); font-weight: 400; font-family: var(--font-mono); font-size: 11px; }
+.form-group label, .form-group .label { display: flex; align-items: baseline; gap: 8px; font-size: 12px; font-weight: 550; margin-bottom: 6px; color: var(--text-2); }
+.form-group label .type-hint, .form-group .label .type-hint { color: var(--text-3); font-weight: 400; font-family: var(--font-mono); font-size: 11px; }
 .form-group input, .form-group select, .form-group textarea {
     width: 100%;
     padding: 8px 12px;
@@ -409,6 +411,9 @@ table.grid { width: 100%; border-collapse: collapse; }
 .btn.btn-compact { padding: 2px 8px; }
 .grid th.actions-head { cursor: default; }
 [hidden] { display: none !important; }
+.form-group .null-toggle { margin: 6px 0 0; font-weight: 450; color: var(--text-3); }
+.form-group .null-toggle input[type="checkbox"] { width: 14px; height: 14px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .form-group .auto-tag { display: inline-block; color: var(--accent); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; padding: 3px 0; }
 
 /* ─── Toast ──────────────────────────────────────────────────────── */
@@ -461,9 +466,10 @@ table.grid { width: 100%; border-collapse: collapse; }
         background: var(--bg);
         border-right: 1px solid var(--hairline);
         transform: translateX(-100%);
-        transition: transform var(--t-med) var(--ease);
+        visibility: hidden;
+        transition: transform var(--t-med) var(--ease), visibility 0s linear var(--t-med);
     }
-    .sidebar.open { transform: none; }
+    .sidebar.open { transform: none; visibility: visible; transition: transform var(--t-med) var(--ease); }
     .sidebar-backdrop.show {
         display: block;
         position: fixed; inset: 52px 0 0 0;
@@ -483,7 +489,7 @@ table.grid { width: 100%; border-collapse: collapse; }
 <body>
 
 <header class="header">
-    <button class="menu-toggle" id="menuToggle" aria-label="Toggle table list" data-action="toggle-sidebar">
+    <button class="menu-toggle" id="menuToggle" aria-label="Toggle table list" aria-controls="sidebar" aria-expanded="false" data-action="toggle-sidebar">
         <span class="icon"><svg viewBox="0 0 24 24"><line x1="3" y1="7" x2="21" y2="7"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="17" x2="21" y2="17"/></svg></span>
     </button>
     <div class="logo">
@@ -511,14 +517,17 @@ table.grid { width: 100%; border-collapse: collapse; }
     </main>
 </div>
 
+<div id="liveStatus" class="sr-only" role="status"></div>
+<div id="liveAlert" class="sr-only" role="alert"></div>
+
 <template id="mainAreaTemplate">
         <div class="page-head">
             <div class="page-head-row">
                 <div>
-                    <div class="page-title"></div>
+                    <h2 class="page-title"></h2>
                     <div class="tabs" role="tablist">
-                        <button class="tab active" id="tabData" role="tab" aria-selected="true" data-action="show-tab" data-tab="data">Data</button>
-                        <button class="tab" id="tabSchema" role="tab" aria-selected="false" data-action="show-tab" data-tab="schema">Schema</button>
+                        <button class="tab active" id="tabData" role="tab" aria-selected="true" aria-controls="gridWrapper" tabindex="0" data-action="show-tab" data-tab="data">Data</button>
+                        <button class="tab" id="tabSchema" role="tab" aria-selected="false" aria-controls="gridWrapper" tabindex="-1" data-action="show-tab" data-tab="schema">Schema</button>
                     </div>
                 </div>
                 <div class="spacer"></div>
@@ -539,7 +548,7 @@ table.grid { width: 100%; border-collapse: collapse; }
                 <button class="btn btn-ghost btn-compact" data-action="clear-filter">Clear</button>
             </span>
         </div>
-        <div class="grid-wrapper" id="gridWrapper"></div>
+        <div class="grid-wrapper" id="gridWrapper" role="tabpanel" aria-labelledby="tabData"></div>
         <div class="pagination" id="pagination"></div>
 </template>
 
@@ -552,7 +561,7 @@ table.grid { width: 100%; border-collapse: collapse; }
 const TOKEN = new URLSearchParams(location.search).get('token') || '';
 const BASE = location.pathname.replace(/\/$/, '');
 if (TOKEN) history.replaceState(null, '', location.pathname);
-let currentTable = null, currentSchema = null, currentPK = null;
+let currentTable = null, currentSchema = null, currentPK = [];
 let currentPage = 1, currentPerPage = 25, currentSort = null, currentDir = 'asc';
 let currentLastPage = 1;
 let allTables = [], currentRows = [];
@@ -644,10 +653,21 @@ function emptyState(title, hint, iconMarkup) {
 
 const visibleToasts = new Map();
 
+// The live regions exist from page load, so screen readers reliably
+// announce text written into them; a freshly inserted region is often missed.
+function announce(message, urgent) {
+    const region = document.getElementById(urgent ? 'liveAlert' : 'liveStatus');
+    region.textContent = '';
+    setTimeout(() => { region.textContent = message; }, 50);
+}
+
 function toast(msg, type = 'success', dedupeKey = `${type}:${msg}`) {
     if (visibleToasts.has(dedupeKey)) return;
-    const el = h('div', { className: 'toast ' + type, role: 'status' }, svg(ICONS[type] || ICONS.error), String(msg));
+    const icon = svg(ICONS[type] || ICONS.error);
+    icon.setAttribute('aria-hidden', 'true');
+    const el = h('div', { className: 'toast ' + type, 'aria-hidden': 'true' }, icon, String(msg));
     document.body.appendChild(el);
+    announce(String(msg), type === 'error');
     visibleToasts.set(dedupeKey, el);
     const duration = type === 'error' ? 6000 : 2800;
     setTimeout(() => { el.classList.add('leaving'); setTimeout(() => { el.remove(); visibleToasts.delete(dedupeKey); }, 200); }, duration);
@@ -655,14 +675,18 @@ function toast(msg, type = 'success', dedupeKey = `${type}:${msg}`) {
 
 /* ─── Sidebar ───────────────────────────────────────────────────── */
 
+function setSidebarOpen(open) {
+    document.getElementById('sidebar').classList.toggle('open', open);
+    document.getElementById('sidebarBackdrop').classList.toggle('show', open);
+    document.getElementById('menuToggle').setAttribute('aria-expanded', String(open));
+}
+function isSidebarOpen() { return document.getElementById('sidebar').classList.contains('open'); }
 function toggleSidebar() {
-    document.getElementById('sidebar').classList.toggle('open');
-    document.getElementById('sidebarBackdrop').classList.toggle('show');
+    const open = !isSidebarOpen();
+    setSidebarOpen(open);
+    if (open) document.getElementById('tableSearch').focus();
 }
-function closeSidebarMobile() {
-    document.getElementById('sidebar').classList.remove('open');
-    document.getElementById('sidebarBackdrop').classList.remove('show');
-}
+function closeSidebarMobile() { setSidebarOpen(false); }
 
 async function loadTables() {
     try {
@@ -685,10 +709,11 @@ function renderTables(tables) {
     }
     tables.forEach(t => {
         const count = h('span', { className: 't-count' }, '·');
-        const el = h('button', { className: 'table-item' + (t === currentTable ? ' active' : ''), role: 'listitem' },
+        const isCurrent = t === currentTable;
+        const el = h('button', { className: 'table-item' + (isCurrent ? ' active' : ''), 'aria-current': isCurrent ? 'true' : null },
             h('span', { className: 't-name' }, String(t)), count);
         el.addEventListener('click', () => { selectTable(t); closeSidebarMobile(); });
-        list.appendChild(el);
+        list.appendChild(h('div', { role: 'listitem' }, el));
         api('/api/tables/' + encodeURIComponent(t) + '/count').then(d => {
             count.textContent = d.count ?? '·';
         }).catch(() => {});
@@ -708,8 +733,7 @@ async function selectTable(name) {
         filterTables();
         const sd = await api('/api/tables/' + encodeURIComponent(name) + '/schema');
         currentSchema = sd.schema || [];
-        currentPK = null;
-        for (const c of currentSchema) if (c.Key === 'PRI') { currentPK = c.Field; break; }
+        currentPK = currentSchema.filter(c => c.Key === 'PRI').map(c => c.Field);
         renderMainArea();
         await loadRows();
     } catch (error) {
@@ -820,7 +844,12 @@ function pageRange(lastPage) {
 
 function pageButton(content, page, { active = false, disabled = false, label } = {}) {
     const className = 'page-btn' + (active ? ' active' : '') + (disabled ? ' disabled' : '');
-    return h('button', { className, disabled, 'aria-label': label, dataset: { action: 'go-page', page } }, content);
+    return h('button', {
+        className, disabled,
+        'aria-label': label || ('Page ' + content),
+        'aria-current': active ? 'page' : null,
+        dataset: { action: 'go-page', page },
+    }, content);
 }
 
 function renderPagination(total) {
@@ -869,9 +898,13 @@ function schemaRow(c) {
 }
 
 function showTab(tab, btn) {
-    document.querySelectorAll('.tab').forEach(t => { t.classList.remove('active'); t.setAttribute('aria-selected', 'false'); });
-    btn.classList.add('active');
-    btn.setAttribute('aria-selected', 'true');
+    document.querySelectorAll('.tab').forEach(t => {
+        const selected = t === btn;
+        t.classList.toggle('active', selected);
+        t.setAttribute('aria-selected', String(selected));
+        t.tabIndex = selected ? 0 : -1;
+    });
+    document.getElementById('gridWrapper').setAttribute('aria-labelledby', btn.id);
     document.getElementById('filterBar').hidden = tab === 'schema';
     if (tab === 'schema') {
         const head = h('thead', {}, h('tr', {}, SCHEMA_HEADINGS.map(heading => h('th', {}, heading))));
@@ -920,29 +953,52 @@ function buildInput(column, value, inputId) {
     }
 }
 
+function nullToggle(column, row, inputId) {
+    const checked = Boolean(row) && row[column.Field] === null;
+    return h('label', { className: 'null-toggle' },
+        h('input', { type: 'checkbox', checked, dataset: { nullCol: column.Field, nullFor: inputId } }), 'NULL');
+}
+
+function fieldCaption(column) {
+    return [String(column.Field) + ' ', h('span', { className: 'type-hint' }, String(column.Type))];
+}
+
 function buildField(column, row) {
     const inputId = 'field-' + String(column.Field).replace(/[^a-zA-Z0-9_-]/g, '-');
     const isAutoIncrement = Boolean(column.Extra && column.Extra.includes('auto_increment'));
-    const control = isAutoIncrement && !row
-        ? h('div', {}, h('span', { className: 'auto-tag' }, 'auto increment'))
-        : buildInput(column, fieldValue(column, row), inputId);
-    return h('div', { className: 'form-group' },
-        h('label', { htmlFor: inputId }, String(column.Field) + ' ', h('span', { className: 'type-hint' }, String(column.Type))),
-        control);
+    if (isAutoIncrement && !row) {
+        // Nothing to type: the caption is plain text tied to the tag, not an orphan <label>.
+        return h('div', { className: 'form-group', role: 'group', 'aria-labelledby': inputId + '-caption' },
+            h('span', { className: 'label', id: inputId + '-caption' }, fieldCaption(column)),
+            h('div', { id: inputId }, h('span', { className: 'auto-tag' }, 'auto increment')));
+    }
+    const input = buildInput(column, fieldValue(column, row), inputId);
+    const toggle = column.Null === 'YES' ? nullToggle(column, row, inputId) : null;
+    if (toggle && toggle.firstChild.checked) input.disabled = true;
+    return h('div', { className: 'form-group' }, h('label', { htmlFor: inputId }, fieldCaption(column)), input, toggle);
 }
 
 function buildForm(row) {
     return currentSchema.map(column => buildField(column, row));
 }
 
+// '' is only a valid value for text columns: an emptied number or date
+// field is left out (unchanged on edit, default on insert) unless NULL is ticked.
+const TEXT_INPUT_TYPES = new Set(['text', 'textarea', 'enum']);
+
 function collectFormData() {
-    const d = {};
+    const data = {};
+    const nulls = [...document.querySelectorAll('.modal [data-null-col]')].filter(el => el.checked).map(el => el.dataset.nullCol);
+    const isNull = new Set(nulls);
     document.querySelectorAll('.modal [data-col]').forEach(el => {
         const c = el.dataset.col;
-        if (el.type === 'checkbox') d[c] = el.checked ? 1 : 0;
-        else if (el.value !== '') d[c] = el.value;
+        if (isNull.has(c)) return;
+        const column = currentSchema.find(s => s.Field === c);
+        const isText = column && TEXT_INPUT_TYPES.has(getInputType(column.Type));
+        if (el.type === 'checkbox') data[c] = el.checked ? 1 : 0;
+        else if (el.value !== '' || (editingRow && isText)) data[c] = el.value;
     });
-    return d;
+    return { data, nulls };
 }
 
 /* ─── Modals ────────────────────────────────────────────────────── */
@@ -965,8 +1021,9 @@ function openModal({ title, body, footer, narrow = false }) {
         h('div', { className: 'modal-body' }, body),
         h('div', { className: 'modal-footer' }, footer));
     document.body.appendChild(h('div', { className: 'modal-overlay' }, dialog));
-    const first = document.querySelector('.modal-body input:not([type=checkbox]), .modal-body textarea, .modal-body select');
-    if (first) first.focus();
+    const first = dialog.querySelector('.modal-body input:not([type=checkbox]):not([disabled]), .modal-body textarea:not([disabled]), .modal-body select:not([disabled])');
+    // A confirmation has no field: default to Cancel, the safe choice.
+    (first || dialog.querySelector('.modal-footer .btn-ghost') || closeButton).focus();
 }
 
 let editingRow = null;
@@ -995,14 +1052,23 @@ function closeModal() {
 }
 
 let pendingDelete = null;
+function primaryKeyOf(row) {
+    return Object.fromEntries(currentPK.map(column => [column, row[column]]));
+}
+
+function primaryKeyLabel(row) {
+    return currentPK.map(column => String(column) + ' = ' + String(row[column])).join(', ');
+}
+
 function confirmDelete(row) {
-    if (!currentPK) { toast('This table has no primary key', 'error'); return; }
+    if (!currentPK.length) { toast('This table has no primary key', 'error'); return; }
+    if (document.querySelector('.modal')) return;
     pendingDelete = row;
     openModal({
         title: 'Delete row',
         body: h('div', { className: 'confirm-text' },
             'This permanently removes the row where ',
-            h('strong', {}, String(currentPK) + ' = ' + String(row[currentPK])),
+            h('strong', {}, primaryKeyLabel(row)),
             '. This cannot be undone.'),
         footer: [modalButton('Cancel', 'btn btn-ghost', 'close-modal'), modalButton('Delete row', 'btn-danger-solid', 'execute-delete')],
         narrow: true,
@@ -1014,16 +1080,16 @@ async function executeDelete() {
     closeModal();
     if (!row) return;
     try {
-        await api('/api/tables/' + encodeURIComponent(currentTable) + '/rows', { method: 'DELETE', body: JSON.stringify({ pk: currentPK, pkValue: row[currentPK] }) });
+        await api('/api/tables/' + encodeURIComponent(currentTable) + '/rows', { method: 'DELETE', body: JSON.stringify({ pk: primaryKeyOf(row) }) });
         toast('Row deleted');
         loadRows();
     } catch (e) { /* api() already reports a safe, deduplicated error. */ }
 }
 
 async function submitAdd() {
-    const d = collectFormData();
+    const { data, nulls } = collectFormData();
     try {
-        await api('/api/tables/' + encodeURIComponent(currentTable) + '/rows', { method: 'POST', body: JSON.stringify(d) });
+        await api('/api/tables/' + encodeURIComponent(currentTable) + '/rows', { method: 'POST', body: JSON.stringify({ data, nulls }) });
         toast('Row inserted');
         closeModal();
         loadRows();
@@ -1031,10 +1097,10 @@ async function submitAdd() {
 }
 
 async function submitEditCurrent() {
-    if (!editingRow || !currentPK) return;
-    const d = collectFormData();
+    if (!editingRow || !currentPK.length) return;
+    const { data, nulls } = collectFormData();
     try {
-        await api('/api/tables/' + encodeURIComponent(currentTable) + '/rows', { method: 'PUT', body: JSON.stringify({ pk: currentPK, pkValue: editingRow[currentPK], data: d }) });
+        await api('/api/tables/' + encodeURIComponent(currentTable) + '/rows', { method: 'PUT', body: JSON.stringify({ pk: primaryKeyOf(editingRow), data, nulls }) });
         toast('Row updated');
         closeModal();
         loadRows();
@@ -1069,22 +1135,41 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('change', e => {
-    if (e.target.dataset && e.target.dataset.action === 'per-page') changePerPage(e.target.value);
+    if (!e.target.dataset) return;
+    if (e.target.dataset.action === 'per-page') changePerPage(e.target.value);
+    if (e.target.dataset.nullFor) document.getElementById(e.target.dataset.nullFor).disabled = e.target.checked;
 });
 
 document.getElementById('tableSearch').addEventListener('input', debounce(filterTables, 80));
 
-document.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && e.target.id === 'filterVal') { applyFilter(); return; }
-    const modal = document.querySelector('.modal');
-    if (!modal) return;
-    if (e.key === 'Escape') { closeModal(); return; }
-    if (e.key !== 'Tab') return;
+function moveTabFocus(e) {
+    const tabs = [...document.querySelectorAll('.tab')];
+    const index = tabs.indexOf(e.target);
+    const next = tabs[(index + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+    e.preventDefault();
+    next.focus();
+    showTab(next.dataset.tab, next);
+}
+
+function trapModalFocus(e, modal) {
     const focusable = [...modal.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')];
     if (!focusable.length) return;
     const first = focusable[0], last = focusable[focusable.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    if (!modal.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
+
+document.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.id === 'filterVal') { applyFilter(); return; }
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.getAttribute('role') === 'tab') { moveTabFocus(e); return; }
+    const modal = document.querySelector('.modal');
+    if (!modal) {
+        if (e.key === 'Escape' && isSidebarOpen()) { closeSidebarMobile(); document.getElementById('menuToggle').focus(); }
+        return;
+    }
+    if (e.key === 'Escape') { closeModal(); return; }
+    if (e.key === 'Tab') trapModalFocus(e, modal);
 });
 
 loadTables();

@@ -30,6 +30,7 @@ json = require("tests.support.json")
 -- ORM double: records every statement the Studio sends.
 local sentQueries = {}
 local failNextWrite = false
+local describedRows = {}
 
 local function recordQuery(sql, params)
     sentQueries[#sentQueries + 1] = { sql = sql, params = params or {} }
@@ -40,6 +41,7 @@ OrvexORM = {
         recordQuery(sql, params)
         if sql == "SHOW TABLES" then return { { Tables_in_test = "users" } } end
         if sql:find("^SELECT %*") then return tableRows end
+        if sql:find("^DESCRIBE ") then return describedRows end
         return {}
     end,
     rawExec = function(sql, params)
@@ -148,6 +150,8 @@ end
 -- luacheck: pop
 
 local AUTH = { ["x-studio-token"] = configuredToken }
+-- A well-formed but wrong token: only a supplied token counts toward the lockout.
+local BAD_TOKEN = { ["x-studio-token"] = string.rep("b", 64) }
 
 local function startStudio(overrides)
     studioCommand(0, { "stop" })
@@ -359,20 +363,28 @@ check(rateLogs == 1, "rate-limited rejections are logged once per window (got " 
 clearLogs()
 local unauthenticated
 for _ = 1, 125 do
-    unauthenticated = request("/api/connection", "GET", {}, nil, "127.0.0.4:30120")
+    unauthenticated = request("/api/connection", "GET", BAD_TOKEN, nil, "127.0.0.4:30120")
 end
 check(unauthenticated.status == 429, "rate limit applies before token validation")
 local forbiddenLogs = countLogs(function(event) return event.errorCode == "FORBIDDEN" end)
 check(forbiddenLogs <= 5, "bad-token rejections stop being logged once the address is locked out (got " .. forbiddenLogs .. ")")
 
 clearLogs()
-for _ = 1, 5 do request("/api/connection", "GET", {}, nil, "127.0.0.5:30120") end
+for _ = 1, 5 do request("/api/connection", "GET", BAD_TOKEN, nil, "127.0.0.5:30120") end
 local lockedOut = request("/api/connection", "GET", AUTH, nil, "127.0.0.5:30120")
 check(lockedOut.status == 429, "address is locked out after 5 bad tokens")
 for _ = 1, 10 do request("/api/connection", "GET", AUTH, nil, "127.0.0.5:30120") end
 local lockoutLogs = countLogs(function(event) return event.technicalMessage == "Studio token lockout" end)
 check(lockoutLogs == 1, "lockout rejections are logged once (got " .. lockoutLogs .. ")")
 check(request("/api/connection", "GET", AUTH, nil, "127.0.0.6:30120").status == 200, "lockout is per address")
+
+-- A reload after the page dropped the token from the URL sends no token:
+-- that is not a guess, so it must not fill the brute-force counter.
+local reload
+for _ = 1, 6 do reload = request("/", "GET", {}, nil, "127.0.0.7:30120") end
+check(reload.status == 403, "a token-less reload still answers 403")
+check(request("/api/connection", "GET", AUTH, nil, "127.0.0.7:30120").status == 200,
+    "token-less requests do not count toward the lockout")
 
 -- ─── Writes: insert, update, delete ─────────────────────────────────
 
@@ -394,8 +406,34 @@ check(paramsContain(lastQuery().params, "bob") and paramsContain(lastQuery().par
 check(decodeBody(inserted).insertId == 1, "insert returns the driver's insert id")
 
 sentQueries = {}
-request("/api/tables/users/rows", "POST", AUTH, json.encode({ name = "eve", ["name`); DROP TABLE users; --"] = 1 }))
-check(#sentQueries == 1 and not lastQuery().sql:find("DROP", 1, true), "insert drops column names that are not plain identifiers")
+local unsafeColumn = request("/api/tables/users/rows", "POST", AUTH, json.encode({ name = "eve", ["name`); DROP TABLE users; --"] = 1 }))
+check(unsafeColumn.status == 422 and #sentQueries == 0, "insert rejects a column name that is not a plain identifier")
+
+sentQueries = {}
+local unsafeUpdateColumn = request("/api/tables/users/rows", "PUT", AUTH,
+    json.encode({ pk = "id", pkValue = 1, data = { name = "eve", ["first-name"] = "x" } }))
+check(unsafeUpdateColumn.status == 422 and #sentQueries == 0, "update rejects a column name instead of silently dropping it")
+
+sentQueries = {}
+local nullInsert = request("/api/tables/users/rows", "POST", AUTH, json.encode({ data = { name = "kim" }, nulls = { "bio" } }))
+check(nullInsert.status == 200, "insert accepts explicit NULL columns")
+check(lastQuery().sql == "INSERT INTO `users` (`name`, `bio`) VALUES (?, NULL)", "insert writes NULL literally for listed columns")
+check(#lastQuery().params == 1 and lastQuery().params[1] == "kim", "NULL columns bind no value")
+
+sentQueries = {}
+local nullUpdate = request("/api/tables/users/rows", "PUT", AUTH, json.encode({ pk = "id", pkValue = 4, data = {}, nulls = { "bio" } }))
+check(nullUpdate.status == 200, "update can set a column back to NULL")
+check(lastQuery().sql == "UPDATE `users` SET `bio` = NULL WHERE `id` = ? LIMIT 1", "update writes col = NULL without a bound value")
+check(#lastQuery().params == 1 and lastQuery().params[1] == 4, "the NULL update binds only the primary key")
+
+sentQueries = {}
+check(request("/api/tables/users/rows", "PUT", AUTH, json.encode({ pk = "id", pkValue = 4, data = {}, nulls = { "bio`; --" } })).status == 422,
+    "an unsafe NULL column name is rejected")
+check(request("/api/tables/users/rows", "PUT", AUTH, json.encode({ pk = "id", pkValue = 4, data = {}, nulls = { bio = true } })).status == 422,
+    "nulls must be a list of column names")
+check(request("/api/tables/users/rows", "PUT", AUTH, json.encode({ pk = "id", pkValue = 4, data = { bio = "x" }, nulls = { "bio" } })).status == 422,
+    "a column cannot be both set and NULL")
+check(#sentQueries == 0, "rejected NULL writes send no query")
 
 sentQueries = {}
 local noColumns = request("/api/tables/users/rows", "POST", AUTH, json.encode({ ["a b"] = 1 }))
@@ -407,7 +445,7 @@ check(badTable.status == 422, "an unsafe table name is rejected")
 sentQueries = {}
 local updated = request("/api/tables/users/rows", "PUT", AUTH, json.encode({ pk = "id", pkValue = 3, data = { name = "zed" } }))
 check(updated.status == 200, "update succeeds")
-check(lastQuery().sql == "UPDATE `users` SET `name` = ? WHERE `id` = ?", "update builds a parameterised statement on the primary key")
+check(lastQuery().sql == "UPDATE `users` SET `name` = ? WHERE `id` = ? LIMIT 1", "update builds a parameterised statement on the primary key")
 check(lastQuery().params[1] == "zed" and lastQuery().params[2] == 3, "update binds the new value then the primary key")
 check(decodeBody(updated).affectedRows == 1, "update returns the affected rows")
 
@@ -432,6 +470,32 @@ check(request("/api/tables/users/rows", "DELETE", AUTH, json.encode({ pk = "id" 
 check(request("/api/tables/users/rows", "DELETE", AUTH, "").status == 422, "delete without a body is rejected")
 check(#sentQueries == 0, "rejected deletes send no query")
 
+-- Composite primary keys: every key part must reach the WHERE clause.
+sentQueries = {}
+local compositeUpdate = request("/api/tables/users/rows", "PUT", AUTH,
+    json.encode({ pk = { user_id = 1, item_id = 2 }, data = { qty = 3 } }))
+check(compositeUpdate.status == 200, "update accepts a composite primary key")
+check(lastQuery().sql == "UPDATE `users` SET `qty` = ? WHERE `item_id` = ? AND `user_id` = ? LIMIT 1",
+    "update matches every part of a composite key")
+check(lastQuery().params[1] == 3 and lastQuery().params[2] == 2 and lastQuery().params[3] == 1,
+    "update binds the value then each key part in column order")
+
+sentQueries = {}
+local compositeDelete = request("/api/tables/users/rows", "DELETE", AUTH, json.encode({ pk = { user_id = 1, item_id = 2 } }))
+check(compositeDelete.status == 200, "delete accepts a composite primary key")
+check(lastQuery().sql == "DELETE FROM `users` WHERE `item_id` = ? AND `user_id` = ? LIMIT 1",
+    "delete matches every part of a composite key")
+check(lastQuery().params[1] == 2 and lastQuery().params[2] == 1, "delete binds each key part in column order")
+
+sentQueries = {}
+check(request("/api/tables/users/rows", "DELETE", AUTH, json.encode({ pk = { ["id = id OR 1"] = 1 } })).status == 422,
+    "a composite key with an unsafe column is rejected")
+check(request("/api/tables/users/rows", "DELETE", AUTH, json.encode({ pk = { id = { 1 } } })).status == 422,
+    "a composite key part must be a scalar")
+check(request("/api/tables/users/rows", "DELETE", AUTH, json.encode({ pk = {} })).status == 422,
+    "an empty composite key is rejected")
+check(#sentQueries == 0, "rejected composite keys send no query")
+
 clearLogs()
 failNextWrite = true
 local failedWrite = request("/api/tables/users/rows", "POST", AUTH, json.encode({ name = "dup" }))
@@ -454,8 +518,22 @@ check(select.sql == "SELECT * FROM `users` WHERE `name` LIKE ? ORDER BY `money` 
 check(select.params[1] == "%bo%" and select.params[2] == 10 and select.params[3] == 10, "LIKE is wrapped in % and the page becomes an offset")
 
 sentQueries = {}
-request("/api/tables/users/rows?filter_col=name&filter_op=;DROP&sort=money;--", "GET", AUTH)
-check(sentQueries[1].sql == "SELECT * FROM `users` LIMIT ? OFFSET ?", "unknown operators and unsafe sort columns are ignored")
+check(request("/api/tables/users/rows?filter_col=name&filter_op=;DROP", "GET", AUTH).status == 422,
+    "an unknown filter operator is rejected instead of returning unfiltered rows")
+check(request("/api/tables/users/rows?filter_col=na;me&filter_op==", "GET", AUTH).status == 422,
+    "an unsafe filter column is rejected")
+check(request("/api/tables/users/rows?sort=money;--", "GET", AUTH).status == 422, "an unsafe sort column is rejected")
+check(#sentQueries == 0, "rejected reads send no query")
+
+sentQueries = {}
+request("/api/tables/users/rows?filter_col=name&filter_op=IS%20NULL", "GET", AUTH)
+check(sentQueries[1].sql == "SELECT * FROM `users` WHERE `name` IS NULL LIMIT ? OFFSET ?", "IS NULL filters bind no value")
+
+describedRows = {}
+check(request("/api/tables/ghost/schema", "GET", AUTH).status == 404, "the schema of a missing table answers 404")
+describedRows = { { Field = "id", Key = "PRI" } }
+local described = request("/api/tables/users/schema", "GET", AUTH)
+check(described.status == 200 and decodeBody(described).schema[1].Field == "id", "the schema lists the DESCRIBE rows")
 
 sentQueries = {}
 request("/api/tables/users/rows?perPage=1000", "GET", AUTH)
@@ -481,13 +559,13 @@ check(expired.status == 401, "the session expires after 30 minutes")
 check(request("/api/connection", "GET", AUTH).status == 404, "an expired Studio stops answering like an inactive one")
 
 startStudio()
-for _ = 1, 5 do request("/api/connection", "GET", {}, nil, "127.0.0.1:1") end
+for _ = 1, 5 do request("/api/connection", "GET", BAD_TOKEN, nil, "127.0.0.1:1") end
 check(request("/api/connection", "GET", AUTH).status == 429, "the address is locked out after 5 bad tokens")
 now = now + 299
 check(request("/api/connection", "GET", AUTH).status == 429, "the lockout lasts 5 minutes")
 now = now + 1
 check(request("/api/connection", "GET", AUTH).status == 200, "the lockout lifts after 5 minutes")
-for _ = 1, 4 do request("/api/connection", "GET", {}, nil, "127.0.0.1:1") end
+for _ = 1, 4 do request("/api/connection", "GET", BAD_TOKEN, nil, "127.0.0.1:1") end
 check(request("/api/connection", "GET", AUTH).status == 200, "a successful login resets the failure count")
 
 print("\n== Studio bounded address stores ==")
@@ -497,19 +575,19 @@ local function fakeAddress(index)
 end
 
 startStudio({ orvex_studio_allow = "*" })
-for _ = 1, 5 do request("/api/connection", "GET", {}, nil, "198.51.100.1:1") end
+for _ = 1, 5 do request("/api/connection", "GET", BAD_TOKEN, nil, "198.51.100.1:1") end
 for _ = 1, 121 do request("/api/connection", "GET", AUTH, nil, "198.51.100.2:1") end
-for index = 1, 2100 do request("/api/connection", "GET", {}, nil, fakeAddress(index)) end
+for index = 1, 2100 do request("/api/connection", "GET", BAD_TOKEN, nil, fakeAddress(index)) end
 check(request("/api/connection", "GET", AUTH, nil, "198.51.100.1:1").status == 429,
     "cycling 2100 addresses does not wipe an active lockout")
 check(request("/api/connection", "GET", AUTH, nil, "198.51.100.2:1").status == 429,
     "cycling 2100 addresses does not wipe an exceeded rate window")
 
 startStudio({ orvex_studio_allow = "*" })
-for _ = 1, 5 do request("/api/connection", "GET", {}, nil, "198.51.100.1:1") end
+for _ = 1, 5 do request("/api/connection", "GET", BAD_TOKEN, nil, "198.51.100.1:1") end
 now = now + 300
-for index = 1, 2100 do request("/api/connection", "GET", {}, nil, fakeAddress(index)) end
-for _ = 1, 4 do request("/api/connection", "GET", {}, nil, fakeAddress(2100)) end
+for index = 1, 2100 do request("/api/connection", "GET", BAD_TOKEN, nil, fakeAddress(index)) end
+for _ = 1, 4 do request("/api/connection", "GET", BAD_TOKEN, nil, fakeAddress(2100)) end
 check(request("/api/connection", "GET", AUTH, nil, fakeAddress(2100)).status == 429,
     "new addresses are still tracked once the stores are full")
 

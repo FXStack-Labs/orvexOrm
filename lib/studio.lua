@@ -22,6 +22,10 @@ local MAX_REQUESTS_PER_WINDOW = 120
 
 local MAX_TRACKED_ADDRESSES = 2048
 
+local DEFAULT_PAGE_SIZE = 25
+local MAX_PAGE_SIZE = 100
+local MAX_FILTER_VALUE_LENGTH = 512
+
 -- Both stores are keyed on the client host taken from req.address. FXServer
 -- reports the TCP peer, so behind a same-host reverse proxy every client
 -- shares 127.0.0.1: one lockout or rate window then applies to everyone.
@@ -412,7 +416,7 @@ local function dbQuery(sql, params)
     return dbCall(OrvexORM.raw, sql, params)
 end
 
-local function dbScalar(sql, params)
+local function dbFirstRow(sql, params)
     local result = dbQuery(sql, params)
     if type(result) == "table" and result[1] then return result[1] end
     return result
@@ -420,6 +424,44 @@ end
 
 local function dbExecute(sql, params)
     return dbCall(OrvexORM.rawExec, sql, params)
+end
+
+-- ─── Request validation ────────────────────────────────────────────
+
+local function validationError(message)
+    error(Errors.new("VALIDATION_ERROR", message))
+end
+
+local function requireTableName(tableName)
+    local tn = safeName(tableName)
+    if not tn then validationError("Invalid table name") end
+    return tn
+end
+
+local function requireColumnName(name)
+    local column = safeName(name)
+    if not column then validationError(string.format("Unsupported column name: %s", tostring(name))) end
+    return column
+end
+
+-- Only JSON scalars are bound: a table would let the driver expand it
+-- into `key` = value pairs or a list. JSON null decodes to nil, so NULL
+-- is written through the explicit `nulls` list instead.
+local function requireScalar(value, label)
+    if not Helpers.isBindable(value) then
+        validationError(label .. " must be a string, number or boolean")
+    end
+end
+
+local function requireObject(value, message)
+    if type(value) ~= "table" or (next(value) ~= nil and isArray(value)) then validationError(message) end
+end
+
+local function sortedKeys(map)
+    local keys = {}
+    for key in pairs(map) do keys[#keys + 1] = key end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    return keys
 end
 
 -- ─── API handlers ──────────────────────────────────────────────────
@@ -437,146 +479,165 @@ local function apiTables()
 end
 
 local function apiSchema(tableName)
-    local tn = safeName(tableName)
-    if not tn then error(Errors.new("VALIDATION_ERROR", "Invalid table name")) end
-    local rows = dbQuery("DESCRIBE " .. tn)
-    if not rows then error(Errors.new("NOT_FOUND", "Table not found")) end
+    local rows = dbQuery("DESCRIBE " .. requireTableName(tableName))
+    if type(rows) ~= "table" or #rows == 0 then error(Errors.new("NOT_FOUND", "Table not found")) end
     return { schema = rows }
 end
 
 local function apiCount(tableName)
-    local tn = safeName(tableName)
-    if not tn then error(Errors.new("VALIDATION_ERROR", "Invalid table name")) end
-    local row = dbScalar("SELECT COUNT(*) as cnt FROM " .. tn)
+    local row = dbFirstRow("SELECT COUNT(*) as cnt FROM " .. requireTableName(tableName))
     local cnt = row and (row.cnt or row["COUNT(*)"]) or 0
     return { count = tonumber(cnt) or 0 }
 end
 
-local function apiRows(tableName, params)
-    local tn = safeName(tableName)
-    if not tn then error(Errors.new("VALIDATION_ERROR", "Invalid table name")) end
+local FILTER_OPERATORS = {
+    ["="] = true, ["!="] = true, [">"] = true, ["<"] = true, [">="] = true, ["<="] = true, ["LIKE"] = true,
+}
+local NULL_FILTER_OPERATORS = { ["IS NULL"] = true, ["IS NOT NULL"] = true }
 
+---@return string clause the ORDER BY clause, or "" when no sort is requested
+local function buildOrder(params)
+    if not params.sort then return "" end
+    local column = requireColumnName(params.sort)
+    return " ORDER BY " .. column .. " " .. (params.dir == "desc" and "DESC" or "ASC")
+end
+
+---@return string clause the WHERE clause, or "" when no filter is requested
+---@return any[] params the bound filter value, if any
+local function buildFilter(params)
+    if not params.filter_col then return "", {} end
+    local column = requireColumnName(params.filter_col)
+    local op = params.filter_op
+    if NULL_FILTER_OPERATORS[op] then return " WHERE " .. column .. " " .. op, {} end
+    if not FILTER_OPERATORS[op] then validationError("Unsupported filter operator") end
+    local value = params.filter_val or ""
+    if #value > MAX_FILTER_VALUE_LENGTH then validationError("Filter value is too long") end
+    return " WHERE " .. column .. " " .. op .. " ?", { op == "LIKE" and ("%" .. value .. "%") or value }
+end
+
+---@return integer page
+---@return integer perPage
+local function parsePagination(params)
     local page = tonumber(params.page) or 1
-    local perPage = tonumber(params.perPage) or 25
-    if page < 1 or page % 1 ~= 0 then error(Errors.new("VALIDATION_ERROR", "Page must be a positive integer")) end
-    if perPage < 1 or perPage % 1 ~= 0 then error(Errors.new("VALIDATION_ERROR", "Page size must be a positive integer")) end
-    perPage = math.min(100, perPage)
-    local offset = (page - 1) * perPage
+    local perPage = tonumber(params.perPage) or DEFAULT_PAGE_SIZE
+    if page < 1 or page % 1 ~= 0 then validationError("Page must be a positive integer") end
+    if perPage < 1 or perPage % 1 ~= 0 then validationError("Page size must be a positive integer") end
+    return page, math.min(MAX_PAGE_SIZE, perPage)
+end
 
-    local orderClause = ""
-    if params.sort and safeName(params.sort) then
-        local dir = params.dir == "desc" and "DESC" or "ASC"
-        orderClause = " ORDER BY " .. safeName(params.sort) .. " " .. dir
-    end
+local function apiRows(tableName, params)
+    local tn = requireTableName(tableName)
+    local page, perPage = parsePagination(params)
+    local orderClause = buildOrder(params)
+    local whereClause, whereParams = buildFilter(params)
 
-    local whereClause = ""
-    local whereParams = {}
-    if params.filter_col and params.filter_op and safeName(params.filter_col) then
-        local col = safeName(params.filter_col)
-        local op = params.filter_op
-        local allowed = { ["="] = true, ["!="] = true, [">"] = true, ["<"] = true, [">="] = true, ["<="] = true, ["LIKE"] = true, ["IS NULL"] = true, ["IS NOT NULL"] = true }
-        if allowed[op] then
-            if op == "IS NULL" then
-                whereClause = " WHERE " .. col .. " IS NULL"
-            elseif op == "IS NOT NULL" then
-                whereClause = " WHERE " .. col .. " IS NOT NULL"
-            else
-                whereClause = " WHERE " .. col .. " " .. op .. " ?"
-                local val = params.filter_val or ""
-                if #val > 512 then error(Errors.new("VALIDATION_ERROR", "Filter value is too long")) end
-                whereParams[1] = op == "LIKE" and ("%" .. val .. "%") or val
-            end
-        end
-    end
+    local selectParams = { table.unpack(whereParams) }
+    selectParams[#selectParams + 1] = perPage
+    selectParams[#selectParams + 1] = (page - 1) * perPage
+    local rows = dbQuery("SELECT * FROM " .. tn .. whereClause .. orderClause .. " LIMIT ? OFFSET ?", selectParams)
 
-    local sql = "SELECT * FROM " .. tn .. whereClause .. orderClause .. " LIMIT ? OFFSET ?"
-    local qParams = {}
-    for _, v in ipairs(whereParams) do qParams[#qParams + 1] = v end
-    qParams[#qParams + 1] = perPage
-    qParams[#qParams + 1] = offset
-
-    local rows = dbQuery(sql, qParams)
-
-    local countRow = dbScalar("SELECT COUNT(*) as cnt FROM " .. tn .. whereClause, whereParams)
+    local countRow = dbFirstRow("SELECT COUNT(*) as cnt FROM " .. tn .. whereClause, whereParams)
     local total = countRow and (tonumber(countRow.cnt) or tonumber(countRow["COUNT(*)"])) or 0
 
     return { rows = rows, total = total, page = page, perPage = perPage }
 end
 
--- Only JSON scalars are bound: a table would let the driver expand it
--- into `key` = value pairs or a list. JSON null decodes to nil.
-local function requireScalar(value, label)
-    if not Helpers.isBindable(value) then
-        error(Errors.new("VALIDATION_ERROR", label .. " must be a string, number, boolean or null"))
+---@class StudioColumnWrite
+---@field columns string[] quoted column names
+---@field values any[] bound values, one per entry of `columns` that is not NULL
+---@field isNull boolean[] true where the column is written as NULL
+
+-- Reads `data` (column -> scalar) and `nulls` (list of column names) into
+-- one ordered list of columns; NULL columns are written literally, unbound.
+---@return StudioColumnWrite
+local function columnWrites(data, nulls)
+    requireObject(data, "Row data must be an object of columns")
+    if nulls ~= nil and (type(nulls) ~= "table" or not isArray(nulls)) then
+        validationError("nulls must be a list of column names")
     end
+    local write = { columns = {}, values = {}, isNull = {} }
+    for _, name in ipairs(sortedKeys(data)) do
+        requireScalar(data[name], "Column values")
+        write.columns[#write.columns + 1] = requireColumnName(name)
+        write.isNull[#write.columns] = false
+        write.values[#write.values + 1] = data[name]
+    end
+    for _, name in ipairs(nulls or {}) do
+        if data[name] ~= nil then validationError("A column cannot be both set and NULL") end
+        write.columns[#write.columns + 1] = requireColumnName(name)
+        write.isNull[#write.columns] = true
+    end
+    if #write.columns == 0 then validationError("No valid columns") end
+    return write
 end
 
----@return string[] columns quoted column names, in the same order as values
+-- `pk` is either a column name with `pkValue`, or an object of every
+-- primary key column -> value for a composite key.
+---@return string clause "`a` = ? AND `b` = ?"
 ---@return any[] values
-local function columnValues(data)
-    if type(data) ~= "table" or (next(data) ~= nil and isArray(data)) then
-        error(Errors.new("VALIDATION_ERROR", "Row data must be an object of columns"))
-    end
-    local columns, values = {}, {}
-    for name, value in pairs(data) do
-        requireScalar(value, "Column values")
+local function primaryKeyMatch(body)
+    local pk = body.pk
+    if type(pk) == "string" then pk = { [pk] = body.pkValue } end
+    requireObject(pk, "Invalid primary key")
+    if next(pk) == nil then validationError("Missing primary key value") end
+    local conditions, values = {}, {}
+    for _, name in ipairs(sortedKeys(pk)) do
         local column = safeName(name)
-        if column then
-            columns[#columns + 1] = column
-            values[#values + 1] = value
-        end
+        if not column then validationError("Invalid primary key") end
+        requireScalar(pk[name], "The primary key value")
+        conditions[#conditions + 1] = column .. " = ?"
+        values[#values + 1] = pk[name]
     end
-    if #columns == 0 then error(Errors.new("VALIDATION_ERROR", "No valid columns")) end
-    return columns, values
+    return table.concat(conditions, " AND "), values
+end
+
+local function appendAll(target, source)
+    for _, value in ipairs(source) do target[#target + 1] = value end
+    return target
+end
+
+-- The insert body is either the row itself, or { data = row, nulls = {...} }.
+-- A legacy row cannot hold a table value, so a table `data` is unambiguous.
+local function insertPayload(body)
+    if type(body.data) == "table" then return body.data, body.nulls end
+    return body, nil
 end
 
 local function apiInsert(tableName, body)
-    local tn = safeName(tableName)
-    if not tn then error(Errors.new("VALIDATION_ERROR", "Invalid table name")) end
-    if not body or type(body) ~= "table" then error(Errors.new("VALIDATION_ERROR", "Missing JSON body")) end
+    local tn = requireTableName(tableName)
+    if type(body) ~= "table" then validationError("Missing JSON body") end
 
-    local cols, vals = columnValues(body)
+    local write = columnWrites(insertPayload(body))
     local placeholders = {}
-    for index = 1, #cols do placeholders[index] = "?" end
+    for index = 1, #write.columns do placeholders[index] = write.isNull[index] and "NULL" or "?" end
 
-    local sql = "INSERT INTO " .. tn .. " (" .. table.concat(cols, ", ") .. ") VALUES (" .. table.concat(placeholders, ", ") .. ")"
-    local id = dbExecute(sql, vals)
+    local sql = "INSERT INTO " .. tn .. " (" .. table.concat(write.columns, ", ") .. ") VALUES (" .. table.concat(placeholders, ", ") .. ")"
+    local id = dbExecute(sql, write.values)
     return { success = true, insertId = id }
 end
 
 local function apiUpdate(tableName, body)
-    local tn = safeName(tableName)
-    if not tn then error(Errors.new("VALIDATION_ERROR", "Invalid table name")) end
-    if not body or not body.pk or not body.data then error(Errors.new("VALIDATION_ERROR", "Missing pk or data")) end
+    local tn = requireTableName(tableName)
+    if type(body) ~= "table" or body.pk == nil or body.data == nil then validationError("Missing pk or data") end
 
-    local pkCol = safeName(body.pk)
-    if not pkCol then error(Errors.new("VALIDATION_ERROR", "Invalid primary key")) end
-
-    if body.pkValue == nil then error(Errors.new("VALIDATION_ERROR", "Missing primary key value")) end
-    requireScalar(body.pkValue, "The primary key value")
-
-    local cols, vals = columnValues(body.data)
+    local whereClause, keyValues = primaryKeyMatch(body)
+    local write = columnWrites(body.data, body.nulls)
     local setClauses = {}
-    for index, column in ipairs(cols) do setClauses[index] = column .. " = ?" end
-    vals[#vals + 1] = body.pkValue
+    for index, column in ipairs(write.columns) do
+        setClauses[index] = column .. (write.isNull[index] and " = NULL" or " = ?")
+    end
 
-    local sql = "UPDATE " .. tn .. " SET " .. table.concat(setClauses, ", ") .. " WHERE " .. pkCol .. " = ?"
-    local affected = dbExecute(sql, vals)
+    local sql = "UPDATE " .. tn .. " SET " .. table.concat(setClauses, ", ") .. " WHERE " .. whereClause .. " LIMIT 1"
+    local affected = dbExecute(sql, appendAll(write.values, keyValues))
     return { success = true, affectedRows = affected }
 end
 
 local function apiDelete(tableName, body)
-    local tn = safeName(tableName)
-    if not tn then error(Errors.new("VALIDATION_ERROR", "Invalid table name")) end
-    if not body or not body.pk then error(Errors.new("VALIDATION_ERROR", "Missing primary key")) end
+    local tn = requireTableName(tableName)
+    if type(body) ~= "table" or body.pk == nil then validationError("Missing primary key") end
 
-    local pkCol = safeName(body.pk)
-    if not pkCol then error(Errors.new("VALIDATION_ERROR", "Invalid primary key")) end
-    if body.pkValue == nil then error(Errors.new("VALIDATION_ERROR", "Missing primary key value")) end
-    requireScalar(body.pkValue, "The primary key value")
-
-    local sql = "DELETE FROM " .. tn .. " WHERE " .. pkCol .. " = ? LIMIT 1"
-    local affected = dbExecute(sql, { body.pkValue })
+    local whereClause, keyValues = primaryKeyMatch(body)
+    local affected = dbExecute("DELETE FROM " .. tn .. " WHERE " .. whereClause .. " LIMIT 1", keyValues)
     return { success = true, affectedRows = affected }
 end
 
@@ -618,15 +679,25 @@ local function correlationIdFrom(req)
     return Errors.generateId("REQ")
 end
 
-local function sendJson(res, status, payload, correlationId)
-    res.writeHead(status, {
-        ["Content-Type"] = "application/json; charset=utf-8",
+-- Every Studio response carries these headers; each responder adds its own.
+---@param extra table<string, string>
+---@return table<string, string> headers a new table, `extra` is not modified
+local function securityHeaders(extra)
+    local headers = {
         ["Cache-Control"] = "no-store",
-        ["X-Correlation-Id"] = correlationId,
         ["X-Content-Type-Options"] = "nosniff",
         ["X-Frame-Options"] = "DENY",
         ["Referrer-Policy"] = "no-referrer",
-    })
+    }
+    for name, value in pairs(extra) do headers[name] = value end
+    return headers
+end
+
+local function sendJson(res, status, payload, correlationId)
+    res.writeHead(status, securityHeaders({
+        ["Content-Type"] = "application/json; charset=utf-8",
+        ["X-Correlation-Id"] = correlationId,
+    }))
     res.send(jsonEncode(payload))
 end
 
@@ -652,13 +723,7 @@ end
 -- Inactive Studio and refused addresses: reveal nothing and log nothing,
 -- so the public game port cannot be used to flood the console.
 local function sendSilentNotFound(res)
-    res.writeHead(404, {
-        ["Content-Type"] = "text/plain; charset=utf-8",
-        ["Cache-Control"] = "no-store",
-        ["X-Content-Type-Options"] = "nosniff",
-        ["X-Frame-Options"] = "DENY",
-        ["Referrer-Policy"] = "no-referrer",
-    })
+    res.writeHead(404, securityHeaders({ ["Content-Type"] = "text/plain; charset=utf-8" }))
     res.send("Not Found")
 end
 
@@ -677,15 +742,11 @@ end
 
 local function sendStudioPage(res)
     local nonce = generateNonce()
-    res.writeHead(200, {
+    res.writeHead(200, securityHeaders({
         ["Content-Type"] = "text/html; charset=utf-8",
-        ["Cache-Control"] = "no-store",
         ["Content-Security-Policy"] = contentSecurityPolicy(nonce),
-        ["X-Content-Type-Options"] = "nosniff",
-        ["X-Frame-Options"] = "DENY",
-        ["Referrer-Policy"] = "no-referrer",
         ["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()",
-    })
+    }))
     res.send((getStudioHTML():gsub("{{NONCE}}", nonce)))
 end
 
@@ -806,7 +867,9 @@ local function handleRequest(req, res)
         return
     end
     if not constantTimeEquals(requestToken, studioToken) then
-        registerFailure(address)
+        -- Only a supplied token is a guess: a reload after the page dropped
+        -- the token from its URL must not lock the operator out.
+        if requestToken ~= nil and requestToken ~= "" then registerFailure(address) end
         sendError(res, Errors.new("FORBIDDEN", "Invalid or missing Studio token"), {
             correlationId = correlationId, route = path, method = method,
         })
