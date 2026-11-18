@@ -66,6 +66,11 @@ T.eq(success, false, "a failing first query makes the fallback return false")
 T.eq(partiallyCommitted, false, "a failure on the first query committed nothing")
 T.eq(#firstFails.sent, 1, "the fallback stops at the first failure")
 
+local failingAdapter = Adapter.new(plainDriver({ ["UPDATE b SET v = 2"] = true }), { allowNonAtomicTransactions = true })
+local _, _, cause = failingAdapter:transaction(queries)
+T.match(cause, "query 2 failed", "the fallback names the index of the failing query")
+T.match(cause, "boom: UPDATE b SET v = 2", "the fallback keeps the driver error")
+
 T.section("transaction: partial commit through the non-atomic fallback")
 
 --- Cache holding one SELECT result per table name.

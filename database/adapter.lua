@@ -48,6 +48,7 @@ end
 ---@param queries OrvexTransactionQuery[]
 ---@return boolean success
 ---@return boolean partiallyCommitted false on success or when nothing was committed
+---@return string? cause the failing query index and driver error, from the non-atomic fallback only
 function Adapter:transaction(queries)
     if self.driver.transaction then
         return self.driver:transaction(queries), false
@@ -56,8 +57,10 @@ function Adapter:transaction(queries)
         error(NON_ATOMIC_REFUSED, 2)
     end
     for index, q in ipairs(queries) do
-        local ok = pcall(self.driver.scalar, self.driver, q.query, q.values)
-        if not ok then return false, index > 1 end
+        local ok, err = pcall(self.driver.scalar, self.driver, q.query, q.values)
+        if not ok then
+            return false, index > 1, string.format("query %d failed: %s", index, tostring(err))
+        end
     end
     return true, false
 end
