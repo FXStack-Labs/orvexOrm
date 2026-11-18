@@ -11,6 +11,11 @@ on:
       - 'docs/**'
       - '.github/workflows/deploy-docs.yml'
   workflow_call:
+    inputs:
+      called:
+        description: Always true through workflow_call (empty on a direct pull_request run).
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -18,6 +23,8 @@ permissions:
 jobs:
   test:
     name: Lua 5.4 tests and lint
+    # dependabot-auto-merge.yml already calls this workflow on Dependabot PRs.
+    if: inputs.called || github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
