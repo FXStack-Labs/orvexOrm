@@ -555,5 +555,19 @@ do
     end
 end
 
+-- ─── float field type ───────────────────────────────────────────────
+-- "number" stays INT for existing schemas; decimals need their own type.
+
+print("\n== float field type ==")
+
+do
+    check(contains(Migration.columnToSQL("price", "float"), "`price` DOUBLE"), "float field is a DOUBLE column")
+    check(contains(Migration.columnToSQL("price", { type = "float", default = 1.5 }), "`price` DOUBLE"),
+        "float column definition is a DOUBLE column")
+    local sql = Migration.generateCreateSQL("items", { id = "number", price = "float" }, "id")
+    check(contains(sql, "`price` DOUBLE"), "sync() creates float fields as DOUBLE")
+    check(contains(sql, "`id` INT"), "number fields stay INT")
+end
+
 print(("\n%d passed, %d failed"):format(passed, failed))
 if failed > 0 then os.exit(1) end

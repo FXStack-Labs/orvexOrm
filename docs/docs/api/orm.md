@@ -53,6 +53,7 @@ Crée un nouveau modèle lié à une table MySQL.
 |---|---|
 | `"string"` | Texte |
 | `"number"` | Nombre |
+| `"float"` | Nombre décimal |
 | `"boolean"` | Vrai/faux |
 | `"json"` | Table Lua convertie en JSON automatiquement |
 | `"date"` | Date (`"2024-03-15"`) |
@@ -414,7 +415,8 @@ Analyse une table MySQL existante et retourne sa définition de champs et sa cl�
 
 | Type MySQL | Type OrvexORM |
 |---|---|
-| `int`, `bigint`, `float`, `double`, `decimal` | `"number"` |
+| `int`, `bigint`, `tinyint`, `smallint`, `mediumint` | `"number"` |
+| `float`, `double`, `decimal` | `"float"` |
 | `varchar`, `char`, `text`, `enum` | `"string"` |
 | `tinyint(1)` | `"boolean"` |
 | `json` | `"json"` |

@@ -38,6 +38,7 @@ Quand tu utilises `sync()`, OrvexORM convertit tes types de schéma en types MyS
 |---|---|
 | `"string"` | `VARCHAR(255)` |
 | `"number"` | `INT` |
+| `"float"` | `DOUBLE` |
 | `"boolean"` | `TINYINT(1)` |
 | `"json"` | `JSON` |
 | `"date"` | `DATE` |
@@ -46,6 +47,8 @@ Quand tu utilises `sync()`, OrvexORM convertit tes types de schéma en types MyS
 | `"auto"` | `TEXT` |
 
 La **clé primaire** est automatiquement configurée comme `NOT NULL`. Si c'est un champ `"number"`, il est aussi `AUTO_INCREMENT`.
+
+Un champ `"number"` crée une colonne entière : une valeur comme `19.99` y est arrondie par MySQL. Pour stocker des décimales, déclare le champ en `"float"`.
 
 Si la clé primaire n'est **pas déclarée** dans `fields` (par exemple le `id` par défaut, que tu n'as pas listé), `sync()` l'ajoute en première colonne : `` `id` INT UNSIGNED NOT NULL AUTO_INCREMENT ``, la même colonne que `t:id()`. Une clé primaire déclarée est gardée telle quelle.
 

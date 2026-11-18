@@ -92,6 +92,11 @@ local describeRows = {
     orm_vehicles = {
         { Field = "plate", Type = "varchar(8)", Key = "PRI" },
     },
+    orm_prices = {
+        { Field = "id",    Type = "int(11)",       Key = "PRI" },
+        { Field = "price", Type = "decimal(10,2)", Key = "" },
+        { Field = "ratio", Type = "double",        Key = "" },
+    },
 }
 
 local introspected = fakeAdapter("introspected")
@@ -121,6 +126,11 @@ ORM.fromTable("orm_players", sharedOpts)
 local Vehicle = ORM.fromTable("orm_vehicles", sharedOpts)
 T.eq(Vehicle._primaryKey, "plate", "reusing one opts table does not leak the previous table's primary key")
 T.eq(sharedOpts.primaryKey, nil, "fromTable leaves the caller's opts untouched")
+
+local priceFields = ORM.introspect("orm_prices", introspected)
+T.eq(priceFields.price, "float", "decimal columns are introspected as float")
+T.eq(priceFields.ratio, "float", "double columns are introspected as float")
+T.eq(priceFields.id, "number", "integer columns stay number")
 
 T.raises(function() ORM.fromTable("orm_missing", { adapter = introspected }) end,
     "fromTable raises for a table that does not exist", "orm_missing")

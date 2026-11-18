@@ -9,6 +9,7 @@ local Validator = {}
 local TYPE_MAP = {
     string    = "string",
     number    = "number",
+    float     = "number",
     boolean   = "boolean",
     json      = "table",
     date      = "string",
@@ -19,7 +20,7 @@ local TYPE_MAP = {
 --- Every supported field type, in documentation order: the types of
 --- TYPE_MAP plus 'auto', the explicit "any value" type.
 ---@type OrvexFieldType[]
-Validator.SUPPORTED_TYPES = { "string", "number", "boolean", "json", "auto", "date", "datetime", "timestamp" }
+Validator.SUPPORTED_TYPES = { "string", "number", "float", "boolean", "json", "auto", "date", "datetime", "timestamp" }
 
 ---@type table<string, true>
 local KNOWN_TYPES = {}

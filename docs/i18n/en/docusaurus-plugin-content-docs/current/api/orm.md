@@ -53,6 +53,7 @@ Creates a new model linked to a MySQL table.
 |---|---|
 | `"string"` | Text |
 | `"number"` | Number |
+| `"float"` | Decimal number |
 | `"boolean"` | True/false |
 | `"json"` | Lua table automatically converted to JSON |
 | `"date"` | Date (`"2024-03-15"`) |
@@ -414,7 +415,8 @@ Analyzes an existing MySQL table and returns its field definitions and primary k
 
 | MySQL type | OrvexORM type |
 |---|---|
-| `int`, `bigint`, `float`, `double`, `decimal` | `"number"` |
+| `int`, `bigint`, `tinyint`, `smallint`, `mediumint` | `"number"` |
+| `float`, `double`, `decimal` | `"float"` |
 | `varchar`, `char`, `text`, `enum` | `"string"` |
 | `tinyint(1)` | `"boolean"` |
 | `json` | `"json"` |

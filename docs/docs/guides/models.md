@@ -35,6 +35,7 @@ Quand tu définis ton schéma, tu dois dire quel **type** de donnée chaque colo
 |---|---|---|
 | `"string"` | Du texte | `"license:abc"`, `"police"` |
 | `"number"` | Un nombre | `500`, `3.14` |
+| `"float"` | Un nombre décimal (colonne `DOUBLE` avec `sync()`) | `19.99` |
 | `"boolean"` | Vrai ou faux | `true`, `false` |
 | `"json"` | Une table Lua (sauvegardée en JSON) | `{ x = 1, y = 2 }` |
 | `"date"` | Une date | `"2024-03-15"` |

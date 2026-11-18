@@ -284,6 +284,7 @@ end)
 |---|---|---|
 | `"string"` | `VARCHAR(255)` | `"texte"` |
 | `"number"` | `INT` | `42` |
+| `"float"` | `DOUBLE` | `19.99` |
 | `"boolean"` | `TINYINT(1)` | `true/false` |
 | `"json"` | `JSON` | `{ x = 1 }` (auto encode/decode) |
 | `"date"` | `DATE` | `"2024-03-15"` |

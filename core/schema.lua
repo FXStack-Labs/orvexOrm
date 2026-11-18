@@ -6,7 +6,7 @@ local Validator = OrvexValidator or require("utils.validator")
 
 local SUPPORTED_TYPES = table.concat(Validator.SUPPORTED_TYPES, ", ")
 
----@alias OrvexFieldType "string"|"number"|"boolean"|"json"|"auto"|"date"|"datetime"|"timestamp"
+---@alias OrvexFieldType "string"|"number"|"float"|"boolean"|"json"|"auto"|"date"|"datetime"|"timestamp"
 
 ---@class OrvexSchema
 ---@field fields table<string, OrvexFieldType> declared fields, as given

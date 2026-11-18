@@ -35,6 +35,7 @@ When defining your schema, you need to specify what **type** of data each column
 |---|---|---|
 | `"string"` | Text | `"license:abc"`, `"police"` |
 | `"number"` | A number | `500`, `3.14` |
+| `"float"` | A decimal number (`DOUBLE` column with `sync()`) | `19.99` |
 | `"boolean"` | True or false | `true`, `false` |
 | `"json"` | A Lua table (saved as JSON) | `{ x = 1, y = 2 }` |
 | `"date"` | A date | `"2024-03-15"` |

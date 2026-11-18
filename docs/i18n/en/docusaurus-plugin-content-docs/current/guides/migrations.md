@@ -38,6 +38,7 @@ When you use `sync()`, OrvexORM converts your schema types to MySQL types:
 |---|---|
 | `"string"` | `VARCHAR(255)` |
 | `"number"` | `INT` |
+| `"float"` | `DOUBLE` |
 | `"boolean"` | `TINYINT(1)` |
 | `"json"` | `JSON` |
 | `"date"` | `DATE` |
@@ -46,6 +47,8 @@ When you use `sync()`, OrvexORM converts your schema types to MySQL types:
 | `"auto"` | `TEXT` |
 
 The **primary key** is automatically configured as `NOT NULL`. If it's a `"number"` field, it's also `AUTO_INCREMENT`.
+
+A `"number"` field creates an integer column: MySQL rounds a value such as `19.99`. To store decimals, declare the field as `"float"`.
 
 If the primary key is **not declared** in `fields` (for example the default `id`, which you did not list), `sync()` adds it as the first column: `` `id` INT UNSIGNED NOT NULL AUTO_INCREMENT ``, the same column as `t:id()`. A declared primary key is kept as is.
 

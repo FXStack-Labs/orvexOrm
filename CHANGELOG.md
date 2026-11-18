@@ -5,6 +5,13 @@ et le projet respecte le [versionnage semantique](https://semver.org/lang/fr/).
 
 ## [Non publie]
 
+### Ajouts
+
+- **Type de champ `"float"`** pour les nombres decimaux : colonne `DOUBLE` avec `sync()`. Un champ
+  `"number"` reste une colonne `INT`, ou MySQL arrondit les decimales.
+  `ORM.introspect()` et `ORM.fromTable()` declarent les colonnes `float`, `double` et `decimal` en
+  `"float"`.
+
 ### Changements cassants
 
 - **Ecritures sans resultat.** Une ecriture de modele (`create`, `update`, `delete`, `increment`,

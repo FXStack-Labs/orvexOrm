@@ -29,6 +29,7 @@ local TableBuilder
 local TYPE_MAP = {
     string    = "VARCHAR(255)",
     number    = "INT",
+    float     = "DOUBLE",
     boolean   = "TINYINT(1)",
     json      = "JSON",
     auto      = "TEXT",

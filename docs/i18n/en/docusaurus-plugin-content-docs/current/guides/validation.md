@@ -55,6 +55,7 @@ User.create({
 |---|---|---|
 | `"string"` | `string` | `"hello"`, `"license:abc"` |
 | `"number"` | `number` | `500`, `3.14`, `0` |
+| `"float"` | `number` | `19.99`, `0.5` |
 | `"boolean"` | `boolean` | `true`, `false` |
 | `"json"` | `table` | `{ x = 1 }`, `{ "a", "b" }` |
 | `"date"` | `string` | `"2024-03-15"` |

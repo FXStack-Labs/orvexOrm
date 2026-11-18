@@ -138,10 +138,19 @@ T.eq(Helpers.sqlVerb(""), nil, "sqlVerb: nil for an empty statement")
 T.eq(Helpers.isReadVerb("WITH"), true, "isReadVerb: WITH is routed as a read")
 T.eq(Helpers.isReadVerb("UPDATE"), false, "isReadVerb: UPDATE is a write")
 
-T.eq(table.concat(Validator.SUPPORTED_TYPES, ", "), "string, number, boolean, json, auto, date, datetime, timestamp",
+T.eq(table.concat(Validator.SUPPORTED_TYPES, ", "), "string, number, float, boolean, json, auto, date, datetime, timestamp",
     "Validator.SUPPORTED_TYPES lists every type in documentation order")
 for _, fieldType in ipairs(Validator.SUPPORTED_TYPES) do
     T.eq(Validator.isKnownType(fieldType), true, "isKnownType: " .. fieldType)
 end
+
+-- ─── Test: float field type ────────────────────────────────────────
+
+T.section("float field type")
+
+local okFloat = Validator.validate({ price = 1.5 }, { price = "float" })
+T.eq(okFloat, true, "float accepts a decimal number")
+local okFloatString = Validator.validate({ price = "cheap" }, { price = "float" })
+T.eq(okFloatString, false, "float rejects a string")
 
 T.finish()
