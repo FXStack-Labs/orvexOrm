@@ -331,7 +331,7 @@ versions instance) retournent le **nombre de lignes touchees** (`0` = rien n'a c
 | `Model.createMany(rows)` | Inserer en masse |
 | `Model.createWith(data)` | Inserer avec relations |
 | `Model.find(where?, opts?)` | Trouver un enregistrement (`LIMIT 1`, `opts.include` pour les relations) |
-| `Model.findOrFail(where)` | Trouver ou erreur |
+| `Model.findOrFail(where, opts?)` | Trouver ou erreur |
 | `Model.findAll(where?, opts?)` | Trouver tous (`opts.include` = eager loading batche) |
 | `Model.all(opts?)` | Toutes les lignes |
 | `Model.first(where?)` | Premier resultat |
@@ -398,7 +398,7 @@ versions instance) retournent le **nombre de lignes touchees** (`0` = rien n'a c
 | `:whereLike(col, pattern)` | LIKE |
 | `:whereNull(col)` | IS NULL |
 | `:whereNotNull(col)` | IS NOT NULL |
-| `:whereExists(subSQL)` | EXISTS |
+| `:whereExists(subSQL, params?)` | EXISTS (sous-requete parametree) |
 | `:whereRaw(clause, params?)` | Clause SQL libre (parametree) |
 | `:orderBy(col, dir?)` | Trier |
 | `:orderByDesc(col)` | Trier DESC |

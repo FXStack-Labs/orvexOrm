@@ -3,6 +3,43 @@
 Toutes les evolutions notables d'OrvexORM. Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et le projet respecte le [versionnage semantique](https://semver.org/lang/fr/).
 
+## [Non publie]
+
+### Changements cassants
+
+- **Ecritures sans resultat.** Une ecriture de modele (`create`, `update`, `delete`, `increment`,
+  `restore`...) dont le driver retourne `nil` leve maintenant
+  `[OrvexORM] write on '<table>' failed: the driver returned no result`, au lieu de renvoyer une
+  instance ou un succes fictifs. oxmysql et mysql-async retournent toujours un nombre pour ces
+  requetes : seul un driver personnalise est concerne.
+- **`createMany` leve une erreur** si la transaction d'un lot (au-dela de 1000 lignes) echoue.
+- **`include` avec une relation inconnue** leve une erreur au lieu d'etre ignore.
+- **`update()` sans colonne a modifier** leve une erreur au lieu d'envoyer un `SET` vide.
+- **Liste de migrations validee.** Une migration sans `name`, ou un nom en double, leve une erreur
+  avant toute execution.
+- **`Model.sync()` et `Migration.sync()`** levent une erreur si le `CREATE TABLE` echoue.
+- **`t:timestamps()`** ne pose plus `DEFAULT CURRENT_TIMESTAMP` ni `ON UPDATE` : MySQL les
+  remplissait dans le fuseau de la session alors que l'ORM ecrit en UTC. Une ligne inseree en SQL
+  brut doit maintenant fournir `created_at`/`updated_at`.
+
+### Corrections
+
+- `paginate()` et `chunk()` trient par cle primaire quand aucun ordre ne la contient, pour ne plus
+  sauter ni repeter de lignes d'une page a l'autre. Les requetes avec `groupBy`, `distinct` ou
+  `having` gardent leur propre ordre.
+- `first()` et `paginate()` ne modifient plus le `LIMIT`/`OFFSET` du builder.
+- Le cache lu en lecture ne stocke plus un resultat si une ecriture sur la meme table a eu lieu
+  pendant la requete. Une transaction dont le commit leve une erreur invalide aussi le cache.
+- Toutes les requetes (query builder, transactions, pivots, migrations) passent par `Logger.query`.
+- `insertMany`/`createMany` decoupent les gros lots, et les listes `IN` passees par `ORM.op`
+  respectent `MAX_IN_VALUES`.
+- Migrations : colonnes entieres non signees, cles primaires composees, valeurs par defaut des
+  colonnes TEXT/JSON, longueur de VARCHAR verifiee.
+- Les dates en millisecondes renvoyees par oxmysql sont converties correctement.
+- Studio : edition et suppression sur les tables a cle composee, champ vidable et case `NULL`
+  dans le formulaire, rechargement de la page qui ne compte plus comme une tentative de token ratee,
+  accessibilite (focus de la fenetre de confirmation, contrastes, onglets, annonces d'erreur).
+
 ## [1.3.0] - 2026-11-10
 
 Version de corrections issue d'un audit complet (securite, exactitude du SQL, drivers, cache, Studio,
@@ -330,7 +367,7 @@ de comportement a verifier avant de mettre a jour sont regroupes dans
   txAdmin ou des fichiers de log.
 - Un modele avec son propre cache (`opts.cache`) qui joint une autre table range le resultat dans son
   cache : une ecriture faite via le modele de la table jointe ne le purge pas (voir
-  [Un cache par modele](docs/docs/guides/cache.md#un-cache-par-modele)).
+  [Un cache par modele](docs/docs/guides/cache.md#un-cache-par-modèle)).
 - `findOrCreate` / `updateOrCreate` ne voient pas les lignes supprimees en douceur : une ligne
   supprimee qui correspond donne une nouvelle ligne. Pose un index unique sur les colonnes du `where`.
 - `createWith` traite toute cle portant le nom d'une relation comme une ecriture imbriquee : ne lui
@@ -338,13 +375,13 @@ de comportement a verifier avant de mettre a jour sont regroupes dans
 - Les transactions non atomiques (`allowNonAtomicTransactions`) gardent en base les requetes passees
   avant l'echec (seul le cache est invalide).
 
-## [1.2.1]
+## [1.2.1] - 2026-08-19
 
 - Mutualisation de l'execution et de la gestion des erreurs SQL du Studio.
 - Centralisation des conventions de cles et de tables pour les relations.
 - Suppression de traitements dupliques lors du comptage des relations.
 
-## [1.2.0]
+## [1.2.0] - 2026-08-19
 
 - Les lectures via l'API globale oxmysql utilisent `MySQL.query` (et non `MySQL.prepare`, qui
   pouvait aplatir le resultat) ; sous mysql-async, `create()` recupere le vrai `insertId`.
@@ -355,3 +392,19 @@ de comportement a verifier avant de mettre a jour sont regroupes dans
 - Cache : les lignes en cache ne sont plus modifiees par le decodage JSON ; compteurs hits/misses.
 - `upsert` avec `timestamps = true` ne reecrit plus `created_at`.
 - Studio : anti-bruteforce par IP, compatible mysql-async.
+
+## [1.1.0] - 2026-03-14
+
+- OrvexORM Studio : explorateur de base integre, lance par la commande `orvexstudio`, protege par
+  token (tables, filtres, tri, pagination, CRUD, schema).
+- `findOrFail`, `first`, `exists`, `pluck`, `updateWhere`, `deleteWhere`.
+- `whereBetween`, `whereNotBetween`, `whereLike`, `whereIn` avec un tableau.
+- `orderByDesc`, `orderByAsc`, `latest`, `oldest`, `paginate(page, perPage)`, `chunk(size, callback)`.
+- Transactions en callback avec commit automatique.
+- Scopes, hooks et relations declares dans la definition du modele ; scopes appeles en methode
+  (`User.rich():get()`).
+- Types `date`, `datetime`, `timestamp` ; `sync()` ajoute les colonnes de timestamps et de
+  suppression douce ; plusieurs `create()` par migration.
+- Detection automatique d'oxmysql et de mysql-async, avec repli sur l'API globale `MySQL`.
+- Caches internes (cles triees, identifiants, placeholders) et decodage JSON limite aux colonnes
+  `json`.
