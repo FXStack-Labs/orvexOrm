@@ -11,7 +11,7 @@
 -- Every call yields the current thread: run it inside Citizen.CreateThread,
 -- an event handler or another coroutine-backed context.
 
--- luacheck: read globals GetResourceState
+-- luacheck: read globals GetResourceState GetConvarInt SetTimeout GetGameTimer
 
 local THREAD_REQUIRED = "[OrvexORM] database calls yield and must run inside Citizen.CreateThread, "
     .. "an event handler or another thread"
@@ -22,6 +22,15 @@ local MYSQL_ASYNC_TRANSACTION_REQUIRED = "[OrvexORM] atomic transactions need my
 local MYSQL_ASYNC_READ_FAILED = "[OrvexORM] mysql-async returned no result for a read query "
     .. "(the query most likely failed): %s"
 
+local QUERY_TIMED_OUT = "[OrvexORM] query timed out after %d ms: %s"
+
+local QUERY_TIMEOUT_CONVAR = "orvex_query_timeout"
+local DEFAULT_QUERY_TIMEOUT_MS = 60000
+local QUERY_EXCERPT_LENGTH = 80
+
+--- Settles a timed-out await; never a value a driver returns.
+local TIMED_OUT = {}
+
 local Helpers = OrvexHelpers or require("utils.helpers")
 
 local sqlVerb = Helpers.sqlVerb
@@ -29,7 +38,7 @@ local sqlVerb = Helpers.sqlVerb
 ---@param query string
 ---@return boolean
 local function isReadQuery(query)
-    return Helpers.isReadVerb(sqlVerb(query))
+    return Helpers.isReadStatement(query)
 end
 
 ---@param result any
@@ -125,6 +134,99 @@ local function awaitCallback(fn, query, params)
     return Citizen.Await(p)
 end
 
+---@return number milliseconds, 0 or less disables the timeout
+local function queryTimeoutMs()
+    if type(GetConvarInt) ~= "function" then return DEFAULT_QUERY_TIMEOUT_MS end
+    return GetConvarInt(QUERY_TIMEOUT_CONVAR, DEFAULT_QUERY_TIMEOUT_MS)
+end
+
+---@param query any
+---@return string
+local function queryExcerpt(query)
+    local text = tostring(query)
+    if #text <= QUERY_EXCERPT_LENGTH then return text end
+    return text:sub(1, QUERY_EXCERPT_LENGTH) .. "..."
+end
+
+-- ─── mysql-async timeout watchdog ───────────────────────────────
+
+--- Awaits not settled yet, each `{ deadline = ms, settle = fn }`.
+---@type table<table, true>
+local pendingAwaits = {}
+local watchdogArmed = false
+
+---@return number milliseconds of a monotonic clock
+local function nowMs()
+    if type(GetGameTimer) == "function" then return GetGameTimer() end
+    return os.clock() * 1000
+end
+
+--- Times out every expired await, then re-arms itself for the earliest
+--- remaining deadline. A single timer is pending at a time, however many
+--- queries are waiting.
+local function sweepExpiredAwaits()
+    local now = nowMs()
+    local earliest
+    for entry in pairs(pendingAwaits) do
+        if entry.deadline <= now then
+            pendingAwaits[entry] = nil
+            entry.settle(TIMED_OUT)
+        elseif not earliest or entry.deadline < earliest then
+            earliest = entry.deadline
+        end
+    end
+    watchdogArmed = earliest ~= nil
+    if watchdogArmed then
+        SetTimeout(math.max(1, math.ceil(earliest - now)), sweepExpiredAwaits)
+    end
+end
+
+---@param entry table
+---@param timeoutMs number
+local function watchAwait(entry, timeoutMs)
+    pendingAwaits[entry] = true
+    if watchdogArmed then return end
+    watchdogArmed = true
+    SetTimeout(timeoutMs, sweepExpiredAwaits)
+end
+
+--- Awaits a mysql-async call. mysql-async may never call back when a query
+--- fails, so a shared watchdog (convar orvex_query_timeout, in ms, 0 disables
+--- it) settles first and raises. Whichever comes second is ignored.
+---@param start fun(settle: fun(result: any)) starts the call, passing `settle` as its callback
+---@param query any SQL named in the timeout error
+---@return any
+local function mysqlAsyncAwait(start, query)
+    local p = promise.new()
+    local entry = {}
+    local settled = false
+    function entry.settle(result)
+        if settled then return end
+        settled = true
+        pendingAwaits[entry] = nil
+        p:resolve(result)
+    end
+    local timeoutMs = queryTimeoutMs()
+    if timeoutMs > 0 and type(SetTimeout) == "function" then
+        entry.deadline = nowMs() + timeoutMs
+        watchAwait(entry, timeoutMs)
+    end
+    start(entry.settle)
+    local result = Citizen.Await(p)
+    if result == TIMED_OUT then
+        error(QUERY_TIMED_OUT:format(timeoutMs, queryExcerpt(query)), 0)
+    end
+    return result
+end
+
+---@param fn function mysql-async API: fn(query, params, cb)
+---@param query any
+---@param params any
+---@return any
+local function mysqlAsyncCall(fn, query, params)
+    return mysqlAsyncAwait(function(settle) fn(query, params, settle) end, query)
+end
+
 --- Calls an @oxmysql/lib function. Its `.await` form raises on SQL errors, whereas
 --- the callback form never calls back on error and would hang the thread.
 ---@param fn table|function
@@ -170,7 +272,7 @@ end
 ---@param params any
 ---@return table[] rows
 local function mysqlAsyncFetchAll(async, query, params)
-    local rows = awaitCallback(async.fetchAll, query, params)
+    local rows = mysqlAsyncCall(async.fetchAll, query, params)
     if rows == nil then
         error(MYSQL_ASYNC_READ_FAILED:format(query), 0)
     end
@@ -219,7 +321,7 @@ function AutoDriver:_execute(query, params)
     elseif isReadQuery(query) then
         return asTable(mysqlAsyncFetchAll(self._async, query, params))
     else
-        return asTable(awaitCallback(self._async.execute, query, params))
+        return asTable(mysqlAsyncCall(self._async.execute, query, params))
     end
 end
 
@@ -243,11 +345,11 @@ function AutoDriver:_scalar(query, params)
             return oxmysqlAwait(MySQL.query, query, params)
         end
     elseif verb == "INSERT" then
-        return awaitCallback(self._async.insert, query, params)
+        return mysqlAsyncCall(self._async.insert, query, params)
     elseif isReadQuery(query) then
         return mysqlAsyncFetchAll(self._async, query, params)
     else
-        return awaitCallback(self._async.execute, query, params)
+        return mysqlAsyncCall(self._async.execute, query, params)
     end
 end
 
@@ -258,9 +360,9 @@ function AutoDriver:_mysqlAsyncTransaction(queries)
     if type(transaction) ~= "function" then
         error(MYSQL_ASYNC_TRANSACTION_REQUIRED, 0)
     end
-    local p = promise.new()
-    transaction(toMysqlAsyncQueries(queries), {}, function(success) p:resolve(success) end)
-    return isSuccess(Citizen.Await(p))
+    local converted = toMysqlAsyncQueries(queries)
+    local firstQuery = queries[1] and queries[1].query
+    return isSuccess(mysqlAsyncAwait(function(settle) transaction(converted, {}, settle) end, firstQuery))
 end
 
 function AutoDriver:_transaction(queries)

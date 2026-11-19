@@ -636,30 +636,45 @@ local RESOURCE_COLUMN_EXISTS_SQL = "SELECT COLUMN_NAME FROM information_schema.C
 
 local ADD_RESOURCE_COLUMN_SQL = "ALTER TABLE `orvex_migrations` ADD COLUMN `resource` VARCHAR(255) NOT NULL DEFAULT '' AFTER `name`"
 
+local RECORD_SQL = "INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)"
+local UNRECORD_SQL = "DELETE FROM orvex_migrations WHERE name = ? AND resource = ?"
+local SET_BATCH_SQL = "UPDATE orvex_migrations SET batch = ? WHERE name = ? AND resource = ? AND batch = ?"
+
 --- Runs a write and raises when the driver fails, including when it
 --- swallows the error and returns nil (oxmysql).
 ---@param adapter OrvexAdapter
 ---@param sql string
 ---@param params any[]
 ---@param failureMessage string
+---@return any result the driver result
 local function runCheckedWrite(adapter, sql, params, failureMessage)
     Logger.query(sql, params)
     local ok, result = pcall(adapter.scalar, adapter, sql, params)
     if not ok or result == nil then
         error(("[OrvexORM] %s: %s"):format(failureMessage, ok and "driver returned no result" or tostring(result)), 0)
     end
+    return result
+end
+
+---@param adapter OrvexAdapter
+---@return boolean
+local function hasResourceColumn(adapter)
+    Logger.query(RESOURCE_COLUMN_EXISTS_SQL, {})
+    local rows = adapter:execute(RESOURCE_COLUMN_EXISTS_SQL, {})
+    return rows ~= nil and rows[1] ~= nil
 end
 
 --- Creates orvex_migrations, and adds the `resource` column to a table
---- created by an older version.
+--- created by an older version. A concurrent caller may add the column
+--- between the check and the ALTER: its failure is ignored when the column
+--- exists afterwards.
 ---@param adapter OrvexAdapter
 function Migration.ensureTrackingTable(adapter)
     runCheckedWrite(adapter, TRACKING_TABLE_SQL, {}, "cannot create the orvex_migrations table")
-    Logger.query(RESOURCE_COLUMN_EXISTS_SQL, {})
-    local rows = adapter:execute(RESOURCE_COLUMN_EXISTS_SQL, {})
-    if not (rows and rows[1]) then
-        runCheckedWrite(adapter, ADD_RESOURCE_COLUMN_SQL, {}, "cannot add the resource column to orvex_migrations")
-    end
+    if hasResourceColumn(adapter) then return end
+    local ok, err = pcall(runCheckedWrite, adapter, ADD_RESOURCE_COLUMN_SQL, {},
+        "cannot add the resource column to orvex_migrations")
+    if not ok and not hasResourceColumn(adapter) then error(err, 0) end
 end
 
 ---@class OrvexMigrationRecord
@@ -789,6 +804,25 @@ local function raiseStepFailure(action, doneVerb, mig, doneCount, err)
     ), 0)
 end
 
+--- Raises when `record` belongs to another resource.
+---@param record OrvexMigrationRecord
+---@param resource string
+---@param migByName table<string, OrvexMigration>
+local function ensureOwnedBy(record, resource, migByName)
+    if isOwnedBy(record, resource, migByName) then return end
+    error(("[OrvexORM] Migration '%s' is already recorded by resource '%s': migration names are shared by every resource on the database, prefix them with your resource name"):format(
+        record.name, record.resource
+    ), 0)
+end
+
+---@param records OrvexMigrationRecord[]
+---@return table<string, OrvexMigrationRecord>
+local function indexRecordsByName(records)
+    local byName = {}
+    for _, record in ipairs(records) do byName[record.name] = record end
+    return byName
+end
+
 --- Migrations of the list not recorded yet. Raises, before anything runs,
 --- when a name is already recorded by another resource.
 ---@param migrations OrvexMigration[]
@@ -797,27 +831,74 @@ end
 ---@return OrvexMigration[]
 local function pendingMigrations(migrations, records, resource)
     local migByName = indexByName(migrations)
-    local recordByName = {}
-    for _, record in ipairs(records) do recordByName[record.name] = record end
+    local recordByName = indexRecordsByName(records)
 
     local pending = {}
     for _, mig in ipairs(migrations) do
         local record = recordByName[mig.name]
-        if not record then
+        if record then
+            ensureOwnedBy(record, resource, migByName)
+        else
             pending[#pending + 1] = mig
-        elseif not isOwnedBy(record, resource, migByName) then
-            error(("[OrvexORM] Migration '%s' is already recorded by resource '%s': migration names are shared by every resource on the database, prefix them with your resource name"):format(
-                mig.name, record.resource
-            ), 0)
         end
     end
     return pending
 end
 
+--- Reserves `mig` by writing its tracking row before `up` runs: the UNIQUE
+--- name makes the INSERT of a concurrent caller fail, so `up` runs once.
+--- Returns false when another caller of the same resource reserved it
+--- first; raises when another resource owns the name, or when the INSERT
+--- failed and no row was written.
+---@param adapter OrvexAdapter
+---@param mig OrvexMigration
+---@param batch number
+---@param resource string
+---@param migByName table<string, OrvexMigration>
+---@param applied number migrations applied before this one
+---@return boolean reserved
+local function reserveMigration(adapter, mig, batch, resource, migByName, applied)
+    local ok, err = pcall(runCheckedWrite, adapter, RECORD_SQL, { mig.name, batch, resource },
+        ("migration '%s' could not be recorded, so it was not run (%d migration(s) applied before it)"):format(mig.name, applied))
+    if ok then return true end
+    local record = indexRecordsByName(readRecords(adapter))[mig.name]
+    if not record then error(err, 0) end
+    ensureOwnedBy(record, resource, migByName)
+    return false
+end
+
+--- Deletes the row reserved for a migration whose `up` failed.
+---@param adapter OrvexAdapter
+---@param mig OrvexMigration
+---@param resource string
+---@return string|nil err why the row could not be deleted
+local function releaseReservation(adapter, mig, resource)
+    local ok, err = pcall(runCheckedWrite, adapter, UNRECORD_SQL, { mig.name, resource },
+        ("the tracking row of migration '%s' could not be removed, delete it before retrying"):format(mig.name))
+    return not ok and tostring(err) or nil
+end
+
+--- Runs `up` on a reserved migration; on failure, releases the reservation
+--- and raises.
+---@param adapter OrvexAdapter
+---@param mig OrvexMigration
+---@param resource string
+---@param applied number
+local function applyReserved(adapter, mig, resource, applied)
+    local ok, err = pcall(runSchemaStep, mig.up, adapter)
+    if ok then return end
+    local releaseErr = releaseReservation(adapter, mig, resource)
+    if releaseErr then err = ("%s; %s"):format(tostring(err), releaseErr) end
+    raiseStepFailure("Migration", "applied", mig, applied, err)
+end
+
 --- Applies pending migrations in order, in a new batch recorded for
---- `resource`. Each migration runs under pcall: on the first failure it is
---- NOT recorded, the following ones are not run, and an error naming it is
---- raised. A migration whose tracking row cannot be written raises too.
+--- `resource`. Each migration is recorded before its `up` runs, so a
+--- concurrent migrate() cannot run it twice: the caller that loses the
+--- race stops there and leaves the rest to the winner. On the first
+--- failing `up` its row is removed, the following ones are not run, and an
+--- error naming it is raised. A migration whose row cannot be written
+--- raises without running.
 ---@param migrations OrvexMigration[]
 ---@param adapter OrvexAdapter
 ---@param resource? string defaults to GetCurrentResourceName()
@@ -828,19 +909,15 @@ function Migration.migrate(migrations, adapter, resource)
     Migration.ensureTrackingTable(adapter)
     local records = readRecords(adapter)
     local pending = pendingMigrations(migrations, records, resource)
-    -- Not atomic: resources calling migrate() at the same instant may share
-    -- a batch number. Harmless, since rollback only touches the caller's rows.
+    local migByName = indexByName(migrations)
+    -- Resources calling migrate() at the same instant may share a batch
+    -- number. Harmless, since rollback only touches the caller's rows.
     local batch = highestBatch(records) + 1
 
     for index, mig in ipairs(pending) do
         local applied = index - 1
-        local ok, err = pcall(runSchemaStep, mig.up, adapter)
-        if not ok then raiseStepFailure("Migration", "applied", mig, applied, err) end
-        runCheckedWrite(adapter,
-            "INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)",
-            { mig.name, batch, resource },
-            ("migration '%s' was applied but could not be recorded (%d migration(s) applied before it)"):format(mig.name, applied)
-        )
+        if not reserveMigration(adapter, mig, batch, resource, migByName, applied) then return applied end
+        applyReserved(adapter, mig, resource, applied)
     end
     return #pending
 end
@@ -863,9 +940,54 @@ local function lastOwnedBatch(records, migByName, resource)
     return lastBatch
 end
 
+---@param result any driver result of an UPDATE
+---@return boolean
+local function changedRows(result)
+    local count = type(result) == "table" and result.affectedRows or result
+    if type(count) ~= "number" then return true end
+    return count > 0
+end
+
+--- Claims a row before its `down` runs by negating its batch: only one
+--- concurrent caller's UPDATE matches the original batch.
+---@param adapter OrvexAdapter
+---@param record OrvexMigrationRecord
+---@return boolean claimed false when another caller claimed it first
+local function claimRecord(adapter, record)
+    return changedRows(runCheckedWrite(adapter, SET_BATCH_SQL,
+        { -record.batch, record.name, record.resource, record.batch },
+        ("migration '%s' could not be claimed for rollback"):format(record.name)))
+end
+
+--- Gives a claimed row its batch back after a failed `down`.
+---@param adapter OrvexAdapter
+---@param record OrvexMigrationRecord
+---@return string|nil err why the batch could not be restored
+local function restoreClaim(adapter, record)
+    local ok, err = pcall(runCheckedWrite, adapter, SET_BATCH_SQL,
+        { record.batch, record.name, record.resource, -record.batch },
+        ("the batch of migration '%s' could not be restored, set it back to %d"):format(record.name, record.batch))
+    return not ok and tostring(err) or nil
+end
+
+--- Runs `down` on a claimed row; on failure, restores the row and raises.
+---@param adapter OrvexAdapter
+---@param mig OrvexMigration
+---@param record OrvexMigrationRecord
+---@param rolledBack number
+local function rollBackClaimed(adapter, mig, record, rolledBack)
+    local ok, err = pcall(runSchemaStep, mig.down, adapter)
+    if ok then return end
+    local restoreErr = restoreClaim(adapter, record)
+    if restoreErr then err = ("%s; %s"):format(tostring(err), restoreErr) end
+    raiseStepFailure("Rollback", "rolled back", mig, rolledBack, err)
+end
+
 --- Rolls back the caller's last batch, newest first. Only migrations listed
 --- in `migrations` and recorded for `resource` (or legacy rows) are
---- touched. A failed `down` keeps its migration recorded and raises.
+--- touched. Each row is claimed before its `down` runs, so a concurrent
+--- rollback() cannot run it twice: the caller that loses the race stops
+--- there. A failed `down` keeps its migration recorded and raises.
 ---@param migrations OrvexMigration[]
 ---@param adapter OrvexAdapter
 ---@param resource? string defaults to GetCurrentResourceName()
@@ -880,11 +1002,9 @@ function Migration.rollback(migrations, adapter, resource)
     for index, record in ipairs(toRollBack) do
         local rolledBack = index - 1
         local mig = migByName[record.name]
-        local ok, err = pcall(runSchemaStep, mig.down, adapter)
-        if not ok then raiseStepFailure("Rollback", "rolled back", mig, rolledBack, err) end
-        runCheckedWrite(adapter,
-            "DELETE FROM orvex_migrations WHERE name = ? AND resource = ?",
-            { record.name, record.resource },
+        if not claimRecord(adapter, record) then return rolledBack end
+        rollBackClaimed(adapter, mig, record, rolledBack)
+        runCheckedWrite(adapter, UNRECORD_SQL, { record.name, record.resource },
             ("migration '%s' was rolled back but its tracking row could not be deleted (%d migration(s) rolled back before it)"):format(mig.name, rolledBack)
         )
     end
