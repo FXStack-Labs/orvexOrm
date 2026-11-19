@@ -22,7 +22,7 @@ const LLMS_TXT_OPTIONS = isEnglishBuild
 
 const config: Config = {
   title: 'OrvexORM',
-  tagline: 'Un ORM simple et puissant pour FiveM',
+  tagline: 'Un ORM Lua léger pour les serveurs FiveM',
   favicon: 'img/favicon.ico',
 
   future: {

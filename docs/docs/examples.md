@@ -8,7 +8,7 @@ slug: /examples
 
 # Exemples concrets
 
-Des exemples prêts à l'emploi pour les cas d'usage les plus courants sur un serveur FiveM. Les modèles sont définis au niveau supérieur du script (aucune requête) ; les appels à la base sont faits dans des handlers d'event, des commandes ou des threads, qui peuvent attendre MySQL ([Async et threads](/docs/getting-started#async-et-threads)).
+Des exemples prêts à l'emploi pour les besoins les plus courants d'un serveur FiveM. Les modèles se déclarent au niveau supérieur du script, ce qui ne lance aucune requête. Les appels à la base, eux, se font dans des handlers d'event, des commandes ou des threads, là où l'on peut attendre MySQL ([Async et threads](/docs/getting-started#async-et-threads)).
 
 ---
 
@@ -75,7 +75,7 @@ RegisterCommand("givemoney", function(src, args)
 
     -- increment calculé dans MySQL (money = money + ?) : aucune écriture concurrente n'est perdue
     if amount and User.increment("money", amount, { identifier = license }) > 0 then
-        print("Donne " .. amount .. "$ a " .. license)
+        print("Donné " .. amount .. "$ à " .. license)
     end
 end, true)
 ```
@@ -128,7 +128,7 @@ RegisterCommand("buycar", function(src, args)
         fuel   = 100,
     })
 
-    print(license .. " a achete un " .. modelName .. " (" .. plate .. ")")
+    print(license .. " a acheté un " .. modelName .. " (" .. plate .. ")")
 end, false)
 
 -- Voir mes véhicules
@@ -149,7 +149,7 @@ RegisterCommand("checkvehicles", function(src)
 
     if player then
         local vehicles = player:get("vehicles")
-        print(player.identifier .. " a " .. #vehicles .. " vehicule(s)")
+        print(player.identifier .. " a " .. #vehicles .. " véhicule(s)")
     end
 end, false)
 ```
@@ -199,7 +199,7 @@ RegisterCommand("giverole", function(src, args)
 
     if player and role then
         player:attach("roles", role)
-        print("Role " .. roleName .. " attribue a " .. targetLicense)
+        print("Rôle " .. roleName .. " attribué à " .. targetLicense)
     end
 end, true)
 
@@ -213,7 +213,7 @@ RegisterCommand("removerole", function(src, args)
 
     if player and role then
         player:detach("roles", role)
-        print("Role " .. roleName .. " retire de " .. targetLicense)
+        print("Rôle " .. roleName .. " retiré à " .. targetLicense)
     end
 end, true)
 
@@ -260,7 +260,7 @@ RegisterCommand("stats", function()
     local avgMoney     = User.avg("money")
     local richest      = User.max("money")
 
-    print(("Joueurs: %d | Argent total: %d$ | Moyenne: %d$ | Max: %d$"):format(
+    print(("Joueurs : %d | Argent total : %d$ | Moyenne : %d$ | Max : %d$"):format(
         totalPlayers, totalMoney, avgMoney, richest
     ))
 end, false)
@@ -294,7 +294,7 @@ RegisterCommand("search", function(src, args)
         :limit(20)
         :get()
 
-    print(#results .. " resultats trouves")
+    print(#results .. " résultat(s) trouvé(s)")
     for _, p in ipairs(results) do
         print(p.identifier .. " | " .. p.job .. " | " .. p.money .. "$")
     end
@@ -328,7 +328,7 @@ end, false)
 
 ## Transfert d'argent
 
-Une transaction ne vérifie pas le nombre de lignes touchées entre deux requêtes : un débit conditionnel qui ne trouve pas assez d'argent n'empêche pas le crédit qui suit. Le transfert se fait donc en **une seule requête conditionnelle**, dont on vérifie le résultat (détails dans le [guide Transactions](/docs/guides/transactions#transfert-dargent)).
+Une transaction ne vérifie pas le nombre de lignes touchées entre deux requêtes : un débit conditionnel qui ne trouve pas assez d'argent n'empêche pas le crédit qui suit. Le transfert passe donc par **une seule requête conditionnelle**, dont on vérifie ensuite le résultat (détails dans le [guide Transactions](/docs/guides/transactions#transfert-dargent)).
 
 ```lua
 local function transferMoney(fromId, toId, amount)
@@ -353,9 +353,9 @@ RegisterCommand("pay", function(src, args)
     local amount = math.floor(tonumber(args[2]) or 0)
 
     if transferMoney(from, to, amount) then
-        print(("Transfert de %d$ reussi"):format(amount))
+        print(("Transfert de %d$ réussi"):format(amount))
     else
-        print("Transfert refuse : solde insuffisant ou joueur introuvable")
+        print("Transfert refusé : solde insuffisant ou joueur introuvable")
     end
 end, false)
 ```
@@ -408,12 +408,12 @@ end, false)
 -- chunkById : traiter par lots (coût constant, même sur une grosse table)
 RegisterCommand("resetall", function()
     User.query():chunkById(50, function(players, idx)
-        print("Traitement lot " .. idx .. " (" .. #players .. " joueurs)")
+        print("Traitement du lot " .. idx .. " (" .. #players .. " joueurs)")
         for _, p in ipairs(players) do
             p:update({ money = 0 })
         end
     end, "identifier")
-    print("Tous les joueurs ont ete reinitialises")
+    print("Tous les joueurs ont été réinitialisés")
 end, true)
 ```
 
@@ -461,4 +461,4 @@ Pour visualiser et gérer ta base de données sans écrire de code, tape dans la
 orvexstudio
 ```
 
-Le studio s'ouvre dans ton navigateur avec un lien sécurisé. Zéro installation, c'est intégré à la ressource. Voir le guide complet : [Studio](/docs/guides/studio).
+Le studio s'ouvre dans ton navigateur avec un lien sécurisé. Rien à installer : il fait partie de la ressource. Tout le détail est dans le guide [Studio](/docs/guides/studio).

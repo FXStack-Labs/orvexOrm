@@ -145,7 +145,7 @@ function Features() {
   const features = [
     {
       title: translate({id: 'homepage.feature.crud.title', message: 'CRUD'}),
-      desc: translate({id: 'homepage.feature.crud.desc', message: 'create, find, update, delete — OrvexORM génère le SQL automatiquement.'}),
+      desc: translate({id: 'homepage.feature.crud.desc', message: 'create, find, update, delete : OrvexORM écrit le SQL à ta place.'}),
     },
     {
       title: translate({id: 'homepage.feature.relations.title', message: 'Relations'}),
@@ -165,7 +165,7 @@ function Features() {
     },
     {
       title: translate({id: 'homepage.feature.json.title', message: 'JSON'}),
-      desc: translate({id: 'homepage.feature.json.desc', message: 'Colonnes JSON et auto-détection. Tables Lua converties automatiquement.'}),
+      desc: translate({id: 'homepage.feature.json.desc', message: 'Types json et auto : tes tables Lua sont encodées à l\'écriture et décodées à la lecture.'}),
     },
   ];
 
@@ -177,7 +177,7 @@ function Features() {
         </Heading>
         <p className={styles.sectionSubtitle}>
           <Translate id="homepage.features.subtitle">
-            Tout ce dont tu as besoin pour gérer ta base de données sur FiveM.
+            Ce qu'OrvexORM prend en charge entre ton code Lua et MySQL.
           </Translate>
         </p>
         <div className="row">
@@ -241,7 +241,7 @@ function CodeShowcase() {
             </Heading>
             <p className={styles.codeShowcaseSubtitle}>
               <Translate id="homepage.code.models.subtitle">
-                Un modèle = une table. Le SQL est généré automatiquement.
+                Un modèle par table, et le SQL est généré pour toi.
               </Translate>
             </p>
             <CodeBlock language="lua">{codeLeft}</CodeBlock>
@@ -276,7 +276,7 @@ function QuickStart() {
     },
     {
       num: '2',
-      title: translate({id: 'homepage.path.start.title', message: 'Premier pas'}),
+      title: translate({id: 'homepage.path.start.title', message: 'Premiers pas'}),
       desc: translate({id: 'homepage.path.start.desc', message: 'Les bases : modèles, CRUD, premier joueur.'}),
       link: '/docs/getting-started',
     },

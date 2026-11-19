@@ -7,21 +7,21 @@ description: "Lance OrvexORM Studio sur ton serveur FiveM pour parcourir et modi
 
 # OrvexORM Studio
 
-OrvexORM Studio est une **interface web** qui te permet de visualiser et gérer ta base de données directement depuis ton navigateur. C'est comme Prisma Studio, mais pour FiveM.
+OrvexORM Studio est une **interface web** pour consulter et modifier ta base de données depuis ton navigateur. L'idée est celle de Prisma Studio, adaptée à FiveM.
 
 ## Lancement
 
-Aucune installation requise. Le studio est 100% Lua, intégré directement dans la ressource orvexorm. Il fonctionne avec **oxmysql** et **mysql-async** : les requêtes sont routées via l'adaptateur de l'ORM, quelle que soit la librairie installée.
+Rien à installer : le Studio est écrit entièrement en Lua et intégré à la ressource orvexorm. Il fonctionne avec **oxmysql** comme avec **mysql-async**, car ses requêtes passent par l'adaptateur de l'ORM, quelle que soit la bibliothèque installée.
 
 ### Depuis la console txAdmin
 
-Tape simplement dans la console :
+Tape dans la console :
 
 ```
 orvexstudio
 ```
 
-Le studio :
+Le Studio :
 1. Génère un **token secret** avec la source aléatoire du système, ou utilise le convar `orvex_studio_token` s'il est défini (il doit être assez fort, sinon le Studio refuse de démarrer : voir [Token fixe](#token-fixe--orvex_studio_token))
 2. Active les routes web intégrées à la ressource
 3. Affiche l'URL d'accès dans la console
@@ -79,13 +79,13 @@ Le port `30120` est le port HTTP de FiveM (le même que ton serveur). Si ton ser
 Le convar `orvex_studio_allow` liste les adresses autorisées. Il est lu **au lancement de `orvexstudio`** : modifie-le avant de lancer le Studio (ou fais `orvexstudio stop` puis `orvexstudio`).
 
 ```cfg title="server.cfg (ou console)"
-# Defaut : loopback uniquement
+# Défaut : loopback uniquement
 set orvex_studio_allow "127.0.0.1, ::1"
 
-# Ajouter un poste du reseau local et une plage IPv4
+# Ajouter un poste du réseau local et une plage IPv4
 set orvex_studio_allow "127.0.0.1, ::1, 192.168.1.20, 10.0.0.0/24"
 
-# N'importe quelle adresse (deconseille)
+# N'importe quelle adresse (déconseillé)
 set orvex_studio_allow "*"
 ```
 
@@ -107,11 +107,11 @@ La liste d'autorisation, la limite de requêtes et le verrouillage anti-brutefor
 
 ## Sécurité
 
-Le studio est protégé par un **token aléatoire** généré à chaque lancement avec `/dev/urandom`. Si cette source n'est pas disponible (serveur **Windows**), le Studio ne génère pas de token prévisible : il refuse de démarrer tant que `orvex_studio_token` n'est pas défini.
+Le Studio est protégé par un **token aléatoire** généré à chaque lancement avec `/dev/urandom`. Si cette source n'est pas disponible (serveur **Windows**), le Studio ne génère pas de token prévisible : il refuse de démarrer tant que `orvex_studio_token` n'est pas défini.
 
 ### Token fixe : `orvex_studio_token`
 
-Tu peux fournir ton propre token, obligatoire sur Windows :
+Tu peux fournir ton propre token (c'est obligatoire sur Windows). Pour en générer un :
 
 ```bash
 openssl rand -hex 32
@@ -121,7 +121,7 @@ openssl rand -hex 32
 set orvex_studio_token "colle-ici-les-64-caracteres-generes"
 ```
 
-Le token est **vérifié** au lancement : il faut au moins 32 caractères, au moins 10 caractères différents et environ 128 bits d'entropie (longueur x log2 du nombre de caractères différents). Un token trop court ou trop répétitif (`aaaa...`, `12341234...`, un mot de passe) fait refuser le démarrage, avec ce message dans la console :
+Le token est **vérifié** au lancement : il faut au moins 32 caractères, au moins 10 caractères différents et environ 128 bits d'entropie (longueur × log2 du nombre de caractères différents). Un token trop court ou trop répétitif (`aaaa...`, `12341234...`, un mot de passe) fait refuser le démarrage, avec ce message dans la console :
 
 ```
 orvex_studio_token is too weak: use at least 32 random characters (128 bits or more). Generate one with: openssl rand -hex 32
@@ -141,7 +141,7 @@ Le nonce CSP de la page, qui ne protège que contre l'injection de script, est a
 - Recharger la page après le retrait du token donne un `403` : rouvre l'URL affichée dans la console
 - Aucun cookie d'authentification n'est créé
 - Le token expire après **30 minutes** ; relance `orvexstudio` pour obtenir une nouvelle session
-- Sans token valide, la requête retourne `403`
+- Sans token valide, la requête est refusée avec un `403`
 - **Protection anti-bruteforce** : une IP est verrouillée pendant **5 minutes** après **5 tokens invalides**
 - Les requêtes sont limitées à **120 par minute et par adresse** (vérifié avant le token) et les corps à **1 Mio** (au-delà : `422`). Le corps n'est lu qu'après la vérification du token
 - Une écriture (ajout, modification, suppression) n'accepte que des valeurs **chaîne, nombre, booléen ou `null`** pour les colonnes et la clé primaire : un objet ou un tableau JSON reçoit un `422`
@@ -149,14 +149,14 @@ Le nonce CSP de la page, qui ne protège que contre l'injection de script, est a
 - La page est servie avec une politique CSP stricte (scripts et styles limités à un nonce par chargement) et les données des lignes sont toujours insérées comme du texte : une valeur stockée par un joueur ne peut pas exécuter de script dans ton navigateur
 
 :::caution
-OrvexORM Studio est un **outil de développement**. Tant qu'il tourne, quiconque a le token **et** une adresse autorisée a un accès complet à ta base de données. Le token est régénéré à chaque démarrage, mais prends l'habitude d'arrêter le studio (`orvexstudio stop`) dès que tu as fini.
+OrvexORM Studio est un **outil de développement**. Tant qu'il tourne, quiconque a le token **et** une adresse autorisée a un accès complet à ta base de données. Le token est régénéré à chaque démarrage, mais prends l'habitude d'arrêter le Studio (`orvexstudio stop`) dès que tu as fini.
 :::
 
 ## Fonctionnalités
 
 ### Voir toutes les tables
 
-Le panneau gauche affiche toutes les tables de ta base de données avec le nombre de lignes. Clique sur une table pour voir son contenu.
+Le panneau de gauche liste toutes les tables de ta base, avec leur nombre de lignes. Clique sur une table pour afficher son contenu.
 
 ### Parcourir les données
 
@@ -166,7 +166,7 @@ Le panneau gauche affiche toutes les tables de ta base de données avec le nombr
 
 ### Modifier les données
 
-- **Ajouter une ligne** : clique sur "Add Row", remplis le formulaire, et valide
+- **Ajouter une ligne** : clique sur « Add Row », remplis le formulaire et valide
 - **Modifier une ligne** : utilise le bouton d'édition de la ligne pour ouvrir l'éditeur
 - **Supprimer une ligne** : clique sur le bouton de suppression (avec confirmation)
 
@@ -184,7 +184,7 @@ Les champs du formulaire s'adaptent automatiquement au type de la colonne :
 
 ### Voir le schéma
 
-L'onglet "Schema" affiche la structure de la table (colonnes, types, clés, valeurs par défaut).
+L'onglet « Schema » affiche la structure de la table (colonnes, types, clés, valeurs par défaut).
 
 ## Raccourcis clavier
 

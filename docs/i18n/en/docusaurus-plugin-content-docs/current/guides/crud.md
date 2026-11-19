@@ -275,7 +275,7 @@ Like `find()`, but raises an error if the player is not found. Useful when you a
 
 ```lua
 local player = User.findOrFail({ identifier = "license:abc" })
--- If the player does not exist → error: "Record not found in 'users' where identifier=license:abc"
+-- If the player does not exist → error: "[OrvexORM] Record not found in 'users' where identifier=license:abc"
 
 -- No need to check for nil!
 print(player.money)

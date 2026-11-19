@@ -7,7 +7,7 @@ description: "Déclare un modèle OrvexORM pour une table MySQL en Lua sur FiveM
 
 # Les Models
 
-Un **modèle** est le lien entre ton code Lua et une table dans ta base de données. C'est grâce au modèle que tu peux créer, lire, modifier et supprimer des données sans écrire de SQL.
+Un **modèle** est le lien entre ton code Lua et une table dans ta base de données. Avec lui, tu crées, lis, modifies et supprimes des données sans écrire de SQL.
 
 ## Créer un modèle
 
@@ -29,7 +29,7 @@ local User = OrvexORM.model("users", {
 
 ## Les types disponibles
 
-Quand tu définis ton schéma, tu dois dire quel **type** de donnée chaque colonne contient :
+Dans ton schéma, tu indiques le **type** de donnée de chaque colonne :
 
 | Type | Description | Exemple de valeur |
 |---|---|---|
@@ -44,7 +44,7 @@ Quand tu définis ton schéma, tu dois dire quel **type** de donnée chaque colo
 
 ### Le type `json` en détail
 
-Le type `json` est spécial : il te permet de sauvegarder des **tables Lua** directement dans la base de données. OrvexORM les convertit automatiquement en JSON pour le stockage, et les reconvertit en table quand tu les lis.
+Avec le type `json`, tu enregistres des **tables Lua** directement en base : OrvexORM les convertit en JSON à l'écriture et les reconvertit en table à la lecture.
 
 ```lua
 local Player = OrvexORM.model("players", {
@@ -86,7 +86,7 @@ local Vehicle = OrvexORM.model("vehicles", {
 ```
 
 :::info[Pourquoi c'est important ?]
-La clé primaire est utilisée automatiquement par `:update()` et `:delete()` pour savoir **quelle ligne** modifier ou supprimer. Si tu définis mal la clé primaire, OrvexORM pourrait modifier la mauvaise ligne !
+La clé primaire est utilisée automatiquement par `:update()` et `:delete()` pour savoir **quelle ligne** modifier ou supprimer. Avec une clé primaire mal définie, OrvexORM risque de modifier la mauvaise ligne.
 :::
 
 ## Exemples de modèles courants
@@ -182,11 +182,11 @@ local User = OrvexORM.model("users", {
             data.money = data.money or 500  -- valeur par défaut
         end,
         afterDelete = function(instance)
-            print("Joueur supprime : " .. instance.identifier)
+            print("Joueur supprimé : " .. instance.identifier)
         end,
         -- Écriture de classe (User.update(data, where)) : pas d'instance
         afterBulkUpdate = function(data, where, affected)
-            print(affected .. " joueur(s) modifie(s)")
+            print(affected .. " joueur(s) modifié(s)")
         end,
     },
     scopes = {
@@ -202,7 +202,7 @@ local richCops = User.rich():where({ job = "police" }):get()
 
 ## Relations inline
 
-Tu peux aussi déclarer les relations dans la définition du modèle via une callback :
+Les relations peuvent aussi se déclarer dans la définition du modèle, avec une callback :
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -221,5 +221,5 @@ User.applyRelations()
 ```
 
 :::tip[Pourquoi `applyRelations()` ?]
-Les relations référencent d'autres modèles. Si tu les déclares inline, il faut que ces modèles existent déjà. Appelle `applyRelations()` une fois que tous tes modèles sont créés.
+Une relation pointe vers un autre modèle, qui doit donc exister au moment où elle est déclarée. Appelle `applyRelations()` une fois que tous tes modèles sont créés.
 :::

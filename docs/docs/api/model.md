@@ -24,7 +24,7 @@ Ces règles valent pour toutes les méthodes de cette page.
 
 | Famille | Retour |
 |---|---|
-| `update`, `updateWhere`, `delete`, `deleteWhere`, `forceDelete`, `restore`, `increment`, `decrement` | `integer` : le nombre de lignes que le driver déclare touchées. `0` = rien n'a changé (aucune ligne ne correspondait). Un nombre est toujours "vrai" en Lua : teste `n > 0`, pas `if n then`. |
+| `update`, `updateWhere`, `delete`, `deleteWhere`, `forceDelete`, `restore`, `increment`, `decrement` | `integer` : le nombre de lignes que le driver déclare touchées. `0` = rien n'a changé (aucune ligne ne correspondait). Un nombre est toujours « vrai » en Lua : teste `n > 0`, pas `if n then`. |
 | `create`, `createWith` | L'instance créée |
 | `createMany`, `upsert` | `true` (un `INSERT` renvoie un id, pas un nombre de lignes) |
 | `find`, `first`, `findOrFail` | Une instance, ou `nil` (`findOrFail` lève une erreur) |
@@ -42,7 +42,7 @@ Une erreur SQL remontée par le driver est une erreur Lua elle aussi. Utilise `p
 
 ### Conditions (`where`)
 
-- Dans une table `{ colonne = valeur }`, chaque valeur est une **égalité**. Un operateur s'écrit `OrvexORM.op(operateur, valeur)` : `{ money = OrvexORM.op(">", 100) }`. Une table ordinaire (l'ancienne syntaxe `{ money = { ">", 100 } }`) lève une erreur.
+- Dans une table `{ colonne = valeur }`, chaque valeur est une **égalité**. Un opérateur s'écrit `OrvexORM.op(operateur, valeur)` : `{ money = OrvexORM.op(">", 100) }`. Une table ordinaire (l'ancienne syntaxe `{ money = { ">", 100 } }`) lève une erreur.
 - `OrvexORM.op` est accepté par `find`, `findAll`, `findOrFail`, `first`, `exists`, `count`, `pluck`, `sum` / `avg` / `min` / `max`, `countByRelation` et le query builder (donc les scopes).
 - `update` / `updateWhere`, `delete` / `deleteWhere`, `forceDelete`, `restore`, `increment` / `decrement`, `findOrCreate` et `updateOrCreate` n'acceptent que des égalités : un `OrvexORM.op` y lève une erreur.
 - Une valeur doit être une chaîne, un booléen ou un nombre fini (pas de table, de `NaN` ni d'infini). Ne passe jamais un argument d'event client sans le convertir : voir [Valeurs venues du client](/docs/guides/query-builder#valeurs-venues-du-client).
@@ -51,7 +51,7 @@ Une erreur SQL remontée par le driver est une erreur Lua elle aussi. Utilise `p
 
 L'API a quelques irrégularités historiques, conservées pour la compatibilité :
 
-| Methodes | Ordre |
+| Méthodes | Ordre |
 |---|---|
 | `update(data, where)` | **data** puis where (comme `instance:update(data)`) |
 | `updateWhere(where, data)` | **where** puis data (alias de `update`, ordre inverse) |
@@ -119,8 +119,8 @@ local cops = User.findAll({ job = "police" }, {
 })
 
 for _, cop in ipairs(cops) do
-    print(cop.profile.bio)   -- déjà charge
-    print(#cop.vehicles)     -- déjà charge
+    print(cop.profile.bio)   -- déjà chargé
+    print(#cop.vehicles)     -- déjà chargé
 end
 ```
 
@@ -155,11 +155,11 @@ Met à jour les lignes correspondant à `where` et retourne le nombre de lignes 
 
 ```lua
 local n = User.update({ money = 0 }, { job = "unemployed" })
-print(n .. " joueur(s) remis a zero")
+print(n .. " joueur(s) remis à zéro")
 ```
 
 :::caution
-Le paramètre `where` est **obligatoire** et doit être non-vide pour eviter de modifier toute la table.
+Le paramètre `where` est **obligatoire** et ne doit pas être vide : sinon, toute la table serait modifiée.
 :::
 
 ---
@@ -190,7 +190,7 @@ User.createMany({
 
 ### `Model.findOrCreate(where, defaults?)` → `OrvexInstance, boolean`
 
-Cherche un enregistrement, ou le crée s'il n'existe pas (avec `where` + `defaults`). Retourne l'instance et un boolean `created`. `where` n'accepte que des égalités, puisqu'il sert aussi de données à la ligne créée. Ce n'est pas atomique : deux appels simultanés peuvent tous les deux créer la ligne si aucune clé unique ne l'empêche. Avec `softDelete`, la recherche ne voit pas les lignes supprimées en douceur : une ligne "supprimée" qui correspond donne une **nouvelle** ligne. Pose un index unique sur les colonnes du `where` pour qu'un doublon lève une erreur au lieu d'être inséré (c'est vrai aussi pour `updateOrCreate`).
+Cherche un enregistrement, ou le crée s'il n'existe pas (avec `where` + `defaults`). Retourne l'instance et un booléen `created`. `where` n'accepte que des égalités, puisqu'il sert aussi de données à la ligne créée. Ce n'est pas atomique : deux appels simultanés peuvent tous les deux créer la ligne si aucune clé unique ne l'empêche. Avec `softDelete`, la recherche ne voit pas les lignes supprimées en douceur : une ligne « supprimée » qui correspond donne une **nouvelle** ligne. Pose un index unique sur les colonnes du `where` pour qu'un doublon lève une erreur au lieu d'être inséré (c'est vrai aussi pour `updateOrCreate`).
 
 ```lua
 local player, created = User.findOrCreate(
@@ -199,7 +199,7 @@ local player, created = User.findOrCreate(
 )
 
 if created then
-    print("Nouveau joueur cree !")
+    print("Nouveau joueur créé !")
 end
 ```
 
@@ -220,7 +220,7 @@ local player, created = User.updateOrCreate(
 
 ### `Model.increment(column, amount, where)` → `integer`
 
-Incrémente une colonne numerique, de façon atomique côté MySQL (`money = money + ?`). `amount` est obligatoire et doit être un nombre fini (une chaîne, `NaN` ou l'infini lèvent une erreur). Avec `softDelete`, les lignes supprimées en douceur ne sont pas touchées (comme `decrement`). Aucun hook n'est déclenché.
+Incrémente une colonne numérique, de façon atomique côté MySQL (`money = money + ?`). `amount` est obligatoire et doit être un nombre fini (une chaîne, `NaN` ou l'infini lèvent une erreur). Avec `softDelete`, les lignes supprimées en douceur ne sont pas touchées (comme `decrement`). Aucun hook n'est déclenché.
 
 ```lua
 User.increment("money", 100, { identifier = "license:abc" })
@@ -231,7 +231,7 @@ User.increment("money", 100, { identifier = "license:abc" })
 
 ### `Model.decrement(column, amount, where)` → `integer`
 
-Décrémente une colonne numerique (`amount` obligatoire, aucun hook).
+Décrémente une colonne numérique (`amount` obligatoire, aucun hook).
 
 ```lua
 User.decrement("money", 50, { identifier = "license:abc" })
@@ -241,11 +241,11 @@ User.decrement("money", 50, { identifier = "license:abc" })
 
 ### `Model.findOrFail(where, opts?)` → `OrvexInstance`
 
-Comme `find()`, mais lance une erreur si aucun enregistrement n'est trouvé.
+Comme `find()`, mais lève une erreur si aucun enregistrement n'est trouvé.
 
 ```lua
 local player = User.findOrFail({ identifier = "license:abc" })
--- Erreur si non trouvé : "Record not found in 'users' where identifier=license:abc"
+-- Erreur si non trouvé : "[OrvexORM] Record not found in 'users' where identifier=license:abc"
 ```
 
 ---
@@ -275,7 +275,7 @@ end
 
 ### `Model.pluck(column, where?)` → `any[]`
 
-Retourne un tableau avec uniquement les valeurs d'une colonne.
+Retourne un tableau qui ne contient que les valeurs d'une colonne.
 
 ```lua
 local jobs = User.pluck("job")                        -- tous les jobs
@@ -391,13 +391,13 @@ SELECT * FROM `users` WHERE EXISTS (
 
 ### `Model.countByRelation(relationName, where?)` → `table`
 
-Compte les enregistrements liés pour chaque enregistrement parent. Utilise une **seule** requête `GROUP BY` pour compter tous les parents d'un coup (au lieu d'un `COUNT` par parent). Les lignes liées supprimées en douceur ne sont pas comptées. Non supporté pour `belongsTo`.
+Compte les enregistrements liés pour chaque enregistrement parent. Utilise une **seule** requête `GROUP BY` pour compter tous les parents d'un coup (au lieu d'un `COUNT` par parent). Les lignes liées supprimées en douceur ne sont pas comptées. Ne fonctionne pas avec `belongsTo`.
 
 ```lua
 local results = User.countByRelation("vehicles", { job = "police" })
 
 for _, entry in ipairs(results) do
-    print(entry.instance.identifier .. " a " .. entry.count .. " vehicule(s)")
+    print(entry.instance.identifier .. " a " .. entry.count .. " véhicule(s)")
 end
 -- Chaque instance a aussi un champ _count_vehicles
 ```
@@ -418,7 +418,7 @@ local results = User.query()
     :get()
 ```
 
-Voir la [référence complete du Builder](/docs/api/builder).
+Voir la [référence complète du Builder](/docs/api/builder).
 
 ---
 
@@ -499,7 +499,7 @@ Définit une relation 1 → 1.
 | Option | Type | Description |
 |---|---|---|
 | `foreignKey` | `string` | Colonne sur la table **liée** |
-| `localKey` | `string?` | Colonne sur cette table (défaut: primaryKey) |
+| `localKey` | `string?` | Colonne sur cette table (défaut : primaryKey) |
 
 ```lua
 User.hasOne("profile", Profile, { foreignKey = "user_id" })
@@ -514,7 +514,7 @@ Définit une relation 1 → N.
 | Option | Type | Description |
 |---|---|---|
 | `foreignKey` | `string` | Colonne sur la table **liée** |
-| `localKey` | `string?` | Colonne sur cette table (défaut: primaryKey) |
+| `localKey` | `string?` | Colonne sur cette table (défaut : primaryKey) |
 
 ```lua
 User.hasMany("vehicles", Vehicle, { foreignKey = "owner_id" })
@@ -529,7 +529,7 @@ Définit une relation N → 1.
 | Option | Type | Description |
 |---|---|---|
 | `foreignKey` | `string` | Colonne sur **cette** table |
-| `ownerKey` | `string?` | Colonne sur la table liée (défaut: sa primaryKey) |
+| `ownerKey` | `string?` | Colonne sur la table liée (défaut : sa primaryKey) |
 
 ```lua
 Vehicle.belongsTo("owner", User, { foreignKey = "owner_id" })
@@ -546,7 +546,7 @@ Définit une relation N → N via une table pivot.
 | `pivot` | `string` | Nom de la table pivot **(obligatoire)** |
 | `foreignKey` | `string` | Colonne pivot → cette table **(obligatoire)** |
 | `otherKey` | `string` | Colonne pivot → table liée **(obligatoire)** |
-| `localKey` | `string?` | Colonne sur cette table (défaut: primaryKey) |
+| `localKey` | `string?` | Colonne sur cette table (défaut : primaryKey) |
 
 ```lua
 User.belongsToMany("roles", Role, {
@@ -564,13 +564,12 @@ User.belongsToMany("roles", Role, {
 |---|---|---|---|
 | `primaryKey` | `string` | `"id"` | Nom de la clé primaire |
 | `softDelete` | `boolean` | `false` | Active le soft delete (colonne `deleted_at`) |
-| `timestamps` | `boolean` | `false` | Auto-gestion de `created_at` et `updated_at` |
+| `timestamps` | `boolean` | `false` | Gère automatiquement `created_at` et `updated_at` |
 | `hooks` | `table` | `nil` | Hooks inline `{ beforeCreate = fn, ... }`, un par événement (voir [Hooks](#hooks-lifecycle)) |
 | `scopes` | `table` | `nil` | Scopes inline `{ rich = fn, ... }` |
 | `relations` | `function` | `nil` | Callback pour déclarer les relations `function(M) ... end` |
 | `adapter` | `OrvexAdapter` | défaut | Adaptateur propre au modèle |
 | `cache` | `OrvexCache` | cache global | Cache propre au modèle (voir [Cache](/docs/guides/cache#un-cache-par-modèle)) |
-
 | `allowManagedColumns` | `boolean` | `false` | Autorise `created_at` / `updated_at` dans les données des écritures (imports) |
 
 Avec `timestamps` ou `softDelete`, les colonnes `created_at`, `updated_at` et `deleted_at` sont acceptées par la validation même si tu ne les déclares pas dans `fields`. Tes données ne peuvent pas les écrire : `deleted_at` jamais, `created_at` / `updated_at` seulement avec `allowManagedColumns = true` ; les hooks `before*` le peuvent toujours.
@@ -610,7 +609,7 @@ local User = ORM.model("users", { ... }, { softDelete = true })
 -- Supprime en douceur (met deleted_at)
 User.delete({ identifier = "license:abc" })
 
--- Supprime definitivement
+-- Supprime définitivement
 User.forceDelete({ identifier = "license:abc" })
 
 -- Restaure un enregistrement supprimé
@@ -627,7 +626,7 @@ User.onlyTrashed():get()
 
 ## Hooks (Lifecycle)
 
-Les hooks permettent d'exécuter du code avant/après les écritures. Les écritures **sur une instance** déclenchent les hooks d'instance ; les écritures **de classe** (`User.update(data, where)`...) agissent sur un `where`, sans charger les lignes, et déclenchent donc les hooks **bulk**, qui reçoivent les données et la clause au lieu d'une instance.
+Les hooks exécutent ton code avant ou après les écritures. Les écritures **sur une instance** déclenchent les hooks d'instance ; les écritures **de classe** (`User.update(data, where)`...) agissent sur un `where`, sans charger les lignes, et déclenchent donc les hooks **bulk**, qui reçoivent les données et la clause au lieu d'une instance.
 
 | Hook | Arguments | Déclenché par |
 |---|---|---|
@@ -655,15 +654,15 @@ User.beforeCreate(function(data)
 end)
 
 User.afterCreate(function(instance)
-    print("Joueur cree : " .. instance.identifier)
+    print("Joueur créé : " .. instance.identifier)
 end)
 
 User.beforeUpdate(function(instance, data)
-    print("Mise a jour de " .. instance.identifier)
+    print("Mise à jour de " .. instance.identifier)
 end)
 
 User.afterUpdate(function(instance)
-    print("Apres mise a jour")
+    print("Après mise à jour")
 end)
 
 User.beforeDelete(function(instance)
@@ -671,16 +670,16 @@ User.beforeDelete(function(instance)
 end)
 
 User.afterDelete(function(instance)
-    print("Supprime !")
+    print("Supprimé !")
 end)
 
 -- Écritures de classe
 User.beforeBulkUpdate(function(data, where)
-    data.updated_by = "admin"  -- colonne déclarée dans le schema
+    data.updated_by = "admin"  -- colonne déclarée dans le schéma
 end)
 
 User.afterBulkDelete(function(where, affected)
-    print(("%d ligne(s) supprimee(s)"):format(affected))
+    print(("%d ligne(s) supprimée(s)"):format(affected))
 end)
 ```
 

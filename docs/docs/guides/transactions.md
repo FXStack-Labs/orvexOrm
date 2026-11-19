@@ -13,7 +13,7 @@ Une **transaction** exécute plusieurs requêtes de manière **atomique** : soit
 
 Une transaction OrvexORM est une **liste de requêtes** : tu les ajoutes avec les méthodes `tx:*`, puis elles partent ensemble au driver (`transactionSync` d'oxmysql, `MySQL.Async.transaction` de mysql-async) au moment du `commit()`. Si l'une d'elles **échoue** (erreur SQL), MySQL annule toutes les autres.
 
-Deux conséquences importantes :
+Ce fonctionnement a deux conséquences :
 
 1. **Rien n'est exécuté avant le commit.** Tu ne peux donc pas lire une valeur ni vérifier le résultat d'une requête au milieu d'une transaction.
 2. **Une requête qui ne touche aucune ligne n'est pas un échec.** Un `UPDATE ... WHERE money >= ?` qui ne trouve rien réussit (0 ligne modifiée) : les requêtes suivantes s'exécutent quand même et `commit()` retourne `true`. Voir [Transfert d'argent](#transfert-dargent) pour la bonne façon de faire.
@@ -31,9 +31,9 @@ end)
 -- Auto-commit à la fin de la fonction !
 
 if success then
-    print("Transaction reussie !")
+    print("Transaction réussie !")
 else
-    print("Transaction echouee, rien n'a ete applique")
+    print("Transaction échouée, rien n'a été appliqué")
 end
 ```
 
@@ -144,7 +144,7 @@ Retourne la liste des requêtes en attente (`{ query = "...", values = {...} }`)
 
 Le piège classique : un débit conditionnel (`AND money >= ?`) suivi d'un crédit. Si le joueur A n'a pas assez d'argent, le débit touche 0 ligne **sans erreur**, le crédit s'exécute quand même et de l'argent apparaît de nulle part. Une transaction ne peut pas l'empêcher, puisqu'elle ne lit pas le nombre de lignes touchées entre deux requêtes.
 
-La solution sûre : **une seule requête conditionnelle** qui débite et crédite en même temps, puis la vérification de son résultat. Une requête unique est atomique par nature (InnoDB) : soit les deux lignes changent, soit aucune.
+La solution sûre : **une seule requête conditionnelle** qui débite et crédite en même temps, dont on vérifie ensuite le résultat. Une requête unique est atomique par nature (InnoDB) : soit les deux lignes changent, soit aucune.
 
 ```lua
 --- Retourne true si le transfert a eu lieu.
@@ -171,7 +171,7 @@ end
 
 ### Achat d'un véhicule
 
-Ici il faut deux requêtes (un `INSERT` et un `UPDATE`) : impossible de tout faire en une. On rend donc **chaque requête conditionnelle à la même vérification**, et on **verrouille** la ligne du joueur avec `FOR UPDATE` pour qu'aucun autre achat ne modifie son solde entre les deux :
+Cette fois, il faut deux requêtes (un `INSERT` et un `UPDATE`) : impossible de tout faire en une seule. On rend donc **chaque requête conditionnelle à la même vérification**, et on **verrouille** la ligne du joueur avec `FOR UPDATE` pour qu'aucun autre achat ne modifie son solde entre les deux :
 
 ```lua
 --- Retourne true si le véhicule a été acheté.
@@ -208,7 +208,7 @@ Quand l'ordre le permet, débite d'abord avec une requête conditionnelle **hors
 
 ### Suppression d'un joueur et de ses données
 
-Ici chaque requête est inconditionnelle : la transaction suffit.
+Aucune requête n'est conditionnelle ici : la transaction suffit.
 
 ```lua
 local function deletePlayer(identifier)

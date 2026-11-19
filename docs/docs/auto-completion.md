@@ -18,13 +18,13 @@ Vérifié avec LuaLS 3.19 : un script qui utilise les modèles, les instances, l
 
 ### 1. Installer l'extension Lua
 
-Installe l'extension **Lua Language Server** (sumneko) :
+Il te faut l'extension **Lua Language Server** de sumneko :
 
-- Cherche **"Lua"** dans les extensions VS Code
-- Installe celle de **sumneko** (la plus populaire)
+- Cherche **« Lua »** dans les extensions VS Code
+- Installe celle publiée par **sumneko**
 
 :::tip
-L'extension s'appelle officiellement **"Lua"** par sumneko. Son ID est `sumneko.lua`.
+Le nom officiel de l'extension de sumneko est **« Lua »**. Son ID est `sumneko.lua`.
 :::
 
 ### 2. Configurer `.luarc.json`
@@ -57,7 +57,7 @@ Crée un fichier `.luarc.json` à la racine de ta ressource :
 ```
 
 :::caution[Adapter le chemin]
-Le chemin `"../orvexorm"` dépend de l'emplacement de ta ressource par rapport à OrvexORM dans le dossier `resources/`. Si ta structure est :
+Le chemin `"../orvexorm"` dépend de la position de ta ressource par rapport à OrvexORM dans le dossier `resources/`. Avec cette organisation :
 
 ```
 resources/
@@ -65,16 +65,16 @@ resources/
 └── ma-ressource/
 ```
 
-Alors `"../orvexorm"` est correct. Adapte selon ta structure.
+`"../orvexorm"` est le bon chemin. Sinon, adapte-le.
 
-`OrvexORM`, `OrvexAdapter` et `OrvexCache` n'ont pas besoin d'être déclarés dans `globals` : LuaLS les trouve dans la librairie.
+`OrvexORM`, `OrvexAdapter` et `OrvexCache` n'ont pas besoin d'être déclarés dans `globals` : LuaLS les trouve dans la bibliothèque.
 :::
 
 ### 3. Profiter de l'auto-complétion
 
-Après avoir configuré le fichier, tu auras accès à :
+Une fois le fichier en place, tu obtiens :
 
-**Auto-complétion sur `OrvexORM`** — toutes les méthodes apparaissent automatiquement :
+**Auto-complétion sur `OrvexORM`**, avec toutes ses méthodes :
 
 ```lua
 OrvexORM.model()        -- Créer un modèle
@@ -87,7 +87,7 @@ OrvexORM.raw()          -- Requête SQL brute
 -- etc.
 ```
 
-**Auto-complétion sur les modèles** — `User.`, `Vehicle.`, etc. (déclarées dans `lib/types/orvexorm.d.lua`) :
+**Auto-complétion sur les modèles** (`User.`, `Vehicle.`, etc.), dont les méthodes sont déclarées dans `lib/types/orvexorm.d.lua` :
 
 ```lua
 User.create()          -- Créer           → OrvexInstance
@@ -106,7 +106,7 @@ User.beforeCreate()    -- Hook raccourci (les 13 événements sont déclarés)
 
 Les scopes que tu déclares (`User.rich()`) n'apparaissent pas dans la liste, car leurs noms ne sont connus qu'à l'exécution, mais leur appel est typé et retourne un `OrvexBuilder` : la suite de la chaîne (`:where()`, `:get()`) est complétée normalement.
 
-**Auto-complétion sur les instances** — `player:`, `vehicle:`, etc. :
+**Auto-complétion sur les instances** (`player:`, `vehicle:`, etc.) :
 
 ```lua
 player:update()        -- Modifier cette instance → integer
@@ -124,14 +124,14 @@ player:getAttribute()  -- Lire une colonne nommée comme une méthode
 
 Les colonnes (`player.money`) sont typées `any` : LuaLS ne connaît pas ton schéma.
 
-**Transactions** — les deux formes de `OrvexORM.transaction` sont déclarées (`---@overload`) :
+**Transactions** : les deux formes de `OrvexORM.transaction` sont déclarées avec `---@overload` :
 
 ```lua
 local tx = OrvexORM.transaction()                 -- OrvexTransaction : tx:insert(), tx:commit()...
 local ok = OrvexORM.transaction(function(tx) end) -- boolean
 ```
 
-**Documentation inline** — survole n'importe quelle méthode pour voir sa description, ses paramètres, et ses types :
+**Documentation inline** : survole une méthode pour voir sa description, ses paramètres et ses types. Par exemple, pour `OrvexORM.model` :
 
 ```lua
 ---@param tableName string      Le nom de la table MySQL
@@ -205,4 +205,4 @@ require('lspconfig').lua_ls.setup({
 
 ## Distribution source
 
-OrvexORM est distribué sous forme de fichiers source `.lua` annotés, avec le fichier de définitions `lib/types/orvexorm.d.lua` (un fichier `---@meta`, jamais chargé par FiveM). Il suffit d'ajouter le dossier OrvexORM dans `workspace.library` de ton `.luarc.json`.
+OrvexORM est distribué sous forme de fichiers source `.lua` annotés, avec le fichier de définitions `lib/types/orvexorm.d.lua` (un fichier `---@meta`, jamais chargé par FiveM). Pour en profiter, ajoute le dossier OrvexORM à `workspace.library` dans ton `.luarc.json`.

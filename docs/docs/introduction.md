@@ -10,9 +10,9 @@ description: "Découvre OrvexORM, un ORM Lua pour serveurs FiveM : définir un m
 
 ## C'est quoi OrvexORM ?
 
-Quand tu fais un serveur FiveM, tu dois souvent sauvegarder des choses dans une base de données : l'argent d'un joueur, ses véhicules, son job, etc.
+Sur un serveur FiveM, il faut sans cesse enregistrer des données : l'argent d'un joueur, ses véhicules, son job…
 
-Normalement, pour faire ça, tu dois écrire du **SQL** à la main. Ça ressemble à ça :
+Sans outil dédié, tu écris le **SQL** à la main, comme ceci :
 
 ```lua
 -- Sans ORM : tu écris le SQL toi-même 😩
@@ -25,9 +25,9 @@ MySQL.prepare("UPDATE users SET money = ? WHERE identifier = ?", { 1000, identif
 end)
 ```
 
-C'est long, répétitif, et facile de faire des erreurs.
+C'est long, répétitif, et une faute dans la requête passe vite inaperçue.
 
-**OrvexORM** te permet de faire la même chose, mais de manière beaucoup plus simple :
+Avec **OrvexORM**, le même travail tient en deux lignes :
 
 ```lua
 -- Avec OrvexORM : c'est propre et lisible 😎
@@ -35,7 +35,7 @@ local player = User.find({ identifier = "license:abc" })
 player:update({ money = 1000 })
 ```
 
-**C'est tout.** Pas besoin d'écrire du SQL. OrvexORM le génère automatiquement pour toi.
+**C'est tout.** Tu n'écris pas de SQL : OrvexORM le génère pour toi.
 
 ---
 
@@ -44,16 +44,16 @@ player:update({ money = 1000 })
 | Sans ORM | Avec OrvexORM |
 |---|---|
 | Tu écris du SQL à la main | Le SQL est généré automatiquement |
-| Risque de fautes dans les requêtes | Impossible de se tromper |
-| Code long et difficile à lire | Code court et clair |
-| Pas de validation des données | Les types sont vérifiés automatiquement |
-| Difficile à maintenir | Facile à faire évoluer |
+| Risque de fautes dans les requêtes | Requêtes générées, valeurs passées en paramètres liés |
+| Code long et difficile à lire | Code court et lisible |
+| Pas de validation des données | Types vérifiés à chaque écriture par le modèle |
+| Difficile à maintenir | Un modèle par table, plus simple à faire évoluer |
 
 ---
 
 ## Comment ça marche en 30 secondes ?
 
-**Étape 1** : Tu définis un "modèle" (une représentation de ta table SQL) :
+**Étape 1** : tu définis un « modèle », c'est-à-dire la description de ta table SQL en Lua :
 
 ```lua
 local User = ORM.model("users", {
@@ -63,7 +63,7 @@ local User = ORM.model("users", {
 })
 ```
 
-**Étape 2** : Tu utilises ce modèle pour interagir avec la base de données (dans un event, une commande ou un `CreateThread` : chaque appel attend la réponse de MySQL) :
+**Étape 2** : tu passes par ce modèle pour lire et écrire en base (dans un event, une commande ou un `CreateThread` : chaque appel attend la réponse de MySQL) :
 
 ```lua
 -- Créer un joueur
@@ -79,16 +79,16 @@ player:update({ money = 1000 })
 player:delete()
 ```
 
-C'est aussi simple que ça. Pas de SQL, pas de callbacks compliqués.
+Pas de SQL, et pas de callbacks imbriqués : chaque appel renvoie directement son résultat.
 
 ---
 
 ## Pré-requis
 
-Pour utiliser OrvexORM, tu as besoin de :
+Pour utiliser OrvexORM, il te faut :
 
-- Un serveur **FiveM** qui fonctionne
-- **[oxmysql](https://github.com/overextended/oxmysql)** ou **[mysql-async](https://github.com/brouznouf/fivem-mysql-async)** installé et configuré
-- Une base de données **MySQL** ou **MariaDB** connectée à ton serveur
+- un serveur **FiveM** qui fonctionne ;
+- **[oxmysql](https://github.com/overextended/oxmysql)** ou **[mysql-async](https://github.com/brouznouf/fivem-mysql-async)**, installé et configuré ;
+- une base **MySQL** ou **MariaDB** reliée à ton serveur.
 
-OrvexORM utilise oxmysql s'il est démarré, sinon mysql-async (3.3+ pour les transactions), sans configuration. Passe à la page [Installation](/docs/installation).
+Rien à configurer côté pilote : OrvexORM prend oxmysql s'il est démarré, sinon mysql-async (3.3 ou plus pour les transactions). La suite se passe sur la page [Installation](/docs/installation).

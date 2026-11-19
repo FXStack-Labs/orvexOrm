@@ -2,9 +2,9 @@
 
 # OrvexORM
 
-**L'ORM le plus simple et performant pour FiveM.**
+**Un ORM Lua pour FiveM, simple à prendre en main et léger à l'exécution.**
 
-Zero SQL. Zero galere. Juste du Lua propre.
+Zéro SQL. Zéro galère. Juste du Lua propre.
 
 [![Lua](https://img.shields.io/badge/Lua-5.4-blue?logo=lua&logoColor=white)](https://www.lua.org/)
 [![FiveM](https://img.shields.io/badge/FiveM-Compatible-orange)](https://fivem.net/)
@@ -35,18 +35,18 @@ player:update({ money = 1000 })
 
 | | Sans ORM | Avec OrvexORM |
 |---|---|---|
-| SQL a la main | Oui | Non |
-| Risque d'erreurs SQL | Eleve | Reduit par les requetes parametrees |
+| SQL écrit à la main | Oui | Non |
+| Risque d'erreurs SQL | Élevé | Réduit par les requêtes paramétrées |
 | Validation des types | Non | Automatique |
 | Relations entre tables | Complexe | 1 ligne |
-| Performance | Depend de toi | Requetes et chargements groupes |
+| Performance | Dépend de toi | Requêtes et chargements groupés |
 
 ---
 
 ## Installation
 
-1. Telecharge la derniere release sur [GitHub Releases](https://github.com/slayercode1/orvexOrm/releases)
-2. Extrait le dossier `orvexorm` dans `resources/` de ton serveur
+1. Télécharge la dernière release sur [GitHub Releases](https://github.com/slayercode1/orvexOrm/releases).
+2. Extrais le dossier `orvexorm` dans le dossier `resources/` de ton serveur.
 3. Ajoute dans ton `server.cfg` :
 
 ```cfg
@@ -55,10 +55,10 @@ ensure orvexorm
 ```
 
 > OrvexORM choisit le driver au premier appel, sans configuration : **oxmysql** (via ses exports
-> `executeSync`/`insertSync`/`updateSync`/`transactionSync`) s'il est demarre, sinon **mysql-async**
-> (via `exports['mysql-async']`). Si les deux tournent, oxmysql gagne. La librairie MySQL doit etre
-> demarree **avant** `orvexorm`. Les transactions sous mysql-async demandent mysql-async **3.3 ou plus**.
-> Details : [Installation](https://slayercode1.github.io/orvexOrm/docs/installation#driver-mysql).
+> `executeSync`/`insertSync`/`updateSync`/`transactionSync`) s'il est démarré, sinon **mysql-async**
+> (via `exports['mysql-async']`). Si les deux tournent, oxmysql l'emporte. La librairie MySQL doit être
+> démarrée **avant** `orvexorm`. Sous mysql-async, les transactions demandent la version **3.3 ou plus**.
+> Détails : [Installation](https://slayercode1.github.io/orvexOrm/docs/installation#driver-mysql).
 
 4. Dans chaque ressource qui utilise l'ORM, charge OrvexORM avant tes scripts serveur :
 
@@ -70,36 +70,36 @@ server_script 'server/**/*.lua'
 ```
 
 `lib/import.lua` charge l'ORM **dans ta ressource** : `OrvexORM` y est une vraie table Lua, et les
-instances, les query builders et les `tx` gardent leurs methodes. Chaque ressource a donc sa propre
-instance de l'ORM (son propre cache, son propre `debug`, son propre adaptateur). L'ancien
-`exports.orvexorm:lib()` reste disponible mais **ne transmet pas les methodes** (les exports FiveM
-perdent les metatables) : ne l'utilise plus.
+instances, les query builders et les `tx` gardent leurs méthodes. Chaque ressource a donc sa propre
+instance de l'ORM, avec son cache, son `debug` et son adaptateur. L'ancien
+`exports.orvexorm:lib()` existe toujours mais **ne transmet pas les méthodes**, car les exports FiveM
+perdent les métatables : ne t'en sers plus.
 
-### A savoir : les appels attendent la base
+### À savoir : les appels attendent la base
 
-Chaque appel a l'ORM attend la reponse de MySQL (il *yield* la coroutine courante). Appelle-le
-depuis un handler d'event, une commande ou un `Citizen.CreateThread`, jamais au niveau superieur
+Chaque appel à l'ORM attend la réponse de MySQL (il *yield* la coroutine courante). Appelle-le
+depuis un handler d'event, une commande ou un `Citizen.CreateThread`, jamais au niveau supérieur
 d'un script :
 
 ```lua
 -- server/main.lua
 local User = OrvexORM.model("users", { identifier = "string", money = "number" },
-    { primaryKey = "identifier" })  -- OK : definir un modele ne touche pas la base
+    { primaryKey = "identifier" })  -- OK : définir un modèle ne touche pas la base
 
 CreateThread(function()
-    OrvexORM.migrate()               -- une fois, au demarrage
+    OrvexORM.migrate()               -- une fois, au démarrage
     print(User.count() .. " joueurs")
 end)
 ```
 
-Hors thread, l'ORM leve une erreur claire (`database calls yield and must run inside
+Hors thread, l'ORM lève une erreur explicite (`database calls yield and must run inside
 Citizen.CreateThread...`). Voir [Async et threads](https://slayercode1.github.io/orvexOrm/docs/getting-started#async-et-threads).
 
 ---
 
 ## Exemples rapides
 
-### Definir un modele
+### Définir un modèle
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -122,12 +122,12 @@ local User = OrvexORM.model("users", {
 ### CRUD
 
 ```lua
--- Creer
+-- Créer
 local player = User.create({ identifier = "license:abc", money = 500, job = "police" })
 
 -- Lire
 local player = User.find({ identifier = "license:abc" })
-local player = User.findOrFail({ identifier = "license:abc" })  -- erreur si non trouve
+local player = User.findOrFail({ identifier = "license:abc" })  -- erreur si non trouvé
 local cops   = User.findAll({ job = "police" })
 local tous   = User.all()
 local first  = User.first({ job = "police" })
@@ -138,14 +138,14 @@ player:refresh()
 -- Envoyer au client (table propre, sans champs internes)
 TriggerClientEvent("monScript:player", src, player:toTable())
 
--- Verifier
+-- Vérifier
 if User.exists({ identifier = "license:abc" }) then ... end
 
--- Modifier : les ecritures retournent le nombre de lignes touchees
+-- Modifier : les écritures retournent le nombre de lignes touchées
 player:update({ money = 1000 })
 player:increment("money", 500)
 local n = User.update({ job = "medic" }, { identifier = "license:abc" })  -- data, puis where
-if n == 0 then print("aucun joueur modifie") end
+if n == 0 then print("aucun joueur modifié") end
 
 -- Supprimer
 player:delete()
@@ -155,7 +155,7 @@ User.delete({ job = "unemployed" })
 ### Query Builder
 
 ```lua
--- Chainable, lisible, puissant
+-- Chaînable, lisible, puissant
 local top10 = User.query()
     :where("job", "police")
     :where("money", ">", 1000)
@@ -164,17 +164,17 @@ local top10 = User.query()
     :limit(10)
     :get()
 
--- Operateurs dans une table de conditions : OrvexORM.op(operateur, valeur)
+-- Opérateurs dans une table de conditions : OrvexORM.op(opérateur, valeur)
 local riches = User.findAll({ job = "police", money = OrvexORM.op(">", 10000) })
 
 -- Pagination automatique
 local page = User.query():where("job", "police"):paginate(2, 10)
 -- page.data, page.total, page.page, page.lastPage
 
--- Scopes comme methodes
+-- Scopes comme méthodes
 local riches = User.rich():orderByDesc("money"):get()
 
--- Agregations
+-- Agrégations
 User.count({ job = "police" })
 User.sum("money")
 User.avg("money", { job = "medic" })
@@ -182,22 +182,22 @@ User.avg("money", { job = "medic" })
 -- Extraire une colonne
 local jobs = User.pluck("job")
 
--- Traiter par lots (keyset : cout constant, meme sur une grosse table)
+-- Traiter par lots (keyset : coût constant, même sur une grosse table)
 User.query():chunkById(100, function(players)
     for _, p in ipairs(players) do p:update({ money = 0 }) end
 end, "identifier")
 
--- Clause SQL libre (toujours avec des parametres, jamais de concatenation !)
+-- Clause SQL libre (toujours avec des paramètres, jamais de concaténation !)
 User.query():whereRaw("JSON_EXTRACT(position, '$.x') > ?", { 100 }):get()
 ```
 
 ### Cache
 
 ```lua
-OrvexORM.enableCache({ ttl = 60 })  -- cache lecture 60s (1000 entrees max, LRU)
--- invalide a chaque ecriture : modeles, transactions, OrvexORM.raw / rawExec
+OrvexORM.enableCache({ ttl = 60 })  -- cache lecture 60s (1000 entrées max, LRU)
+-- invalidé à chaque écriture : modèles, transactions, OrvexORM.raw / rawExec
 
--- Surveiller l'efficacite du cache
+-- Surveiller l'efficacité du cache
 local stats = OrvexORM.cacheStats()
 print(("hits: %d, misses: %d, hit rate: %.0f%%"):format(stats.hits, stats.misses, stats.hitRate * 100))
 ```
@@ -213,13 +213,13 @@ local player   = User.find({ identifier = "license:abc" })
 local vehicles = player:get("vehicles")
 local profile  = player:get("profile")
 
--- Eager loading batche : 1 seule requete par relation, meme pour 1000 joueurs
+-- Eager loading groupé : 1 seule requête par relation, même pour 1000 joueurs
 local players = User.findAll({ job = "police" }, { include = { "vehicles", "profile" } })
 for _, p in ipairs(players) do
-    print(p.identifier, #p.vehicles)  -- deja charge, zero requete supplementaire
+    print(p.identifier, #p.vehicles)  -- déjà chargé, aucune requête en plus
 end
 
--- Creer avec les relations
+-- Créer avec les relations
 User.createWith({
     identifier = "license:new",
     money = 500,
@@ -234,26 +234,25 @@ User.createWith({
 ### Transactions
 
 ```lua
--- Toutes les requetes partent ensemble, de facon atomique
+-- Toutes les requêtes partent ensemble, de façon atomique
 local ok = OrvexORM.transaction(function(tx)
     tx:insert("vehicles", { owner = id, model = "sultan", plate = plate })
     tx:delete("vehicle_orders", { plate = plate })
 end)
 ```
 
-Seules les methodes `tx:*` font partie de la transaction (un `User.create` dans la callback part
-tout de suite, hors transaction), et elles ne passent ni par la validation, ni par le JSON, ni par
-les timestamps, ni par les hooks. Une transaction ne peut pas lire ni verifier le nombre de lignes
-touchees entre deux requetes : pour un transfert d'argent, utilise **une seule requete
-conditionnelle** et verifie son resultat. Voir le
-[guide Transactions](https://slayercode1.github.io/orvexOrm/docs/guides/transactions).
+Seules les méthodes `tx:*` font partie de la transaction : un `User.create` dans la callback part
+tout de suite, en dehors. Ces méthodes sautent aussi la validation, le JSON, les timestamps et les
+hooks. Une transaction ne peut ni lire ni vérifier le nombre de lignes touchées entre deux requêtes.
+Pour un transfert d'argent, utilise donc **une seule requête conditionnelle** et vérifie son
+résultat. Voir le [guide Transactions](https://slayercode1.github.io/orvexOrm/docs/guides/transactions).
 
 ### Migrations
 
 ```lua
 OrvexORM.migrations({
     {
-        name = "maressource_001_create_users",  -- nom unique sur toute la base : prefixe-le
+        name = "maressource_001_create_users",  -- nom unique sur toute la base : préfixe-le
         up = function(schema)
             schema:create("users", function(t)
                 t:primaryString("identifier", 60)
@@ -272,7 +271,7 @@ OrvexORM.migrations({
 })
 
 CreateThread(function()
-    OrvexORM.migrate()  -- leve une erreur a la premiere migration en echec
+    OrvexORM.migrate()  -- lève une erreur à la première migration en échec
 end)
 ```
 
@@ -286,22 +285,22 @@ end)
 | `"number"` | `INT` | `42` |
 | `"float"` | `DOUBLE` | `19.99` |
 | `"boolean"` | `TINYINT(1)` | `true/false` |
-| `"json"` | `JSON` | `{ x = 1 }` (auto encode/decode) |
+| `"json"` | `JSON` | `{ x = 1 }` (encodage et décodage automatiques) |
 | `"date"` | `DATE` | `"2024-03-15"` |
 | `"datetime"` | `DATETIME` | `"2024-03-15 14:30:00"` |
 | `"timestamp"` | `TIMESTAMP` | `"2024-03-15 14:30:00"` |
-| `"auto"` | `TEXT` | table encodee en JSON, chaine JSON decodee a la lecture |
+| `"auto"` | `TEXT` | table encodée en JSON, chaîne JSON décodée à la lecture |
 
-Une cle absente du schema est refusee (`Unknown field 'x'`), sauf `created_at` / `updated_at`
-(avec `timestamps = true`) et `deleted_at` (avec `softDelete = true`), geres par l'ORM.
+Une clé absente du schéma est refusée (`Unknown field 'x'`). Seules exceptions, gérées par l'ORM :
+`created_at` / `updated_at` (avec `timestamps = true`) et `deleted_at` (avec `softDelete = true`).
 
 ---
 
 ## Performance
 
-Cout cote Lua (hors aller-retour MySQL), mesure par `tests/benchmark.lua` sur Lua 5.4 avec une base simulee :
+Coût côté Lua (hors aller-retour MySQL), mesuré par `tests/benchmark.lua` sur Lua 5.4 avec une base simulée :
 
-| Operation | Temps | Requetes |
+| Opération | Temps | Requêtes |
 |---|---|---|
 | `Model.find()` | **0.007 ms** | 1 |
 | `Model.create()` | **0.006 ms** | 1 |
@@ -313,29 +312,29 @@ Cout cote Lua (hors aller-retour MySQL), mesure par `tests/benchmark.lua` sur Lu
 | Query builder (simple) | **0.007 ms** | 0 |
 | Cache hit | **0.006 ms** | 0 |
 
-> Le vrai cout est le nombre d'allers-retours vers la base : les requetes sont parametrees et les
-> chargements de relations sont groupes (1 requete par relation). Mesure sur ta propre charge.
+> Ce qui coûte vraiment, c'est le nombre d'allers-retours vers la base : les requêtes sont paramétrées
+> et les relations se chargent en groupe (1 requête par relation). Mesure sur ta propre charge.
 
 ---
 
-## API complete
+## API complète
 
 <details>
 <summary><strong>Model (classe)</strong></summary>
 
-Les ecritures (`update`, `delete`, `forceDelete`, `restore`, `increment`, `decrement`, et leurs
-versions instance) retournent le **nombre de lignes touchees** (`0` = rien n'a change).
+Les écritures (`update`, `delete`, `forceDelete`, `restore`, `increment`, `decrement`, et leurs
+versions d'instance) retournent le **nombre de lignes touchées** (`0` = rien n'a changé).
 
-| Methode | Description |
+| Méthode | Description |
 |---|---|
-| `Model.create(data)` | Inserer une ligne |
-| `Model.createMany(rows)` | Inserer en masse |
-| `Model.createWith(data)` | Inserer avec relations |
+| `Model.create(data)` | Insérer une ligne |
+| `Model.createMany(rows)` | Insérer en masse |
+| `Model.createWith(data)` | Insérer avec ses relations |
 | `Model.find(where?, opts?)` | Trouver un enregistrement (`LIMIT 1`, `opts.include` pour les relations) |
-| `Model.findOrFail(where, opts?)` | Trouver ou erreur |
-| `Model.findAll(where?, opts?)` | Trouver tous (`opts.include` = eager loading batche) |
+| `Model.findOrFail(where, opts?)` | Trouver, ou lever une erreur |
+| `Model.findAll(where?, opts?)` | Trouver tous les enregistrements (`opts.include` = eager loading groupé) |
 | `Model.all(opts?)` | Toutes les lignes |
-| `Model.first(where?)` | Premier resultat |
+| `Model.first(where?)` | Premier résultat |
 | `Model.exists(where)` | Existe ? |
 | `Model.pluck(col, where?)` | Extraire une colonne |
 | `Model.update(data, where)` | Modifier (**data d'abord**) |
@@ -343,85 +342,85 @@ versions instance) retournent le **nombre de lignes touchees** (`0` = rien n'a c
 | `Model.upsert(data)` | Insert ou update |
 | `Model.delete(where)` | Supprimer |
 | `Model.deleteWhere(where)` | Supprimer (alias) |
-| `Model.forceDelete(where)` | Supprimer definitivement |
+| `Model.forceDelete(where)` | Supprimer définitivement |
 | `Model.restore(where)` | Restaurer (soft delete) |
-| `Model.increment(col, n, where)` | Incrementer (`n` obligatoire) |
-| `Model.decrement(col, n, where)` | Decrementer (`n` obligatoire) |
-| `Model.findOrCreate(where, defaults)` | Trouver ou creer |
-| `Model.updateOrCreate(where, data)` | MAJ ou creer |
+| `Model.increment(col, n, where)` | Incrémenter (`n` obligatoire) |
+| `Model.decrement(col, n, where)` | Décrémenter (`n` obligatoire) |
+| `Model.findOrCreate(where, defaults)` | Trouver ou créer |
+| `Model.updateOrCreate(where, data)` | Mettre à jour ou créer |
 | `Model.count(where?)` | Compter (**where d'abord**) |
-| `Model.sum/avg/min/max(col, where?)` | Agregations (**colonne d'abord**) |
+| `Model.sum/avg/min/max(col, where?)` | Agrégations (**colonne d'abord**) |
 | `Model.query()` | Query builder |
 | `Model.whereHas(rel, fn?)` | Filtrer par relation (`EXISTS`) |
-| `Model.countByRelation(rel, where?)` | Compter les relations (1 requete) |
-| `Model.scope(name, fn)` | Definir un scope |
+| `Model.countByRelation(rel, where?)` | Compter les relations (1 requête) |
+| `Model.scope(name, fn)` | Définir un scope |
 | `Model.hook(event, fn)` | Ajouter un hook (instance ou bulk) |
-| `Model.sync()` | Creer la table |
+| `Model.sync()` | Créer la table |
 
 </details>
 
 <details>
 <summary><strong>Instance</strong></summary>
 
-| Methode | Description |
+| Méthode | Description |
 |---|---|
 | `instance:update(data)` | Modifier cette ligne |
 | `instance:delete()` | Supprimer cette ligne |
-| `instance:forceDelete()` | Supprimer definitivement |
+| `instance:forceDelete()` | Supprimer définitivement |
 | `instance:restore()` | Restaurer |
-| `instance:increment(col, n?)` | Incrementer (`n` = 1 par defaut) |
-| `instance:decrement(col, n?)` | Decrementer (`n` = 1 par defaut) |
+| `instance:increment(col, n?)` | Incrémenter (`n` = 1 par défaut) |
+| `instance:decrement(col, n?)` | Décrémenter (`n` = 1 par défaut) |
 | `instance:get(relation)` | Charger une relation |
 | `instance:attach(relation, inst)` | Lier (pivot) |
-| `instance:detach(relation, inst)` | Delier (pivot) |
-| `instance:toTable()` | Table propre (safe pour `TriggerClientEvent` / `json.encode`) |
+| `instance:detach(relation, inst)` | Délier (pivot) |
+| `instance:toTable()` | Table propre (sans risque pour `TriggerClientEvent` / `json.encode`) |
 | `instance:refresh()` | Recharger depuis la base |
-| `instance:getAttribute(col)` | Lire une colonne nommee comme une methode (`update`, `get`...) |
+| `instance:getAttribute(col)` | Lire une colonne qui porte le nom d'une méthode (`update`, `get`...) |
 
 </details>
 
 <details>
 <summary><strong>Query Builder</strong></summary>
 
-| Methode | Description |
+| Méthode | Description |
 |---|---|
-| `:where(field, value)` | Egalite (raccourci) |
-| `:where(field, op, value)` | Avec operateur |
-| `:where({ field = value })` | Table (egalites) |
-| `:where({ field = OrvexORM.op(op, value) })` | Table avec operateur (une table ordinaire leve une erreur) |
-| `:orWhere(...)` | OR (groupe entre parentheses apres les contraintes du modele) |
+| `:where(field, value)` | Égalité (raccourci) |
+| `:where(field, op, value)` | Avec opérateur |
+| `:where({ field = value })` | Table (égalités) |
+| `:where({ field = OrvexORM.op(op, value) })` | Table avec opérateur (une table ordinaire lève une erreur) |
+| `:orWhere(...)` | OR (groupé entre parenthèses après les contraintes du modèle) |
 | `:whereColumn(a, op?, b)` | Comparer deux colonnes |
 | `:whereIn(col, values)` | IN |
 | `:whereNotIn(col, values)` | NOT IN |
-| `:whereInSub(col, subSQL, params?)` / `:whereNotInSub(...)` | IN / NOT IN sous-requete |
+| `:whereInSub(col, subSQL, params?)` / `:whereNotInSub(...)` | IN / NOT IN sur une sous-requête |
 | `:whereBetween(col, min, max)` | BETWEEN |
 | `:whereNotBetween(col, min, max)` | NOT BETWEEN |
 | `:whereLike(col, pattern)` | LIKE |
 | `:whereNull(col)` | IS NULL |
 | `:whereNotNull(col)` | IS NOT NULL |
-| `:whereExists(subSQL, params?)` | EXISTS (sous-requete parametree) |
-| `:whereRaw(clause, params?)` | Clause SQL libre (parametree) |
+| `:whereExists(subSQL, params?)` | EXISTS (sous-requête paramétrée) |
+| `:whereRaw(clause, params?)` | Clause SQL libre (paramétrée) |
 | `:orderBy(col, dir?)` | Trier |
 | `:orderByDesc(col)` | Trier DESC |
 | `:orderByAsc(col)` | Trier ASC |
-| `:latest(col?)` | Plus recent |
-| `:oldest(col?)` | Plus ancien |
+| `:latest(col?)` | Plus récent d'abord |
+| `:oldest(col?)` | Plus ancien d'abord |
 | `:limit(n)` | Limiter |
-| `:offset(n)` | Decaler |
+| `:offset(n)` | Décaler |
 | `:select(cols)` | Colonnes |
 | `:distinct()` | Distinct |
 | `:leftJoin/innerJoin/rightJoin` | Jointures |
 | `:groupBy(cols)` | Grouper |
 | `:having(clause, ...)` | Filtrer les groupes |
-| `:get()` | Executer |
-| `:first()` | Premier resultat |
+| `:get()` | Exécuter |
+| `:first()` | Premier résultat |
 | `:count()` | Compter |
-| `:sum/avg/min/max(col)` | Agregations |
-| `:pluck(col)` | Extraire colonne |
+| `:sum/avg/min/max(col)` | Agrégations |
+| `:pluck(col)` | Extraire une colonne |
 | `:exists()` | Existe ? |
 | `:paginate(page, perPage?)` | Pagination |
 | `:chunk(size, fn)` | Traiter par lots (OFFSET) |
-| `:chunkById(size, fn, col?)` | Traiter par lots (keyset, recommande) |
+| `:chunkById(size, fn, col?)` | Traiter par lots (keyset, recommandé) |
 | `:toSQL()` | Voir le SQL |
 
 </details>
@@ -430,116 +429,116 @@ versions instance) retournent le **nombre de lignes touchees** (`0` = rien n'a c
 
 ## OrvexORM Studio
 
-Interface web integree pour visualiser et gerer ta base de donnees. **Zero dependance, 100% Lua.**
+Une interface web intégrée pour consulter et gérer ta base de données. **Aucune dépendance, 100 % Lua.**
 
 Dans la console txAdmin :
 ```
 orvexstudio
 ```
 
-Le studio genere un token secret (ou utilise `orvex_studio_token`, obligatoire sur Windows ; un token trop faible fait refuser le demarrage, genere-le avec `openssl rand -hex 32`) et affiche l'URL d'acces :
+Le Studio génère un token secret, ou reprend `orvex_studio_token` (obligatoire sur Windows). Un token trop faible bloque le démarrage : génère-le avec `openssl rand -hex 32`. L'URL d'accès s'affiche ensuite :
 ```
 http://localhost:30120/orvexorm/?token=a1b2c3d4...
 ```
 
-- Voir toutes les tables et leur schema
-- Parcourir, filtrer et trier les donnees
-- Ajouter, modifier et supprimer des lignes
-- **Loopback uniquement par defaut** (`127.0.0.1`, `::1`) : les autres adresses recoivent un `404`
-- Token dans l'URL accepte seulement au premier chargement, puis envoye dans l'en-tete `X-Studio-Token`
-- Verrouillage anti-bruteforce (5 echecs = IP bloquee 5 min), 120 requetes/min par adresse, corps limite a 1 Mio
-- Filtrage et verrouillage sur l'adresse TCP : derriere un reverse proxy sur la meme machine, tout le monde est `127.0.0.1`
-- Session en memoire limitee a 30 minutes, sans cookie persistant
-- Fonctionne avec oxmysql **et** mysql-async (meme detection que l'ORM)
+- Liste de toutes les tables avec leur schéma
+- Parcours, filtres et tri des données
+- Ajout, modification et suppression de lignes
+- **Loopback uniquement par défaut** (`127.0.0.1`, `::1`) : les autres adresses reçoivent un `404`
+- Token dans l'URL accepté seulement au premier chargement, puis envoyé dans l'en-tête `X-Studio-Token`
+- Verrouillage anti-bruteforce (5 échecs = IP bloquée 5 min), 120 requêtes/min par adresse, corps limité à 1 Mio
+- Filtrage et verrouillage portent sur l'adresse TCP : derrière un reverse proxy sur la même machine, tout le monde est `127.0.0.1`
+- Session en mémoire limitée à 30 minutes, sans cookie persistant
+- Fonctionne avec oxmysql **et** mysql-async (même détection que l'ORM)
 
-Depuis ton PC, passe par un **tunnel SSH** plutot que d'ouvrir le Studio au reseau (le trafic est en HTTP clair) :
+Depuis ton PC, passe par un **tunnel SSH** plutôt que d'ouvrir le Studio au réseau : le trafic circule en HTTP clair.
 
 ```bash
 ssh -L 30120:127.0.0.1:30120 user@ton-serveur
-# puis ouvre l'URL affichee : http://localhost:30120/orvexorm/?token=...
+# puis ouvre l'URL affichée : http://localhost:30120/orvexorm/?token=...
 ```
 
-Pour autoriser d'autres adresses (deconseille), avant `orvexstudio` :
+Pour autoriser d'autres adresses (déconseillé), ajoute avant `orvexstudio` :
 
 ```cfg
 set orvex_studio_allow "127.0.0.1, ::1, 10.0.0.0/24"   # IP, plages IPv4 CIDR, ou "*"
 ```
 
-> Arrete le Studio (`orvexstudio stop`) des que tu as fini. Ne partage jamais l'URL.
+> Arrête le Studio (`orvexstudio stop`) dès que tu as fini. Ne partage jamais l'URL.
 >
-> Documentation complete : [Studio](https://slayercode1.github.io/orvexOrm/docs/guides/studio)
+> Documentation complète : [Studio](https://slayercode1.github.io/orvexOrm/docs/guides/studio)
 
 ---
 
-## Compatibilite
+## Compatibilité
 
-| | Supporte |
+| | Supporté |
 |---|---|
 | FiveM | Lua 5.4 |
-| oxmysql | Detecte (exports, ou `@oxmysql/lib/MySQL.lua`) |
-| mysql-async | Detecte (exports, ou `@mysql-async/lib/MySQL.lua`) ; 3.3+ pour les transactions |
+| oxmysql | Détecté (exports, ou `@oxmysql/lib/MySQL.lua`) |
+| mysql-async | Détecté (exports, ou `@mysql-async/lib/MySQL.lua`) ; 3.3+ pour les transactions |
 | MySQL | 5.7+ |
 | MariaDB | 10.2+ |
 
 ---
 
-## Nouveautes v1.3.0
+## Nouveautés v1.3.0
 
-Version de corrections et de durcissement. Liste complete et changements de comportement dans le
-[CHANGELOG](CHANGELOG.md). Les points a verifier avant de mettre a jour :
+Une version de corrections et de durcissement. La liste complète et les changements de comportement
+sont dans le [CHANGELOG](CHANGELOG.md). Avant de mettre à jour, vérifie ces points :
 
-- **Import** : `server_script '@orvexorm/lib/import.lua'` charge l'ORM dans ta ressource (les
-  methodes des instances et des builders fonctionnent enfin entre ressources).
-- **Valeurs de retour** : `update`, `delete`, `increment`... retournent le nombre de lignes touchees.
-- **Conditions** : les operateurs en table s'ecrivent `{ money = OrvexORM.op(">", 100) }` ; l'ancienne forme
-  `{ money = { ">", 100 } }` leve une erreur. Les valeurs doivent etre des chaines, booleens ou nombres finis :
-  ne passe jamais un argument d'event client sans le convertir. Les ecritures de classe n'acceptent que des egalites.
-- **Migrations** : `migrate()` / `rollback()` levent une erreur a la premiere migration en echec. Les noms
-  sont uniques sur toute la base (prefixe-les avec ta ressource) et `rollback()` n'annule que les migrations
+- **Import** : `server_script '@orvexorm/lib/import.lua'` charge l'ORM dans ta ressource. Les
+  méthodes des instances et des builders fonctionnent enfin d'une ressource à l'autre.
+- **Valeurs de retour** : `update`, `delete`, `increment`... retournent le nombre de lignes touchées.
+- **Conditions** : les opérateurs en table s'écrivent `{ money = OrvexORM.op(">", 100) }` ; l'ancienne forme
+  `{ money = { ">", 100 } }` lève une erreur. Les valeurs doivent être des chaînes, des booléens ou des nombres finis :
+  ne passe jamais un argument d'event client sans le convertir. Les écritures de classe n'acceptent que des égalités.
+- **Migrations** : `migrate()` / `rollback()` lèvent une erreur à la première migration en échec. Les noms
+  sont uniques sur toute la base (préfixe-les avec le nom de ta ressource) et `rollback()` n'annule que les migrations
   de la ressource qui l'appelle.
-- **Studio** : loopback uniquement par defaut (`orvex_studio_allow`), token en en-tete pour l'API,
-  `orvex_studio_token` trop faible refuse. Les ecritures du Studio fonctionnent enfin sur un vrai FXServer.
-- **Drivers** : un driver personnalise sans `:transaction()` est refuse pour les transactions, sauf
+- **Studio** : loopback uniquement par défaut (`orvex_studio_allow`), token en en-tête pour l'API,
+  `orvex_studio_token` refusé s'il est trop faible. Les écritures du Studio fonctionnent enfin sur un vrai FXServer.
+- **Drivers** : un driver personnalisé sans `:transaction()` est refusé pour les transactions, sauf avec
   `OrvexAdapter.new(driver, { allowNonAtomicTransactions = true })`.
-- **Requetes** : une jointure sur un modele selectionne `table.*` par defaut ; un type de champ inconnu leve
+- **Requêtes** : une jointure sur un modèle sélectionne `table.*` par défaut ; un type de champ inconnu lève
   une erreur.
-- **Hooks** : les ecritures de classe declenchent les nouveaux hooks `before/afterBulkUpdate`,
-  `before/afterBulkDelete`, `before/afterUpsert`, `afterBulkCreate`.
-- **SQL** : identifiants entre backticks (`group`, `key`, `order` utilisables comme colonnes),
-  `orWhere` ne contourne plus le soft delete, `limit`/`offset` valides.
+- **Hooks** : les écritures de classe déclenchent les nouveaux hooks `before/afterBulkUpdate`,
+  `before/afterBulkDelete`, `before/afterUpsert` et `afterBulkCreate`.
+- **SQL** : identifiants entre backticks (`group`, `key`, `order` utilisables comme noms de colonnes),
+  `orWhere` ne contourne plus le soft delete, `limit`/`offset` sont validés.
 
-## Nouveautes v1.2.0
+## Nouveautés v1.2.0
 
-- **Fix important** : les lectures via l'API globale oxmysql (`MySQL.prepare`) pouvaient
-  renvoyer une ligne "aplatie" au lieu d'un tableau de lignes — `find()`/`findAll()`
-  utilisent maintenant `MySQL.query`. Sous mysql-async, `create()` recupere desormais
+- **Correctif important** : les lectures via l'API globale oxmysql (`MySQL.prepare`) pouvaient
+  renvoyer une ligne « aplatie » au lieu d'un tableau de lignes. `find()`/`findAll()`
+  passent maintenant par `MySQL.query`. Sous mysql-async, `create()` récupère désormais
   le vrai `insertId`.
-- **Eager loading batche** : `findAll(where, { include = {...} })` charge chaque relation
-  en 1 seule requete `IN (...)` au lieu d'une requete par ligne.
-- **`countByRelation`** : une seule requete `GROUP BY` au lieu de N requetes COUNT.
-- **`instance:toTable()`** : copie propre sans champs internes, safe pour
+- **Eager loading groupé** : `findAll(where, { include = {...} })` charge chaque relation
+  en une seule requête `IN (...)` au lieu d'une requête par ligne.
+- **`countByRelation`** : une seule requête `GROUP BY` au lieu de N requêtes COUNT.
+- **`instance:toTable()`** : copie propre sans champs internes, utilisable telle quelle avec
   `TriggerClientEvent` et `json.encode`.
 - **`instance:refresh()`**, **`Model.all()`**, **`Builder:whereRaw()`**,
   **`OrvexORM.cacheStats()`**.
-- **Cache** : les lignes en cache ne sont plus mutees par le decodage JSON (corruption
-  possible en cas de hits repetes) ; compteurs hits/misses.
-- **`upsert`** avec `timestamps = true` ne reecrase plus `created_at` sur les doublons.
-- **Studio** : anti-bruteforce par IP, compatible mysql-async, garde-fous supplementaires.
+- **Cache** : le décodage JSON ne modifie plus les lignes en cache (des hits répétés pouvaient
+  les corrompre) ; ajout des compteurs hits/misses.
+- **`upsert`** avec `timestamps = true` n'écrase plus `created_at` sur les doublons.
+- **Studio** : anti-bruteforce par IP, compatibilité mysql-async, garde-fous supplémentaires.
 
 ### Correctif v1.2.1
 
-- Mutualisation de l'execution et de la gestion des erreurs SQL du Studio.
-- Centralisation des conventions de cles et de tables pour les relations.
-- Suppression de traitements dupliques lors du comptage des relations.
+- Mutualisation de l'exécution et de la gestion des erreurs SQL du Studio.
+- Centralisation des conventions de clés et de tables pour les relations.
+- Suppression de traitements en double lors du comptage des relations.
 
 ---
 
 ## Contribuer
 
-Les contributions sont les bienvenues ! N'hesite pas a ouvrir une [issue](https://github.com/slayercode1/orvexOrm/issues) ou une [pull request](https://github.com/slayercode1/orvexOrm/pulls).
+Les contributions sont les bienvenues ! N'hésite pas à ouvrir une [issue](https://github.com/slayercode1/orvexOrm/issues) ou une [pull request](https://github.com/slayercode1/orvexOrm/pulls).
 
 ---
 
 ## Licence
 
-[MIT](LICENSE) - Open source, libre d'utilisation.
+[MIT](LICENSE) — open source, libre d'utilisation.

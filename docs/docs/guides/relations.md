@@ -7,11 +7,11 @@ description: "Lier tes tables avec OrvexORM sur FiveM : hasOne, hasMany, belongs
 
 # Relations
 
-Les **relations** permettent de lier des tables entre elles. Par exemple, un joueur peut avoir plusieurs véhicules, un véhicule appartient à un joueur, etc.
+Les **relations** lient des tables entre elles : un joueur possède plusieurs véhicules, un véhicule appartient à un joueur, et ainsi de suite.
 
 ## Les 4 types de relations
 
-Avant de coder, comprenons les 4 types avec des exemples de la vraie vie :
+Avant de passer au code, voici les 4 types, chacun illustré par un cas concret :
 
 | Type | Exemple | Explication |
 |---|---|---|
@@ -24,7 +24,7 @@ Avant de coder, comprenons les 4 types avec des exemples de la vraie vie :
 
 ## Préparation
 
-Pour les exemples, on va utiliser ces modèles et ces tables :
+Tous les exemples de cette page s'appuient sur ces modèles et leurs tables :
 
 ```lua
 local User = ORM.model("users", {
@@ -56,7 +56,7 @@ local Role = ORM.model("roles", {
 :::info[C'est quoi une foreignKey ?]
 Une **foreignKey** (clé étrangère), c'est une colonne qui fait le lien entre deux tables.
 
-Par exemple, dans la table `vehicles`, la colonne `owner_id` contient l'identifiant du joueur. C'est la foreignKey qui lie un véhicule à son propriétaire.
+Dans la table `vehicles`, par exemple, la colonne `owner_id` contient l'identifiant du joueur : c'est elle qui rattache un véhicule à son propriétaire.
 :::
 
 :::info[Règles communes à toutes les relations]
@@ -67,7 +67,7 @@ Par exemple, dans la table `vehicles`, la colonne `owner_id` contient l'identifi
 
 ---
 
-## hasOne (Un à Un)
+## hasOne (Un à un)
 
 **Un joueur a un seul profil.**
 
@@ -84,7 +84,7 @@ local player = User.find({ identifier = "license:abc" })
 local profile = player:get("profile")
 
 if profile then
-    print(profile.bio)     -- "Salut je suis nouveau !"
+    print(profile.bio)     -- "Salut, je suis nouveau !"
     print(profile.avatar)  -- "avatar.png"
 end
 ```
@@ -106,7 +106,7 @@ users                      profiles
 
 ---
 
-## hasMany (Un à Plusieurs)
+## hasMany (Un à plusieurs)
 
 **Un joueur a plusieurs véhicules.**
 
@@ -122,7 +122,7 @@ User.hasMany("vehicles", Vehicle, { foreignKey = "owner_id" })
 local player = User.find({ identifier = "license:abc" })
 local vehicles = player:get("vehicles")
 
-print(#vehicles .. " vehicules trouves")
+print(#vehicles .. " véhicule(s) trouvé(s)")
 
 for _, v in ipairs(vehicles) do
     print(v.plate .. " — " .. v.model)
@@ -153,7 +153,7 @@ users                      vehicles
 
 ---
 
-## belongsTo (Plusieurs à Un)
+## belongsTo (Plusieurs à un)
 
 **Un véhicule appartient à un joueur.** C'est l'inverse de hasMany.
 
@@ -184,11 +184,11 @@ Si `User` **hasMany** `Vehicle`, alors `Vehicle` **belongsTo** `User`. C'est la 
 
 ---
 
-## belongsToMany (Plusieurs à Plusieurs)
+## belongsToMany (Plusieurs à plusieurs)
 
 **Un joueur peut avoir plusieurs rôles, et un rôle peut être attribué à plusieurs joueurs.**
 
-Ce type de relation nécessite une **table pivot** (aussi appelée table de jonction) qui fait le lien entre les deux tables.
+Ce type de relation passe par une **table pivot** (ou table de jonction) qui relie les deux tables.
 
 ### La table pivot
 
@@ -200,7 +200,7 @@ CREATE TABLE `user_roles` (
 );
 ```
 
-Cette table ne contient que deux colonnes qui font le lien entre `users` et `roles`.
+Elle se résume à deux colonnes : l'une pointe vers `users`, l'autre vers `roles`.
 
 ### Définir la relation
 
@@ -269,7 +269,7 @@ users               user_roles          roles
 
 ## Définir les relations des deux côtés
 
-En général, tu veux définir la relation dans les **deux sens** :
+Le plus souvent, tu déclareras la relation dans les **deux sens** :
 
 ```lua
 -- Un joueur a plusieurs véhicules
@@ -279,7 +279,7 @@ User.hasMany("vehicles", Vehicle, { foreignKey = "owner_id" })
 Vehicle.belongsTo("owner", User, { foreignKey = "owner_id" })
 ```
 
-Ça te permet de naviguer dans les deux directions :
+Tu peux alors passer de l'un à l'autre :
 
 ```lua
 -- Joueur → Véhicules
@@ -295,7 +295,7 @@ local owner = car:get("owner")
 
 ## Eager Loading (Chargement avancé)
 
-Au lieu d'appeler `:get("relation")` à chaque fois, tu peux charger les relations automatiquement avec `include` :
+Plutôt que d'appeler `:get("relation")` à chaque fois, tu peux charger les relations en même temps que les enregistrements avec `include` :
 
 ```lua
 local player = User.find({ identifier = "license:abc" }, {
@@ -309,7 +309,7 @@ print(#player.vehicles)
 
 ### Eager loading sur plusieurs résultats
 
-`findAll` (et son raccourci `all`) accepte aussi `include`. Le chargement est **batché** : une seule requête `WHERE fk IN (...)` par relation, quel que soit le nombre de résultats. C'est ce qui évite le fameux problème **N+1** (1 requête par joueur).
+`findAll` (et son raccourci `all`) accepte aussi `include`. Le chargement est **batché** : une seule requête `WHERE fk IN (...)` par relation, quel que soit le nombre de résultats. Tu évites ainsi le problème **N+1** (une requête par joueur).
 
 ```lua
 local cops = User.findAll({ job = "police" }, {
@@ -343,7 +343,7 @@ WHERE user_roles.user_id IN (?, ?, ?)
 
 ## whereHas — Filtrer par relation
 
-Récupère les enregistrements qui ont au moins un enregistrement lié.
+Ne garde que les enregistrements qui ont au moins une ligne liée.
 
 ```lua
 -- Joueurs qui ont au moins un véhicule
@@ -373,13 +373,13 @@ La condition de liaison est une contrainte : un `orWhere` dans la callback reste
 
 ## countByRelation — Compter les relations
 
-Compte combien d'enregistrements liés chaque parent possède. Les comptes sont récupérés en **une seule** requête `GROUP BY` (au lieu d'un `COUNT` par parent). Les lignes liées supprimées en soft delete ne sont pas comptées.
+Compte les enregistrements liés à chaque parent, en **une seule** requête `GROUP BY` plutôt qu'avec un `COUNT` par parent. Les lignes liées supprimées en soft delete ne sont pas comptées.
 
 ```lua
 local results = User.countByRelation("vehicles")
 
 for _, entry in ipairs(results) do
-    print(entry.instance.identifier .. " a " .. entry.count .. " vehicule(s)")
+    print(entry.instance.identifier .. " a " .. entry.count .. " véhicule(s)")
     -- Aussi disponible sur l'instance :
     print(entry.instance._count_vehicles)
 end
@@ -406,7 +406,7 @@ local player = User.createWith({
 })
 ```
 
-La foreignKey est automatiquement remplie. Le résultat est le même que :
+La foreignKey est remplie automatiquement. On obtient le même résultat qu'avec :
 
 ```lua
 local player = User.create({ identifier = "license:abc", money = 500, job = "police" })

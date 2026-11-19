@@ -7,14 +7,14 @@ description: "Référence des méthodes d'instance d'OrvexORM pour FiveM : updat
 
 # Instance
 
-Une **instance** est un objet qui représente une ligne de ta base de données. Tu en obtiens une quand tu utilises `create()`, `find()`, ou `query():get()`.
+Une **instance** représente une ligne de ta base de données. Tu en obtiens une avec `create()`, `find()` ou `query():get()`.
 
 ```lua
 local player = User.find({ identifier = "license:abc" })
 -- "player" est une OrvexInstance
 ```
 
-Tu peux accéder aux colonnes comme des propriétés normales :
+Les colonnes se lisent comme des propriétés ordinaires :
 
 ```lua
 print(player.identifier)  -- "license:abc"
@@ -36,7 +36,7 @@ Les méthodes d'écriture retournent le **nombre de lignes touchées** (`0` si l
 
 ### `instance:update(data)` → `integer`
 
-Met à jour cette ligne dans la base de données et retourne le nombre de lignes touchées. L'objet local est aussi mis à jour. Les données sont validées, et `updated_at` est mis à jour si `timestamps = true`. Déclenche `beforeUpdate(instance, data)` puis `afterUpdate(instance)`. Si `data` change la clé primaire, l'instance suit : les écritures suivantes ciblent la nouvelle valeur.
+Met à jour cette ligne en base et retourne le nombre de lignes touchées. L'objet local suit le changement. Les données sont validées, et `updated_at` est mis à jour si `timestamps = true`. Déclenche `beforeUpdate(instance, data)` puis `afterUpdate(instance)`. Si `data` change la clé primaire, l'instance suit : les écritures suivantes ciblent la nouvelle valeur.
 
 ```lua
 player:update({ money = 1000, job = "medic" })
@@ -69,7 +69,7 @@ DELETE FROM `users` WHERE `identifier` = ?
 
 Récupère les données liées par une relation.
 
-Une requête est faite à chaque appel (utilise `include` pour charger d'avance). Si la clé de liaison de l'instance vaut `nil`, aucune requête n'est faite : `nil` pour `hasOne`/`belongsTo`, `{}` pour les relations multiples. Les lignes liées supprimées en douceur sont exclues.
+Chaque appel lance une requête (utilise `include` pour charger d'avance). Si la clé de liaison de l'instance vaut `nil`, aucune requête n'est faite : `nil` pour `hasOne`/`belongsTo`, `{}` pour les relations multiples. Les lignes liées supprimées en douceur sont exclues.
 
 Le type de retour dépend de la relation :
 
@@ -95,7 +95,7 @@ local roles = player:get("roles")
 ```
 
 :::caution
-Le nom passé à `:get()` doit correspondre exactement au nom utilisé lors de la définition de la relation (`hasOne("profile", ...)` → `:get("profile")`).
+Le nom passé à `:get()` doit être exactement celui donné à la relation lors de sa définition (`hasOne("profile", ...)` → `:get("profile")`).
 :::
 
 ---
@@ -115,7 +115,7 @@ INSERT INTO user_roles (role_id, user_id) VALUES (?, ?)
 ```
 
 :::caution
-`attach` ne fonctionne **que** sur les relations `belongsToMany`. Si tu l'utilises sur une autre relation, une erreur sera levée.
+`attach` ne fonctionne **que** sur les relations `belongsToMany`. Sur une autre relation, il lève une erreur.
 :::
 
 ---
@@ -137,7 +137,7 @@ DELETE FROM user_roles WHERE role_id = ? AND user_id = ?
 
 ### `instance:increment(column, amount?)` → `integer`
 
-Incrémente une colonne numérique côté MySQL (`money = money + ?`). `amount` est optionnel (défaut: 1), alors qu'il est obligatoire sur `Model.increment`. Aucun hook n'est déclenché, la validation et `updated_at` ne s'appliquent pas.
+Incrémente une colonne numérique côté MySQL (`money = money + ?`). `amount` est optionnel (défaut : 1), alors qu'il est obligatoire sur `Model.increment`. Aucun hook n'est déclenché, et ni la validation ni `updated_at` ne s'appliquent.
 
 ```lua
 player:increment("money", 100)
@@ -165,7 +165,7 @@ player:decrement("money", 50)
 
 ### `instance:forceDelete()` → `integer`
 
-Supprime définitivement, même si le soft delete est activé. Déclenche `beforeDelete` / `afterDelete`.
+Supprime la ligne pour de bon, même si le soft delete est activé. Déclenche `beforeDelete` / `afterDelete`.
 
 ```lua
 player:forceDelete()
@@ -186,9 +186,9 @@ print(player.deleted_at)  -- nil
 
 ### `instance:toTable()` → `table`
 
-Retourne une copie "plate" de l'instance : une simple table Lua avec toutes les colonnes (y compris celles nommées comme une méthode), sans métatable. Les relations chargées en eager loading sont converties récursivement.
+Retourne une copie « plate » de l'instance : une simple table Lua avec toutes les colonnes (y compris celles nommées comme une méthode), sans métatable. Les relations chargées en eager loading sont converties récursivement.
 
-Cas d'usage principal : envoyer les données au client via `TriggerClientEvent` ou les sérialiser avec `json.encode`.
+Usage typique : envoyer les données au client via `TriggerClientEvent` ou les sérialiser avec `json.encode`.
 
 ```lua
 local player = User.find({ identifier = "license:abc" }, {

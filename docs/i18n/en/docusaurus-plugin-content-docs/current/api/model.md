@@ -245,7 +245,7 @@ Like `find()`, but raises an error if no record is found.
 
 ```lua
 local player = User.findOrFail({ identifier = "license:abc" })
--- Error if not found: "Record not found in 'users' where identifier=license:abc"
+-- Error if not found: "[OrvexORM] Record not found in 'users' where identifier=license:abc"
 ```
 
 ---
@@ -570,7 +570,6 @@ User.belongsToMany("roles", Role, {
 | `relations` | `function` | `nil` | Callback that declares the relations `function(M) ... end` |
 | `adapter` | `OrvexAdapter` | default | Adapter of this model only |
 | `cache` | `OrvexCache` | global cache | Cache of this model only (see [Cache](/docs/guides/cache#one-cache-per-model)) |
-
 | `allowManagedColumns` | `boolean` | `false` | Allows `created_at` / `updated_at` in the data of writes (imports) |
 
 With `timestamps` or `softDelete`, the `created_at`, `updated_at` and `deleted_at` columns are accepted by validation even if you do not declare them in `fields`. Your data cannot write them: never `deleted_at`, `created_at` / `updated_at` only with `allowManagedColumns = true`; `before*` hooks always can.

@@ -7,7 +7,7 @@ description: "Référence du module principal d'OrvexORM pour FiveM : model, tra
 
 # ORM
 
-Le module principal. C'est le point d'entrée de la librairie.
+Le module principal, point d'entrée de la librairie.
 
 ```lua
 -- OrvexORM est une table globale, dans orvexorm et dans chaque ressource
@@ -59,13 +59,13 @@ Crée un nouveau modèle lié à une table MySQL.
 | `"date"` | Date (`"2024-03-15"`) |
 | `"datetime"` | Date et heure (`"2024-03-15 14:30:00"`) |
 | `"timestamp"` | Horodatage (`"2024-03-15 14:30:00"`) |
-| `"auto"` | Détection automatique (table → JSON, JSON string → table) |
+| `"auto"` | Détection automatique (table → JSON, chaîne JSON → table) |
 
 Un autre type (une faute de frappe comme `"int"` ou `"text"`) lève une erreur dès la définition du modèle : `Field 'x': unknown type 'int' (supported: string, number, boolean, json, auto, date, datetime, timestamp)`.
 
 ### Retour
 
-`OrvexModel` — Un objet modèle avec toutes les méthodes CRUD, le query builder, et les relations.
+`OrvexModel` — Un objet modèle avec toutes les méthodes CRUD, le query builder et les relations.
 
 ### Exemple
 
@@ -107,7 +107,7 @@ local success = tx:commit()
 
 | Paramètre | Type | Requis | Description |
 |---|---|---|---|
-| `fn` | `function` | Non | Callback recevant le transaction builder. Si fourni, auto-commit à la fin. Si elle lève une erreur, rien n'est envoyé et l'erreur remonte. |
+| `fn` | `function` | Non | Callback qui reçoit le builder de transaction. Si elle est fournie, la transaction est validée automatiquement à la fin. Si elle lève une erreur, rien n'est envoyé et l'erreur remonte. |
 | `adapter` | `OrvexAdapter` | Non | Adaptateur personnalisé (utilise le défaut sinon). En mode callback, c'est le **2e** argument : `ORM.transaction(fn, adapter)`. |
 
 ### Retour
@@ -177,7 +177,7 @@ Retourne les statistiques du cache global.
 
 ```lua
 local stats = OrvexORM.cacheStats()
-print(("Cache : %d hits, %d misses (%.0f%%), %d entrees")
+print(("Cache : %d hits, %d misses (%.0f%%), %d entrées")
     :format(stats.hits, stats.misses, stats.hitRate * 100, stats.entries))
 ```
 
@@ -283,9 +283,9 @@ Exécute toutes les migrations en attente, dans l'ordre, dans un nouveau lot enr
 CreateThread(function()
     local ok, result = pcall(OrvexORM.migrate)
     if ok then
-        print(result .. " migration(s) appliquee(s)")
+        print(result .. " migration(s) appliquée(s)")
     else
-        print("^1Migration en echec : " .. tostring(result) .. "^0")
+        print("^1Migration en échec : " .. tostring(result) .. "^0")
     end
 end)
 ```
@@ -315,7 +315,7 @@ Annule le dernier lot de migrations **de la ressource qui appelle** (la plus ré
 ```lua
 CreateThread(function()
     local count = OrvexORM.rollback()
-    print(count .. " migration(s) annulee(s)")
+    print(count .. " migration(s) annulée(s)")
 end)
 ```
 
@@ -364,14 +364,14 @@ Exécute une requête SQL brute (INSERT/UPDATE/DELETE) et retourne ce que le dri
 
 ```lua
 local affected = OrvexORM.rawExec("UPDATE users SET money = money + ? WHERE job = ?", { 100, "police" })
-print(affected .. " policier(s) paye(s)")
+print(affected .. " policier(s) payé(s)")
 ```
 
 ---
 
 ## `ORM.debug(enabled)`
 
-Active ou désactive le mode debug. Quand activé, toutes les requêtes SQL sont affichées dans la console.
+Active ou désactive le mode debug. Une fois activé, il affiche toutes les requêtes SQL dans la console.
 
 ```lua
 OrvexORM.debug(true)   -- Active les logs SQL
@@ -382,7 +382,7 @@ OrvexORM.debug(false)  -- Désactive les logs
 
 ## `ORM.seed(fn)`
 
-Exécute une fonction de seed pour remplir la base de données avec des données initiales.
+Exécute une fonction de seed qui remplit la base avec des données initiales.
 
 ```lua
 CreateThread(function()

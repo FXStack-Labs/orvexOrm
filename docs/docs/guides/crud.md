@@ -7,14 +7,14 @@ description: "Créer, lire, modifier et supprimer des lignes avec OrvexORM sur F
 
 # CRUD (Créer, Lire, Modifier, Supprimer)
 
-CRUD est un acronyme pour les 4 opérations de base qu'on fait avec une base de données :
+CRUD désigne les quatre opérations de base sur une base de données :
 
 - **C**reate (Créer)
 - **R**ead (Lire)
 - **U**pdate (Modifier)
 - **D**elete (Supprimer)
 
-Tout le long de cette page, on utilisera ce modèle :
+Tous les exemples de cette page s'appuient sur ce modèle :
 
 ```lua
 local User = ORM.model("users", {
@@ -27,7 +27,7 @@ local User = ORM.model("users", {
 :::info[Avant de commencer]
 - Tous ces appels attendent la base : ils doivent tourner dans un thread, un event ou une commande ([Async et threads](/docs/getting-started#async-et-threads)).
 - Les écritures (`update`, `delete`, `increment`...) retournent le **nombre de lignes touchées** (`0` = rien n'a changé).
-- Le SQL montré ici est simplifié : en vrai, chaque nom de colonne et de table est entre backticks (`` `users`.`money` ``), ce qui permet d'utiliser des mots réservés comme `group` ou `key` comme noms de colonnes.
+- Le SQL montré ici est simplifié : en réalité, chaque nom de colonne et de table est entouré de backticks (`` `users`.`money` ``), ce qui permet de nommer une colonne avec un mot réservé comme `group` ou `key`.
 :::
 
 ---
@@ -58,9 +58,9 @@ INSERT INTO users (identifier, job, money) VALUES (?, ?, ?)
 
 ### `Model.upsert(data)`
 
-Insère une ligne, **ou met à jour** si elle existe déjà (basée sur la clé primaire ou unique).
+Insère une ligne, **ou la met à jour** si elle existe déjà (d'après la clé primaire ou une clé unique).
 
-C'est très utile pour sauvegarder des données sans se soucier de savoir si le joueur existe déjà :
+Pratique pour enregistrer un joueur sans vérifier d'abord s'il est déjà en base :
 
 ```lua
 -- Si "license:abc" n'existe pas → INSERT
@@ -78,11 +78,11 @@ ON DUPLICATE KEY UPDATE identifier = VALUES(identifier), money = VALUES(money)
 ```
 
 :::tip[Quand utiliser upsert ?]
-Utilise `upsert` quand tu veux sauvegarder des données sans savoir si la ligne existe déjà. C'est parfait pour les systèmes de sauvegarde automatique.
+Utilise `upsert` quand tu ne sais pas si la ligne existe déjà. C'est le cas typique d'une sauvegarde automatique.
 :::
 
 :::info[upsert et timestamps]
-Avec `timestamps = true`, `created_at` n'est pas réécrasé quand la ligne existe déjà : seuls les autres champs sont mis à jour.
+Avec `timestamps = true`, `created_at` n'est pas écrasé quand la ligne existe déjà : seuls les autres champs sont mis à jour.
 :::
 
 ---
@@ -116,7 +116,7 @@ Cherche **toutes les lignes** correspondant aux conditions et retourne une liste
 ```lua
 local cops = User.findAll({ job = "police" })
 
-print(#cops .. " policiers trouves")  -- "3 policiers trouvés"
+print(#cops .. " policiers trouvés")  -- "3 policiers trouvés"
 
 for _, cop in ipairs(cops) do
     print(cop.identifier .. " a " .. cop.money .. "$")
@@ -176,7 +176,7 @@ Il y a deux façons de modifier des données.
 
 ### Instance : `player:update(data)`
 
-Modifie **un joueur spécifique** qu'on a déjà récupéré avec `find()`.
+Modifie **un joueur précis**, déjà récupéré avec `find()`.
 
 ```lua
 local player = User.find({ identifier = "license:abc" })
@@ -197,12 +197,12 @@ UPDATE users SET job = ?, money = ? WHERE identifier = ?
 
 ### Classe : `User.update(data, where)`
 
-Modifie des lignes **sans les chercher d'abord**. Plus rapide si tu n'as pas besoin de lire les données. Attention à l'ordre : **les données d'abord, le `where` ensuite** (`updateWhere` prend l'ordre inverse).
+Modifie des lignes **sans les chercher d'abord**. C'est plus rapide quand tu n'as pas besoin de lire les données. Attention à l'ordre : **les données d'abord, le `where` ensuite** (`updateWhere` prend l'ordre inverse).
 
 ```lua
 -- Mettre tous les chômeurs à 0$
 local n = User.update({ money = 0 }, { job = "unemployed" })
-print(n .. " joueur(s) modifie(s)")
+print(n .. " joueur(s) modifié(s)")
 
 -- Changer le job d'un joueur spécifique
 if User.update({ job = "medic" }, { identifier = "license:abc" }) == 0 then
@@ -210,7 +210,11 @@ if User.update({ job = "medic" }, { identifier = "license:abc" }) == 0 then
 end
 ```
 
-Le `where` est obligatoire et ne doit pas être vide : `User.update({ money = 0 }, {})` lève une erreur, pour ne jamais modifier toute la table par accident. Il n'accepte que des **égalités** (chaîne, booléen ou nombre fini) : un `OrvexORM.op` ou une table y lèvent une erreur. C'est vrai aussi pour `delete`, `forceDelete`, `restore`, `increment` / `decrement` de classe et pour `tx:update` / `tx:delete` des transactions. Pour une condition avec opérateur, utilise `User.query():where(...)` puis écris chaque instance, ou une requête paramétrée `OrvexORM.rawExec`. Les hooks `beforeBulkUpdate` / `afterBulkUpdate` sont déclenchés (pas `beforeUpdate`, qui reçoit une instance). Sur un modèle `softDelete`, `update`, `increment` / `decrement` et `delete` de classe ne touchent pas les lignes déjà supprimées (`deleted_at IS NULL` est ajouté).
+Le `where` est obligatoire et ne doit pas être vide : `User.update({ money = 0 }, {})` lève une erreur, pour ne jamais modifier toute la table par accident.
+
+Ce `where` n'accepte que des **égalités** (chaîne, booléen ou nombre fini) : un `OrvexORM.op` ou une table y lèvent une erreur. C'est vrai aussi pour `delete`, `forceDelete`, `restore`, `increment` / `decrement` de classe et pour `tx:update` / `tx:delete` des transactions. Pour une condition avec opérateur, utilise `User.query():where(...)` puis écris chaque instance, ou une requête paramétrée `OrvexORM.rawExec`.
+
+Les hooks `beforeBulkUpdate` / `afterBulkUpdate` sont déclenchés (pas `beforeUpdate`, qui reçoit une instance). Sur un modèle `softDelete`, `update`, `increment` / `decrement` et `delete` de classe ne touchent pas les lignes déjà supprimées (`deleted_at IS NULL` est ajouté).
 
 **SQL généré :**
 ```sql
@@ -231,14 +235,14 @@ UPDATE users SET money = ? WHERE job = ?
 
 ### Instance : `player:delete()`
 
-Supprime **un joueur spécifique**.
+Supprime **un joueur précis**.
 
 ```lua
 local player = User.find({ identifier = "license:abc" })
 
 if player then
     player:delete()
-    print("Joueur supprime !")
+    print("Joueur supprimé !")
 end
 ```
 
@@ -271,11 +275,11 @@ DELETE FROM users WHERE job = ?
 
 ### `findOrFail` — Trouver ou erreur
 
-Comme `find()`, mais lance une erreur si le joueur n'est pas trouvé. Utile quand tu es **sûr** que la ligne doit exister.
+Comme `find()`, mais lève une erreur si aucune ligne ne correspond. Utile quand tu es **sûr** que la ligne existe.
 
 ```lua
 local player = User.findOrFail({ identifier = "license:abc" })
--- Si le joueur n'existe pas → erreur : "Record not found in 'users' where identifier=license:abc"
+-- Si le joueur n'existe pas → erreur : "[OrvexORM] Record not found in 'users' where identifier=license:abc"
 
 -- Plus besoin de vérifier nil !
 print(player.money)
@@ -283,7 +287,7 @@ print(player.money)
 
 ### `first` — Premier résultat
 
-Raccourci pour trouver le premier enregistrement correspondant.
+Raccourci qui renvoie la première ligne correspondante.
 
 ```lua
 -- Avec un filtre
@@ -370,7 +374,7 @@ local player, created = User.updateOrCreate(
 )
 ```
 
-Le `where` de `findOrCreate` et `updateOrCreate` sert aussi de données à la ligne créée : il n'accepte que des égalités (un `OrvexORM.op` lève une erreur). Avec `softDelete`, la recherche ne voit pas les lignes supprimées en douceur : une ligne supprimée qui correspond donne une nouvelle ligne. Pose un **index unique** sur les colonnes du `where` (par exemple `identifier`) pour empêcher les doublons.
+Le `where` de `findOrCreate` et `updateOrCreate` sert aussi de données à la ligne créée : il n'accepte que des égalités (un `OrvexORM.op` lève une erreur). Avec `softDelete`, la recherche ignore les lignes supprimées en douceur : si la ligne correspondante a été supprimée, une nouvelle ligne est créée. Pose un **index unique** sur les colonnes du `where` (par exemple `identifier`) pour empêcher les doublons.
 
 ### `createMany` — Insérer en masse
 
@@ -407,7 +411,7 @@ player:increment("kills")
 
 ## Soft Delete (Suppression douce)
 
-Si ton modèle a `softDelete = true`, les suppressions mettent `deleted_at` au lieu de supprimer la ligne.
+Si ton modèle a `softDelete = true`, les suppressions remplissent `deleted_at` au lieu d'effacer la ligne.
 
 ```lua
 local User = ORM.model("users", { ... }, { softDelete = true })
@@ -417,7 +421,7 @@ player:forceDelete()     -- Supprime vraiment
 player:restore()         -- Restaure (remet deleted_at à NULL)
 ```
 
-Les queries `find`, `findAll`, `first`, `count` et `query()` excluent automatiquement les lignes supprimées, y compris quand tu combines des `orWhere` (le filtre reste toujours appliqué). Pour lire une ligne supprimée avec `find`, mets une condition explicite sur `deleted_at`, ou utilise `withTrashed()`.
+Les requêtes `find`, `findAll`, `first`, `count` et `query()` excluent automatiquement les lignes supprimées, y compris quand tu combines des `orWhere` (le filtre reste toujours appliqué). Pour lire une ligne supprimée avec `find`, mets une condition explicite sur `deleted_at`, ou utilise `withTrashed()`.
 
 ```lua
 User.withTrashed():get()    -- Inclure les supprimés
@@ -453,14 +457,14 @@ Tu n'as pas besoin de déclarer `created_at` / `updated_at` (ni `deleted_at` ave
 | Créer en masse | `User.createMany(rows)` | — |
 | Upsert | `User.upsert(data)` | — |
 | Trouver ou créer | `User.findOrCreate(where, defaults)` | — |
-| MAJ ou créer | `User.updateOrCreate(where, data)` | — |
-| Lire un | `User.find(where)` | — |
-| Lire un (ou erreur) | `User.findOrFail(where)` | — |
+| Mettre à jour ou créer | `User.updateOrCreate(where, data)` | — |
+| Lire une ligne | `User.find(where)` | — |
+| Lire une ligne (ou erreur) | `User.findOrFail(where)` | — |
 | Premier résultat | `User.first(where?)` | — |
 | Lire plusieurs | `User.findAll(where, opts?)` | — |
 | Lire tout | `User.all(opts?)` | — |
 | Existe ? | `User.exists(where)` | — |
-| Extraire colonne | `User.pluck(col, where?)` | — |
+| Extraire une colonne | `User.pluck(col, where?)` | — |
 | Modifier | `User.update(data, where)` → lignes touchées | `player:update(data)` |
 | Modifier (alias, where d'abord) | `User.updateWhere(where, data)` | — |
 | Supprimer | `User.delete(where)` | `player:delete()` |

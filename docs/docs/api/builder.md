@@ -7,7 +7,7 @@ description: "Référence du Query Builder d'OrvexORM pour FiveM : conditions wh
 
 # Builder (Query Builder)
 
-Le Query Builder te permet de construire des requêtes complexes en chaînant des méthodes. Tu l'obtiens avec `Model.query()`.
+Le Query Builder construit une requête pas à pas, en chaînant des méthodes. Tu l'obtiens avec `Model.query()`.
 
 ```lua
 local builder = User.query()
@@ -26,7 +26,7 @@ Un modèle avec `softDelete` ajoute le filtre `deleted_at IS NULL` comme une **c
 
 ## Méthodes chaînables
 
-Toutes ces méthodes retournent le builder, ce qui permet de les chaîner.
+Chacune de ces méthodes renvoie le builder : tu peux donc les enchaîner.
 
 ### `:where(conditions)`
 
@@ -61,7 +61,7 @@ Dans la forme table, seule une valeur créée par `OrvexORM.op` (alias `OrvexBui
 :::
 
 :::tip[Raccourci 2 arguments]
-`:where("job", "police")` est équivalent à `:where({ job = "police" })`. C'est plus court quand tu n'as qu'une seule condition.
+`:where("job", "police")` est équivalent à `:where({ job = "police" })`. Pratique quand tu n'as qu'une condition.
 :::
 
 :::caution[Valeur `nil`]
@@ -91,7 +91,7 @@ Tes conditions sont jointes dans l'ordre où tu les ajoutes, et MySQL évalue `A
 
 ### `:whereColumn(first, operator?, second)`
 
-Compare deux colonnes (sans paramètre). Seuls les opérateurs de comparaison sont acceptés : `=`, `!=`, `<>`, `>`, `<`, `>=`, `<=`. `IN`, `BETWEEN`, `LIKE` ou `IS` lèvent une erreur.
+Compare deux colonnes entre elles, sans paramètre lié. Seuls les opérateurs de comparaison sont acceptés : `=`, `!=`, `<>`, `>`, `<`, `>=`, `<=`. `IN`, `BETWEEN`, `LIKE` ou `IS` lèvent une erreur.
 
 ```lua
 :whereColumn("updated_at", ">", "created_at")
@@ -169,7 +169,7 @@ Limite le nombre de résultats. `n` doit être un entier >= 0 (un nombre entier 
 
 ### `:offset(n)`
 
-Saute les N premiers résultats (pour la pagination). Mêmes règles que `:limit()`. Fonctionne aussi sans `:limit()`.
+Saute les N premiers résultats, ce qui sert à paginer. Mêmes règles que `:limit()`. Fonctionne aussi sans `:limit()`.
 
 ```lua
 :offset(20)
@@ -179,7 +179,7 @@ Saute les N premiers résultats (pour la pagination). Mêmes règles que `:limit
 
 ### `:select(columns)`
 
-Spécifie les colonnes à sélectionner (défaut: `"*"`), sous forme de **chaîne** séparée par des virgules (alors que `opts.select` de `find` prend un tableau). Les noms simples (`money`, `users.money`, `users.*`) sont échappés ; les expressions (`COUNT(*) AS nb`, `SUM(money) AS total`) sont gardées telles quelles : ne construis jamais cette chaîne avec une saisie du joueur.
+Choisit les colonnes à sélectionner (défaut : `"*"`), sous forme de **chaîne** séparée par des virgules (alors que `opts.select` de `find` prend un tableau). Les noms simples (`money`, `users.money`, `users.*`) sont échappés ; les expressions (`COUNT(*) AS nb`, `SUM(money) AS total`) sont gardées telles quelles : ne construis jamais cette chaîne avec une saisie du joueur.
 
 ```lua
 :select("identifier, money")
@@ -239,7 +239,7 @@ Regroupe les résultats.
 
 ### `:having(clause, ...params)`
 
-Filtre les groupes (utilisé avec `groupBy`).
+Filtre les groupes ; s'utilise avec `groupBy`.
 
 ```lua
 :having("COUNT(*) > ?", 5)
@@ -389,7 +389,7 @@ Passe **toujours** les valeurs via `params`, jamais par concaténation de chaîn
 
 ### `:after(column, value, direction?)`
 
-Pagination par curseur : récupère les lignes après une valeur donnée, et trie sur la colonne. `direction` vaut `"ASC"` (défaut) ou `"DESC"` ; en `DESC`, "après" signifie "plus petit".
+Pagination par curseur : récupère les lignes après une valeur donnée, et trie sur la colonne. `direction` vaut `"ASC"` (défaut) ou `"DESC"` ; en `DESC`, « après » signifie « plus petit ».
 
 ```lua
 -- Récupérer les 10 joueurs après l'ID 50
@@ -509,7 +509,7 @@ local jobs = User.query():pluck("job")
 
 ### `:exists()` → `boolean`
 
-Vérifie si au moins une ligne correspond. Ne charge pas les données.
+Indique si au moins une ligne correspond, sans charger les données.
 
 ```lua
 local hasCops = User.query():where("job", "police"):exists()
@@ -536,7 +536,7 @@ Avec `OFFSET`, MySQL relit toutes les lignes précédentes à chaque lot : le co
 
 ### `:chunkById(size, callback, column?)`
 
-Traite par lots en pagination **keyset** : `WHERE column > dernierCle ORDER BY column LIMIT size`. Coût constant par lot quelle que soit la taille de la table, et aucune ligne sautée si la callback modifie ou supprime les lignes du lot.
+Traite par lots en pagination **keyset** : `WHERE column > dernierCle ORDER BY column LIMIT size`. Chaque lot coûte le même prix quelle que soit la taille de la table, et aucune ligne n'est sautée si la callback modifie ou supprime celles du lot.
 
 | Paramètre | Type | Défaut | Description |
 |---|---|---|---|
@@ -556,7 +556,7 @@ Le tri du builder est remplacé par celui de `column`. Un `:limit(n)` posé sur 
 
 ### `:paginate(page, perPage?)` → `table`
 
-Pagine les résultats automatiquement (2 requêtes : un `count()` et la page). Retourne un objet avec les données et les métadonnées de pagination. Le total est juste aussi avec `distinct`, `groupBy` et `having`. `page` et `perPage` doivent être des entiers >= 1 ; une page si grande que l'`OFFSET` déborderait lève une erreur. `perPage` est limité à `OrvexBuilder.MAX_PER_PAGE` (1000 par défaut) : une valeur venue d'un joueur ne peut pas faire charger une table entière.
+Pagine les résultats en deux requêtes : un `count()`, puis la page. Retourne un objet avec les données et les métadonnées de pagination. Le total reste exact avec `distinct`, `groupBy` et `having`. `page` et `perPage` doivent être des entiers >= 1 ; une page si grande que l'`OFFSET` déborderait lève une erreur. `perPage` est limité à `OrvexBuilder.MAX_PER_PAGE` (1000 par défaut) : une valeur venue d'un joueur ne peut pas faire charger une table entière.
 
 | Paramètre | Type | Défaut | Description |
 |---|---|---|---|

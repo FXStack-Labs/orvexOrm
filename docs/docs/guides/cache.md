@@ -7,7 +7,7 @@ description: "Active le cache des requêtes d'OrvexORM sur FiveM : TTL, évictio
 
 # Cache
 
-Le **cache** stocke les résultats de requêtes en mémoire pour éviter de faire des appels inutiles à la base de données. Si tu cherches le même joueur 10 fois en 1 seconde, la base de données n'est interrogée qu'une seule fois.
+Le **cache** stocke les résultats de requêtes en mémoire pour éviter les allers-retours inutiles avec la base de données. Si tu cherches le même joueur 10 fois en une seconde, la base n'est interrogée qu'une fois.
 
 ## Activer le cache
 
@@ -51,7 +51,7 @@ local p3 = User.find({ identifier = "license:abc" })  -- → cache (pas de SQL !
 
 ## Invalidation automatique
 
-Le cache est **automatiquement invalidé** quand tu modifies des données. Tu n'as pas à t'en occuper.
+Dès que tu modifies des données, le cache est **invalidé automatiquement** : tu n'as rien à gérer.
 
 ```lua
 local player = User.find({ identifier = "license:abc" })  -- cache miss → SQL
@@ -112,7 +112,7 @@ OrvexORM.disableCache()  -- désactive et vide le cache global
 local stats = OrvexORM.cacheStats()
 
 print(stats.hits)     -- lectures servies depuis le cache
-print(stats.misses)   -- lectures qui ont interroge la base
+print(stats.misses)   -- lectures qui ont interrogé la base
 print(stats.hitRate)  -- ratio hits / (hits + misses)
 print(stats.entries)  -- nombre d'entrées actuellement en cache
 print(stats.maxEntries) -- taille maximale (1000 pour le cache global)
@@ -131,7 +131,7 @@ Un `hitRate` proche de 1 signifie que la plupart des lectures viennent du cache.
 | Données en temps réel (position, santé) | Ne pas utiliser le cache |
 
 :::caution[Attention au cache avec les données critiques]
-Le cache peut retourner des données légèrement obsolètes (jusqu'au TTL). Pour des opérations critiques comme les transferts d'argent, il est plus sûr de ne **pas** cacher ces données ou d'utiliser un TTL très court.
+Le cache peut retourner des données légèrement obsolètes (jusqu'au TTL). Pour des opérations critiques comme les transferts d'argent, mieux vaut ne **pas** mettre ces données en cache, ou utiliser un TTL très court.
 :::
 
 ## Le cache avec le Query Builder
@@ -139,7 +139,7 @@ Le cache peut retourner des données légèrement obsolètes (jusqu'au TTL). Pou
 Le cache fonctionne aussi avec le Query Builder :
 
 ```lua
--- Cette requête est cachée
+-- Cette requête est mise en cache
 local cops = User.query()
     :where({ job = "police" })
     :orderBy("money", "DESC")
@@ -155,7 +155,7 @@ local cops2 = User.query()
 -- → pas de requête SQL, résultat identique depuis le cache
 ```
 
-Les agrégations (`count`, `sum`, `avg`, `min`, `max`) sont aussi cachées. Les parcours `chunk` / `chunkById` ne le sont pas (ils évinceraient les entrées utiles).
+Les agrégations (`count`, `sum`, `avg`, `min`, `max`) sont aussi mises en cache. Les parcours `chunk` / `chunkById` ne le sont pas (ils évinceraient les entrées utiles).
 
 Une requête dont un paramètre est une table, une fonction ou un userdata n'est **pas** mise en cache (sa clé ne serait pas fiable). Les paramètres sont distingués par leur type : `1` et `"1"`, ou `true` et `"true"`, donnent des entrées différentes. Les nombres à virgule sont gardés sans perte de précision dans la clé : deux flottants différents ne partagent jamais une entrée.
 
@@ -178,11 +178,11 @@ local Config = OrvexORM.model("server_config", { key = "string", value = "json" 
 |---|---|---|
 | `ttl` | `60` | Durée de vie en secondes |
 | `maxEntries` | `1000` | Nombre maximal d'entrées (éviction LRU) |
-| `maxRows` | `5000` | Nombre maximal de lignes d'un résultat mis en cache ; un résultat plus grand n'est pas caché |
+| `maxRows` | `5000` | Nombre maximal de lignes d'un résultat mis en cache ; un résultat plus grand n'est pas mis en cache |
 | `sweepInterval` | `ttl` (min. 1 s) | Intervalle minimal entre deux purges des entrées expirées |
 | `enabled` | `true` | Un cache créé ainsi est **actif** dès sa création, même si le cache global est désactivé |
 
-Ce cache n'est pas concerné par `OrvexORM.enableCache`, `disableCache`, `flushCache` ni `cacheStats`. Utilise ses méthodes : `cache:setEnabled(bool)`, `cache:flush()`, `cache:stats()`, `cache:purgeExpired()` (retourne le nombre d'entrées supprimées), ou `Model.flushCache()`.
+Ce cache n'est pas touché par `OrvexORM.enableCache`, `disableCache`, `flushCache` ni `cacheStats`. Utilise ses méthodes : `cache:setEnabled(bool)`, `cache:flush()`, `cache:stats()`, `cache:purgeExpired()` (retourne le nombre d'entrées supprimées), ou `Model.flushCache()`.
 
 :::warning[Jointures et caches séparés]
 Une écriture n'invalide que le cache **du modèle qui écrit**. Si le modèle A a son propre cache et qu'une de ses requêtes joint la table B (`A.query():join("b", ...)`, `whereHas`), le résultat est rangé dans le cache de A : une écriture faite via le modèle B (ou son cache) ne le purge pas, et A peut servir des lignes de B périmées jusqu'à l'expiration du `ttl`. Garde les modèles liés sur le même cache (le cache global par défaut), ou appelle `A.flushCache()` après avoir écrit dans B.

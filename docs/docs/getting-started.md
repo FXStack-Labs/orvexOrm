@@ -2,19 +2,19 @@
 sidebar_position: 3
 slug: /getting-started
 title: "Premiers pas — ORM Lua pour serveurs FiveM"
-sidebar_label: "Premier pas"
+sidebar_label: "Premiers pas"
 description: "Prends en main OrvexORM sur ton serveur FiveM : définir un modèle Lua, appeler la base dans un thread, puis créer, lire, modifier et supprimer des joueurs."
 ---
 
-# Premier pas
+# Premiers pas
 
-Ce guide va te montrer comment utiliser OrvexORM de A à Z avec un exemple concret : **gérer les joueurs de ton serveur**.
+Ce guide parcourt OrvexORM de bout en bout sur un exemple concret : **gérer les joueurs de ton serveur**.
 
 ## Le concept de "Model"
 
 Un **modèle**, c'est comme un plan qui décrit une table de ta base de données.
 
-Imagine ta table `users` dans MySQL. Elle a des colonnes : `identifier`, `money`, `job`. Le modèle, c'est la même chose mais en Lua :
+Imagine ta table `users` dans MySQL. Elle a des colonnes : `identifier`, `money`, `job`. Le modèle décrit la même chose, en Lua :
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -24,7 +24,7 @@ local User = OrvexORM.model("users", {
 }, { primaryKey = "identifier" })
 ```
 
-Décomposons ce code :
+Dans le détail :
 
 | Partie | Signification |
 |---|---|
@@ -34,9 +34,9 @@ Décomposons ce code :
 | `primaryKey = "identifier"` | La colonne qui identifie chaque joueur de façon unique |
 
 :::info[C'est quoi une primaryKey ?]
-La **primaryKey** (clé primaire), c'est la colonne qui permet d'identifier chaque ligne de façon unique. Pour les joueurs FiveM, c'est souvent `identifier` (le license du joueur). Pour d'autres tables, ça peut être `id` (un numéro qui augmente tout seul).
+La **primaryKey** (clé primaire), c'est la colonne qui permet d'identifier chaque ligne de façon unique. Pour les joueurs FiveM, c'est souvent `identifier` (la licence du joueur). Pour d'autres tables, ça peut être `id` (un numéro qui augmente tout seul).
 
-Si tu ne mets pas de `primaryKey`, OrvexORM utilisera `id` par défaut.
+Sans `primaryKey`, OrvexORM prend `id` par défaut.
 :::
 
 ---
@@ -86,7 +86,7 @@ end)
 ```
 
 :::tip[Ordre migrations / premières requêtes]
-Les threads tournent en parallèle : un handler peut s'exécuter avant la fin de `migrate()`. Si tes handlers ont besoin des tables, attends la fin des migrations (un drapeau comme `ready` ci-dessus, ou fais tes migrations dans une ressource démarrée avant).
+Les threads tournent en parallèle : un handler peut s'exécuter avant la fin de `migrate()`. Si tes handlers ont besoin des tables, attends que les migrations soient terminées : un drapeau comme `ready` ci-dessus suffit. Tu peux aussi les lancer dans une ressource démarrée avant celle-ci.
 :::
 
 :::caution[playerConnecting]
@@ -107,13 +107,13 @@ end)
 ```
 :::
 
-Dans la suite de la documentation, les extraits de code supposent qu'ils tournent dans un de ces contextes.
+Dans la suite de la documentation, on suppose que les extraits de code tournent dans l'un de ces contextes.
 
 ---
 
 ## Créer un joueur
 
-Pour ajouter un nouveau joueur dans la base de données :
+Pour ajouter un joueur dans la base :
 
 ```lua
 local player = User.create({
@@ -127,13 +127,11 @@ print(player.money)        -- 500
 print(player.job)          -- "unemployed"
 ```
 
-Ce code génère automatiquement cette requête SQL :
+OrvexORM écrit la requête SQL à ta place :
 
 ```sql
 INSERT INTO users (identifier, job, money) VALUES (?, ?, ?)
 ```
-
-Tu n'as pas besoin de l'écrire toi-même !
 
 ---
 
@@ -145,14 +143,14 @@ Pour retrouver un joueur qui existe déjà :
 local player = User.find({ identifier = "license:abc123" })
 
 if player then
-    print("Joueur trouve ! Il a " .. player.money .. "$")
+    print("Joueur trouvé ! Il a " .. player.money .. "$")
 else
     print("Joueur introuvable")
 end
 ```
 
 :::tip[Toujours vérifier si le joueur existe]
-`User.find()` retourne `nil` si aucun joueur ne correspond. Pense toujours à vérifier avec `if player then` avant d'utiliser le résultat.
+`User.find()` retourne `nil` si aucun joueur ne correspond. Vérifie toujours le retour avec `if player then` avant de l'utiliser.
 :::
 
 ---
@@ -171,12 +169,12 @@ end
 ```
 
 :::caution[Attention à la syntaxe]
-Remarque le `:` (deux-points) dans `player:update()`. C'est parce que `update` est une méthode d'**instance** — elle s'applique à un joueur spécifique qu'on a déjà trouvé.
+Remarque le `:` (deux-points) dans `player:update()`. Ici, `update` est une méthode d'**instance** : elle s'applique à un joueur précis, déjà trouvé.
 
-- `player:update()` = modifier CE joueur (avec `:`)
+- `player:update()` = modifier ce joueur-là (avec `:`)
 - `User.update()` = modifier des joueurs par condition (avec `.`)
 
-On verra la différence plus en détail dans la page [CRUD](/docs/guides/crud).
+La page [CRUD](/docs/guides/crud) détaille la différence.
 :::
 
 ---
@@ -188,7 +186,7 @@ local player = User.find({ identifier = "license:abc123" })
 
 if player then
     player:delete()
-    print("Joueur supprime !")
+    print("Joueur supprimé !")
 end
 ```
 
@@ -196,7 +194,7 @@ end
 
 ## Exemple complet
 
-Voici un exemple réaliste pour un serveur FiveM — un système qui sauvegarde l'argent d'un joueur quand il se déconnecte :
+Un cas réaliste sur un serveur FiveM : le joueur est chargé (ou créé) à la connexion, et son argent est sauvegardé quand il se déconnecte.
 
 ```lua
 -- server.lua
@@ -228,7 +226,7 @@ AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
     )
 
     if created then
-        print("Nouveau joueur cree : " .. identifier)
+        print("Nouveau joueur créé : " .. identifier)
     else
         print("Joueur existant : " .. identifier .. " avec " .. player.money .. "$")
     end
@@ -242,7 +240,7 @@ AddEventHandler("playerDropped", function()
     local currentMoney = GetPlayerMoney(src) -- ta fonction pour récupérer l'argent
 
     User.update({ money = currentMoney }, { identifier = identifier })
-    print("Argent sauvegarde pour " .. identifier)
+    print("Argent sauvegardé pour " .. identifier)
 end)
 ```
 
@@ -250,7 +248,7 @@ end)
 
 ## Et ensuite ?
 
-Maintenant que tu connais les bases, tu peux explorer les guides :
+Les bases sont posées. Chaque guide approfondit ensuite un sujet :
 
 | Guide | Description |
 |---|---|
@@ -258,9 +256,9 @@ Maintenant que tu connais les bases, tu peux explorer les guides :
 | **[CRUD](/docs/guides/crud)** | Créer, lire, modifier, supprimer en détail |
 | **[Query Builder](/docs/guides/query-builder)** | Requêtes avancées : filtres, tri, pagination, jointures |
 | **[Relations](/docs/guides/relations)** | Lier des tables entre elles (véhicules d'un joueur, etc.) |
-| **[Migrations](/docs/guides/migrations)** | Créer tes tables automatiquement ou gérer l'évolution de ta BDD |
+| **[Migrations](/docs/guides/migrations)** | Créer tes tables automatiquement ou faire évoluer ton schéma |
 | **[Transactions](/docs/guides/transactions)** | Exécuter plusieurs requêtes de manière atomique (avec auto-commit) |
 | **[Cache](/docs/guides/cache)** | Réduire les requêtes SQL avec un cache TTL |
-| **[JSON](/docs/guides/json-columns)** | Stocker des tables Lua en JSON automatiquement |
+| **[JSON](/docs/guides/json-columns)** | Stocker des tables Lua dans des colonnes JSON, sans conversion manuelle |
 | **[Studio](/docs/guides/studio)** | Interface web pour visualiser et gérer ta base de données |
 | **[Conventions de l'API](/docs/api/model#conventions)** | Valeurs de retour, erreurs, ordre des arguments |

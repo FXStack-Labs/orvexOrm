@@ -7,7 +7,7 @@ description: "Construis des requêtes SQL avec le Query Builder d'OrvexORM pour 
 
 # Query Builder
 
-Le **Query Builder** te permet de construire des requêtes avancées en chaînant des méthodes. C'est comme construire une phrase pièce par pièce.
+Le **Query Builder** sert à construire des requêtes avancées en chaînant des méthodes, un peu comme on assemble une phrase mot après mot.
 
 ## Le principe
 
@@ -26,7 +26,7 @@ local results = User.query()
     :get()
 ```
 
-Chaque méthode ajoute une pièce à la requête. À la fin, `:get()` exécute la requête et retourne les résultats.
+Chaque méthode ajoute un morceau à la requête ; à la fin, `:get()` l'exécute et retourne les résultats.
 
 ---
 
@@ -69,7 +69,7 @@ User.query()
 -- SQL: WHERE job = ? AND money > ?
 ```
 
-Quand tu chaînes plusieurs `:where()`, ils sont reliés par **AND** (les deux conditions doivent être vraies).
+Plusieurs `:where()` à la suite sont reliés par **AND** : toutes les conditions doivent être vraies.
 
 ---
 
@@ -146,7 +146,7 @@ Le `%` est un joker qui remplace n'importe quel texte :
 
 ### Raccourcis pour les filtres courants
 
-Au lieu d'utiliser `{ col = OrvexORM.op("OP", val) }`, tu peux utiliser des méthodes dédiées :
+Plutôt que d'écrire `{ col = OrvexORM.op("OP", val) }`, tu peux passer par des méthodes dédiées :
 
 ```lua
 -- whereIn : parmi une liste de valeurs
@@ -280,7 +280,7 @@ User.query()
 | Direction | Signification |
 |---|---|
 | `"ASC"` | Croissant (A → Z, 0 → 9). C'est le défaut. |
-| `"DESC"` | Decroissant (Z → A, 9 → 0) |
+| `"DESC"` | Décroissant (Z → A, 9 → 0) |
 
 ### Raccourcis de tri
 
@@ -293,7 +293,7 @@ User.query():orderByAsc("name"):get()     -- ORDER BY name ASC
 User.query():latest():get()               -- ORDER BY created_at DESC
 User.query():oldest():get()               -- ORDER BY created_at ASC
 
--- Avec une colonne custom
+-- Avec une autre colonne
 User.query():latest("updated_at"):get()   -- ORDER BY updated_at DESC
 ```
 
@@ -301,7 +301,7 @@ User.query():latest("updated_at"):get()   -- ORDER BY updated_at DESC
 
 ## Paginer avec `:limit()` et `:offset()`
 
-La pagination permet d'afficher les résultats par "pages".
+La pagination sert à afficher les résultats par « pages ».
 
 ```lua
 -- Page 1 : les 10 premiers résultats
@@ -359,14 +359,14 @@ end
 | `data` | `OrvexInstance[]` | Les résultats de la page |
 | `total` | `integer` | Nombre total d'enregistrements |
 | `page` | `integer` | Numéro de la page actuelle |
-| `perPage` | `integer` | Nombre d'éléments par page (défaut: 15) |
+| `perPage` | `integer` | Nombre d'éléments par page (défaut : 15) |
 | `lastPage` | `integer` | Numéro de la dernière page |
 
 `page` et `perPage` doivent être des entiers positifs ; une page si grande que l'`OFFSET` déborderait lève une erreur.
 
 ### Raccourci : `:first()`
 
-Si tu veux juste le **premier** résultat :
+Pour ne récupérer que le **premier** résultat :
 
 ```lua
 local richest = User.query()
@@ -383,14 +383,14 @@ end
 
 ## Jointures
 
-Les jointures permettent de **combiner des données de plusieurs tables** dans une seule requête.
+Une jointure **combine des données de plusieurs tables** dans une seule requête.
 
 ### LEFT JOIN
 
 Retourne toutes les lignes de la table principale, même si elles n'ont pas de correspondance dans la table jointe.
 
 ```lua
--- Tous les joueurs, avec leur profil (si ils en ont un)
+-- Tous les joueurs, avec leur profil (s'ils en ont un)
 User.query()
     :select("users.*, profiles.bio")
     :leftJoin("profiles", "profiles.user_id", "users.identifier")
@@ -413,7 +413,7 @@ User.query()
 
 ### RIGHT JOIN
 
-L'inverse du LEFT JOIN — retourne toutes les lignes de la table jointe.
+L'inverse du LEFT JOIN : il retourne toutes les lignes de la table jointe.
 
 ```lua
 Vehicle.query()
@@ -423,9 +423,9 @@ Vehicle.query()
 ```
 
 :::info[Quelle jointure choisir ?]
-- **LEFT JOIN** : "Je veux tous les joueurs, avec ou sans véhicule"
-- **INNER JOIN** : "Je veux seulement les joueurs qui ont un véhicule"
-- **RIGHT JOIN** : rarement utilisé, préfère LEFT JOIN en inversant les tables
+- **LEFT JOIN** : « Je veux tous les joueurs, avec ou sans véhicule »
+- **INNER JOIN** : « Je veux seulement les joueurs qui ont un véhicule »
+- **RIGHT JOIN** : rarement utilisé ; préfère un LEFT JOIN en inversant les tables
 :::
 
 :::caution[Colonnes des tables jointes]
@@ -438,7 +438,7 @@ Sur une requête de modèle avec une jointure, la sélection par défaut est `us
 
 ### GROUP BY
 
-Regroupe les résultats par une colonne, utile avec les fonctions d'agrégation.
+Regroupe les résultats selon une colonne. Surtout utile avec les fonctions d'agrégation.
 
 ```lua
 -- Compter le nombre de joueurs par job
@@ -451,7 +451,7 @@ User.query()
 
 ### HAVING
 
-Filtre les groupes (comme WHERE, mais pour les groupes).
+Filtre les groupes, comme WHERE filtre les lignes.
 
 ```lua
 -- Seulement les jobs avec plus de 5 joueurs
@@ -477,13 +477,13 @@ User.query()
 -- SQL: SELECT `identifier`, `money` FROM `users` WHERE `job` = ?
 ```
 
-Les noms simples sont échappés, les expressions (`COUNT(*) AS nb`) gardées telles quelles. Ne construis jamais cette chaîne à partir d'une saisie du joueur. Note : `:select()` prend une **chaîne**, alors que l'option `select` de `find` / `findAll` prend un **tableau** (`{ "identifier", "money" }`).
+Les noms simples sont échappés, les expressions (`COUNT(*) AS nb`) restent telles quelles. Ne construis jamais cette chaîne à partir d'une saisie du joueur. Note : `:select()` prend une **chaîne**, alors que l'option `select` de `find` / `findAll` prend un **tableau** (`{ "identifier", "money" }`).
 
 ---
 
 ## Debugger avec `:toSQL()`
 
-Tu peux voir le SQL généré sans exécuter la requête :
+`:toSQL()` affiche le SQL généré sans exécuter la requête :
 
 ```lua
 local sql, params = User.query()
@@ -501,7 +501,7 @@ print(params[1], params[2])
 ```
 
 :::tip[Utile pour le debug]
-Utilise `:toSQL()` quand quelque chose ne fonctionne pas comme prévu. Ça te montre exactement quelle requête SQL serait générée.
+Quand une requête ne se comporte pas comme prévu, commence par `:toSQL()` : tu vois exactement le SQL qui partirait vers MySQL.
 :::
 
 ---
@@ -521,7 +521,7 @@ local richJobs = User.query():where("money", ">", 10000):pluck("job")
 
 ### `:exists()` — Vérifier l'existence
 
-Retourne `true` ou `false` sans charger les données. Plus rapide que `:get()`.
+Retourne `true` ou `false` sans charger les données, ce qui coûte moins cher qu'un `:get()`.
 
 ```lua
 local hasCops = User.query():where("job", "police"):exists()
@@ -532,7 +532,7 @@ end
 
 ### `:chunkById(size, callback, column?)` — Traiter par lots (recommandé)
 
-Traite les résultats par paquets pour éviter de tout charger en mémoire. Chaque lot reprend après la dernière clé vue (`WHERE id > ? ORDER BY id LIMIT 100`) : le coût est le même pour le premier et le millième lot, et modifier ou supprimer les lignes dans la callback ne fait sauter aucune ligne.
+Traite les résultats par paquets, sans tout charger en mémoire. Chaque lot reprend après la dernière clé vue (`WHERE id > ? ORDER BY id LIMIT 100`) : le coût est le même pour le premier et le millième lot, et modifier ou supprimer les lignes dans la callback ne fait sauter aucune ligne.
 
 ```lua
 -- Traiter tous les joueurs par lots de 100, sur leur clé primaire
@@ -545,11 +545,11 @@ User.query():chunkById(100, function(players, chunkIndex)
 end, "identifier")  -- colonne unique ; "id" par défaut
 ```
 
-Un `:limit(n)` pose sur le builder borne le nombre total de lignes parcourues. `chunkById` refuse `:offset()` (une page keyset ne saute pas de lignes) : filtre plutot avec `:where(colonne, ">", cle)`.
+Un `:limit(n)` posé sur le builder borne le nombre total de lignes parcourues. `chunkById` refuse `:offset()` (une page keyset ne saute pas de lignes) : filtre plutôt avec `:where(colonne, ">", cle)`.
 
 ### `:chunk(size, callback)` — Traiter par lots (OFFSET)
 
-Même principe avec `LIMIT` / `OFFSET`. Plus simple, mais MySQL relit toutes les lignes précédentes à chaque lot (lent sur une grosse table), et si la callback modifie les lignes de façon qu'elles ne correspondent plus au filtre, des lignes sont **sautées**. Réserve-le aux petites tables en lecture seule.
+Même principe, mais avec `LIMIT` / `OFFSET`. C'est plus simple, sauf que MySQL relit toutes les lignes précédentes à chaque lot (lent sur une grosse table), et si la callback modifie les lignes de façon qu'elles ne correspondent plus au filtre, des lignes sont **sautées**. Réserve-le aux petites tables en lecture seule.
 
 ```lua
 User.query():chunk(100, function(players, chunkIndex)
@@ -565,7 +565,7 @@ Ici aussi, un `:limit(n)` borne le nombre total de lignes parcourues, et le parc
 
 ## Exemple complet
 
-Voici un exemple réaliste — un système de classement des joueurs les plus riches :
+Un cas concret : un classement des joueurs les plus riches.
 
 ```lua
 -- Top 10 des joueurs les plus riches qui ne sont pas bannis

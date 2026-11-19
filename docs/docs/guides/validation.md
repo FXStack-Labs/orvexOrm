@@ -7,11 +7,11 @@ description: "Comment OrvexORM valide types et colonnes à chaque écriture sur 
 
 # Validation
 
-OrvexORM vérifie automatiquement que les données que tu envoies correspondent aux types que tu as définis dans ton schéma. Ça évite de stocker des données incorrectes dans ta base de données.
+Avant chaque écriture, OrvexORM vérifie que tes données respectent les types déclarés dans le schéma. Une valeur du mauvais type est arrêtée avant d'atteindre la base.
 
 ## Comment ça marche ?
 
-Quand tu définis un modèle, tu déclares les types de chaque colonne :
+En définissant un modèle, tu donnes un type à chaque colonne :
 
 ```lua
 local User = ORM.model("users", {
@@ -21,7 +21,7 @@ local User = ORM.model("users", {
 })
 ```
 
-À chaque fois que tu utilises `create`, `update` ou `upsert`, OrvexORM vérifie deux choses :
+À chaque `create`, `update` ou `upsert`, OrvexORM contrôle deux choses :
 
 1. chaque clé de tes données est une **colonne connue** du modèle ;
 2. chaque valeur a le **type déclaré**.
@@ -63,7 +63,7 @@ User.create({
 | `"timestamp"` | `string` | `"2024-03-15 14:30:00"` |
 | `"auto"` | n'importe lequel | une table est encodée en JSON, le reste est écrit tel quel |
 
-Le format des dates n'est pas vérifié : seul le type Lua (`string`) l'est. MySQL rejettera une date mal formée.
+Pour les dates, seul le type Lua (`string`) est vérifié, pas le format. Une date mal formée sera rejetée par MySQL.
 
 ## Colonnes inconnues
 
@@ -79,23 +79,23 @@ User.create({ identifier = "license:abc", money = 500, bank = 1000 })
 -- Error: Unknown field 'bank'
 ```
 
-C'est une protection : une faute de frappe (`mony = 500`) ou un champ venu du client ne finit pas silencieusement en SQL. Déclare toutes les colonnes que tu écris.
+C'est voulu : une faute de frappe (`mony = 500`) ou un champ envoyé par le client ne se retrouve pas en SQL sans que tu le saches. Déclare donc toutes les colonnes que tu écris.
 
 ### Les colonnes gérées par l'ORM
 
-Les colonnes que l'ORM remplit lui-même sont **acceptées automatiquement** quand l'option correspondante est active, même si tu ne les déclares pas :
+Quand l'option correspondante est active, les colonnes que l'ORM remplit lui-même sont **acceptées sans déclaration** :
 
 | Option | Colonnes acceptées sans déclaration |
 |---|---|
 | `timestamps = true` | `created_at`, `updated_at` |
 | `softDelete = true` | `deleted_at` |
 
-Elles sont typées `"datetime"` (une chaîne `"AAAA-MM-JJ HH:MM:SS"`, en UTC quand c'est l'ORM qui les remplit). Les données que tu passes à `create`, `createMany`, `createWith`, `upsert`, `update` / `updateWhere` et `instance:update` ne peuvent **pas** les écrire, pour qu'un champ venu du client ne falsifie ni une date ni une suppression :
+Elles sont typées `"datetime"` (une chaîne `"AAAA-MM-JJ HH:MM:SS"`, en UTC quand c'est l'ORM qui les remplit). Les données que tu passes à `create`, `createMany`, `createWith`, `upsert`, `update` / `updateWhere` et `instance:update` ne peuvent **pas** les écrire, pour qu'un champ venu du client ne puisse falsifier ni une date ni une suppression :
 
 - `deleted_at` est toujours refusé (`'deleted_at' is managed by soft delete, use delete() / restore() instead`) ;
 - `created_at` / `updated_at` sont refusés, sauf si le modèle a l'option `allowManagedColumns = true` (un import qui garde les dates d'origine, par exemple).
 
-L'ORM continue de les remplir lui-même, et un hook `before*` peut toujours les fixer :
+L'ORM les remplit toujours lui-même, et un hook `before*` garde le droit de les fixer :
 
 ```lua
 local User = ORM.model("users", { identifier = "string" }, { timestamps = true })
@@ -114,9 +114,9 @@ local Imported = ORM.model("users", { identifier = "string" }, {
 Imported.create({ identifier = "license:abc", created_at = "2024-01-01 00:00:00" })  -- OK
 ```
 
-`Model.update` et `instance:update` gardent un `updated_at` fixé par un hook (ou par tes données avec `allowManagedColumns`) et le remplissent sinon.
+`Model.update` et `instance:update` gardent un `updated_at` fixé par un hook (ou par tes données avec `allowManagedColumns`) et le remplissent dans le cas contraire.
 
-Sans l'option, ces colonnes sont des colonnes comme les autres : elles doivent être déclarées. Si tu les déclares toi-même, ton type est conservé.
+Sans l'option, ce sont des colonnes ordinaires, à déclarer comme les autres. Et si tu les déclares toi-même, c'est ton type qui est conservé.
 
 :::caution[Les hooks sont validés aussi]
 Les hooks `before*` s'exécutent **avant** la validation : une colonne qu'un hook ajoute doit être déclarée (ou être une colonne gérée ci-dessus), sinon l'écriture échoue avec `Unknown field`.
@@ -124,7 +124,7 @@ Les hooks `before*` s'exécutent **avant** la validation : une colonne qu'un hoo
 
 ## Les valeurs nil sont acceptées
 
-Si tu ne fournis pas une valeur pour un champ, OrvexORM ne la valide pas. Ça permet d'avoir des colonnes optionnelles :
+Un champ que tu ne fournis pas n'est pas validé. Tes colonnes peuvent donc rester optionnelles :
 
 ```lua
 -- OK : job n'est pas fourni, pas d'erreur
@@ -137,7 +137,7 @@ User.create({
 
 ## Quand la validation se déclenche
 
-La validation est automatique sur ces méthodes :
+Voici les méthodes qui valident, et celles qui ne le font pas :
 
 | Méthode | Validation |
 |---|---|
@@ -155,7 +155,7 @@ La validation est automatique sur ces méthodes :
 
 ## Gérer les erreurs
 
-La validation lance une **erreur Lua** si une colonne est inconnue ou si un type ne correspond pas. L'erreur pointe vers **ta** ligne de code (le fichier et la ligne de l'appel à `create`/`update`), pas vers l'intérieur d'OrvexORM. Quand plusieurs champs sont invalides, c'est le premier dans l'ordre alphabétique qui est signalé, toujours le même d'un appel à l'autre. Tu peux la capturer avec `pcall` :
+Une colonne inconnue ou un type qui ne correspond pas déclenche une **erreur Lua**. Elle pointe vers **ta** ligne de code (le fichier et la ligne de l'appel à `create`/`update`), pas vers l'intérieur d'OrvexORM. Si plusieurs champs sont invalides, seul le premier dans l'ordre alphabétique est signalé : d'un appel à l'autre, c'est donc toujours le même. Pour capturer l'erreur, utilise `pcall` :
 
 ```lua
 local ok, err = pcall(function()
@@ -172,5 +172,5 @@ end
 ```
 
 :::tip[Conseil]
-En général, tu n'as pas besoin de capturer les erreurs de validation. Elles sont là pour te signaler un bug dans ton code — si tu envoies le mauvais type, c'est que quelque chose ne va pas dans ta logique.
+La plupart du temps, inutile de capturer ces erreurs. Elles signalent un bug : si tu envoies le mauvais type, c'est ta logique qu'il faut corriger.
 :::

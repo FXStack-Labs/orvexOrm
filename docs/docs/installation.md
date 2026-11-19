@@ -23,7 +23,7 @@ OrvexORM choisit le driver MySQL tout seul, au premier appel. Le détail est dan
 ## Méthode 1 : GitHub Release (recommandée)
 
 1. Télécharge la dernière release sur [GitHub Releases](https://github.com/slayercode1/orvexOrm/releases)
-2. Extrait le dossier `orvexorm` dans ton dossier `resources/`
+2. Extrais le dossier `orvexorm` dans ton dossier `resources/`
 3. C'est tout !
 
 ```
@@ -71,7 +71,7 @@ Avec le `fxmanifest.lua` livré, orvexorm ne charge aucun des deux fichiers `MyS
 Bon à savoir :
 
 - Les lectures passent par `MySQL.query` / `executeSync` (protocole texte), pas par `MySQL.prepare`, qui aplatit les résultats d'une seule ligne et interprète une table de paramètres comme un lot.
-- En mode `oxmysql_global`, une erreur SQL lève une erreur Lua (la forme `.await` est utilisée). Avant, le thread pouvait rester bloqué.
+- En mode `oxmysql_global`, une erreur SQL lève une erreur Lua (la forme `.await` est utilisée). Dans les versions précédentes, le thread pouvait rester bloqué.
 - **mysql-async 3.3 ou plus** est nécessaire pour les transactions : OrvexORM utilise sa transaction native (`MySQL.Async.transaction`), seule façon atomique sous mysql-async. Sur une version plus ancienne, `commit()` lève `atomic transactions need mysql-async >= 3.3` sans rien envoyer.
 - Sous mysql-async, les requêtes qui commencent par `SELECT`, `SHOW`, `DESCRIBE` / `DESC`, `EXPLAIN` ou `WITH` (y compris un `(SELECT ...) UNION (SELECT ...)` entre parenthèses) passent par `fetchAll` et retournent des lignes. Une lecture pour laquelle mysql-async ne retourne rien (`nil`, la requête a échoué) lève une erreur au lieu d'être prise pour un résultat vide (et mise en cache comme tel).
 - Sous mysql-async, une erreur SQL hors transaction peut ne jamais rappeler le callback (limite de mysql-async) : le thread attend alors indéfiniment. Préfère oxmysql.
@@ -79,7 +79,7 @@ Bon à savoir :
 
 ## Utiliser dans ta ressource
 
-Configure ta ressource pour utiliser OrvexORM :
+Déclare OrvexORM dans ta ressource :
 
 ```lua title="ta-ressource/fxmanifest.lua"
 fx_version 'cerulean'
@@ -136,7 +136,7 @@ Tu as **4 options** :
 
 ### Option A : `sync()` — Création automatique
 
-La plus simple. Définis ton modèle et appelle `.sync()` :
+C'est la plus simple : tu définis ton modèle, puis tu appelles `.sync()`.
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -152,7 +152,7 @@ end)
 
 ### Option B : Migrations
 
-Pour un projet sérieux, utilise les **migrations** :
+Dès que le projet grandit, passe par les **migrations** :
 
 ```lua
 OrvexORM.migrations({
@@ -180,7 +180,7 @@ Voir le guide complet : [Migrations](/docs/guides/migrations)
 
 ### Option C : Introspection — Table existante
 
-Si ta table existe déjà, OrvexORM peut la détecter automatiquement :
+Si ta table existe déjà, OrvexORM peut lire sa structure et en tirer le modèle :
 
 ```lua
 CreateThread(function()
@@ -204,7 +204,7 @@ CREATE TABLE IF NOT EXISTS `users` (
 ```
 
 :::tip[Astuce]
-Tu peux utiliser **HeidiSQL**, **phpMyAdmin**, ou **DBeaver** pour créer tes tables visuellement.
+Tu peux utiliser **HeidiSQL**, **phpMyAdmin** ou **DBeaver** pour créer tes tables visuellement.
 :::
 
 ---
@@ -228,10 +228,10 @@ Citizen.CreateThread(function()
 end)
 ```
 
-Tu devrais voir dans la console (la première ligne vient de la ressource `orvexorm` elle-même, au démarrage, et `vX.Y.Z` y est la version installée) :
+Dans la console, tu devrais voir les lignes ci-dessous. La première vient de la ressource `orvexorm` elle-même, au démarrage, et `vX.Y.Z` y est la version installée :
 ```
 [OrvexORM] vX.Y.Z loaded — ready to use
 [OrvexORM] Installation OK !
 ```
 
-Passe à la page [Premier pas](/docs/getting-started).
+Passe à la page [Premiers pas](/docs/getting-started).

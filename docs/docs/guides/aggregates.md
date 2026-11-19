@@ -7,14 +7,14 @@ sidebar_position: 5
 
 # Agrégations
 
-Les **agrégations** te permettent de faire des calculs sur tes données : compter, additionner, faire une moyenne, etc.
+Les **agrégations** calculent une valeur à partir de plusieurs lignes : un nombre de joueurs, une somme d'argent, une moyenne, un minimum ou un maximum.
 
 ## Les méthodes rapides
 
-OrvexORM propose des raccourcis simples qui fonctionnent directement sur le modèle.
+Pour les cas courants, OrvexORM propose des raccourcis à appeler directement sur le modèle.
 
 :::caution[Ordre des arguments]
-`count(where?)` prend le filtre en premier, alors que `sum`, `avg`, `min` et `max` prennent **la colonne d'abord** : `User.sum("money", { job = "police" })`. Les lignes supprimées en douceur (`softDelete`) sont exclues.
+`count(where?)` prend le filtre en premier, alors que `sum`, `avg`, `min` et `max` prennent **la colonne d'abord** : `User.sum("money", { job = "police" })`. Les lignes supprimées en douceur (`softDelete`) ne sont pas prises en compte.
 :::
 
 ### `count` — Compter
@@ -78,7 +78,7 @@ print(richest)  -- 999999
 
 ## Via le Query Builder
 
-Pour plus de contrôle, tu peux utiliser les agrégations dans le Query Builder :
+Quand il te faut plusieurs filtres, un regroupement ou un tri, passe par le Query Builder :
 
 ```lua
 -- Compter les joueurs riches non bannis
