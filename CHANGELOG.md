@@ -22,7 +22,7 @@ version mineure avec des changements cassants, fait exception.
   write value; use whereNull() in a where, or write NULL in raw SQL`, ainsi que sur `deleted_at`. La valeur est en
   lecture seule (`[OrvexORM] ORM.NULL is read-only`). Aussi exposé en `OrvexHelpers.NULL`, avec
   `OrvexHelpers.isNull(value)`.
-- **`OrvexORM.escapeLike(text)`** échappe `\`, `%` et `_` pour chercher un texte saisi par un
+- **`OrvexORM.escapeLike(text)`** échappe `!`, `%` et `_` (en les préfixant de `!`) pour chercher un texte saisi par un
   joueur tel quel : `whereLike("name", "%" .. OrvexORM.escapeLike(search) .. "%")`. Un argument
   qui n'est pas une chaîne lève `[OrvexORM] escapeLike(): expected a string, got <type>`.
 - **`tx:commit()` et `OrvexORM.transaction(fn)` retournent trois valeurs** : `success`,
@@ -175,8 +175,8 @@ version mineure avec des changements cassants, fait exception.
   `WITH ... UPDATE` / `DELETE` passe par `execute`. Une écriture précédée d'un commentaire invalide
   bien le cache de sa table. Un commentaire exécutable (`/*! ... */`, `/*M! ... */` de MariaDB)
   n'est pas sauté : la requête est traitée comme une écriture.
-- `whereLike` et `OrvexORM.op("LIKE" / "NOT LIKE")` produisent `LIKE ? ESCAPE ?`, avec un antislash
-  lié : l'échappement de `escapeLike` tient aussi sous `NO_BACKSLASH_ESCAPES`.
+- `whereLike` et `OrvexORM.op("LIKE" / "NOT LIKE")` produisent `LIKE ? ESCAPE '!'` : l'échappement
+  de `escapeLike` tient sous tous les modes SQL, `NO_BACKSLASH_ESCAPES` compris.
 - Studio : l'éditeur n'envoie plus que les colonnes modifiées, ce qui n'écrase plus une valeur
   changée par le jeu pendant l'édition ; une édition sans changement n'envoie rien (« No changes
   to save »). Une colonne `TINYINT(1)` qui vaut autre chose que 0 ou 1 s'édite dans un champ

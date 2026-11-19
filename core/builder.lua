@@ -253,10 +253,10 @@ local function bindableList(field, op, values)
     return list
 end
 
---- Escape character of LIKE patterns (see `Helpers.escapeLike`). It is
---- named explicitly, since NO_BACKSLASH_ESCAPES drops the default, and
---- bound, since no single-backslash literal reads the same in both modes.
-local LIKE_ESCAPE = "\\"
+--- LIKE clause suffix naming the escape character of `Helpers.escapeLike`.
+--- A literal '!' reads the same with or without NO_BACKSLASH_ESCAPES; a bound
+--- backslash breaks drivers that format params client-side under that mode.
+local LIKE_ESCAPE_CLAUSE = " ESCAPE '" .. Helpers.LIKE_ESCAPE_CHAR .. "'"
 
 ---@param field string
 ---@param op string upper-case, valid operator
@@ -282,7 +282,7 @@ local function conditionSQL(field, op, value)
     end
     ensureBindable(value, ("where('%s', '%s')"):format(field, op))
     if op == "LIKE" or op == "NOT LIKE" then
-        return column .. " " .. op .. " ? ESCAPE ?", { value, LIKE_ESCAPE }
+        return column .. " " .. op .. " ?" .. LIKE_ESCAPE_CLAUSE, { value }
     end
     return column .. " " .. op .. " ?", { value }
 end

@@ -320,20 +320,21 @@ do
 
     T.section("escapeLike and the LIKE escape character")
 
-    T.eq(Helpers.escapeLike("50%_off\\"), "50\\%\\_off\\\\", "escapeLike escapes %, _ and backslash")
+    T.eq(Helpers.escapeLike("50%_off!"), "50!%!_off!!", "escapeLike escapes %, _ and the ! escape character")
+    T.eq(Helpers.escapeLike("a\\b"), "a\\b", "escapeLike keeps backslashes, which are not the escape character")
     T.eq(Helpers.escapeLike("plain"), "plain", "escapeLike keeps ordinary text")
     T.eq(ORM.escapeLike, Helpers.escapeLike, "ORM.escapeLike is exposed")
     T.raises(function() Helpers.escapeLike(CLIENT_TABLE) end, "escapeLike refuses a non-string", "[OrvexORM]")
 
-    -- The escape character is named explicitly: under NO_BACKSLASH_ESCAPES a
-    -- backslash is no longer LIKE's default escape. It is bound, since no
-    -- single-backslash literal reads the same in both sql_modes.
-    local likeSql, likeParams = Builder.new("users", nil):whereLike("name", "%a\\%%"):toSQL()
-    T.match(likeSql, "`name` LIKE %? ESCAPE %?$", "whereLike names its escape character")
-    T.eq(likeParams[2], "\\", "the escape character is a bound backslash")
+    -- The escape character is a literal '!': it reads the same with or without
+    -- NO_BACKSLASH_ESCAPES, and a bound backslash breaks client-side formatting
+    -- under that mode (ER_WRONG_ARGUMENTS on MySQL 8.4 and MariaDB 11.4).
+    local likeSql, likeParams = Builder.new("users", nil):whereLike("name", "%a!%%"):toSQL()
+    T.match(likeSql, "`name` LIKE %? ESCAPE '!'$", "whereLike names a literal ! escape character")
+    T.eq(#likeParams, 1, "only the pattern is bound")
     likeSql, likeParams = Builder.new("users", nil):where({ name = ORM.op("NOT LIKE", "a%") }):toSQL()
-    T.match(likeSql, "`name` NOT LIKE %? ESCAPE %?$", "ORM.op('NOT LIKE') names its escape character")
-    T.eq(#likeParams, 2, "NOT LIKE binds the pattern and the escape character")
+    T.match(likeSql, "`name` NOT LIKE %? ESCAPE '!'$", "ORM.op('NOT LIKE') names the escape character")
+    T.eq(#likeParams, 1, "NOT LIKE binds only the pattern")
 
     -- ─── Bounded identifier caches ─────────────────────────────────────
 

@@ -106,7 +106,7 @@ Dans une table, une valeur simple est une égalité ; seule une valeur construit
 ```lua
 -- Tous les jobs qui contiennent "poli"
 :where({ job = OrvexORM.op("LIKE", "%poli%") })
--- SQL: WHERE job LIKE ? ESCAPE ?
+-- SQL: WHERE job LIKE ? ESCAPE '!'
 ```
 
 Le `%` est un joker qui remplace n'importe quel texte :
@@ -116,7 +116,7 @@ Le `%` est un joker qui remplace n'importe quel texte :
 
 `_` est aussi un joker (un seul caractère). Si le texte cherché vient d'un joueur, échappe ces jokers avec `OrvexORM.escapeLike` pour qu'il soit cherché tel quel : `OrvexORM.op("LIKE", "%" .. OrvexORM.escapeLike(search) .. "%")`.
 
-`LIKE` et `NOT LIKE` (avec `OrvexORM.op` comme avec `whereLike`) précisent toujours leur caractère d'échappement, un antislash passé en paramètre lié (`ESCAPE ?`) : l'échappement de `escapeLike` tient aussi quand MySQL tourne avec `NO_BACKSLASH_ESCAPES`.
+`LIKE` et `NOT LIKE` (avec `OrvexORM.op` comme avec `whereLike`) précisent toujours leur caractère d'échappement, `!` (`ESCAPE '!'`). Ce caractère se lit de la même façon quel que soit le mode SQL, donc l'échappement de `escapeLike` tient aussi quand MySQL tourne avec `NO_BACKSLASH_ESCAPES`.
 
 ### IN (parmi une liste)
 

@@ -393,17 +393,17 @@ player:update({ gang = OrvexORM.NULL })   -- player.gang is then nil
 
 ## `ORM.escapeLike(text)`
 
-Escapes `\`, `%` and `_` with a backslash, so that text typed by a player is matched literally in a `LIKE` pattern:
+Escapes `!`, `%` and `_` by prefixing them with `!`, so that text typed by a player is matched literally in a `LIKE` pattern:
 
 ```lua
 local search = "100%"
 User.query():whereLike("name", "%" .. OrvexORM.escapeLike(search) .. "%"):get()
--- pattern: %100\%%  (the player's % is no longer a wildcard)
+-- pattern: %100!%%  (the player's % is no longer a wildcard)
 ```
 
 Returns a string. A non-string argument raises `[OrvexORM] escapeLike(): expected a string, got <type>`.
 
-Escaping relies on the default escape character of `LIKE`, the backslash. If the `NO_BACKSLASH_ESCAPES` SQL mode is enabled on the server, MySQL uses no escape character at all: `%` and `_` become wildcards again. In that case, write the condition with `whereRaw("name LIKE ? ESCAPE '\\'", { pattern })`.
+`whereLike` and `OrvexORM.op("LIKE")` declare `!` as the escape character (`ESCAPE '!'`), whatever the server's SQL mode. In a `whereRaw`, write it yourself: `whereRaw("name LIKE ? ESCAPE '!'", { pattern })`.
 
 ---
 

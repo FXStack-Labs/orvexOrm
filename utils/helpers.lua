@@ -323,15 +323,18 @@ end
 
 -- ─── LIKE patterns ─────────────────────────────────────────────────
 
+--- Escape character the builder names in every LIKE / NOT LIKE clause.
+Helpers.LIKE_ESCAPE_CHAR = "!"
+
 --- Escapes the LIKE wildcards of `text` (`%`, `_`) and the escape
---- character itself, so it matches literally inside a pattern:
+--- character itself (`!`), so it matches literally inside a pattern:
 --- `whereLike("name", "%" .. ORM.escapeLike(search) .. "%")`.
 ---@param text string
 ---@return string
 function Helpers.escapeLike(text)
     Helpers.ensure(type(text) == "string",
         ("escapeLike(): expected a string, got %s"):format(type(text)))
-    return (text:gsub("[\\%%_]", "\\%0"))
+    return (text:gsub("[!%%_]", "!%0"))
 end
 
 -- ─── Identifier quoting ────────────────────────────────────────────

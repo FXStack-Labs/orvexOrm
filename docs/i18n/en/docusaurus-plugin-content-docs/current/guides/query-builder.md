@@ -106,7 +106,7 @@ In a table, a plain value is an equality; only a value built by `OrvexORM.op` is
 ```lua
 -- All jobs containing "poli"
 :where({ job = OrvexORM.op("LIKE", "%poli%") })
--- SQL: WHERE job LIKE ? ESCAPE ?
+-- SQL: WHERE job LIKE ? ESCAPE '!'
 ```
 
 The `%` is a wildcard that matches any text:
@@ -116,7 +116,7 @@ The `%` is a wildcard that matches any text:
 
 `_` is a wildcard too (a single character). If the searched text comes from a player, escape these wildcards with `OrvexORM.escapeLike` so it is matched literally: `OrvexORM.op("LIKE", "%" .. OrvexORM.escapeLike(search) .. "%")`.
 
-`LIKE` and `NOT LIKE` (through `OrvexORM.op` as well as `whereLike`) always name their escape character, a backslash passed as a bound parameter (`ESCAPE ?`): the escaping of `escapeLike` still holds when MySQL runs with `NO_BACKSLASH_ESCAPES`.
+`LIKE` and `NOT LIKE` (through `OrvexORM.op` as well as `whereLike`) always name their escape character, `!` (`ESCAPE '!'`). It reads the same whatever the SQL mode, so the escaping of `escapeLike` still holds when MySQL runs with `NO_BACKSLASH_ESCAPES`.
 
 ### IN (among a list)
 

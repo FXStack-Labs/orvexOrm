@@ -393,17 +393,17 @@ player:update({ gang = OrvexORM.NULL })   -- player.gang vaut ensuite nil
 
 ## `ORM.escapeLike(text)`
 
-Échappe `\`, `%` et `_` avec une barre oblique inverse, pour qu'un texte venu d'un joueur soit cherché tel quel dans un motif `LIKE` :
+Échappe `!`, `%` et `_` en les faisant précéder de `!`, pour qu'un texte venu d'un joueur soit cherché tel quel dans un motif `LIKE` :
 
 ```lua
 local search = "100%"
 User.query():whereLike("name", "%" .. OrvexORM.escapeLike(search) .. "%"):get()
--- motif : %100\%%  (le % du joueur n'est plus un joker)
+-- motif : %100!%%  (le % du joueur n'est plus un joker)
 ```
 
 Retourne une chaîne. Un argument qui n'est pas une chaîne lève `[OrvexORM] escapeLike(): expected a string, got <type>`.
 
-L'échappement repose sur le caractère d'échappement par défaut de `LIKE`, la barre oblique inverse. Si le mode SQL `NO_BACKSLASH_ESCAPES` est actif sur le serveur, MySQL n'utilise plus aucun caractère d'échappement : `%` et `_` redeviennent des jokers. Dans ce cas, écris la condition avec `whereRaw("name LIKE ? ESCAPE '\\'", { motif })`.
+`whereLike` et `OrvexORM.op("LIKE")` déclarent `!` comme caractère d'échappement (`ESCAPE '!'`), quel que soit le mode SQL du serveur. Dans un `whereRaw`, écris-le toi-même : `whereRaw("name LIKE ? ESCAPE '!'", { motif })`.
 
 ---
 

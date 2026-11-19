@@ -60,7 +60,7 @@
 ---@class OrvexORM
 ---@field op fun(operator: OrvexWhereOperator, value: any): OrvexOpMarker `{ money = OrvexORM.op(">", 1000) }`; a nil value raises (use whereNull / ORM.op("IS", "NULL"))
 ---@field NULL OrvexNull write value that sets a column to SQL NULL; refused in a where (use whereNull)
----@field escapeLike fun(text: string): string escapes `\`, `%` and `_` for a LIKE pattern: `whereLike("name", "%" .. ORM.escapeLike(search) .. "%")`; a non-string raises
+---@field escapeLike fun(text: string): string escapes `!`, `%` and `_` (prefixing them with `!`, the escape character the builder declares) for a LIKE pattern: `whereLike("name", "%" .. ORM.escapeLike(search) .. "%")`; a non-string raises
 
 -- ─── NULL sentinel ─────────────────────────────────────────────────
 
