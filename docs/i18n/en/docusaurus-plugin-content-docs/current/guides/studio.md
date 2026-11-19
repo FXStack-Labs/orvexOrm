@@ -105,6 +105,16 @@ The Studio has no HTTPS: when you widen the list, the token and your database co
 The allowlist, the request limit and the brute-force lockout use the **TCP peer address** (`req.address`), not a header such as `X-Forwarded-For`. Behind a proxy, that is **the proxy's** address, for every client. With a reverse proxy on the **same host**, everyone therefore arrives as `127.0.0.1`: the default (loopback) allowlist admits **every** client the proxy serves, and a single lockout blocks everyone. Never expose the Studio's `/orvexorm/` path through a public proxy, and never allow the address of a proxy exposed to the internet.
 :::
 
+### Access through a host name: `orvex_studio_host`
+
+The Studio also checks the `Host` header of every request. It accepts `localhost`, an IP address (`127.0.0.1`, `192.168.1.20`, `[::1]`) with any port, and the names listed in the `orvex_studio_host` convar. Any other name gets a plain `404 Not Found`, with no log and no counting: a web page that points its own domain name at your server (DNS rebinding) cannot talk to the Studio. If you open the Studio through a name (an `/etc/hosts` entry, a local network name), add it:
+
+```cfg title="server.cfg"
+set orvex_studio_host "myserver.lan, dev.local"
+```
+
+Names are separated by commas or spaces, without a port. Like `orvex_studio_allow`, the convar is read when `orvexstudio` starts.
+
 ## Security
 
 The studio is protected by a **random token** generated on every launch from `/dev/urandom`. If that source is unavailable (**Windows** server), the Studio does not generate a predictable token: it refuses to start until `orvex_studio_token` is set.
@@ -135,18 +145,19 @@ The page's CSP nonce, which only guards against script injection, then comes fro
 
 ### Protections
 
-- **Network filtering**: a request from an address outside `orvex_studio_allow` gets a plain `404 Not Found`, with no log
+- **Network filtering**: a request from an address outside `orvex_studio_allow`, whose `Host` header is not accepted (see [`orvex_studio_host`](#access-through-a-host-name-orvex_studio_host)) or that the browser marks `Sec-Fetch-Site: cross-site` gets a plain `404 Not Found`, with no log, before any counting
 - Stopped Studio: every request gets the same `404 Not Found` (no log, nothing reveals that it exists)
 - The token in the URL (`?token=`) is accepted **only for the first page load**. The page removes it from the address bar, keeps it in memory and then sends it in the `X-Studio-Token` header. The `/api/*` routes refuse the token as a URL parameter (`403`)
 - Reloading the page after the token was removed gives a `403`: reopen the URL printed in the console
 - No authentication cookie is created
 - The token expires after **30 minutes**; run `orvexstudio` again to start a new session (new token, new URL), without going through `orvexstudio stop`. The lockouts and counters of the old session are cleared. As long as the session has not expired, `orvexstudio` answers "Already running"
 - Without a valid token, the request returns `403`
-- **Brute-force protection**: an IP is locked out for **5 minutes** after **5 invalid tokens** sent in the `X-Studio-Token` header. A wrong token in the URL (`/?token=...`) gets a `403` but does not count towards the lockout: a third-party web page therefore cannot lock your address (or the SSH tunnel's entry) by firing links at it. These attempts are still capped by the request limit
-- Requests are limited to **120 per minute per address** (checked before the token), and request bodies to **1 MiB** (beyond that: `422`). The body is only read after the token is verified
+- **Brute-force protection**: an IP is locked out for **5 minutes** after **5 invalid tokens** sent in the `X-Studio-Token` header. During the lockout, every request from that address gets a `429`, the valid token included: a right guess cannot be told from a wrong one. A wrong token in the URL (`/?token=...`) gets a `403` and does not count towards the lockout: a third-party web page therefore cannot lock your address (or the SSH tunnel's entry) by firing links at it. Beyond **20 wrong URL tokens per minute**, every token passed as a URL parameter, even the valid one, gets a `429` until the minute ends; the token sent in the header is not affected
+- Requests without a valid token are limited to **120 per minute per address**: a page that floods requests does not block the ones carrying the right token. Request bodies are limited to **1 MiB** (beyond that: `422`) and are only read after the token is verified
+- The page only answers `GET` and `HEAD`. Another method, or a method a `/api/*` route does not expect, gets a `405` with an `Allow` header
 - A write (insert, update, delete) accepts only **string, number, boolean or `null`** values for the columns and the primary key: a JSON object or array gets a `422`
 - Rejections for the request limit or the lockout are logged **once** per window or per lockout, not on every request
-- The page is served with a strict CSP (scripts and styles limited to a per-load nonce) and row data is always inserted as text: a value stored by a player cannot run a script in your browser
+- The page is served with a strict CSP (scripts and styles limited to a per-load nonce) and row data is always inserted as text: a value stored by a player cannot run a script in your browser. JSON responses and `404`s carry `Content-Security-Policy: default-src 'none'`, and every response carries `Cross-Origin-Resource-Policy: same-origin` and `Cross-Origin-Opener-Policy: same-origin`
 
 :::caution
 OrvexORM Studio is a **development tool**. While it runs, anyone with the token **and** an allowed address has full access to your database. The token is regenerated on every start, but the safest habit is to stop the studio (`orvexstudio stop`) as soon as you're done.

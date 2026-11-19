@@ -105,6 +105,16 @@ Le Studio n'a pas de HTTPS : en élargissant la liste, le token et le contenu de
 La liste d'autorisation, la limite de requêtes et le verrouillage anti-bruteforce utilisent l'adresse **TCP du pair** (`req.address`), pas un en-tête comme `X-Forwarded-For`. Derrière un proxy, c'est l'adresse **du proxy**, pour tous les clients. Avec un reverse proxy sur la **même machine**, tout le monde arrive donc en `127.0.0.1` : la liste par défaut (loopback) laisse passer **tous** les clients que le proxy sert, et un seul verrouillage bloque tout le monde. N'expose jamais le chemin `/orvexorm/` du Studio par un proxy public, et n'autorise jamais l'adresse d'un proxy exposé sur internet.
 :::
 
+### Accès par un nom d'hôte : `orvex_studio_host`
+
+Le Studio vérifie aussi l'en-tête `Host` de chaque requête. Il accepte `localhost`, une adresse IP (`127.0.0.1`, `192.168.1.20`, `[::1]`) avec n'importe quel port, et les noms listés dans le convar `orvex_studio_host`. Tout autre nom reçoit un simple `404 Not Found`, sans log ni comptage : une page web qui fait pointer son propre nom de domaine vers ton serveur (DNS rebinding) ne peut pas parler au Studio. Si tu ouvres le Studio par un nom (une entrée de `/etc/hosts`, un nom du réseau local), ajoute-le :
+
+```cfg title="server.cfg"
+set orvex_studio_host "monserveur.lan, dev.local"
+```
+
+Les noms sont séparés par des virgules ou des espaces, sans port. Comme `orvex_studio_allow`, le convar est lu au lancement de `orvexstudio`.
+
 ## Sécurité
 
 Le Studio est protégé par un **token aléatoire** généré à chaque lancement avec `/dev/urandom`. Si cette source n'est pas disponible (serveur **Windows**), le Studio ne génère pas de token prévisible : il refuse de démarrer tant que `orvex_studio_token` n'est pas défini.
@@ -135,18 +145,19 @@ Le nonce CSP de la page, qui ne protège que contre l'injection de script, est a
 
 ### Protections
 
-- **Filtrage réseau** : une requête venant d'une adresse hors de `orvex_studio_allow` reçoit un simple `404 Not Found`, sans log
+- **Filtrage réseau** : une requête venant d'une adresse hors de `orvex_studio_allow`, dont l'en-tête `Host` n'est pas accepté (voir [`orvex_studio_host`](#accès-par-un-nom-dhôte--orvex_studio_host)) ou que le navigateur marque `Sec-Fetch-Site: cross-site` reçoit un simple `404 Not Found`, sans log, avant tout comptage
 - Studio arrêté : toute requête reçoit le même `404 Not Found` (pas de log, rien ne trahit sa présence)
 - Le token dans l'URL (`?token=`) n'est accepté **que pour le premier chargement de la page**. La page le retire de la barre d'adresse, le garde en mémoire et l'envoie ensuite dans l'en-tête `X-Studio-Token`. Les routes `/api/*` refusent le token en paramètre d'URL (`403`)
 - Recharger la page après le retrait du token donne un `403` : rouvre l'URL affichée dans la console
 - Aucun cookie d'authentification n'est créé
 - Le token expire après **30 minutes** ; relance `orvexstudio` pour obtenir une nouvelle session (nouveau token, nouvelle URL), sans passer par `orvexstudio stop`. Les verrouillages et les compteurs de l'ancienne session sont effacés. Tant que la session n'a pas expiré, `orvexstudio` répond « Already running »
 - Sans token valide, la requête est refusée avec un `403`
-- **Protection anti-bruteforce** : une IP est verrouillée pendant **5 minutes** après **5 tokens invalides** envoyés dans l'en-tête `X-Studio-Token`. Un mauvais token en paramètre d'URL (`/?token=...`) reçoit un `403` mais ne compte pas pour le verrouillage : une page web tierce ne peut donc pas verrouiller ton adresse (ni l'entrée du tunnel SSH) en multipliant les liens. Ces essais restent limités par le plafond de requêtes
-- Les requêtes sont limitées à **120 par minute et par adresse** (vérifié avant le token) et les corps à **1 Mio** (au-delà : `422`). Le corps n'est lu qu'après la vérification du token
+- **Protection anti-bruteforce** : une IP est verrouillée pendant **5 minutes** après **5 tokens invalides** envoyés dans l'en-tête `X-Studio-Token`. Pendant le verrouillage, toute requête de cette adresse reçoit un `429`, token valide compris : un essai juste ne se distingue pas d'un faux. Un mauvais token en paramètre d'URL (`/?token=...`) reçoit un `403` et ne compte pas pour le verrouillage : une page web tierce ne peut donc pas verrouiller ton adresse (ni l'entrée du tunnel SSH) en multipliant les liens. Au-delà de **20 mauvais tokens d'URL par minute**, tout token en paramètre d'URL, même valide, reçoit un `429` jusqu'à la fin de la minute ; le token envoyé dans l'en-tête n'est pas concerné
+- Les requêtes sans token valide sont limitées à **120 par minute et par adresse** : une page qui multiplie les requêtes ne bloque pas celles qui portent le bon token. Les corps sont limités à **1 Mio** (au-delà : `422`) et ne sont lus qu'après la vérification du token
+- La page ne répond qu'à `GET` et `HEAD`. Une autre méthode, ou une méthode non prévue sur une route `/api/*`, reçoit un `405` avec l'en-tête `Allow`
 - Une écriture (ajout, modification, suppression) n'accepte que des valeurs **chaîne, nombre, booléen ou `null`** pour les colonnes et la clé primaire : un objet ou un tableau JSON reçoit un `422`
 - Les refus pour limite de requêtes ou verrouillage sont journalisés **une fois** par fenêtre ou par verrouillage, pas à chaque requête
-- La page est servie avec une politique CSP stricte (scripts et styles limités à un nonce par chargement) et les données des lignes sont toujours insérées comme du texte : une valeur stockée par un joueur ne peut pas exécuter de script dans ton navigateur
+- La page est servie avec une politique CSP stricte (scripts et styles limités à un nonce par chargement) et les données des lignes sont toujours insérées comme du texte : une valeur stockée par un joueur ne peut pas exécuter de script dans ton navigateur. Les réponses JSON et les `404` portent `Content-Security-Policy: default-src 'none'`, et toutes les réponses `Cross-Origin-Resource-Policy: same-origin` et `Cross-Origin-Opener-Policy: same-origin`
 
 :::caution
 OrvexORM Studio est un **outil de développement**. Tant qu'il tourne, quiconque a le token **et** une adresse autorisée a un accès complet à ta base de données. Le token est régénéré à chaque démarrage, mais prends l'habitude d'arrêter le Studio (`orvexstudio stop`) dès que tu as fini.

@@ -130,14 +130,19 @@ Deux ressources qui appellent `migrate()` au même instant peuvent recevoir le m
 
 ### Migrations lancées en même temps
 
-Deux `migrate()` concurrents (deux serveurs sur la même base, ou deux threads) n'exécutent jamais deux fois le même `up`. Avant de lancer `up`, OrvexORM écrit la ligne de suivi de la migration dans `orvex_migrations`, et la contrainte d'unicité sur le nom sert de réservation : un seul appel réussit cet `INSERT`. Celui qui perd s'arrête là, sans erreur, et renvoie le nombre de migrations qu'il a déjà appliquées ; le gagnant applique la suite. De la même façon, `rollback()` réclame chaque ligne avant son `down` en passant son numéro de lot en négatif : deux `rollback()` concurrents n'exécutent jamais deux fois le même `down`.
+Deux `migrate()` concurrents (deux serveurs sur la même base, ou deux threads) n'exécutent jamais deux fois le même `up`. Avant de lancer `up`, OrvexORM écrit la ligne de suivi de la migration dans `orvex_migrations`, et la contrainte d'unicité sur le nom sert de réservation : un seul appel réussit cet `INSERT`. Celui qui perd s'arrête là et lève une erreur, puisqu'il ne peut pas savoir si le `up` du gagnant a abouti ; le gagnant applique la suite :
+
+```
+[OrvexORM] migration '<nom>' is recorded but its run could not be confirmed (another migrate() may be running it, or the reservation timed out): check it and delete its tracking row to retry
+```
+
+Si un autre `migrate()` tournait bien, il n'y a rien à faire : la migration est appliquée par lui. Sinon (réservation expirée, voir plus bas), vérifie la base avant de supprimer la ligne. De la même façon, `rollback()` réclame chaque ligne avant son `down` en passant son numéro de lot en négatif : deux `rollback()` concurrents n'exécutent jamais deux fois le même `down`.
 
 Limites à connaître :
 
 - si le serveur s'arrête pendant un `up`, la ligne reste enregistrée : la migration est considérée comme appliquée, peut-être en partie, et ne sera pas rejouée. Vérifie la base et supprime la ligne à la main si besoin ;
 - si l'arrêt survient pendant un `down`, la ligne garde un numéro de lot négatif : la migration reste considérée comme appliquée, mais `rollback()` ne la vise plus tant que tu ne lui rends pas son numéro à la main ;
-- si le `up` du gagnant échoue, le perdant a déjà rendu la main sans erreur, avec un compte partiel ;
-- sous mysql-async, une requête qui dépasse `orvex_query_timeout` (voir [Installation](/docs/installation#driver-mysql)) fait échouer la migration et supprime sa réservation, alors que MySQL peut encore exécuter le DDL. Augmente ce convar avant une migration longue.
+- sous mysql-async, une requête qui dépasse `orvex_query_timeout` (voir [Installation](/docs/installation#driver-mysql)) fait échouer la migration, alors que MySQL peut encore l'exécuter. La ligne de suivi est alors **conservée** et `migrate()` lève `[OrvexORM] migration '<nom>' timed out and may still be running on the MySQL server (N migration(s) applied before it): its tracking row is kept, check the schema and delete the row to retry if the migration did not complete: <cause>`. Si c'est l'`INSERT` de réservation qui expire, la migration n'est pas lancée et l'erreur commence par `[OrvexORM] the reservation of migration '<nom>' timed out and may still be written` : si la ligne apparaît ensuite, supprime-la avant de relancer. Augmente ce convar avant une migration longue.
 
 ### Quand une migration échoue
 

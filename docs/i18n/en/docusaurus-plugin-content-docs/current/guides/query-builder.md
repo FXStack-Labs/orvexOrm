@@ -106,7 +106,7 @@ In a table, a plain value is an equality; only a value built by `OrvexORM.op` is
 ```lua
 -- All jobs containing "poli"
 :where({ job = OrvexORM.op("LIKE", "%poli%") })
--- SQL: WHERE job LIKE ?
+-- SQL: WHERE job LIKE ? ESCAPE ?
 ```
 
 The `%` is a wildcard that matches any text:
@@ -115,6 +115,8 @@ The `%` is a wildcard that matches any text:
 - `"%poli"` → ends with "poli"
 
 `_` is a wildcard too (a single character). If the searched text comes from a player, escape these wildcards with `OrvexORM.escapeLike` so it is matched literally: `OrvexORM.op("LIKE", "%" .. OrvexORM.escapeLike(search) .. "%")`.
+
+`LIKE` and `NOT LIKE` (through `OrvexORM.op` as well as `whereLike`) always name their escape character, a backslash passed as a bound parameter (`ESCAPE ?`): the escaping of `escapeLike` still holds when MySQL runs with `NO_BACKSLASH_ESCAPES`.
 
 ### IN (among a list)
 
@@ -172,6 +174,16 @@ User.query():whereLike("name", "%john%"):get()
 ## Values coming from the client
 
 A condition value (`where`, `orWhere`, `IN` / `BETWEEN` elements, `after` / `before` cursors) must be a **string, a boolean or a finite number**. A table, `nil`, `NaN` or infinity raise an error before the query is sent.
+
+The value must also match the column's **declared type**: a `string`, `date`, `datetime` or `timestamp` column takes a string, a `number` or `float` column a number (or a decimal string such as `"42"`), a `boolean` column a boolean (or `0` / `1`). Without this check, MySQL would convert the column instead of comparing: `code = 0` is true for every non-numeric string. `Codes.find({ code = 0 })` therefore raises `[OrvexORM] find where 'code': Field 'code': expected string, got number`. `auto` and `json` columns, undeclared columns, `LIKE` and `IS` are not checked.
+
+In Lua, `{ discord = nil }` is an **empty** table: the key disappears. An empty `where` passed explicitly therefore raises an error instead of targeting every row, in `find`, `findAll`, `findOrFail`, `first`, `exists`, `count`, `pluck`, `sum` / `avg` / `min` / `max`, `countByRelation` and `query():where({})`:
+
+```
+[OrvexORM] exists(): empty where (a nil value removes its key); use Model.all() / Model.first() for no filter
+```
+
+An omitted `where` (`User.count()`, `User.find()`) still means "no filter". A value that is not a table (`false`, a string) raises `<method>(): where must be a table, got <type>`. `findOrCreate` and `updateOrCreate` require a non-empty `where`.
 
 Never forward a net-event argument as is into a `where`: a client can send a table instead of the expected string. Convert and check it first:
 

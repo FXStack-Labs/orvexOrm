@@ -111,12 +111,44 @@ version mineure avec des changements cassants, fait exception.
   remplace `was applied but could not be recorded`. Un serveur arrêté pendant un `up` laisse la
   migration enregistrée (elle n'est plus rejouée) ; arrêté pendant un `down`, il laisse la ligne
   avec un lot négatif, à rétablir à la main.
+- **`where` vide refusé.** `find`, `findAll`, `findOrFail`, `first`, `exists`, `count`, `pluck`,
+  `sum` / `avg` / `min` / `max`, `countByRelation` et `query():where(table)` lèvent
+  `[OrvexORM] <méthode>(): empty where (a nil value removes its key); use Model.all() / Model.first() for no filter`
+  pour une table vide passée explicitement. En Lua, `{ discord = nil }` vaut `{}` : la recherche
+  visait jusqu'ici toutes les lignes (`exists` renvoyait `true` pour un joueur sans Discord lié).
+  Une valeur qui n'est pas une table (`false`, une chaîne) lève `<méthode>(): where must be a table,
+  got <type>`. Sans argument, ces méthodes restent sans filtre. `findOrCreate` et `updateOrCreate`
+  exigent un `where` non vide (avant, `updateOrCreate({}, data)` modifiait la première ligne).
+- **Type des valeurs de `where` contrôlé.** Une valeur dont le type ne correspond pas à celui de sa
+  colonne déclarée lève `[OrvexORM] <méthode> where '<colonne>': Field '<colonne>': expected
+  string, got number` (ou l'équivalent dans le query builder), y compris pour une clé qualifiée
+  (`["codes.code"]`), les éléments de `IN` / `BETWEEN`, `after` et `before`. MySQL convertissait
+  sinon la colonne : `code = 0` correspondait à toutes les chaînes non numériques. Une colonne
+  `number` ou `float` accepte aussi une chaîne décimale (`"42"`), une colonne `boolean` `0` et `1`.
+  Les colonnes `auto` et `json`, les colonnes non déclarées, `LIKE` et `IS` ne sont pas contrôlés.
+- **Studio : en-tête `Host` contrôlé.** Seuls `localhost`, une adresse IP et les noms du nouveau
+  convar `orvex_studio_host` sont acceptés ; un autre nom, ou une requête marquée
+  `Sec-Fetch-Site: cross-site`, reçoit un `404` silencieux, sans être compté. Une page tierce ne
+  peut plus épuiser la limite de requêtes ni, par DNS rebinding, verrouiller l'adresse de
+  l'opérateur. Un Studio ouvert par un nom d'hôte doit ajouter ce nom au convar.
+- **Studio : méthodes HTTP.** La page ne répond qu'à `GET` et `HEAD` ; une autre méthode, ou une
+  méthode non prévue sur une route `/api/*`, reçoit `405` avec l'en-tête `Allow` (avant : la page,
+  ou `404`).
+- **Migrations concurrentes : le perdant lève une erreur.** Le `migrate()` qui perd la réservation
+  d'une migration lève `[OrvexORM] migration '<nom>' is recorded but its run could not be confirmed
+  ...` au lieu de renvoyer un compte partiel sans erreur, puisqu'il ne sait pas si le `up` du
+  gagnant a abouti.
+- **Migrations : un délai dépassé garde la ligne de suivi.** Sous mysql-async, un `up` qui dépasse
+  `orvex_query_timeout` ne supprime plus sa réservation, car MySQL peut encore exécuter le DDL ; il
+  lève `[OrvexORM] migration '<nom>' timed out and may still be running on the MySQL server ...`.
+  Une réservation dont l'`INSERT` expire lève `the reservation of migration '<nom>' timed out and
+  may still be written` : la migration n'est pas lancée.
 
 ### Corrections
 
 - **Migrations concurrentes** : deux `migrate()` lancés en même temps (deux serveurs ou deux
-  threads) n'exécutent plus deux fois le même `up` ; le perdant s'arrête sans erreur avec un compte
-  partiel. Deux `rollback()` concurrents n'exécutent plus deux fois le même `down`.
+  threads) n'exécutent plus deux fois le même `up` ; le perdant s'arrête avec une erreur (voir
+  Changements cassants). Deux `rollback()` concurrents n'exécutent plus deux fois le même `down`.
   `ensureTrackingTable` tolère qu'un autre processus ajoute la colonne `resource` en même temps.
 - `after()` et `before()` sont des contraintes placées en `AND` devant les conditions de
   l'utilisateur, mises entre parenthèses : `where(a):orWhere(b):after("id", 100)` produit
@@ -141,13 +173,21 @@ version mineure avec des changements cassants, fait exception.
 - Sous mysql-async, une requête précédée d'un commentaire (`/* ... */`, `-- `, `#`), un `CALL` et
   un `WITH ... SELECT` passent par `fetchAll` et retournent leurs lignes (avant : `{}`) ;
   `WITH ... UPDATE` / `DELETE` passe par `execute`. Une écriture précédée d'un commentaire invalide
-  bien le cache de sa table.
+  bien le cache de sa table. Un commentaire exécutable (`/*! ... */`, `/*M! ... */` de MariaDB)
+  n'est pas sauté : la requête est traitée comme une écriture.
+- `whereLike` et `OrvexORM.op("LIKE" / "NOT LIKE")` produisent `LIKE ? ESCAPE ?`, avec un antislash
+  lié : l'échappement de `escapeLike` tient aussi sous `NO_BACKSLASH_ESCAPES`.
 - Studio : l'éditeur n'envoie plus que les colonnes modifiées, ce qui n'écrase plus une valeur
   changée par le jeu pendant l'édition ; une édition sans changement n'envoie rien (« No changes
   to save »). Une colonne `TINYINT(1)` qui vaut autre chose que 0 ou 1 s'édite dans un champ
   numérique au lieu d'être réécrite à 0.
 - Studio : un mauvais token passé en paramètre d'URL (`/?token=`) ne compte plus pour le
-  verrouillage, ce qui empêchait une page tierce de verrouiller l'adresse locale. Après les
+  verrouillage, ce qui empêchait une page tierce de verrouiller l'adresse locale. Il a son propre
+  plafond : au-delà de 20 par minute, tout token d'URL, même valide, reçoit `429` jusqu'à la fin de
+  la minute. Les requêtes portant le bon token ne sont plus freinées par la limite de 120 requêtes
+  par minute, qui ne compte que les requêtes non authentifiées. Les réponses JSON et les `404`
+  portent une CSP `default-src 'none'`, et toutes les réponses `Cross-Origin-Resource-Policy` et
+  `Cross-Origin-Opener-Policy: same-origin`. Après les
   30 minutes d'expiration, `orvexstudio` démarre une nouvelle session au lieu de répondre
   « Already running », et efface les verrouillages de l'ancienne.
 - Documentation : `t:timestamps()` n'est plus décrit comme rempli par MySQL ; message exact de

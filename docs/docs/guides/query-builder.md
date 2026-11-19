@@ -106,7 +106,7 @@ Dans une table, une valeur simple est une égalité ; seule une valeur construit
 ```lua
 -- Tous les jobs qui contiennent "poli"
 :where({ job = OrvexORM.op("LIKE", "%poli%") })
--- SQL: WHERE job LIKE ?
+-- SQL: WHERE job LIKE ? ESCAPE ?
 ```
 
 Le `%` est un joker qui remplace n'importe quel texte :
@@ -115,6 +115,8 @@ Le `%` est un joker qui remplace n'importe quel texte :
 - `"%poli"` → finit par "poli"
 
 `_` est aussi un joker (un seul caractère). Si le texte cherché vient d'un joueur, échappe ces jokers avec `OrvexORM.escapeLike` pour qu'il soit cherché tel quel : `OrvexORM.op("LIKE", "%" .. OrvexORM.escapeLike(search) .. "%")`.
+
+`LIKE` et `NOT LIKE` (avec `OrvexORM.op` comme avec `whereLike`) précisent toujours leur caractère d'échappement, un antislash passé en paramètre lié (`ESCAPE ?`) : l'échappement de `escapeLike` tient aussi quand MySQL tourne avec `NO_BACKSLASH_ESCAPES`.
 
 ### IN (parmi une liste)
 
@@ -172,6 +174,16 @@ User.query():whereLike("name", "%john%"):get()
 ## Valeurs venues du client
 
 Une valeur de condition (`where`, `orWhere`, éléments de `IN` / `BETWEEN`, curseurs `after` / `before`) doit être une **chaîne, un booléen ou un nombre fini**. Une table, `nil`, `NaN` ou l'infini lèvent une erreur avant que la requête parte.
+
+La valeur doit aussi correspondre au **type déclaré** de la colonne : une colonne `string`, `date`, `datetime` ou `timestamp` attend une chaîne, une colonne `number` ou `float` un nombre (ou une chaîne décimale comme `"42"`), une colonne `boolean` un booléen (ou `0` / `1`). Sans ce contrôle, MySQL convertirait la colonne au lieu de comparer : `code = 0` est vrai pour toutes les chaînes non numériques. `Codes.find({ code = 0 })` lève donc `[OrvexORM] find where 'code': Field 'code': expected string, got number`. Les colonnes `auto` et `json`, les colonnes non déclarées, `LIKE` et `IS` ne sont pas contrôlés.
+
+En Lua, `{ discord = nil }` est une table **vide** : la clé disparaît. Un `where` vide passé explicitement lève donc une erreur au lieu de viser toutes les lignes, dans `find`, `findAll`, `findOrFail`, `first`, `exists`, `count`, `pluck`, `sum` / `avg` / `min` / `max`, `countByRelation` et `query():where({})` :
+
+```
+[OrvexORM] exists(): empty where (a nil value removes its key); use Model.all() / Model.first() for no filter
+```
+
+Un `where` omis (`User.count()`, `User.find()`) reste « sans filtre ». Une valeur qui n'est pas une table (`false`, une chaîne) lève `<méthode>(): where must be a table, got <type>`. `findOrCreate` et `updateOrCreate` exigent un `where` non vide.
 
 N'envoie jamais un argument d'event réseau tel quel dans un `where` : un client peut envoyer une table à la place de la chaîne attendue. Convertis et vérifie d'abord :
 

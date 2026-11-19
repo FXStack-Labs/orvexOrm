@@ -130,14 +130,19 @@ Two resources calling `migrate()` at the same instant may get the same batch num
 
 ### Migrations run at the same time
 
-Two concurrent `migrate()` calls (two servers on the same database, or two threads) never run the same `up` twice. Before running `up`, OrvexORM writes the migration's tracking row to `orvex_migrations`, and the unique constraint on the name acts as a reservation: only one call's `INSERT` succeeds. The one that loses stops there, without an error, and returns the number of migrations it already applied; the winner applies the rest. In the same way, `rollback()` claims each row before its `down` by making its batch number negative: two concurrent `rollback()` calls never run the same `down` twice.
+Two concurrent `migrate()` calls (two servers on the same database, or two threads) never run the same `up` twice. Before running `up`, OrvexORM writes the migration's tracking row to `orvex_migrations`, and the unique constraint on the name acts as a reservation: only one call's `INSERT` succeeds. The one that loses stops there and raises an error, since it cannot tell whether the winner's `up` succeeded; the winner applies the rest:
+
+```
+[OrvexORM] migration '<name>' is recorded but its run could not be confirmed (another migrate() may be running it, or the reservation timed out): check it and delete its tracking row to retry
+```
+
+If another `migrate()` was indeed running, there is nothing to do: it applies the migration. Otherwise (the reservation timed out, see below), check the database before deleting the row. In the same way, `rollback()` claims each row before its `down` by making its batch number negative: two concurrent `rollback()` calls never run the same `down` twice.
 
 Limits to know about:
 
 - if the server stops during an `up`, the row stays recorded: the migration counts as applied, maybe partly, and is not run again. Check the database and delete the row by hand if needed;
 - if it stops during a `down`, the row keeps a negative batch number: the migration still counts as applied, but `rollback()` no longer targets it until you give its number back by hand;
-- if the winner's `up` fails, the loser has already returned without an error, with a partial count;
-- under mysql-async, a query that exceeds `orvex_query_timeout` (see [Installation](/docs/installation#mysql-driver)) fails the migration and removes its reservation, while MySQL may still run the DDL. Raise this convar before a long migration.
+- under mysql-async, a query that exceeds `orvex_query_timeout` (see [Installation](/docs/installation#mysql-driver)) fails the migration, while MySQL may still run it. The tracking row is then **kept** and `migrate()` raises `[OrvexORM] migration '<name>' timed out and may still be running on the MySQL server (N migration(s) applied before it): its tracking row is kept, check the schema and delete the row to retry if the migration did not complete: <cause>`. If the reservation `INSERT` itself times out, the migration is not run and the error starts with `[OrvexORM] the reservation of migration '<name>' timed out and may still be written`: if the row shows up later, delete it before retrying. Raise this convar before a long migration.
 
 ### When a migration fails
 

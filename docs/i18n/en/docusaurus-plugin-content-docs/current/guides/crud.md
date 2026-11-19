@@ -328,12 +328,18 @@ local moneys = User.pluck("money", { job = "police" })
 
 ### `toTable` — Send to the client
 
-An instance carries internal fields and a metatable: it does not go through `TriggerClientEvent` or `json.encode` as is. Use `:toTable()` to get a flat copy, ready to send.
+An instance carries internal fields and a metatable: it does not go through `TriggerClientEvent` or `json.encode` as is. Use `:toTable()` to get a flat copy of the instance.
+
+`toTable()` copies **every** column read, as well as the relations loaded with `include`. Only read the columns the client should see, with `select`:
 
 ```lua
-local player = User.find({ identifier = "license:abc" })
+local player = User.find({ identifier = "license:abc" }, { select = { "id", "name", "money" } })
 TriggerClientEvent("myresource:playerData", src, player:toTable())
 ```
+
+:::caution[What the client receives]
+Everything you send with `TriggerClientEvent` can be read by the player. A server-only column (IP address, tokens, other players' identifiers, columns of an included relation) must never go to the client: read it without `toTable()`, or build a table with only the fields needed.
+:::
 
 ### `refresh` — Reload from the database
 

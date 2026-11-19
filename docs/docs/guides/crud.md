@@ -332,12 +332,18 @@ local moneys = User.pluck("money", { job = "police" })
 
 ### `toTable` — Envoyer au client
 
-Une instance contient des champs internes et une métatable : elle ne passe pas telle quelle dans `TriggerClientEvent` ou `json.encode`. Utilise `:toTable()` pour obtenir une copie plate, prête à être envoyée.
+Une instance contient des champs internes et une métatable : elle ne passe pas telle quelle dans `TriggerClientEvent` ou `json.encode`. Utilise `:toTable()` pour obtenir une copie plate de l'instance.
+
+`toTable()` copie **toutes** les colonnes lues, ainsi que les relations chargées avec `include`. Ne lis donc que les colonnes que le client doit voir, avec `select` :
 
 ```lua
-local player = User.find({ identifier = "license:abc" })
+local player = User.find({ identifier = "license:abc" }, { select = { "id", "name", "money" } })
 TriggerClientEvent("myresource:playerData", src, player:toTable())
 ```
+
+:::caution[Ce que le client reçoit]
+Tout ce que tu envoies avec `TriggerClientEvent` est lisible par le joueur. Une colonne réservée au serveur (adresse IP, jetons, identifiants d'autres joueurs, colonnes d'une relation incluse) ne doit jamais partir au client : lis-la sans `toTable()`, ou construis une table avec les seuls champs utiles.
+:::
 
 ### `refresh` — Recharger depuis la base
 
