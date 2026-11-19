@@ -90,6 +90,8 @@ local function headerIn(headers, name)
     return false
 end
 
+local NO_HOST = {}
+
 -- Mirrors FXServer's request object: there is no req.body. The body is
 -- delivered once, complete, to the callback given to req.setDataHandler,
 -- and only when the request declares a Content-Length > 0 or is chunked.
@@ -97,6 +99,9 @@ local function request(path, method, headers, body, address)
     local response = { status = nil, headers = nil, body = nil, bodyRead = false }
     local requestHeaders = {}
     for name, value in pairs(headers or {}) do requestHeaders[name] = value end
+    -- Browsers always send Host; NO_HOST lets a test leave it out.
+    if not headerIn(requestHeaders, "host") then requestHeaders.Host = "localhost:30120" end
+    if requestHeaders.Host == NO_HOST then requestHeaders.Host = nil end
     local chunked = headerIn(requestHeaders, "transfer-encoding")
     if body ~= nil and not chunked and not headerIn(requestHeaders, "content-length") then
         requestHeaders["content-length"] = tostring(#body)
@@ -358,12 +363,14 @@ startStudio({ orvex_studio_allow = "127.0.0.0/8" })
 
 local limited
 for _ = 1, 121 do
-    limited = request("/api/connection", "GET", AUTH, nil, "127.0.0.3:30120")
+    limited = request("/api/connection", "GET", {}, nil, "127.0.0.3:30120")
 end
 check(limited.status == 429, "per-address request limit is enforced")
-for _ = 1, 20 do request("/api/connection", "GET", AUTH, nil, "127.0.0.3:30120") end
+for _ = 1, 20 do request("/api/connection", "GET", {}, nil, "127.0.0.3:30120") end
 local rateLogs = countLogs(function(event) return event.errorCode == "RATE_LIMITED" end)
 check(rateLogs == 1, "rate-limited rejections are logged once per window (got " .. rateLogs .. ")")
+check(request("/api/connection", "GET", AUTH, nil, "127.0.0.3:30120").status == 200,
+    "a valid token is not held back by the unauthenticated rate limit")
 
 clearLogs()
 local unauthenticated
@@ -376,19 +383,30 @@ check(forbiddenLogs <= 5, "bad-token rejections stop being logged once the addre
 
 clearLogs()
 for _ = 1, 5 do request("/api/connection", "GET", BAD_TOKEN, nil, "127.0.0.5:30120") end
-local lockedOut = request("/api/connection", "GET", AUTH, nil, "127.0.0.5:30120")
+local lockedOut = request("/api/connection", "GET", {}, nil, "127.0.0.5:30120")
 check(lockedOut.status == 429, "address is locked out after 5 bad tokens")
-for _ = 1, 10 do request("/api/connection", "GET", AUTH, nil, "127.0.0.5:30120") end
+for _ = 1, 10 do request("/api/connection", "GET", {}, nil, "127.0.0.5:30120") end
 local lockoutLogs = countLogs(function(event) return event.technicalMessage == "Studio token lockout" end)
 check(lockoutLogs == 1, "lockout rejections are logged once (got " .. lockoutLogs .. ")")
+check(request("/api/connection", "GET", AUTH, nil, "127.0.0.5:30120").status == 429,
+    "a locked-out address cannot tell a valid token from a wrong one")
+check(request("/api/connection", "GET", BAD_TOKEN, nil, "127.0.0.5:30120").status == 429,
+    "a valid token does not lift the lockout for guesses")
 check(request("/api/connection", "GET", AUTH, nil, "127.0.0.6:30120").status == 200, "lockout is per address")
+
+-- Token-less requests can fill the rate limit; header guesses sent while it
+-- holds must still count, or the lockout never engages.
+for _ = 1, 121 do request("/api/connection", "GET", {}, nil, "127.0.0.8:30120") end
+for _ = 1, 5 do request("/api/connection", "GET", BAD_TOKEN, nil, "127.0.0.8:30120") end
+check(request("/api/connection", "GET", AUTH, nil, "127.0.0.8:30120").status == 429,
+    "header guesses sent while rate-limited still fill the lockout")
 
 -- A reload after the page dropped the token from the URL sends no token:
 -- that is not a guess, so it must not fill the brute-force counter.
 local reload
 for _ = 1, 6 do reload = request("/", "GET", {}, nil, "127.0.0.7:30120") end
 check(reload.status == 403, "a token-less reload still answers 403")
-check(request("/api/connection", "GET", AUTH, nil, "127.0.0.7:30120").status == 200,
+check(request("/api/connection", "GET", {}, nil, "127.0.0.7:30120").status == 403,
     "token-less requests do not count toward the lockout")
 
 -- ─── Writes: insert, update, delete ─────────────────────────────────
@@ -565,13 +583,15 @@ check(request("/api/connection", "GET", AUTH).status == 404, "an expired Studio 
 
 startStudio()
 for _ = 1, 5 do request("/api/connection", "GET", BAD_TOKEN, nil, "127.0.0.1:1") end
-check(request("/api/connection", "GET", AUTH).status == 429, "the address is locked out after 5 bad tokens")
+check(request("/api/connection", "GET", {}).status == 429, "the address is locked out after 5 bad tokens")
 now = now + 299
-check(request("/api/connection", "GET", AUTH).status == 429, "the lockout lasts 5 minutes")
+check(request("/api/connection", "GET", {}).status == 429, "the lockout lasts 5 minutes")
 now = now + 1
-check(request("/api/connection", "GET", AUTH).status == 200, "the lockout lifts after 5 minutes")
+check(request("/api/connection", "GET", {}).status == 403, "the lockout lifts after 5 minutes")
 for _ = 1, 4 do request("/api/connection", "GET", BAD_TOKEN, nil, "127.0.0.1:1") end
-check(request("/api/connection", "GET", AUTH).status == 200, "a successful login resets the failure count")
+check(request("/api/connection", "GET", AUTH).status == 200, "a valid token still answers after 4 bad ones")
+for _ = 1, 4 do request("/api/connection", "GET", BAD_TOKEN, nil, "127.0.0.1:1") end
+check(request("/api/connection", "GET", {}).status == 403, "a successful login resets the failure count")
 
 print("\n== Studio bounded address stores ==")
 
@@ -581,11 +601,11 @@ end
 
 startStudio({ orvex_studio_allow = "*" })
 for _ = 1, 5 do request("/api/connection", "GET", BAD_TOKEN, nil, "198.51.100.1:1") end
-for _ = 1, 121 do request("/api/connection", "GET", AUTH, nil, "198.51.100.2:1") end
+for _ = 1, 121 do request("/api/connection", "GET", {}, nil, "198.51.100.2:1") end
 for index = 1, 2100 do request("/api/connection", "GET", BAD_TOKEN, nil, fakeAddress(index)) end
-check(request("/api/connection", "GET", AUTH, nil, "198.51.100.1:1").status == 429,
+check(request("/api/connection", "GET", {}, nil, "198.51.100.1:1").status == 429,
     "cycling 2100 addresses does not wipe an active lockout")
-check(request("/api/connection", "GET", AUTH, nil, "198.51.100.2:1").status == 429,
+check(request("/api/connection", "GET", {}, nil, "198.51.100.2:1").status == 429,
     "cycling 2100 addresses does not wipe an exceeded rate window")
 
 startStudio({ orvex_studio_allow = "*" })
@@ -593,7 +613,7 @@ for _ = 1, 5 do request("/api/connection", "GET", BAD_TOKEN, nil, "198.51.100.1:
 now = now + 300
 for index = 1, 2100 do request("/api/connection", "GET", BAD_TOKEN, nil, fakeAddress(index)) end
 for _ = 1, 4 do request("/api/connection", "GET", BAD_TOKEN, nil, fakeAddress(2100)) end
-check(request("/api/connection", "GET", AUTH, nil, fakeAddress(2100)).status == 429,
+check(request("/api/connection", "GET", {}, nil, fakeAddress(2100)).status == 429,
     "new addresses are still tracked once the stores are full")
 
 os.time = realTime
@@ -762,11 +782,93 @@ startStudio()
 local crossSite
 for _ = 1, 6 do crossSite = request("/?token=" .. string.rep("b", 64), "GET", {}, nil, "127.0.0.1:2") end
 check(crossSite.status == 403, "a wrong query-string token on the page route still answers 403")
-check(request("/api/connection", "GET", AUTH, nil, "127.0.0.1:2").status == 200,
+check(request("/api/connection", "GET", {}, nil, "127.0.0.1:2").status == 403,
     "wrong query-string tokens do not lock the address out")
 for _ = 1, 5 do request("/?token=x", "GET", BAD_TOKEN, nil, "127.0.0.1:3") end
-check(request("/api/connection", "GET", AUTH, nil, "127.0.0.1:3").status == 429,
+check(request("/api/connection", "GET", {}, nil, "127.0.0.1:3").status == 429,
     "wrong X-Studio-Token headers still lock the address out")
+
+print("\n== Studio query-string token throttling ==")
+
+local queryClock = os.time
+local queryNow = queryClock()
+os.time = function(t) if t then return queryClock(t) end return queryNow end
+startStudio()
+local wrongQuery = "/?token=" .. string.rep("c", 64)
+local queryAttempt
+for _ = 1, 20 do queryAttempt = request(wrongQuery, "GET", {}, nil, "127.0.0.1:4") end
+check(queryAttempt.status == 403, "the first 20 wrong query-string tokens answer 403")
+for _ = 1, 5 do queryAttempt = request(wrongQuery, "GET", {}, nil, "127.0.0.1:4") end
+check(queryAttempt.status == 429, "query-string token attempts are throttled after 20 failures")
+check(request("/?token=" .. configuredToken, "GET", {}, nil, "127.0.0.1:4").status == 429,
+    "a throttled address cannot tell a valid query-string token from a wrong one")
+check(request("/api/connection", "GET", AUTH, nil, "127.0.0.1:4").status == 200,
+    "query-string throttling leaves the header token alone")
+local throttleLogs = countLogs(function(event) return event.technicalMessage == "Studio query-string token attempts throttled" end)
+check(throttleLogs == 1, "query-string throttling is logged once per window (got " .. throttleLogs .. ")")
+queryNow = queryNow + 60
+check(request("/?token=" .. configuredToken, "GET", {}, nil, "127.0.0.1:4").status == 200,
+    "query-string tokens are accepted again once the window has passed")
+os.time = queryClock
+
+print("\n== Studio Host and Fetch Metadata checks ==")
+
+startStudio()
+local evilHost = { ["x-studio-token"] = configuredToken, Host = "evil.example:30120" }
+check(request("/api/connection", "GET", evilHost).status == 404, "a foreign Host is refused with a silent 404")
+check(request("/api/connection", "GET", { ["x-studio-token"] = configuredToken, Host = NO_HOST }).status == 404,
+    "a request without Host is refused")
+for _, host in ipairs({ "localhost:30120", "LOCALHOST", "127.0.0.1:30120", "[::1]:30120", "192.168.1.5:30120" }) do
+    check(request("/api/connection", "GET", { ["x-studio-token"] = configuredToken, Host = host }).status == 200,
+        "Host " .. host .. " is accepted")
+end
+clearLogs()
+for _ = 1, 10 do request("/api/connection", "GET", { ["x-studio-token"] = "x", Host = "rebind.example" }, nil, "127.0.0.1:5") end
+check(#loggedEvents == 0, "foreign-Host requests are not logged")
+check(request("/api/connection", "GET", {}, nil, "127.0.0.1:5").status == 403,
+    "a rebound page cannot lock the operator out")
+for _ = 1, 130 do
+    request("/api/connection", "GET", { ["x-studio-token"] = "x", ["Sec-Fetch-Site"] = "cross-site" }, nil, "127.0.0.1:6")
+end
+check(request("/api/connection", "GET", {}, nil, "127.0.0.1:6").status == 403,
+    "cross-site requests neither fill the rate limit nor the lockout")
+check(request("/?token=" .. configuredToken, "GET", { ["Sec-Fetch-Site"] = "cross-site" }).status == 404,
+    "a cross-site page load is refused even with the token")
+check(request("/?token=" .. configuredToken, "GET", { ["Sec-Fetch-Site"] = "none" }).status == 200,
+    "a typed-in URL (Sec-Fetch-Site: none) loads the page")
+check(request("/api/connection", "GET", { ["x-studio-token"] = configuredToken, ["Sec-Fetch-Site"] = "same-origin" }).status == 200,
+    "same-origin API calls are accepted")
+
+startStudio({ orvex_studio_host = "studio.example.lan, other.lan" })
+check(request("/api/connection", "GET", { ["x-studio-token"] = configuredToken, Host = "Studio.Example.LAN:30120" }).status == 200,
+    "a host listed in orvex_studio_host is accepted")
+check(request("/api/connection", "GET", { ["x-studio-token"] = configuredToken, Host = "evil.example" }).status == 404,
+    "orvex_studio_host does not open other names")
+
+print("\n== Studio response hardening and methods ==")
+
+startStudio()
+local apiHeaders = request("/api/connection", "GET", AUTH).headers
+check(apiHeaders["Content-Security-Policy"] == "default-src 'none'; frame-ancestors 'none'", "JSON responses carry a deny-all CSP")
+check(apiHeaders["Cross-Origin-Resource-Policy"] == "same-origin", "JSON responses set CORP same-origin")
+check(apiHeaders["Cross-Origin-Opener-Policy"] == "same-origin", "JSON responses set COOP same-origin")
+local notFoundHeaders = request("/api/connection", "GET", AUTH, nil, "198.51.100.7:1").headers
+check(notFoundHeaders["Content-Security-Policy"] == "default-src 'none'; frame-ancestors 'none'", "silent 404 carries a deny-all CSP")
+check(notFoundHeaders["Cross-Origin-Resource-Policy"] == "same-origin", "silent 404 sets CORP same-origin")
+local pageHeaders = request("/", "GET", AUTH).headers
+check(pageHeaders["Cross-Origin-Opener-Policy"] == "same-origin", "the page sets COOP same-origin")
+check(pageHeaders["Content-Security-Policy"]:find("'nonce-", 1, true) ~= nil, "the page keeps its nonce CSP")
+check(request("/", "HEAD", AUTH).status == 200, "HEAD serves the page")
+local postPage = request("/", "POST", AUTH)
+check(postPage.status == 405 and postPage.headers.Allow == "GET, HEAD", "the page answers 405 to POST with Allow: GET, HEAD")
+check(request("/", "DELETE", AUTH).status == 405, "the page answers 405 to DELETE")
+local patchRows = request("/api/tables/users/rows", "PATCH", AUTH)
+check(patchRows.status == 405 and patchRows.headers.Allow == "DELETE, GET, POST, PUT",
+    "a known API route answers 405 with Allow for an unsupported method")
+local postConnection = request("/api/connection", "POST", AUTH, "{}")
+check(postConnection.status == 405 and postConnection.headers.Allow == "GET" and not postConnection.bodyRead,
+    "a 405 is answered before the body is read")
+check(request("/api/nope", "GET", AUTH).status == 404, "an unknown API route still answers 404")
 
 -- ─── Periodic configured tokens ─────────────────────────────────────
 

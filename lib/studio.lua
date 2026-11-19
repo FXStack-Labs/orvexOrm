@@ -19,6 +19,9 @@ local TOKEN_LIFETIME_SECONDS = 1800
 local MAX_BODY_BYTES = 1024 * 1024
 local REQUEST_WINDOW_SECONDS = 60
 local MAX_REQUESTS_PER_WINDOW = 120
+-- A query-string token is a guess no lockout counts (a cross-site page can
+-- send one), so it gets its own, looser per-window budget.
+local MAX_QUERY_TOKEN_FAILURES_PER_WINDOW = 20
 
 local MAX_TRACKED_ADDRESSES = 2048
 
@@ -34,6 +37,8 @@ local MAX_FILTER_VALUE_LENGTH = 512
 local failedAttempts = {}
 ---@type table<string, { startedAt: number, count: integer }>
 local requestWindows = {}
+---@type table<string, { startedAt: number, count: integer }>
+local queryTokenFailures = {}
 
 -- An eviction policy tells a bounded store which entries are dead and,
 -- among live ones, which to drop first: active limits are dropped last.
@@ -45,13 +50,21 @@ local FAILED_ATTEMPTS_POLICY = {
     end,
 }
 
-local REQUEST_WINDOWS_POLICY = {
-    isExpired = function(window, now) return now - window.startedAt >= REQUEST_WINDOW_SECONDS end,
-    evictionRank = function(window)
-        if window.count > MAX_REQUESTS_PER_WINDOW then return math.huge, window.startedAt end
-        return 0, window.startedAt
-    end,
-}
+local function isWindowOver(window, now) return now - window.startedAt >= REQUEST_WINDOW_SECONDS end
+
+---@param limit integer windows past this count are dropped last
+local function windowPolicy(limit)
+    return {
+        isExpired = isWindowOver,
+        evictionRank = function(window)
+            if window.count > limit then return math.huge, window.startedAt end
+            return 0, window.startedAt
+        end,
+    }
+end
+
+local REQUEST_WINDOWS_POLICY = windowPolicy(MAX_REQUESTS_PER_WINDOW)
+local QUERY_TOKEN_FAILURES_POLICY = windowPolicy(MAX_QUERY_TOKEN_FAILURES_PER_WINDOW - 1)
 
 local function countEntries(store)
     local count = 0
@@ -236,18 +249,43 @@ local function constantTimeEquals(left, right)
     return difference == 0
 end
 
+---@return integer count the events recorded for `address` in its current window, this one included
+local function countInWindow(store, policy, address)
+    local now = os.time()
+    local window = store[address]
+    if not window or isWindowOver(window, now) then
+        boundedSet(store, policy, address, { startedAt = now, count = 1 })
+        return 1
+    end
+    window.count = window.count + 1
+    return window.count
+end
+
 ---@param address string
 ---@return boolean exceeded
 ---@return boolean firstRejection true only for the first rejection of the window, so it is logged once
 local function exceedsRequestLimit(address)
-    local now = os.time()
-    local window = requestWindows[address]
-    if not window or now - window.startedAt >= REQUEST_WINDOW_SECONDS then
-        boundedSet(requestWindows, REQUEST_WINDOWS_POLICY, address, { startedAt = now, count = 1 })
-        return false, false
+    local count = countInWindow(requestWindows, REQUEST_WINDOWS_POLICY, address)
+    return count > MAX_REQUESTS_PER_WINDOW, count == MAX_REQUESTS_PER_WINDOW + 1
+end
+
+---@param address string
+local function isQueryTokenThrottled(address)
+    local window = queryTokenFailures[address]
+    return window ~= nil and not isWindowOver(window, os.time())
+        and window.count >= MAX_QUERY_TOKEN_FAILURES_PER_WINDOW
+end
+
+---@param address string
+local function registerQueryTokenFailure(address)
+    local count = countInWindow(queryTokenFailures, QUERY_TOKEN_FAILURES_POLICY, address)
+    if count == MAX_QUERY_TOKEN_FAILURES_PER_WINDOW then
+        Logger.warn("Studio request rejected", {
+            errorCode = "RATE_LIMITED",
+            technicalMessage = "Studio query-string token attempts throttled",
+            address = address,
+        })
     end
-    window.count = window.count + 1
-    return window.count > MAX_REQUESTS_PER_WINDOW, window.count == MAX_REQUESTS_PER_WINDOW + 1
 end
 
 ---@param address string
@@ -334,6 +372,37 @@ local function isAddressAllowed(host)
         if allowEntryMatches(entry, host) then return true end
     end
     return false
+end
+
+-- ─── Host and Fetch Metadata checks ────────────────────────────────
+-- A DNS-rebound page reaches the Studio under its own host name, so the
+-- Host header must be localhost, an IP literal (a rebinding attack needs a
+-- name) or a name from the convar orvex_studio_host. A request a browser
+-- marks cross-site is refused too. Both are dropped before any counting,
+-- so a hostile page cannot fill the rate limit or the lockout.
+
+---@type table<string, boolean>
+local allowedHostNames = {}
+
+local function loadAllowedHostNames()
+    local spec = type(GetConvar) == "function" and GetConvar("orvex_studio_host", "") or ""
+    local names = {}
+    for name in spec:gmatch("[^,%s]+") do names[name:lower()] = true end
+    return names
+end
+
+---@param header string|nil the Host header, with or without a port
+---@return string|nil host lower-case host name or IP literal, nil when malformed
+local function hostFromHeader(header)
+    if type(header) ~= "string" then return nil end
+    local value = header:lower()
+    return value:match("^%[([%x:%.]+)%]:?%d*$") or value:match("^([^:%[%]]+):?%d*$")
+end
+
+local function isHostAllowed(host)
+    if not host then return false end
+    return host == "localhost" or ipv4ToInteger(host) ~= nil or host:find(":", 1, true) ~= nil
+        or allowedHostNames[host] == true
 end
 
 -- ─── JSON encoder (minimal, for API responses) ────────────────────
@@ -710,17 +779,36 @@ local function securityHeaders(extra)
         ["X-Content-Type-Options"] = "nosniff",
         ["X-Frame-Options"] = "DENY",
         ["Referrer-Policy"] = "no-referrer",
+        ["Cross-Origin-Resource-Policy"] = "same-origin",
+        ["Cross-Origin-Opener-Policy"] = "same-origin",
     }
     for name, value in pairs(extra) do headers[name] = value end
     return headers
 end
 
-local function sendJson(res, status, payload, correlationId)
-    res.writeHead(status, securityHeaders({
+-- Responses that are not the page must never run or embed anything.
+local DENY_ALL_CSP = "default-src 'none'; frame-ancestors 'none'"
+
+---@param extraHeaders table<string, string>|nil
+local function sendJson(res, status, payload, correlationId, extraHeaders)
+    local headers = {
         ["Content-Type"] = "application/json; charset=utf-8",
+        ["Content-Security-Policy"] = DENY_ALL_CSP,
         ["X-Correlation-Id"] = correlationId,
-    }))
+    }
+    for name, value in pairs(extraHeaders or {}) do headers[name] = value end
+    res.writeHead(status, securityHeaders(headers))
     res.send(jsonEncode(payload))
+end
+
+---@param allowedMethods string[] sorted method names for the Allow header
+local function sendMethodNotAllowed(res, allowedMethods, correlationId)
+    local payload = { success = false, error = {
+        code = "METHOD_NOT_ALLOWED",
+        message = "This action is not available here.",
+        retryable = false,
+    } }
+    sendJson(res, 405, payload, correlationId, { Allow = table.concat(allowedMethods, ", ") })
 end
 
 local function sendError(res, thrown, context)
@@ -745,7 +833,10 @@ end
 -- Inactive Studio and refused addresses: reveal nothing and log nothing,
 -- so the public game port cannot be used to flood the console.
 local function sendSilentNotFound(res)
-    res.writeHead(404, securityHeaders({ ["Content-Type"] = "text/plain; charset=utf-8" }))
+    res.writeHead(404, securityHeaders({
+        ["Content-Type"] = "text/plain; charset=utf-8",
+        ["Content-Security-Policy"] = DENY_ALL_CSP,
+    }))
     res.send("Not Found")
 end
 
@@ -781,6 +872,17 @@ end
 
 local function isPageRoute(path) return path == "/" or path == "" end
 
+local PAGE_METHODS = { "GET", "HEAD" }
+
+local function isPageMethod(method) return method == "GET" or method == "HEAD" end
+
+-- Refused before any counting: see "Host and Fetch Metadata checks".
+local function isTrustedOrigin(headers)
+    if not isHostAllowed(hostFromHeader(headerValue(headers, "host"))) then return false end
+    local fetchSite = headerValue(headers, "sec-fetch-site")
+    return not (type(fetchSite) == "string" and fetchSite:lower() == "cross-site")
+end
+
 -- The header is the only accepted carrier for API calls. The query-string
 -- token is tolerated on the page route only, for the URL printed in the console.
 ---@return string|nil token
@@ -792,13 +894,11 @@ local function requestTokenFrom(req, path, params)
     return nil, false
 end
 
--- Only a supplied header token is a guess. Any web page can make the browser
--- load `/?token=x` cross-site, but cannot set X-Studio-Token without a CORS
--- preflight, so a query-string token never fills the lockout. A token-less
--- reload is not a guess either and must not lock the operator out.
-local function isTokenGuess(token, fromHeader)
-    return fromHeader and token ~= nil and token ~= ""
-end
+-- Only a supplied header token fills the lockout. Any web page can make the
+-- browser load `/?token=x`, but cannot set X-Studio-Token without a CORS
+-- preflight, so a query-string token only feeds its own, looser throttle.
+-- A token-less reload is not a guess and must not lock the operator out.
+local function isSuppliedToken(token) return token ~= nil and token ~= "" end
 
 local function hasRequestBody(method)
     return method == "POST" or method == "PUT" or method == "DELETE"
@@ -825,24 +925,33 @@ local function readRequestBody(req, onBody, onTooLarge)
     end)
 end
 
-local function dispatchApi(path, method, params, body)
-    if path == "/api/tables" and method == "GET" then return apiTables() end
-    local tableName = path:match("^/api/tables/([^/]+)/schema$")
-    if tableName and method == "GET" then return apiSchema(tableName) end
-    tableName = path:match("^/api/tables/([^/]+)/count$")
-    if tableName and method == "GET" then return apiCount(tableName) end
-    tableName = path:match("^/api/tables/([^/]+)/rows$")
-    if tableName and method == "GET" then return apiRows(tableName, params) end
-    if tableName and method == "POST" then return apiInsert(tableName, body) end
-    if tableName and method == "PUT" then return apiUpdate(tableName, body) end
-    if tableName and method == "DELETE" then return apiDelete(tableName, body) end
-    if path == "/api/connection" and method == "GET" then return apiConnection() end
-    error(Errors.new("NOT_FOUND", "Unknown Studio route"))
+-- Each handler receives (tableName, params, body); tableName is the route capture.
+local API_ROUTES = {
+    { pattern = "^/api/tables$", methods = { GET = function() return apiTables() end } },
+    { pattern = "^/api/tables/([^/]+)/schema$", methods = { GET = function(tn) return apiSchema(tn) end } },
+    { pattern = "^/api/tables/([^/]+)/count$", methods = { GET = function(tn) return apiCount(tn) end } },
+    { pattern = "^/api/tables/([^/]+)/rows$", methods = {
+        GET = function(tn, params) return apiRows(tn, params) end,
+        POST = function(tn, _, body) return apiInsert(tn, body) end,
+        PUT = function(tn, _, body) return apiUpdate(tn, body) end,
+        DELETE = function(tn, _, body) return apiDelete(tn, body) end,
+    } },
+    { pattern = "^/api/connection$", methods = { GET = function() return apiConnection() end } },
+}
+
+---@return table|nil route
+---@return string|nil tableName the table capture; the whole path on routes without one
+local function findApiRoute(path)
+    for _, route in ipairs(API_ROUTES) do
+        local matched = path:match(route.pattern)
+        if matched then return route, matched end
+    end
+    return nil, nil
 end
 
-local function respondToApi(res, path, method, params, body, context)
+local function respondToApi(res, handler, request, context)
     local stack
-    local ok, result = xpcall(function() return dispatchApi(path, method, params, body) end, function(thrown)
+    local ok, result = xpcall(function() return handler(request.tableName, request.params, request.body) end, function(thrown)
         stack = debug and debug.traceback and debug.traceback("", 2) or nil
         return thrown
     end)
@@ -851,77 +960,110 @@ local function respondToApi(res, path, method, params, body, context)
     sendError(res, result, context)
 end
 
-local function handleRequest(req, res)
-    if not studioActive then return sendSilentNotFound(res) end
-    local address = hostFromAddress(req.address)
-    if not isAddressAllowed(address) then return sendSilentNotFound(res) end
+local MAX_PATH_LENGTH = 2048
 
-    local correlationId = correlationIdFrom(req)
+---@return string|nil path nil when the request path exceeds MAX_PATH_LENGTH
+---@return table params the decoded query string
+local function parseRequestPath(rawPath)
+    if #rawPath > MAX_PATH_LENGTH then return nil, {} end
+    local path, queryString = rawPath:match("^([^?]*)%??(.*)$")
+    return path, parseQuery(queryString)
+end
+
+local function withQuiet(context, quiet)
+    return { correlationId = context.correlationId, route = context.route, method = context.method, quiet = quiet }
+end
+
+-- The lockout refuses every request, the valid token included: answering a
+-- right guess differently would let the guesser go on past the lockout.
+---@return boolean rejected true when a 429 was sent
+local function rejectLockedOut(res, address, context)
+    if not isLockedOut(address) then return false end
+    sendError(res, Errors.new("RATE_LIMITED", "Studio token lockout"), withQuiet(context, not claimLockoutReport(address)))
+    return true
+end
+
+-- Throttles apply to unauthenticated requests only, so token-less requests
+-- from a hostile page cannot shut a valid token out.
+---@return boolean rejected true when a 429 was sent
+local function rejectThrottled(res, address, context, queryTokenSupplied)
     local exceeded, firstRateRejection = exceedsRequestLimit(address)
     if exceeded then
-        sendError(res, Errors.new("RATE_LIMITED", "Studio request rate exceeded"), {
-            correlationId = correlationId, route = req.path, method = req.method, quiet = not firstRateRejection,
-        })
-        return
+        sendError(res, Errors.new("RATE_LIMITED", "Studio request rate exceeded"), withQuiet(context, not firstRateRejection))
+        return true
     end
-    if isLockedOut(address) then
-        sendError(res, Errors.new("RATE_LIMITED", "Studio token lockout"), {
-            correlationId = correlationId, route = req.path, method = req.method, quiet = not claimLockoutReport(address),
-        })
-        return
+    if queryTokenSupplied and isQueryTokenThrottled(address) then
+        sendError(res, Errors.new("RATE_LIMITED", "Studio query-string token throttled"), withQuiet(context, true))
+        return true
+    end
+    return false
+end
+
+local function rejectToken(res, address, context, token, fromHeader)
+    if isSuppliedToken(token) then
+        if fromHeader then registerFailure(address) else registerQueryTokenFailure(address) end
+    end
+    sendError(res, Errors.new("FORBIDDEN", "Invalid or missing Studio token"), context)
+end
+
+local function serveApi(req, res, path, params, context)
+    local route, tableName = findApiRoute(path)
+    if not route then return sendError(res, Errors.new("NOT_FOUND", "Unknown Studio route"), context) end
+    local handler = route.methods[context.method]
+    if not handler then return sendMethodNotAllowed(res, sortedKeys(route.methods), context.correlationId) end
+    if not hasRequestBody(context.method) then
+        return respondToApi(res, handler, { tableName = tableName, params = params }, context)
     end
 
-    local path = req.path or "/"
-    local method = req.method or "GET"
-    if #path > 2048 then
-        sendError(res, Errors.new("VALIDATION_ERROR", "Request path exceeds the size limit"), {
-            correlationId = correlationId, route = "[oversized]", method = method,
-        })
-        return
-    end
-
-    -- Parse query string
-    local queryString = ""
-    if path:find("?") then
-        queryString = path:match("%?(.+)$") or ""
-        path = path:match("^([^?]+)")
-    end
-    local params = parseQuery(queryString)
-
-    -- Token check
-    local requestToken, tokenFromHeader = requestTokenFrom(req, path, params)
-    if os.time() >= studioTokenExpiresAt then
-        studioActive = false
-        studioToken = nil
-        sendError(res, Errors.new("AUTHENTICATION_REQUIRED", "Studio token expired"), {
-            correlationId = correlationId, route = path, method = method,
-        })
-        return
-    end
-    if not constantTimeEquals(requestToken, studioToken) then
-        if isTokenGuess(requestToken, tokenFromHeader) then registerFailure(address) end
-        sendError(res, Errors.new("FORBIDDEN", "Invalid or missing Studio token"), {
-            correlationId = correlationId, route = path, method = method,
-        })
-        return
-    end
-    failedAttempts[address] = nil
-
-    if isPageRoute(path) then return sendStudioPage(res) end
-
-    local context = { correlationId = correlationId, route = path, method = method }
-    if not hasRequestBody(method) then return respondToApi(res, path, method, params, nil, context) end
-
-    -- The token was verified above: an unauthenticated body is never read.
+    -- The token was verified before: an unauthenticated body is never read.
     readRequestBody(req, function(rawBody)
         local body = jsonDecode(rawBody)
         if rawBody ~= "" and body == nil then
             return sendError(res, Errors.new("VALIDATION_ERROR", "Malformed JSON body"), context)
         end
-        respondToApi(res, path, method, params, body, context)
+        respondToApi(res, handler, { tableName = tableName, params = params, body = body }, context)
     end, function()
         sendError(res, Errors.new("VALIDATION_ERROR", "Studio request body exceeds the size limit"), context)
     end)
+end
+
+local function handleRequest(req, res)
+    if not studioActive then return sendSilentNotFound(res) end
+    local address = hostFromAddress(req.address)
+    if not isAddressAllowed(address) or not isTrustedOrigin(req.headers or {}) then return sendSilentNotFound(res) end
+
+    local method = req.method or "GET"
+    local path, params = parseRequestPath(req.path or "/")
+    local context = { correlationId = correlationIdFrom(req), route = path or "[oversized]", method = method }
+    local token, fromHeader = nil, false
+    if path then token, fromHeader = requestTokenFrom(req, path, params) end
+    if rejectLockedOut(res, address, context) then return end
+    local queryTokenSupplied = not fromHeader and isSuppliedToken(token)
+    -- A throttled query-string token is refused even when right, or the
+    -- answer would still tell a valid token from a wrong one.
+    local authenticated = constantTimeEquals(token, studioToken)
+        and not (queryTokenSupplied and isQueryTokenThrottled(address))
+    if not authenticated and rejectThrottled(res, address, context, queryTokenSupplied) then
+        -- A header guess still counts, or filling the rate limit first would
+        -- keep the lockout from ever engaging.
+        if fromHeader and isSuppliedToken(token) then registerFailure(address) end
+        return
+    end
+
+    if not path then
+        return sendError(res, Errors.new("VALIDATION_ERROR", "Request path exceeds the size limit"), context)
+    end
+    if os.time() >= studioTokenExpiresAt then
+        studioActive = false
+        studioToken = nil
+        return sendError(res, Errors.new("AUTHENTICATION_REQUIRED", "Studio token expired"), context)
+    end
+    if not authenticated then return rejectToken(res, address, context, token, fromHeader) end
+    failedAttempts[address] = nil
+
+    if not isPageRoute(path) then return serveApi(req, res, path, params, context) end
+    if not isPageMethod(method) then return sendMethodNotAllowed(res, PAGE_METHODS, context.correlationId) end
+    sendStudioPage(res)
 end
 
 -- ─── Register HTTP handler ─────────────────────────────────────────
@@ -935,8 +1077,10 @@ local function resetSession()
     studioToken = nil
     studioTokenExpiresAt = 0
     allowedAddresses = {}
+    allowedHostNames = {}
     failedAttempts = {}
     requestWindows = {}
+    queryTokenFailures = {}
 end
 
 -- Expiry is only applied when a request arrives: a session nobody used
@@ -979,6 +1123,7 @@ RegisterCommand("orvexstudio", function(source, args)
     prepareNonceSource(token)
     local allowListLabel
     allowedAddresses, allowListLabel = loadAllowList()
+    allowedHostNames = loadAllowedHostNames()
     studioToken = token
     studioTokenExpiresAt = os.time() + TOKEN_LIFETIME_SECONDS
     studioActive = true
@@ -996,6 +1141,7 @@ RegisterCommand("orvexstudio", function(source, args)
     print("")
     print("^2  Allowed addresses : ^6" .. (allowListLabel ~= "" and allowListLabel or "none") .. "^0 (convar orvex_studio_allow)")
     print("")
+    print("^3  Open it as localhost or by IP address: other host names need the convar orvex_studio_host.^0")
     print("^3  The allowlist and the lockout use the TCP peer address (req.address).^0")
     print("^3  Behind a reverse proxy on the same host every client looks like 127.0.0.1:^0")
     print("^3  the loopback default then admits everyone the proxy serves.^0")
