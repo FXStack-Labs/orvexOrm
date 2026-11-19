@@ -15,9 +15,9 @@
     "message": "Installation",
     "description": "The label of footer link with label=Installation linking to /docs/installation"
   },
-  "link.item.label.Premier pas": {
+  "link.item.label.Premiers pas": {
     "message": "Getting Started",
-    "description": "The label of footer link with label=Premier pas linking to /docs/getting-started"
+    "description": "The label of footer link with label=Premiers pas linking to /docs/getting-started"
   },
   "link.item.label.Exemples": {
     "message": "Examples",

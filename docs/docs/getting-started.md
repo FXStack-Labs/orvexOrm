@@ -86,7 +86,7 @@ end)
 ```
 
 :::tip[Ordre migrations / premières requêtes]
-Les threads tournent en parallèle : un handler peut s'exécuter avant la fin de `migrate()`. Si tes handlers ont besoin des tables, attends que les migrations soient terminées : un drapeau comme `ready` ci-dessus suffit. Tu peux aussi les lancer dans une ressource démarrée avant celle-ci.
+Les threads avancent en même temps : un handler peut s'exécuter avant la fin de `migrate()`. Si tes handlers ont besoin des tables, attends que les migrations soient terminées : un drapeau comme `ready` ci-dessus suffit. Tu peux aussi les lancer dans une ressource démarrée avant celle-ci.
 :::
 
 :::caution[playerConnecting]

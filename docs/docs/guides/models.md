@@ -34,7 +34,7 @@ Dans ton schéma, tu indiques le **type** de donnée de chaque colonne :
 | Type | Description | Exemple de valeur |
 |---|---|---|
 | `"string"` | Du texte | `"license:abc"`, `"police"` |
-| `"number"` | Un nombre | `500`, `3.14` |
+| `"number"` | Un nombre | `500`, `-20` |
 | `"float"` | Un nombre décimal (colonne `DOUBLE` avec `sync()`) | `19.99` |
 | `"boolean"` | Vrai ou faux | `true`, `false` |
 | `"json"` | Une table Lua (sauvegardée en JSON) | `{ x = 1, y = 2 }` |
@@ -150,7 +150,7 @@ Les noms de colonnes et de tables sont toujours entourés de backticks dans le S
 
 Le schéma (`fields`) n'est pas qu'une indication : une écriture avec une clé absente du schéma est **refusée** (`Unknown field 'x'`). Déclare toutes les colonnes que tu écris. Seules exceptions : `created_at` / `updated_at` avec `timestamps = true` et `deleted_at` avec `softDelete = true`, que l'ORM gère. Tes données ne peuvent pas les écrire : `deleted_at` jamais (utilise `delete()` / `restore()`), `created_at` / `updated_at` seulement avec `allowManagedColumns = true`. Voir [Validation](/docs/guides/validation#colonnes-inconnues).
 
-Chaque type doit être l'un de `string`, `number`, `boolean`, `json`, `auto`, `date`, `datetime`, `timestamp`. Un type inconnu (une faute de frappe comme `"int"` ou `"text"`) lève une erreur dès `OrvexORM.model(...)`, au lieu de désactiver la vérification de ce champ.
+Chaque type doit être l'un de `string`, `number`, `float`, `boolean`, `json`, `auto`, `date`, `datetime`, `timestamp`. Un type inconnu (une faute de frappe comme `"int"` ou `"text"`) lève une erreur dès `OrvexORM.model(...)`, au lieu de désactiver la vérification de ce champ.
 
 ## Toutes les options
 

@@ -90,9 +90,9 @@ print(name.value)  -- "My RP Server" (string)
 | | `"json"` | `"auto"` |
 |---|---|---|
 | Writing a table | Encodes to JSON | Encodes to JSON |
-| Writing a string | No conversion | No conversion |
+| Writing a string | Rejected by validation | Written as is |
 | Reading a JSON string | Decodes to table | Decodes to table |
-| Reading a regular string | Decodes to table (may break) | Stays a string |
+| Reading a regular string | Stays a string, with a warning | Stays a string |
 | Validation | Checks that it's a table | No strict validation |
 
 :::tip[Which one to choose?]

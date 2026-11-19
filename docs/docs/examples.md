@@ -138,7 +138,7 @@ RegisterCommand("mygarage", function(src)
     local vehicles = Vehicle.findAll({ owner = license, garage = "main" })
 
     for _, v in ipairs(vehicles) do
-        print(v.plate .. " — " .. v.model .. " (" .. v.fuel .. "% fuel)")
+        print(v.plate .. " — " .. v.model .. " (" .. v.fuel .. "% d'essence)")
     end
 end, false)
 

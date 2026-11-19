@@ -55,7 +55,7 @@ et le projet respecte le [versionnage sémantique](https://semver.org/lang/fr/).
 Version de corrections issue d'un audit complet (sécurité, exactitude du SQL, drivers, cache, Studio,
 documentation). La plupart des corrections sont invisibles pour un code correct ; les changements
 de comportement à vérifier avant de mettre à jour sont regroupés dans
-[Changements cassants](#changements-cassants).
+[Changements cassants](#changements-cassants-1).
 
 ### Changements cassants
 
@@ -177,7 +177,7 @@ de comportement à vérifier avant de mettre à jour sont regroupés dans
 - `instance:getAttribute(name)`.
 - `ORM.op(operateur, valeur)` / `OrvexBuilder.op` : conditions avec opérateur dans une table.
 - `OrvexAdapter.new(driver, opts?)` et son option `allowNonAtomicTransactions`.
-- Option de modèle `allowManagedColumns` (voir [Changements cassants](#changements-cassants)).
+- Option de modèle `allowManagedColumns` (voir [Changements cassants](#changements-cassants-1)).
 - `OrvexORM.op` et `OrvexOpMarker` déclarés dans `lib/types/orvexorm.d.lua`.
 - `OrvexMigration.migrate(migrations, adapter, resource?)` / `rollback(...)` : nom de ressource
   explicite (par défaut : `GetCurrentResourceName()`).

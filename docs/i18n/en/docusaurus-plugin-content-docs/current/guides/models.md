@@ -34,7 +34,7 @@ When defining your schema, you need to specify what **type** of data each column
 | Type | Description | Example value |
 |---|---|---|
 | `"string"` | Text | `"license:abc"`, `"police"` |
-| `"number"` | A number | `500`, `3.14` |
+| `"number"` | A number | `500`, `-20` |
 | `"float"` | A decimal number (`DOUBLE` column with `sync()`) | `19.99` |
 | `"boolean"` | True or false | `true`, `false` |
 | `"json"` | A Lua table (saved as JSON) | `{ x = 1, y = 2 }` |
@@ -150,7 +150,7 @@ Column and table names are always wrapped in backticks in the generated SQL: a `
 
 The schema (`fields`) is not just a hint: a write with a key missing from the schema is **rejected** (`Unknown field 'x'`). Declare every column you write. The only exceptions: `created_at` / `updated_at` with `timestamps = true` and `deleted_at` with `softDelete = true`, which the ORM manages. Your data cannot write them: never `deleted_at` (use `delete()` / `restore()`), `created_at` / `updated_at` only with `allowManagedColumns = true`. See [Validation](/docs/guides/validation#unknown-columns).
 
-Every type must be one of `string`, `number`, `boolean`, `json`, `auto`, `date`, `datetime`, `timestamp`. An unknown type (a typo such as `"int"` or `"text"`) raises an error from `OrvexORM.model(...)` on, instead of disabling the check for that field.
+Every type must be one of `string`, `number`, `float`, `boolean`, `json`, `auto`, `date`, `datetime`, `timestamp`. An unknown type (a typo such as `"int"` or `"text"`) raises an error from `OrvexORM.model(...)` on, instead of disabling the check for that field.
 
 ## All options
 

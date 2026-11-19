@@ -162,7 +162,7 @@ const config: Config = {
           items: [
             { label: 'Introduction', to: '/docs/introduction' },
             { label: 'Installation', to: '/docs/installation' },
-            { label: 'Premier pas', to: '/docs/getting-started' },
+            { label: 'Premiers pas', to: '/docs/getting-started' },
             { label: 'Exemples', to: '/docs/examples' },
           ],
         },

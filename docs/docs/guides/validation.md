@@ -46,7 +46,7 @@ User.create({
     money      = "beaucoup",   -- ❌ string au lieu de number
     job        = "police",
 })
--- Error: Field 'money': expected number, got string
+-- Error: [OrvexORM] Field 'money': expected number, got string
 ```
 
 ## Les types vérifiés
@@ -76,7 +76,7 @@ local User = ORM.model("users", {
 })
 
 User.create({ identifier = "license:abc", money = 500, bank = 1000 })
--- Error: Unknown field 'bank'
+-- Error: [OrvexORM] Unknown field 'bank'
 ```
 
 C'est voulu : une faute de frappe (`mony = 500`) ou un champ envoyé par le client ne se retrouve pas en SQL sans que tu le saches. Déclare donc toutes les colonnes que tu écris.
@@ -101,7 +101,7 @@ L'ORM les remplit toujours lui-même, et un hook `before*` garde le droit de les
 local User = ORM.model("users", { identifier = "string" }, { timestamps = true })
 
 User.create({ identifier = "license:abc", created_at = "2024-01-01 00:00:00" })
--- Error: create(): 'created_at' is stamped by the ORM (timestamps = true); set allowManagedColumns = true ...
+-- Error: [OrvexORM] create(): 'created_at' is stamped by the ORM (timestamps = true); set allowManagedColumns = true ...
 
 User.beforeCreate(function(data)
     data.updated_at = "2024-01-01 00:00:00"  -- OK : un hook peut les fixer
@@ -167,7 +167,7 @@ end)
 
 if not ok then
     print("Erreur de validation : " .. err)
-    -- "Erreur de validation : server.lua:12: Field 'identifier': expected string, got number"
+    -- "Erreur de validation : server.lua:12: [OrvexORM] Field 'identifier': expected string, got number"
 end
 ```
 
