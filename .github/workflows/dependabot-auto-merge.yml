@@ -1,9 +1,12 @@
 name: Dependabot auto-merge
 
 # Le mainteneur pousse directement sur main et ne suit pas les PR : celles de
-# Dependabot se mergent seules si les tests Lua, luacheck et la doc passent.
-# Une PR qui echoue reste ouverte (et l'alerte Discord la signale si le secret
-# DISCORD_ALERT_WEBHOOK existe).
+# Dependabot se mergent seules si les tests Lua, luacheck et la doc passent,
+# sauf les mises a jour majeures. Celles-ci peuvent changer les entrees d'une
+# action que test.yml et docs-check.yml n'executent pas (release.yml,
+# deploy-docs.yml) : elles restent ouvertes pour une relecture humaine.
+# Une PR qui echoue ou une majeure en attente est signalee par l'alerte Discord
+# si le secret DISCORD_ALERT_WEBHOOK existe.
 on:
   pull_request:
 
@@ -23,11 +26,28 @@ jobs:
     if: github.event.pull_request.user.login == 'dependabot[bot]'
     uses: ./.github/workflows/docs-check.yml
 
+  # Lecture seule : l'action lit les metadonnees de la PR, sans checkout.
+  # Pour une PR groupee, update-type est le plus fort changement du groupe.
+  metadata:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      update-type: ${{ steps.metadata.outputs.update-type }}
+    steps:
+      - name: Read Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@21025c705c08248db411dc16f3619e6b5f9ea21a # v2.5.0
+        with:
+          github-token: ${{ github.token }}
+
   # Seul job en ecriture : il n'execute aucun code de la PR, ni checkout ni
   # action tierce.
   merge:
-    needs: [lua, docs]
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    needs: [lua, docs, metadata]
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && needs.metadata.outputs.update-type != 'version-update:semver-major'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -72,9 +92,10 @@ jobs:
 
   # Sans checkout : le webhook ne cotoie aucun code de la PR. Le secret doit
   # aussi exister dans les secrets Dependabot, seuls visibles depuis ces runs.
+  # Une majeure saute le job merge (resultat skipped) : elle est signalee a part.
   alert:
-    needs: [lua, docs, merge]
-    if: ${{ !cancelled() && github.event.pull_request.user.login == 'dependabot[bot]' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    needs: [lua, docs, metadata, merge]
+    if: ${{ !cancelled() && github.event.pull_request.user.login == 'dependabot[bot]' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.metadata.outputs.update-type == 'version-update:semver-major') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -83,9 +104,15 @@ jobs:
           DISCORD_ALERT_WEBHOOK: ${{ secrets.DISCORD_ALERT_WEBHOOK }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_URL: ${{ github.event.pull_request.html_url }}
+          IS_MAJOR: ${{ needs.metadata.outputs.update-type == 'version-update:semver-major' }}
+          HAS_FAILURE: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: |
           [ -n "$DISCORD_ALERT_WEBHOOK" ] || exit 0
-          jq -n --arg content "⚠️ Auto-merge Dependabot bloque : $PR_TITLE"$'\n'"$PR_URL" \
+          reason="Auto-merge Dependabot bloque"
+          if [ "$IS_MAJOR" = "true" ] && [ "$HAS_FAILURE" != "true" ]; then
+            reason="Mise a jour majeure Dependabot a relire et fusionner a la main"
+          fi
+          jq -n --arg content "⚠️ $reason : $PR_TITLE"$'\n'"$PR_URL" \
             '{ content: $content, allowed_mentions: { parse: [] } }' \
             | curl --fail --silent --show-error --max-time 15 \
               --header "Content-Type: application/json" --data @- "$DISCORD_ALERT_WEBHOOK"

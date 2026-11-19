@@ -78,3 +78,26 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # Meme alerte que dependabot-auto-merge.yml : un redeploiement lance par le
+  # bot apres un merge Dependabot n'est suivi par personne. Sans checkout, le
+  # webhook ne cotoie aucun code du depot. Secret Actions DISCORD_ALERT_WEBHOOK ;
+  # sans lui, le job ne fait rien.
+  alert:
+    name: Alert on failure
+    needs: [build, deploy]
+    if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Post to Discord
+        env:
+          DISCORD_ALERT_WEBHOOK: ${{ secrets.DISCORD_ALERT_WEBHOOK }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TRIGGER: ${{ github.event_name }} (${{ github.actor }})
+        run: |
+          [ -n "$DISCORD_ALERT_WEBHOOK" ] || exit 0
+          jq -n --arg content "⚠️ Deploiement de la doc en echec, declenche par $TRIGGER"$'\n'"$RUN_URL" \
+            '{ content: $content, allowed_mentions: { parse: [] } }' \
+            | curl --fail --silent --show-error --max-time 15 \
+              --header "Content-Type: application/json" --data @- "$DISCORD_ALERT_WEBHOOK"

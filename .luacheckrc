@@ -78,6 +78,3 @@ files["tests/**"] = {
 
 -- First-value extraction from a SHOW TABLES row: the loop runs once on purpose.
 files["lib/studio.lua"] = { ignore = { "512" } }
-
--- TODO: remove once the unused `Helpers` import is dropped from core/transaction.lua.
-files["core/transaction.lua"] = { ignore = { "211/Helpers" } }

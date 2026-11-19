@@ -14,7 +14,8 @@
             "GetConvar", "GetConvarInt", "GetResourceMetadata", "GetResourcePath",
             "GetCurrentResourceName", "LoadResourceFile", "SaveResourceFile",
             "SetHttpHandler", "RegisterCommand", "IsPlayerAceAllowed",
-            "AddEventHandler", "RegisterNetEvent", "TriggerEvent", "GetGameTimer"
+            "AddEventHandler", "RegisterNetEvent", "TriggerEvent", "GetGameTimer",
+            "GetNumResourceMetadata", "GetResourceState", "IsDuplicityVersion"
         ],
         "disable": ["lowercase-global"]
     },

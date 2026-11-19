@@ -1,7 +1,8 @@
 # Mainteneur seul : une PR groupee par ecosysteme et par semaine pour les mises a
 # jour mineures/patch ; les majeures restent separees pour qu'une qui casse ne
-# bloque pas les autres. Toutes les PR se mergent seules si les controles passent
-# (dependabot-auto-merge.yml).
+# bloque pas les autres. Les PR mineures et correctives se mergent seules si les
+# controles passent ; les majeures attendent une relecture humaine et sont
+# signalees sur Discord (dependabot-auto-merge.yml).
 version: 2
 
 updates:
