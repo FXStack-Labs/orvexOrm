@@ -939,9 +939,19 @@ function fieldValue(column, row) {
     return row[column.Field] != null ? row[column.Field] : '';
 }
 
+// tinyint(1) often stores a grade or an enum (0 to 5, -1…): only a value a
+// checkbox can show back unchanged gets one, anything else is a number.
+const CHECKBOX_VALUES = new Set(['', '0', '1', 'true', 'false']);
+function fitsCheckbox(value) { return value == null || CHECKBOX_VALUES.has(String(value)); }
+function inputTypeFor(column, value) {
+    const type = getInputType(column.Type);
+    return type === 'checkbox' && !fitsCheckbox(value) ? 'number' : type;
+}
+
 function buildInput(column, value, inputId) {
     const common = { id: inputId, dataset: { col: column.Field } };
-    switch (getInputType(column.Type)) {
+    const type = inputTypeFor(column, value);
+    switch (type) {
         case 'checkbox':
             return h('input', { ...common, type: 'checkbox', checked: value == 1 });
         case 'textarea':
@@ -949,7 +959,7 @@ function buildInput(column, value, inputId) {
         case 'enum':
             return h('select', common, getEnumValues(column.Type).map(v => h('option', { value: v, selected: v === String(value) }, v)));
         default:
-            return h('input', { ...common, type: getInputType(column.Type), value: String(value) });
+            return h('input', { ...common, type, value: String(value) });
     }
 }
 
@@ -1001,6 +1011,16 @@ function collectFormData() {
     return { data, nulls };
 }
 
+// Only what the operator changed is sent: a column the game server updated
+// while the editor was open keeps its new value instead of the one shown.
+function changedFormData(current, initial) {
+    const wasNull = new Set(initial.nulls);
+    const data = Object.fromEntries(Object.entries(current.data)
+        .filter(([c, v]) => wasNull.has(c) || initial.data[c] !== v));
+    const nulls = current.nulls.filter(c => !wasNull.has(c));
+    return { data, nulls };
+}
+
 /* ─── Modals ────────────────────────────────────────────────────── */
 
 let modalTrigger = null;
@@ -1027,6 +1047,8 @@ function openModal({ title, body, footer, narrow = false }) {
 }
 
 let editingRow = null;
+// The form as editingRow filled it, read back like a submit would read it.
+let editingSnapshot = null;
 function openAddModal() {
     editingRow = null;
     openModal({
@@ -1042,11 +1064,13 @@ function openEditModal(row) {
         body: buildForm(row),
         footer: [modalButton('Cancel', 'btn btn-ghost', 'close-modal'), modalButton('Save changes', 'btn btn-primary', 'submit-edit')],
     });
+    editingSnapshot = collectFormData();
 }
 function closeModal() {
     const o = document.querySelector('.modal-overlay');
     if (o) o.remove();
     editingRow = null;
+    editingSnapshot = null;
     if (modalTrigger && document.contains(modalTrigger)) modalTrigger.focus();
     modalTrigger = null;
 }
@@ -1083,8 +1107,12 @@ async function executeDelete() {
         await api('/api/tables/' + encodeURIComponent(currentTable) + '/rows', { method: 'DELETE', body: JSON.stringify({ pk: primaryKeyOf(row) }) });
         toast('Row deleted');
         loadRows();
-    } catch (e) { /* api() already reports a safe, deduplicated error. */ }
+    } catch (e) { if (isRowGone(e)) loadRows(); }
 }
+
+// api() has already reported the error. A NOT_FOUND write means the row was
+// deleted or its key changed since the grid loaded: show the current rows.
+function isRowGone(error) { return error.code === 'NOT_FOUND'; }
 
 async function submitAdd() {
     const { data, nulls } = collectFormData();
@@ -1097,14 +1125,23 @@ async function submitAdd() {
 }
 
 async function submitEditCurrent() {
-    if (!editingRow || !currentPK.length) return;
-    const { data, nulls } = collectFormData();
+    if (!editingRow || !editingSnapshot || !currentPK.length) return;
+    const { data, nulls } = changedFormData(collectFormData(), editingSnapshot);
+    if (!Object.keys(data).length && !nulls.length) {
+        toast('No changes to save');
+        closeModal();
+        return;
+    }
     try {
         await api('/api/tables/' + encodeURIComponent(currentTable) + '/rows', { method: 'PUT', body: JSON.stringify({ pk: primaryKeyOf(editingRow), data, nulls }) });
         toast('Row updated');
         closeModal();
         loadRows();
-    } catch (e) { /* api() already reports a safe, deduplicated error. */ }
+    } catch (e) {
+        if (!isRowGone(e)) return;
+        closeModal();
+        loadRows();
+    }
 }
 
 /* ─── Event wiring (no inline handlers: CSP forbids them) ───────── */

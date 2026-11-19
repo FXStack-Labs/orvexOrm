@@ -133,11 +133,20 @@ local function distinctCharacterCount(text)
     return count
 end
 
+-- A token is periodic when it repeats its own prefix of length k (k at most
+-- half its length), a trailing partial copy included: "0123456789" x 4.
+local function isPeriodic(token)
+    for period = 1, #token // 2 do
+        if token:sub(period + 1) == token:sub(1, #token - period) then return true end
+    end
+    return false
+end
+
 -- Upper bound of the entropy a token can carry: length * log2(alphabet used).
--- It rejects short, repetitive or tiny-alphabet tokens; `openssl rand -hex 32`
+-- It rejects short, periodic or tiny-alphabet tokens; `openssl rand -hex 32`
 -- (64 hex chars, ~256 bits) and `openssl rand -base64 32` pass comfortably.
 local function isStrongToken(token)
-    if #token < MIN_TOKEN_LENGTH then return false end
+    if #token < MIN_TOKEN_LENGTH or isPeriodic(token) then return false end
     local distinct = distinctCharacterCount(token)
     if distinct < MIN_TOKEN_DISTINCT_CHARACTERS then return false end
     return #token * math.log(distinct, 2) >= MIN_TOKEN_ENTROPY_BITS
@@ -596,6 +605,15 @@ local function appendAll(target, source)
     return target
 end
 
+local function rowNotFound()
+    error(Errors.new("NOT_FOUND", "No row matches the primary key"))
+end
+
+local function rowExists(tn, whereClause, keyValues)
+    local rows = dbQuery("SELECT 1 FROM " .. tn .. " WHERE " .. whereClause .. " LIMIT 1", keyValues)
+    return type(rows) == "table" and rows[1] ~= nil
+end
+
 -- The insert body is either the row itself, or { data = row, nulls = {...} }.
 -- A legacy row cannot hold a table value, so a table `data` is unambiguous.
 local function insertPayload(body)
@@ -629,6 +647,9 @@ local function apiUpdate(tableName, body)
 
     local sql = "UPDATE " .. tn .. " SET " .. table.concat(setClauses, ", ") .. " WHERE " .. whereClause .. " LIMIT 1"
     local affected = dbExecute(sql, appendAll(write.values, keyValues))
+    -- Some drivers count changed rows, not matched ones: an UPDATE that writes
+    -- the values already stored reports 0, so probe before calling it missing.
+    if affected == 0 and not rowExists(tn, whereClause, keyValues) then rowNotFound() end
     return { success = true, affectedRows = affected }
 end
 
@@ -638,6 +659,7 @@ local function apiDelete(tableName, body)
 
     local whereClause, keyValues = primaryKeyMatch(body)
     local affected = dbExecute("DELETE FROM " .. tn .. " WHERE " .. whereClause .. " LIMIT 1", keyValues)
+    if affected == 0 then rowNotFound() end
     return { success = true, affectedRows = affected }
 end
 
@@ -761,11 +783,21 @@ local function isPageRoute(path) return path == "/" or path == "" end
 
 -- The header is the only accepted carrier for API calls. The query-string
 -- token is tolerated on the page route only, for the URL printed in the console.
+---@return string|nil token
+---@return boolean fromHeader true when the token came from X-Studio-Token
 local function requestTokenFrom(req, path, params)
     local token = headerValue(req.headers or {}, "x-studio-token")
-    if token then return token end
-    if isPageRoute(path) then return params.token end
-    return nil
+    if token then return token, true end
+    if isPageRoute(path) then return params.token, false end
+    return nil, false
+end
+
+-- Only a supplied header token is a guess. Any web page can make the browser
+-- load `/?token=x` cross-site, but cannot set X-Studio-Token without a CORS
+-- preflight, so a query-string token never fills the lockout. A token-less
+-- reload is not a guess either and must not lock the operator out.
+local function isTokenGuess(token, fromHeader)
+    return fromHeader and token ~= nil and token ~= ""
 end
 
 local function hasRequestBody(method)
@@ -857,7 +889,7 @@ local function handleRequest(req, res)
     local params = parseQuery(queryString)
 
     -- Token check
-    local requestToken = requestTokenFrom(req, path, params)
+    local requestToken, tokenFromHeader = requestTokenFrom(req, path, params)
     if os.time() >= studioTokenExpiresAt then
         studioActive = false
         studioToken = nil
@@ -867,9 +899,7 @@ local function handleRequest(req, res)
         return
     end
     if not constantTimeEquals(requestToken, studioToken) then
-        -- Only a supplied token is a guess: a reload after the page dropped
-        -- the token from its URL must not lock the operator out.
-        if requestToken ~= nil and requestToken ~= "" then registerFailure(address) end
+        if isTokenGuess(requestToken, tokenFromHeader) then registerFailure(address) end
         sendError(res, Errors.new("FORBIDDEN", "Invalid or missing Studio token"), {
             correlationId = correlationId, route = path, method = method,
         })
@@ -900,6 +930,21 @@ SetHttpHandler(handleRequest)
 
 -- ─── Console command ───────────────────────────────────────────────
 
+local function resetSession()
+    studioActive = false
+    studioToken = nil
+    studioTokenExpiresAt = 0
+    allowedAddresses = {}
+    failedAttempts = {}
+    requestWindows = {}
+end
+
+-- Expiry is only applied when a request arrives: a session nobody used
+-- after its lifetime is still flagged active, but it is over.
+local function isSessionLive()
+    return studioActive and os.time() < studioTokenExpiresAt
+end
+
 RegisterCommand("orvexstudio", function(source, args)
     if source ~= 0 then
         print("^1[OrvexORM Studio] Console only.^0")
@@ -913,20 +958,16 @@ RegisterCommand("orvexstudio", function(source, args)
             print("^1[OrvexORM Studio] Not running.^0")
             return
         end
-        studioActive = false
-        studioToken = nil
-        studioTokenExpiresAt = 0
-        allowedAddresses = {}
-        failedAttempts = {}
-        requestWindows = {}
+        resetSession()
         print("^2[OrvexORM Studio]^0 Studio stopped.")
         return
     end
 
-    if studioActive then
+    if isSessionLive() then
         print("^3[OrvexORM Studio] Already running. Use 'orvexstudio stop' to stop.^0")
         return
     end
+    resetSession()
 
     -- Activate
     local token, tokenError = generateToken()

@@ -31,6 +31,10 @@ json = require("tests.support.json")
 local sentQueries = {}
 local failNextWrite = false
 local describedRows = {}
+-- What the driver reports for the next write, and whether a row matches
+-- the existence probe the Studio sends after an UPDATE that touched none.
+local affectedRowsResult = 1
+local existingRows = {}
 
 local function recordQuery(sql, params)
     sentQueries[#sentQueries + 1] = { sql = sql, params = params or {} }
@@ -42,6 +46,7 @@ OrvexORM = {
         if sql == "SHOW TABLES" then return { { Tables_in_test = "users" } } end
         if sql:find("^SELECT %*") then return tableRows end
         if sql:find("^DESCRIBE ") then return describedRows end
+        if sql:find("^SELECT 1 FROM ") then return existingRows end
         return {}
     end,
     rawExec = function(sql, params)
@@ -50,7 +55,7 @@ OrvexORM = {
             failNextWrite = false
             error("Duplicate entry 'secret' for key 'PRIMARY'")
         end
-        return 1
+        return affectedRowsResult
     end,
 }
 
@@ -681,6 +686,118 @@ local noTokenOutput = capturePrints(function()
 end)
 check(request("/api/connection", "GET", AUTH).status == 404, "without /dev/urandom an unconfigured token still refuses activation")
 check(noTokenOutput:find("openssl rand -hex 32", 1, true) ~= nil, "the token refusal still explains how to configure one")
+
+-- ─── Writes that match no row ───────────────────────────────────────
+
+print("\n== Studio writes that match no row ==")
+
+startStudio()
+
+local function writeTo(method, body)
+    sentQueries = {}
+    local response = request("/api/tables/users/rows", method, AUTH, json.encode(body))
+    return response, (response.body and json.decode(response.body)) or {}
+end
+
+affectedRowsResult = 0
+existingRows = {}
+local missingUpdate, missingUpdateBody = writeTo("PUT", { pk = "id", pkValue = 99, data = { name = "x" } })
+check(missingUpdate.status == 404, "an update that matches no row answers 404")
+check(missingUpdateBody.error and missingUpdateBody.error.code == "NOT_FOUND", "the missing-row update uses the NOT_FOUND error format")
+check(lastQuery().sql == "SELECT 1 FROM `users` WHERE `id` = ? LIMIT 1", "an update that touched no row probes for the row")
+check(lastQuery().params[1] == 99, "the existence probe binds the primary key")
+
+existingRows = { { ["1"] = 1 } }
+local unchangedUpdate, unchangedBody = writeTo("PUT", { pk = "id", pkValue = 3, data = { name = "same" } })
+check(unchangedUpdate.status == 200, "an update that changes nothing on an existing row still succeeds")
+check(unchangedBody.affectedRows == 0, "the unchanged update reports the driver's affected rows")
+
+existingRows = {}
+local missingDelete, missingDeleteBody = writeTo("DELETE", { pk = "id", pkValue = 99 })
+check(missingDelete.status == 404, "a delete that matches no row answers 404")
+check(missingDeleteBody.error and missingDeleteBody.error.code == "NOT_FOUND", "the missing-row delete uses the NOT_FOUND error format")
+check(#sentQueries == 1, "a delete that matches no row sends no extra query")
+
+affectedRowsResult = 1
+local foundDelete = writeTo("DELETE", { pk = "id", pkValue = 3 })
+check(foundDelete.status == 200, "a delete that removes a row still succeeds")
+local foundUpdate = writeTo("PUT", { pk = "id", pkValue = 3, data = { name = "new" } })
+check(foundUpdate.status == 200 and #sentQueries == 1, "an update that changes a row sends no existence probe")
+
+local pageHtml = readFile("studio.html")
+
+-- ─── Editor sends only what changed ─────────────────────────────────
+-- The page logic runs in a browser; these checks pin the wiring in place.
+
+print("\n== Studio editor payload ==")
+
+local function functionBody(source, name)
+    return source:match("\nfunction " .. name .. "%(.-\n}") or source:match("\nasync function " .. name .. "%(.-\n}") or ""
+end
+
+local submitEdit = functionBody(pageHtml, "submitEditCurrent")
+check(submitEdit:find("changedFormData(collectFormData(), editingSnapshot)", 1, true) ~= nil,
+    "the editor sends only the columns that differ from the row it opened")
+check(submitEdit:find("No changes to save", 1, true) ~= nil, "an edit that changes nothing sends no request")
+check(functionBody(pageHtml, "openEditModal"):find("editingSnapshot = collectFormData()", 1, true) ~= nil,
+    "the editor snapshots the form as the row filled it")
+check(functionBody(pageHtml, "buildInput"):find("inputTypeFor(column, value)", 1, true) ~= nil,
+    "a tinyint(1) holding something other than 0, 1 or NULL is edited as a number")
+check(functionBody(pageHtml, "isRowGone"):find("'NOT_FOUND'", 1, true) ~= nil,
+    "the page recognises a write on a row that no longer exists")
+check(submitEdit:find("if (!isRowGone(e)) return;\n        closeModal();\n        loadRows();", 1, true) ~= nil,
+    "an update on a vanished row closes the editor and reloads the rows")
+local deleteBody = functionBody(pageHtml, "executeDelete")
+check(deleteBody:find("if (isRowGone(e)) loadRows();", 1, true) ~= nil,
+    "a delete on a vanished row reloads the rows")
+local _, deleteCloseCount = deleteBody:gsub("closeModal%(%)", "")
+check(deleteCloseCount == 1,
+    "a late NOT_FOUND on a delete does not close a modal opened since")
+
+-- ─── Lockout from cross-site requests ───────────────────────────────
+
+print("\n== Studio lockout from cross-site requests ==")
+
+startStudio()
+local crossSite
+for _ = 1, 6 do crossSite = request("/?token=" .. string.rep("b", 64), "GET", {}, nil, "127.0.0.1:2") end
+check(crossSite.status == 403, "a wrong query-string token on the page route still answers 403")
+check(request("/api/connection", "GET", AUTH, nil, "127.0.0.1:2").status == 200,
+    "wrong query-string tokens do not lock the address out")
+for _ = 1, 5 do request("/?token=x", "GET", BAD_TOKEN, nil, "127.0.0.1:3") end
+check(request("/api/connection", "GET", AUTH, nil, "127.0.0.1:3").status == 429,
+    "wrong X-Studio-Token headers still lock the address out")
+
+-- ─── Periodic configured tokens ─────────────────────────────────────
+
+print("\n== Studio periodic configured tokens ==")
+
+for label, periodicToken in pairs({
+    ["a repeated digit run"] = string.rep("0123456789", 4),
+    ["a repeated keyboard run with a partial tail"] = string.rep("qwertyuiop", 4) .. "qwer",
+    ["two copies of a 16-character pattern"] = string.rep("a1b2c3d4e5f6g7h8", 2),
+}) do
+    activationOutput(periodicToken)
+    check(request("/api/connection", "GET", { ["x-studio-token"] = periodicToken }).status == 404,
+        "Studio refuses to start with " .. label)
+end
+
+-- ─── Restart after expiry ───────────────────────────────────────────
+
+print("\n== Studio restart after expiry ==")
+
+local clockTime = os.time
+local frozenNow = clockTime()
+os.time = function(t) if t then return clockTime(t) end return frozenNow end
+startStudio()
+frozenNow = frozenNow + 1800
+local restartOutput = capturePrints(function() studioCommand(0, {}) end)
+check(restartOutput:find("Already running", 1, true) == nil, "an expired session does not block orvexstudio")
+check(restartOutput:find("?token=", 1, true) ~= nil, "orvexstudio starts a new session once the previous one expired")
+check(request("/api/connection", "GET", AUTH).status == 200, "the restarted session answers")
+local stillRunning = capturePrints(function() studioCommand(0, {}) end)
+check(stillRunning:find("Already running", 1, true) ~= nil, "a live session still answers Already running")
+os.time = clockTime
 
 -- ─── JSON encoder ───────────────────────────────────────────────────
 
