@@ -211,4 +211,113 @@ local joined = User.query():innerJoin("vehicles", "vehicles.owner", "users.ident
 T.match(dbLog[1].sql, "^SELECT `users`%.%*", "first() over a join emits `users`.*")
 T.eq(joined.id, 2, "the instance is built from the main table's row")
 
+-- ─── Empty where tables ────────────────────────────────────────────
+
+T.section("An explicit empty where is refused")
+
+-- `{ discord = nil }` is `{}` in Lua: a lookup on a missing identifier
+-- must not silently match every row.
+local missing = nil
+local emptyWheres = {
+    { "find", function() Account.find({ identifier = missing }) end },
+    { "findAll", function() Account.findAll({}) end },
+    { "findOrFail", function() Account.findOrFail({}) end },
+    { "first", function() Account.first({}) end },
+    { "exists", function() Account.exists({}) end },
+    { "count", function() Account.count({}) end },
+    { "pluck", function() Account.pluck("money", {}) end },
+    { "sum", function() Account.sum("money", {}) end },
+    { "max", function() Account.max("money", {}) end },
+    { "countByRelation", function() User.countByRelation("posts", {}) end },
+    { "where", function() Account.query():where({}) end },
+    { "orWhere", function() Account.query():orWhere({}) end },
+}
+for _, entry in ipairs(emptyWheres) do
+    rejects(entry[2], entry[1] .. "() refuses an empty where", entry[1] .. "(): empty where")
+end
+rejects(function() Account.findOrCreate({}, { money = 1 }) end, "findOrCreate() refuses an empty where", "findOrCreate")
+rejects(function() Account.updateOrCreate({}, { money = 1 }) end, "updateOrCreate() refuses an empty where", "updateOrCreate")
+
+-- `false` (or any non-table) is no "omitted where" either.
+local notTables = {
+    { "find", function() Account.find(false) end },
+    { "findAll", function() Account.findAll(false) end },
+    { "findOrFail", function() Account.findOrFail("x") end },
+    { "count", function() Account.count(false) end },
+    { "first", function() Account.first(0) end },
+    { "exists", function() Account.exists(false) end },
+    { "sum", function() Account.sum("money", false) end },
+    { "countByRelation", function() User.countByRelation("posts", false) end },
+}
+for _, entry in ipairs(notTables) do
+    rejects(entry[2], entry[1] .. "() refuses a where that is not a table", entry[1] .. "(): where must be a table")
+end
+
+reset()
+Account.find()
+T.match(dbLog[1].sql, "^SELECT %* FROM `accounts` LIMIT 1$", "find() without a where reads the first row")
+reset()
+Account.all()
+T.match(dbLog[1].sql, "^SELECT %* FROM `accounts`$", "all() reads every row")
+reset()
+Account.findAll()
+T.eq(#dbLog, 1, "findAll() without a where is allowed")
+reset()
+mockResults[1] = { { n = 3 } }
+Account.count()
+T.eq(#dbLog, 1, "count() without a where is allowed")
+
+-- ─── Declared column types ─────────────────────────────────────────
+
+T.section("Where values must match the declared column type")
+
+local Code = ORM.model("codes", {
+    id = "number", code = "string", active = "boolean", meta = "json", any = "auto", used_at = "datetime",
+})
+
+local typed = {
+    { "find", function() Code.find({ code = 0 }) end, "expected string, got number" },
+    { "findAll", function() Code.findAll({ id = "1abc" }) end, "expected number, got string" },
+    { "findAll op", function() Code.findAll({ id = ORM.op(">", "1e3") }) end, "expected number, got string" },
+    { "findAll IN", function() Code.findAll({ code = ORM.op("IN", { "a", 0 }) }) end, "expected string, got number" },
+    { "update", function() Code.update({ active = true }, { code = 0 }) end, "expected string, got number" },
+    { "delete", function() Code.delete({ code = true }) end, "expected string, got boolean" },
+    { "forceDelete", function() Code.forceDelete({ id = "x" }) end, "expected number, got string" },
+    { "increment", function() Code.increment("id", 1, { code = 0 }) end, "expected string, got number" },
+    { "findOrCreate", function() Code.findOrCreate({ code = 0 }) end, "expected string, got number" },
+    { "updateOrCreate", function() Code.updateOrCreate({ code = 0 }, { id = 1 }) end, "expected string, got number" },
+    { "count", function() Code.count({ code = 0 }) end, "expected string, got number" },
+    { "exists", function() Code.exists({ used_at = 0 }) end, "expected string, got number" },
+    { "query where", function() Code.query():where("code", true) end, "expected string, got boolean" },
+    { "query where op", function() Code.query():where("code", "=", 0) end, "expected string, got number" },
+    { "query orWhere", function() Code.query():orWhere("codes.code", 0) end, "expected string, got number" },
+    { "query whereIn", function() Code.query():whereIn("id", { 1, "2 OR 1" }) end, "expected number, got string" },
+    { "query whereBetween", function() Code.query():whereBetween("id", "01", 5) end, "expected number, got string" },
+    { "query after", function() Code.query():after("id", "0x5") end, "expected number, got string" },
+    { "query before", function() Code.query():before("code", 5) end, "expected string, got number" },
+    { "find qualified", function() Code.find({ ["codes.code"] = 0 }) end, "expected string, got number" },
+    { "update qualified", function() Code.update({ active = true }, { ["codes.code"] = 0 }) end,
+        "expected string, got number" },
+    { "delete qualified", function() Code.delete({ ["codes.id"] = "x" }) end, "expected number, got string" },
+}
+for _, entry in ipairs(typed) do
+    rejects(entry[2], entry[1] .. " checks the declared type", entry[3])
+end
+
+local function accepts(fn, message)
+    reset()
+    local ok, err = pcall(fn)
+    T.check(ok, message .. (ok and "" or (": " .. tostring(err))))
+end
+accepts(function() Code.find({ code = "0", id = 1 }) end, "matching types pass")
+accepts(function() Code.findAll({ id = "12" }) end, "a number column accepts a decimal string (BIGINT read back)")
+accepts(function() Code.query():whereIn("id", { "1", 2.5, "-3.25" }):get() end, "whereIn accepts decimal strings")
+accepts(function() Code.findAll({ active = 1 }) end, "a boolean column accepts 0 / 1")
+accepts(function() Code.findAll({ active = false }) end, "a boolean column accepts a boolean")
+accepts(function() Code.findAll({ any = 3, meta = "x" }) end, "auto and json columns are not checked")
+accepts(function() Code.findAll({ undeclared = 3 }) end, "an undeclared column is left to the database")
+accepts(function() Code.query():whereLike("id", "%5%"):get() end, "LIKE patterns are not type-checked")
+accepts(function() Code.query():where({ used_at = ORM.op("IS NOT", "NULL") }):get() end, "IS NULL is not type-checked")
+accepts(function() Code.query():where("other.code", 0):get() end, "a column of another table is not checked")
+
 T.finish()

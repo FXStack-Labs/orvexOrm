@@ -171,4 +171,38 @@ local _, ensureError = pcall(HelpersLib.ensure, false, "check failed")
 T.eq(tostring(ensureError):find("[OrvexORM] check failed", 1, true) ~= nil, true,
     "Helpers.ensure adds the [OrvexORM] prefix")
 
+-- ─── Statement verbs skip comments ─────────────────────────────────
+
+do
+    local Helpers     = require("utils.helpers")
+
+
+    T.section("SqlVerb / isReadStatement skip comments")
+
+    T.eq(Helpers.sqlVerb("/* bans */ SELECT * FROM bans"), "SELECT", "sqlVerb skips a block comment")
+    T.eq(Helpers.sqlVerb("-- note\nSELECT 1"), "SELECT", "sqlVerb skips a -- comment")
+    T.eq(Helpers.sqlVerb("# note\n  (SELECT 1)"), "SELECT", "sqlVerb skips a # comment")
+    T.eq(Helpers.sqlVerb("/* a */ -- b\n/* c */ DELETE FROM t"), "DELETE", "sqlVerb skips several comments")
+    T.eq(Helpers.sqlVerb("/*! UPDATE t SET a = 1 */ SELECT 1"), nil, "sqlVerb does not skip an executable comment")
+    T.eq(Helpers.sqlVerb("/*M!100000 INSERT INTO t VALUES (1) */ SELECT 1"), nil,
+        "sqlVerb does not skip a MariaDB executable comment")
+    T.eq(Helpers.isReadStatement("/*M!100000 DELETE FROM t */ SELECT 1"), false,
+        "a MariaDB executable comment is not routed as a read")
+    T.eq(Helpers.sqlVerb("/*M note */ SELECT 1"), "SELECT", "a comment starting with M is still skipped")
+    T.eq(Helpers.sqlVerb("/* unterminated SELECT"), nil, "sqlVerb: nil for an unterminated comment")
+    T.eq(Helpers.sqlVerb("WITH x AS (SELECT 1) UPDATE t SET a = 1"), "WITH", "sqlVerb still reports WITH")
+
+    T.eq(Helpers.isReadStatement("/* bans */ SELECT * FROM bans"), true, "a commented SELECT is a read")
+    T.eq(Helpers.isReadStatement("CALL get_users()"), true, "CALL is a read")
+    T.eq(Helpers.isReadStatement("WITH x AS (SELECT id FROM t) SELECT * FROM x"), true, "WITH ... SELECT is a read")
+    T.eq(Helpers.isReadStatement("WITH x AS (SELECT id FROM t) UPDATE t JOIN x USING (id) SET a = 1"), false,
+        "WITH ... UPDATE is a write")
+    T.eq(Helpers.isReadStatement("WITH RECURSIVE `update` (n) AS (SELECT 1) DELETE FROM t WHERE id IN (SELECT n FROM `update`)"),
+        false, "WITH ... DELETE is a write, quoted names ignored")
+    T.eq(Helpers.isReadStatement("WITH x AS (SELECT 'it\\'s') SELECT * FROM x"), true,
+        "WITH whose statement verb cannot be told stays a read, as before")
+    T.eq(Helpers.isReadStatement("UPDATE t SET a = 1"), false, "UPDATE is a write")
+    T.eq(Helpers.isReadVerb("CALL"), false, "isReadVerb keeps CALL out (cache invalidation flushes for procedures)")
+end
+
 T.finish()

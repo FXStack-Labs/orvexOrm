@@ -174,7 +174,7 @@ assertErrors(function()
     User.find({ id = 1 }, { select = { "id, (SELECT GROUP_CONCAT(name) FROM users) AS id" } })
 end, "find rejects an expression in select")
 assertErrors(function()
-    User.findAll({}, { select = { "name FROM users; --" } })
+    User.all({ select = { "name FROM users; --" } })
 end, "findAll rejects an expression in select")
 
 db:reset()
@@ -295,7 +295,7 @@ db.queue = {
         { id = 10, name = "admin", __pivot_fk = 2 },
     },
 }
-local loaded = User.findAll({}, { include = { "roles" } })
+local loaded = User.all({ include = { "roles" } })
 assertEq(#db.log, 2, "belongsToMany include runs a single query")
 assertContains(db.log[2].sql, "SELECT `roles`.*, `role_user`.`user_id` AS __pivot_fk FROM `roles`",
     "belongsToMany include selects the pivot key")
@@ -429,11 +429,11 @@ assertEq(db.log[1].sql, "DELETE FROM `role_user` WHERE `role_id` = ? AND `user_i
 print("\n== findOpts.select string ==")
 
 db:reset()
-User.findAll({}, { select = "name, job" })
+User.all({ select = "name, job" })
 assertEq(db.log[1].sql, "SELECT `name`, `job`, `id` FROM `users`", "select accepts a comma-separated string")
-assertErrors(function() User.findAll({}, { select = "name, (SELECT 1) AS x" }) end,
+assertErrors(function() User.all({ select = "name, (SELECT 1) AS x" }) end,
     "select string entries must be plain identifiers")
-assertErrors(function() User.findAll({}, { select = 42 }) end, "select rejects a non-string, non-table value")
+assertErrors(function() User.all({ select = 42 }) end, "select rejects a non-string, non-table value")
 
 -- ─── Summary ───────────────────────────────────────────────────────
 

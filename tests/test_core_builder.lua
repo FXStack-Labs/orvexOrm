@@ -376,7 +376,7 @@ sql = users()
     :toSQL()
 assertEq(sql,
     "SELECT * FROM `users` LEFT JOIN `profiles` ON `profiles`.`user_id` = `users`.`id`"
-    .. " WHERE `group` = ? AND `key` IN (?, ?) AND `rank` NOT BETWEEN ? AND ? AND `desc` LIKE ?"
+    .. " WHERE `group` = ? AND `key` IN (?, ?) AND `rank` NOT BETWEEN ? AND ? AND `desc` LIKE ? ESCAPE ?"
     .. " ORDER BY `order` DESC LIMIT 3",
     "builder quotes every identifier")
 assertNotContains(sql, "  ", "builder SQL has no double spaces")

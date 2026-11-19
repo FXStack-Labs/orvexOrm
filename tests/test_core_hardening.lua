@@ -440,7 +440,7 @@ do
     local Car = newModel("el_cars", { owner_id = "number" }, driver)
     Owner.hasMany("cars", Car, { foreignKey = "owner_id" })
     T.raises(function() Owner.find({ id = 1 }, { include = { "crs" } }) end, "find include typo raises", "Unknown relation")
-    T.raises(function() Owner.findAll({}, { include = { "crs" } }) end, "findAll include typo raises", "Unknown relation")
+    T.raises(function() Owner.all({ include = { "crs" } }) end, "findAll include typo raises", "Unknown relation")
     local owner = Owner.find({ id = 1 }, { include = { "cars" } })
     T.eq(#owner.cars, 1, "find include still loads a declared relation")
 end

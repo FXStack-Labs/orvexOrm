@@ -96,7 +96,7 @@ end
 ---@param where any
 ---@param method string
 local function requireEqualities(where, method)
-    ensure(type(where) == "table", method .. "() requires a where table")
+    ensure(type(where) == "table" and next(where) ~= nil, method .. "() requires a non-empty where table")
     for k, v in pairs(where) do
         ensure(not Helpers.isOp(v),
             ("%s(): where '%s' must be a plain value, not ORM.op (the where is also the created row)")
@@ -284,6 +284,7 @@ local function installUpdateDelete(M, ctx, execWrite)
     ---@return integer affected rows the driver reports changed (0: none)
     function M.update(data, where)
         requireWhere(where, "update")
+        Write.checkWhereTypes(where, schema.allFields, tableName, "update")
         Write.refuseManagedColumns(data, schema, "update")
 
         data = Helpers.shallowCopy(data)
@@ -315,6 +316,7 @@ local function installUpdateDelete(M, ctx, execWrite)
     ---@return integer affected
     function M.delete(where)
         requireWhere(where, "delete")
+        Write.checkWhereTypes(where, schema.allFields, tableName, "delete")
         if ctx.softDelete then
             local data = Write.touchStamp(ctx.timestamps) or {}
             data.deleted_at = nowUtc()
@@ -327,6 +329,7 @@ local function installUpdateDelete(M, ctx, execWrite)
     ---@return integer affected
     function M.forceDelete(where)
         requireWhere(where, "forceDelete")
+        Write.checkWhereTypes(where, schema.allFields, tableName, "forceDelete")
         return bulkDelete(where, Query.delete(tableName, where))
     end
 
@@ -335,6 +338,7 @@ local function installUpdateDelete(M, ctx, execWrite)
     function M.restore(where)
         ensure(ctx.softDelete, "restore() requires soft delete to be enabled")
         requireWhere(where, "restore")
+        Write.checkWhereTypes(where, schema.allFields, tableName, "restore")
         return execWrite(Query.restore(tableName, where, Write.touchStamp(ctx.timestamps)))
     end
 
@@ -342,6 +346,7 @@ local function installUpdateDelete(M, ctx, execWrite)
     ---@return integer affected
     local function classAdjust(column, amount, where, method)
         requireWhere(where, method)
+        Write.checkWhereTypes(where, schema.allFields, tableName, method)
         return execWrite(Query[method](tableName, column, amount, where, liveRowsOnly(where),
             Write.touchStamp(ctx.timestamps)))
     end
@@ -385,6 +390,7 @@ end
 ---@param ctx OrvexInstanceContext
 local function installFind(M, ctx)
     local tableName, primaryKey, cache = ctx.tableName, ctx.primaryKey, ctx.cache
+    local fields = ctx.schema.allFields
 
     ---@param findOpts { select?: string[], include?: string[] }
     ---@return string
@@ -427,12 +433,22 @@ local function installFind(M, ctx)
         return Builder.wrapRows(rows, shared, M._wrapRow)
     end
 
-    ---@param where? table<string, any> omitted: the first row
-    ---@param findOpts? { select?: string[], include?: string[] }
+    --- Lookups refuse an explicit empty where (a nil value removes its
+    --- key: `{ discord = nil }` would match every row) and values whose
+    --- type differs from their column's declared type.
+    ---@param where? table<string, any>
+    ---@param method string
+    ---@return table<string, any> where the where to run, `{}` when omitted
+    local function checkedWhere(where, method)
+        Helpers.refuseEmptyWhere(where, method)
+        Write.checkWhereTypes(where, fields, tableName, method)
+        return where or {}
+    end
+
+    ---@param where table<string, any>
+    ---@param findOpts { select?: string[], include?: string[] }
     ---@return OrvexInstance|nil
-    function M.find(where, findOpts)
-        where = where or {}
-        findOpts = findOpts or {}
+    local function findFirst(where, findOpts)
         local columns = columnsFor(findOpts)
 
         local instance
@@ -448,14 +464,10 @@ local function installFind(M, ctx)
         return instance
     end
 
-    --- `findOpts.select` takes an array of column names, whereas the query
-    --- builder's `:select()` takes a comma-separated string.
-    ---@param where? table<string, any> omitted: every row
-    ---@param findOpts? { select?: string[], include?: string[] }
+    ---@param where table<string, any>
+    ---@param findOpts { select?: string[], include?: string[] }
     ---@return OrvexInstance[]
-    function M.findAll(where, findOpts)
-        where = where or {}
-        findOpts = findOpts or {}
+    local function findRows(where, findOpts)
         local columns = columnsFor(findOpts)
 
         local results
@@ -471,18 +483,34 @@ local function installFind(M, ctx)
         return results
     end
 
+    ---@param where? table<string, any> omitted: the first row
+    ---@param findOpts? { select?: string[], include?: string[] }
+    ---@return OrvexInstance|nil
+    function M.find(where, findOpts)
+        return findFirst(checkedWhere(where, "find"), findOpts or {})
+    end
+
+    --- `findOpts.select` takes an array of column names, whereas the query
+    --- builder's `:select()` takes a comma-separated string.
+    ---@param where? table<string, any> omitted: every row
+    ---@param findOpts? { select?: string[], include?: string[] }
+    ---@return OrvexInstance[]
+    function M.findAll(where, findOpts)
+        return findRows(checkedWhere(where, "findAll"), findOpts or {})
+    end
+
     ---@param findOpts? { select?: string[], include?: string[] }
     ---@return OrvexInstance[]
     function M.all(findOpts)
-        return M.findAll({}, findOpts)
+        return findRows({}, findOpts or {})
     end
 
     ---@param where table<string, any>
     ---@param findOpts? { select?: string[], include?: string[] }
     ---@return OrvexInstance
     function M.findOrFail(where, findOpts)
-        where = where or {}
-        local result = M.find(where, findOpts)
+        where = checkedWhere(where, "findOrFail")
+        local result = findFirst(where, findOpts or {})
         if not result then
             raise(("Record not found in '%s' where %s"):format(tableName, describeWhere(where)))
         end
@@ -495,7 +523,7 @@ local function installFind(M, ctx)
     ---@return boolean created
     function M.findOrCreate(where, defaults)
         requireEqualities(where, "findOrCreate")
-        local existing = M.find(where)
+        local existing = findFirst(checkedWhere(where, "findOrCreate"), {})
         if existing then
             return existing, false
         end
@@ -508,7 +536,7 @@ local function installFind(M, ctx)
     ---@return boolean created
     function M.updateOrCreate(where, data)
         requireEqualities(where, "updateOrCreate")
-        local existing = M.find(where)
+        local existing = findFirst(checkedWhere(where, "updateOrCreate"), {})
         if existing then
             existing:update(data)
             return existing, false

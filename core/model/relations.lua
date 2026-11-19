@@ -325,6 +325,7 @@ function ModelRelations.installQueries(M, ctx)
         local rel = requireRelation(relationName)
         ensure(rel.type ~= Relations.BELONGS_TO, "countByRelation not supported for belongsTo")
 
+        Helpers.refuseEmptyWhere(where, "countByRelation")
         local b = M.query()
         if where then b:where(where) end
         local results = b:get()

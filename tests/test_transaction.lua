@@ -109,4 +109,52 @@ T.eq(ok, false, "commit re-raises the driver error")
 T.eq(tostring(err):find("connection reset", 1, true) ~= nil, true, "commit keeps the driver error message")
 T.eq(raisingCache:get("SELECT * FROM `users`"), nil, "commit that raises invalidates the touched tables")
 
+-- ─── Partial commits report their cause ────────────────────────────
+
+do
+    local ORM         = require("core.orm")
+    local Adapter     = require("database.adapter")
+    local Transaction = require("core.transaction")
+    local Logger      = require("utils.logger")
+
+
+    T.section("Partial commits report their cause")
+
+    local function failingSecondDriver()
+        local calls = 0
+        return {
+            execute = function() return {} end,
+            scalar = function()
+                calls = calls + 1
+                if calls == 2 then error("boom", 0) end
+                return 1
+            end,
+        }
+    end
+
+    local events = {}
+    Logger.setSink(function(_, event) events[#events + 1] = event end)
+
+    local partialAdapter = Adapter.new(failingSecondDriver(), { allowNonAtomicTransactions = true })
+    local success, partial, cause = ORM.transaction(function(tx)
+        tx:addRaw("UPDATE a SET v = ?", { 1 })
+        tx:addRaw("UPDATE b SET v = ?", { 2 })
+    end, partialAdapter)
+    T.eq(success, false, "partial commit: success is false")
+    T.eq(partial, true, "partial commit: partiallyCommitted is true")
+    T.match(cause, "query 2 failed: boom", "partial commit: cause is returned")
+
+    local logged = false
+    for _, event in ipairs(events) do
+        if tostring(event.message):find("transaction", 1, true) and tostring(event.cause or ""):find("boom", 1, true) then
+            logged = true
+        end
+    end
+    T.check(logged, "partial commit: the cause is logged")
+    Logger.setSink(nil)
+
+    local okTx = Transaction.new(partialAdapter)
+    T.eq(okTx:commit(), true, "empty commit still returns true")
+end
+
 T.finish()

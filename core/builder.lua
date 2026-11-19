@@ -3,6 +3,7 @@
 local Helpers   = OrvexHelpers or require("utils.helpers")
 local CacheLib  = OrvexCache or require("utils.cache")
 local Logger    = OrvexLogger or require("utils.logger")
+local Validator = OrvexValidator or require("utils.validator")
 
 local assertId = Helpers.assertSafeIdentifier
 local assertOp = Helpers.assertValidOperator
@@ -47,6 +48,7 @@ local UNBOUNDED_LIMIT = "18446744073709551615"
 ---@field private _limit? integer
 ---@field private _offset? integer
 ---@field private _cache? OrvexCache
+---@field private _fields? table<string, OrvexFieldType> declared column types, checked against where values
 local Builder = {}
 Builder.__index = Builder
 
@@ -66,8 +68,9 @@ Builder.MAX_IN_VALUES = 10000
 ---@param wrapFn? fun(row: table): OrvexInstance
 ---@param cache? OrvexCache
 ---@param primaryKey? string orders chunk() / paginate() when no order makes them deterministic
+---@param fields? table<string, OrvexFieldType> declared column types: where values must match them
 ---@return OrvexBuilder
-function Builder.new(tableName, adapter, wrapFn, cache, primaryKey)
+function Builder.new(tableName, adapter, wrapFn, cache, primaryKey, fields)
     assertId(tableName)
     local self = setmetatable({}, Builder)
     self._table     = tableName
@@ -86,6 +89,7 @@ function Builder.new(tableName, adapter, wrapFn, cache, primaryKey)
     self._offset    = nil
     self._cache     = cache
     self._primaryKey = primaryKey
+    self._fields    = fields
     return self
 end
 
@@ -148,6 +152,88 @@ local function unqualified(column)
     return column:match("([^.]+)$")
 end
 
+-- ─── Internal: declared column types ──────────────────────────────
+
+--- Operators whose value is not compared as the column's type: a LIKE
+--- pattern is a string whatever the column, IS only takes NULL.
+local UNTYPED_OPERATORS = { LIKE = true, ["NOT LIKE"] = true, IS = true, ["IS NOT"] = true }
+
+--- Operators whose value is an array of values.
+local LIST_OPERATORS = { IN = true, ["NOT IN"] = true, BETWEEN = true, ["NOT BETWEEN"] = true }
+
+local SCALAR_TYPES = { string = true, number = true, boolean = true }
+
+--- A decimal string the text protocol may return for a numeric column:
+--- optional minus, no leading zero (but "0" and "0.x"), optional fraction.
+--- Hexadecimal, exponents, padding and leading zeros ("0612...") are text.
+---@param value string
+---@return boolean
+local function isCanonicalDecimal(value)
+    local integerPart = value:match("^%-?(%d+)$") or value:match("^%-?(%d+)%.%d+$")
+    if not integerPart then return false end
+    return integerPart == "0" or integerPart:sub(1, 1) ~= "0"
+end
+
+---@param field string
+---@param value any
+---@param fieldType OrvexFieldType
+---@param label string
+local function checkScalarType(field, value, fieldType, label)
+    -- Other values (tables, functions...) are refused by the bindability
+    -- checks, with a message about the value itself.
+    if not SCALAR_TYPES[type(value)] or fieldType == "json" then return end
+    if fieldType == "boolean" and (value == 0 or value == 1) then return end
+    -- Keys read back from the database (BIGINT / DECIMAL through the text
+    -- protocol) arrive as decimal strings: MySQL converts the value, not
+    -- the column, so they compare as the number they spell.
+    local numeric = fieldType == "number" or fieldType == "float"
+    if numeric and type(value) == "string" and isCanonicalDecimal(value) then return end
+    local ok, err = Validator.checkType(field, value, fieldType)
+    ensure(ok, ("%s: %s"):format(label, err))
+end
+
+--- Refuses a where value whose type differs from the column's declared
+--- type: MySQL would convert instead of comparing (`code = 0` matches every
+--- non-numeric VARCHAR). string / date / datetime / timestamp columns take
+--- strings, number / float numbers (or canonical decimal strings), boolean
+--- booleans (or 0 / 1); auto and json columns, undeclared columns, LIKE and
+--- IS are not checked.
+---@param field string unqualified column name
+---@param operator string upper-case operator
+---@param value any a scalar, or the array of IN / BETWEEN
+---@param fieldType? OrvexFieldType
+---@param label string
+function Builder.checkWhereType(field, operator, value, fieldType, label)
+    if fieldType == nil or UNTYPED_OPERATORS[operator] then return end
+    if LIST_OPERATORS[operator] and type(value) == "table" then
+        for _, element in ipairs(value) do checkScalarType(field, element, fieldType, label) end
+        return
+    end
+    checkScalarType(field, value, fieldType, label)
+end
+
+--- Declared type of `field` when it is a column of `tableName` (unqualified,
+--- or qualified by the table or its alias).
+---@param fields? table<string, OrvexFieldType>
+---@param field string
+---@param tableName string
+---@param alias? string
+---@return OrvexFieldType|nil
+function Builder.declaredType(fields, field, tableName, alias)
+    if not fields then return nil end
+    local qualifier, column = field:match("^([^.]+)%.([^.]+)$")
+    if not qualifier then return fields[field] end
+    if qualifier ~= tableName and qualifier ~= alias then return nil end
+    return fields[column]
+end
+
+---@param self OrvexBuilder
+---@param field string
+---@return OrvexFieldType|nil
+local function declaredType(self, field)
+    return Builder.declaredType(self._fields, field, self._table, self._tableAlias)
+end
+
 -- ─── Internal: parse a single where condition ─────────────────────
 
 --- Copy of an IN / BETWEEN array whose elements are all bindable. `#`
@@ -167,16 +253,17 @@ local function bindableList(field, op, values)
     return list
 end
 
+--- Escape character of LIKE patterns (see `Helpers.escapeLike`). It is
+--- named explicitly, since NO_BACKSLASH_ESCAPES drops the default, and
+--- bound, since no single-backslash literal reads the same in both modes.
+local LIKE_ESCAPE = "\\"
+
 ---@param field string
----@param operator string
+---@param op string upper-case, valid operator
 ---@param value any
 ---@return string clause
 ---@return any[] params
-local function buildCondition(field, operator, value)
-    assertId(field)
-    Helpers.ensure(type(operator) == "string", ("Invalid SQL operator: '%s'"):format(tostring(operator)))
-    local op = operator:upper()
-    assertOp(op)
+local function conditionSQL(field, op, value)
     local column = quoteId(field)
 
     if op == "IN" or op == "NOT IN" then
@@ -194,23 +281,44 @@ local function buildCondition(field, operator, value)
         return column .. " " .. op .. " NULL", {}
     end
     ensureBindable(value, ("where('%s', '%s')"):format(field, op))
+    if op == "LIKE" or op == "NOT LIKE" then
+        return column .. " " .. op .. " ? ESCAPE ?", { value, LIKE_ESCAPE }
+    end
     return column .. " " .. op .. " ?", { value }
+end
+
+---@param self OrvexBuilder
+---@param field string
+---@param operator string
+---@param value any
+---@return string clause
+---@return any[] params
+local function buildCondition(self, field, operator, value)
+    assertId(field)
+    Helpers.ensure(type(operator) == "string", ("Invalid SQL operator: '%s'"):format(tostring(operator)))
+    local op = operator:upper()
+    assertOp(op)
+    local clause, params = conditionSQL(field, op, value)
+    Builder.checkWhereType(unqualified(field), op, value, declaredType(self, field),
+        ("where('%s', '%s')"):format(field, op))
+    return clause, params
 end
 
 --- Equality on `field`, or the condition of an ORM.op marker. Any other
 --- table is refused: it is usually data a client shaped as `{ op, value }`.
+---@param self OrvexBuilder
 ---@param field string
 ---@param value any
 ---@return string clause
 ---@return any[] params
-local function equalityOrMarker(field, value)
+local function equalityOrMarker(self, field, value)
     if Helpers.isOp(value) then
-        return buildCondition(field, value.operator, value.value)
+        return buildCondition(self, field, value.operator, value.value)
     end
     ensure(type(value) ~= "table" or Helpers.isNull(value),
         ("where('%s'): a plain table is not a value; build operator conditions with ORM.op(operator, value)")
             :format(field))
-    return buildCondition(field, "=", value)
+    return buildCondition(self, field, "=", value)
 end
 
 ---@param self OrvexBuilder
@@ -242,8 +350,9 @@ local function addWhere(self, method, orFlag, field, ...)
     local argc = select("#", ...)
 
     if type(field) == "table" then
+        Helpers.refuseEmptyWhere(field, method)
         for _, k in ipairs(Helpers.sortedKeys(field)) do
-            pushWhere(self, orFlag, equalityOrMarker(k, field[k]))
+            pushWhere(self, orFlag, equalityOrMarker(self, k, field[k]))
         end
         return self
     end
@@ -254,13 +363,13 @@ local function addWhere(self, method, orFlag, field, ...)
         local value = ...
         Helpers.ensure(value ~= nil, ("%s('%s'): value is nil, use whereNull() / whereNotNull() for NULL checks")
             :format(method, field))
-        return pushWhere(self, orFlag, equalityOrMarker(field, value))
+        return pushWhere(self, orFlag, equalityOrMarker(self, field, value))
     end
 
     local operator, value = ...
     Helpers.ensure(value ~= nil, ("%s('%s'): value is nil, use whereNull() / whereNotNull() for NULL checks")
         :format(method, field))
-    return pushWhere(self, orFlag, buildCondition(field, operator, value))
+    return pushWhere(self, orFlag, buildCondition(self, field, operator, value))
 end
 
 -- ─── Chainable methods ─────────────────────────────────────────────
@@ -353,7 +462,7 @@ local function addIn(self, method, operator, column, values)
         ("%s('%s') requires an array of values, got %s (use %sSub() for a subquery)")
             :format(method, column, type(values), method))
     Helpers.ensure(#values > 0, method .. " requires a non-empty array")
-    return andWhere(self, buildCondition(column, operator, values))
+    return andWhere(self, buildCondition(self, column, operator, values))
 end
 
 --- The subquery is inserted verbatim: NEVER interpolate user input into it,
@@ -409,6 +518,8 @@ local function addBetween(self, operator, column, min, max)
     assertId(column)
     ensureBindable(min, ("%s('%s') min"):format(operator, column))
     ensureBindable(max, ("%s('%s') max"):format(operator, column))
+    Builder.checkWhereType(unqualified(column), operator, { min, max }, declaredType(self, column),
+        ("%s('%s')"):format(operator, column))
     return andWhere(self, quoteId(column) .. " " .. operator .. " ? AND ?", { min, max })
 end
 
@@ -432,19 +543,19 @@ end
 ---@param pattern string
 ---@return OrvexBuilder
 function Builder:whereLike(column, pattern)
-    return andWhere(self, buildCondition(column, "LIKE", pattern))
+    return andWhere(self, buildCondition(self, column, "LIKE", pattern))
 end
 
 ---@param column string
 ---@return OrvexBuilder
 function Builder:whereNull(column)
-    return andWhere(self, buildCondition(column, "IS", "NULL"))
+    return andWhere(self, buildCondition(self, column, "IS", "NULL"))
 end
 
 ---@param column string
 ---@return OrvexBuilder
 function Builder:whereNotNull(column)
-    return andWhere(self, buildCondition(column, "IS NOT", "NULL"))
+    return andWhere(self, buildCondition(self, column, "IS NOT", "NULL"))
 end
 
 ---@param self OrvexBuilder
@@ -577,7 +688,7 @@ end
 local function addCursor(self, method, column, value, direction, ascendingOp, descendingOp)
     direction = normalizeDirection(direction, method)
     local op = direction == "DESC" and descendingOp or ascendingOp
-    local clause, params = buildCondition(column, op, value)
+    local clause, params = buildCondition(self, column, op, value)
     -- A constraint, like chunkById's key: an orWhere cannot bypass it.
     self:constrain(function(q) andWhere(q, clause, params) end)
     return setOrder(self, column, direction)
@@ -864,17 +975,6 @@ local function aggregate(self, fn, column)
         ("%s(%s) AS val"):format(fn, quoteId("t." .. unqualified(column))))
     local rows = self:_cachedExecute(sql, params)
     return rows[1] and rows[1].val
-end
-
---- A decimal string the text protocol may return for a numeric column:
---- optional minus, no leading zero (but "0" and "0.x"), optional fraction.
---- Hexadecimal, exponents, padding and leading zeros ("0612...") are text.
----@param value string
----@return boolean
-local function isCanonicalDecimal(value)
-    local integerPart = value:match("^%-?(%d+)$") or value:match("^%-?(%d+)%.%d+$")
-    if not integerPart then return false end
-    return integerPart == "0" or integerPart:sub(1, 1) ~= "0"
 end
 
 --- MIN / MAX also apply to text columns: only a canonical decimal string

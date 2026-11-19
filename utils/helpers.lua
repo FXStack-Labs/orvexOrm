@@ -305,6 +305,22 @@ function Helpers.ensureBindableParams(params, label)
     return params
 end
 
+-- ─── Where tables ──────────────────────────────────────────────────
+
+--- Refuses a where with no condition. An omitted where (nil) means "no
+--- filter", but an empty table is usually a lookup whose value was nil
+--- (`{ discord = nil }` is `{}` in Lua) and must not match every row; any
+--- other value (`false`, a string...) is no where at all.
+---@param where any
+---@param method string
+function Helpers.refuseEmptyWhere(where, method)
+    if where == nil then return end
+    Helpers.ensure(type(where) == "table", ("%s(): where must be a table, got %s"):format(method, type(where)))
+    if next(where) ~= nil then return end
+    Helpers.raise(("%s(): empty where (a nil value removes its key); use Model.all() / Model.first() for no filter")
+        :format(method))
+end
+
 -- ─── LIKE patterns ─────────────────────────────────────────────────
 
 --- Escapes the LIKE wildcards of `text` (`%`, `_`) and the escape
@@ -443,13 +459,14 @@ end
 local READ_VERBS = { SELECT = true, SHOW = true, DESCRIBE = true, DESC = true, EXPLAIN = true, WITH = true }
 
 --- Position just after the comment that starts at `pos`, or nil when no
---- comment starts there. `/*! ... */` is not a comment: MySQL runs it.
+--- comment starts there. `/*! ... */` (MySQL) and `/*M! ... */` (MariaDB)
+--- are not comments: the server runs them.
 --- An unterminated `/*` is not skipped either.
 ---@param sql string
 ---@param pos integer
 ---@return integer|nil
 local function commentEnd(sql, pos)
-    if sql:find("^/%*", pos) and not sql:find("^/%*!", pos) then
+    if sql:find("^/%*", pos) and not sql:find("^/%*M?!", pos) then
         local _, close = sql:find("*/", pos + 2, true)
         return close and close + 1
     end

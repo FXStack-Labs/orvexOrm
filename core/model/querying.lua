@@ -46,10 +46,14 @@ function Querying.installScopes(M, initial)
     end
 end
 
+--- Builder filtered by `where`. An omitted where means no filter; an
+--- explicit empty table is refused (see `Helpers.refuseEmptyWhere`).
 ---@param M OrvexModel
 ---@param where? table<string, any>
+---@param method string
 ---@return OrvexBuilder
-local function filtered(M, where)
+local function filtered(M, where, method)
+    Helpers.refuseEmptyWhere(where, method)
     local b = M._queryFor(where)
     if where then b:where(where) end
     return b
@@ -62,7 +66,7 @@ function Querying.install(M, ctx)
 
     ---@return OrvexBuilder
     local function newBuilder()
-        return Builder.new(tableName, adapter, M._wrapRow, cache, primaryKey)
+        return Builder.new(tableName, adapter, M._wrapRow, cache, primaryKey, ctx.schema.allFields)
     end
 
     ---@return OrvexBuilder
@@ -99,11 +103,11 @@ function Querying.install(M, ctx)
     -- Argument order: count(where?) takes the clause first, while
     -- sum / avg / min / max(column, where?) take the column first.
     function M.count(where)
-        return filtered(M, where):count()
+        return filtered(M, where, "count"):count()
     end
     for _, agg in ipairs({ "sum", "avg", "min", "max" }) do
         M[agg] = function(column, where)
-            local b = filtered(M, where)
+            local b = filtered(M, where, agg)
             return b[agg](b, column)
         end
     end
@@ -111,20 +115,20 @@ function Querying.install(M, ctx)
     ---@param where? table<string, any>
     ---@return OrvexInstance|nil
     function M.first(where)
-        return filtered(M, where):first()
+        return filtered(M, where, "first"):first()
     end
 
     ---@param where table<string, any>
     ---@return boolean
     function M.exists(where)
-        return filtered(M, where):exists()
+        return filtered(M, where, "exists"):exists()
     end
 
     ---@param column string
     ---@param where? table<string, any>
     ---@return any[]
     function M.pluck(column, where)
-        return filtered(M, where):pluck(column)
+        return filtered(M, where, "pluck"):pluck(column)
     end
 end
 
