@@ -1,0 +1,87 @@
+-- lib/studio/command.lua
+-- The `orvexstudio` console command: starts a Studio session and prints its
+-- URL, or stops it with `orvexstudio stop`.
+
+local Logger  = OrvexLogger or require("utils.logger")
+local Token   = OrvexStudioToken or require("lib.studio.token")
+local Network = OrvexStudioNetwork or require("lib.studio.network")
+local Session = OrvexStudioSession or require("lib.studio.session")
+
+local function stop()
+    if not Session.isActive() then
+        print("^1[OrvexORM Studio] Not running.^0")
+        return
+    end
+    Session.reset()
+    print("^2[OrvexORM Studio]^0 Studio stopped.")
+end
+
+---@param token string
+---@param allowListLabel string
+local function printBanner(token, allowListLabel)
+    -- Get the resource HTTP endpoint
+    local endpoint = GetCurrentResourceName()
+
+    print("")
+    print("^5══════════════════════════════════════════════════^0")
+    print("^5  OrvexORM Studio^0")
+    print("^5══════════════════════════════════════════════════^0")
+    print("")
+    print("^2  URL : ^6http://localhost:30120/" .. endpoint .. "/?token=" .. token .. "^0")
+    print("^1  This URL holds the token: console output may be mirrored to txAdmin and log files, stop the Studio when done.^0")
+    print("")
+    print("^2  Allowed addresses : ^6" .. (allowListLabel ~= "" and allowListLabel or "none") .. "^0 (convar orvex_studio_allow)")
+    print("")
+    print("^3  Open it as localhost or by IP address: other host names need the convar orvex_studio_host.^0")
+    print("^3  The allowlist and the lockout use the TCP peer address (req.address).^0")
+    print("^3  Behind a reverse proxy on the same host every client looks like 127.0.0.1:^0")
+    print("^3  the loopback default then admits everyone the proxy serves.^0")
+    print("")
+    print("^3  Share this URL only with trusted people.^0")
+    print("^3  Traffic is plain HTTP: from a remote machine, use an SSH tunnel^0")
+    print("^3  (ssh -L 30120:127.0.0.1:30120 user@server) instead of widening the allowlist.^0")
+    print("^3  Stop the Studio as soon as you are done.^0")
+    print("^3  Type 'orvexstudio stop' to stop.^0")
+    print("^3  This Studio session expires after 30 minutes.^0")
+    print("")
+    print("^5══════════════════════════════════════════════════^0")
+    print("")
+end
+
+local function start()
+    if Session.isLive() then
+        print("^3[OrvexORM Studio] Already running. Use 'orvexstudio stop' to stop.^0")
+        return
+    end
+    Session.reset()
+
+    local token, tokenError = Token.generate()
+    if not token then
+        Logger.error("Studio activation refused", { technicalMessage = tokenError })
+        print("^1[OrvexORM Studio] " .. tokenError .. "^0")
+        return
+    end
+    Token.prepareNonceSource(token)
+    local allowListLabel = Network.configure()
+    Session.start(token)
+    printBanner(token, allowListLabel)
+end
+
+---@param source integer 0 for the server console
+---@param args string[]
+local function run(source, args)
+    if source ~= 0 then
+        print("^1[OrvexORM Studio] Console only.^0")
+        return
+    end
+    if args[1] == "stop" then return stop() end
+    start()
+end
+
+---@class OrvexStudioCommandModule
+local Command = {
+    run = run,
+}
+
+OrvexStudioCommand = Command
+return Command

@@ -1,0 +1,188 @@
+-- core/builder/fetch.lua
+-- Terminal reads of the query builder: the cached SELECT, row wrapping,
+-- get / first / exists / pluck, count and the SUM / AVG / MIN / MAX aggregates.
+
+local Helpers    = OrvexHelpers or require("utils.helpers")
+local CacheLib   = OrvexCache or require("utils.cache")
+local Logger     = OrvexLogger or require("utils.logger")
+local Conditions = OrvexBuilderConditions or require("core.builder.conditions")
+
+local assertId = Helpers.assertSafeIdentifier
+local quoteId  = Helpers.quoteId
+local unqualified = Conditions.unqualified
+
+---@class OrvexBuilderFetch
+---@field methods table<string, function> installed on the Builder class
+local Fetch = {}
+
+--- The Builder class, set by `Fetch.bind`: `Builder.fetchRows` and
+--- `Builder.wrapRows` are looked up at call time.
+---@type OrvexBuilder
+local Builder
+
+---@param class OrvexBuilder
+function Fetch.bind(class)
+    Builder = class
+end
+
+--- Runs `FN(column)` over the rows the query would return (paging is
+--- ignored). Over a derived table (grouped, DISTINCT or HAVING query), the
+--- column is read from the derived table, where MySQL names a
+--- `table.column` result after the bare column.
+---@param self OrvexBuilder
+---@param fn "SUM"|"AVG"|"MIN"|"MAX"
+---@param column string
+---@return any
+local function aggregate(self, fn, column)
+    assertId(column)
+    local sql, params = self:_buildAggregateSQL(
+        ("%s(%s) AS val"):format(fn, quoteId(column)),
+        ("%s(%s) AS val"):format(fn, quoteId("t." .. unqualified(column))))
+    local rows = self:_cachedExecute(sql, params)
+    return rows[1] and rows[1].val
+end
+
+--- MIN / MAX also apply to text columns: only a canonical decimal string
+--- is converted to a number.
+---@param value any
+---@return any
+local function numericIfDecimal(value)
+    if type(value) == "string" and Conditions.isCanonicalDecimal(value) then return tonumber(value) end
+    return value
+end
+
+---@class OrvexBuilder
+local Methods = {}
+Fetch.methods = Methods
+
+--- Read-through SELECT shared by the builder and the model's fast path.
+--- Only statements that reach the driver are logged: cache hits stay quiet.
+---@param cache? OrvexCache
+---@param adapter OrvexAdapter
+---@param sql string
+---@param params any[]
+---@return table[] rows
+---@return boolean shared true when the rows live in the cache
+function Methods.fetchRows(cache, adapter, sql, params)
+    if not (cache and cache:isEnabled()) then
+        Logger.query(sql, params)
+        return adapter:execute(sql, params) or {}, false
+    end
+
+    local cacheKey = CacheLib.makeKey(sql, params)
+    local cached, hit = cache:get(cacheKey)
+    if hit then return cached or {}, true end
+
+    -- The driver call yields: a write may invalidate the table meanwhile,
+    -- and the snapshot then keeps these pre-write rows out of the cache.
+    local snapshot = cacheKey and cache:snapshot(cacheKey)
+    Logger.query(sql, params)
+    local rows = adapter:execute(sql, params) or {}
+    if not snapshot then return rows, false end
+    return rows, cache:setIfFresh(cacheKey, rows, snapshot)
+end
+
+--- Wraps every row. Shared rows live in the cache, so deep copies are
+--- wrapped: wrapping decodes JSON fields and attaches a metatable in place,
+--- and a driver may return JSON columns already decoded as tables, which a
+--- caller editing `instance.meta.level` would otherwise change in the cache.
+---@param rows table[]
+---@param shared boolean
+---@param wrapFn fun(row: table): OrvexInstance
+---@return OrvexInstance[]
+function Methods.wrapRows(rows, shared, wrapFn)
+    local results = {}
+    for i, row in ipairs(rows) do
+        results[i] = wrapFn(shared and Helpers.deepCopy(row) or row)
+    end
+    return results
+end
+
+---@private
+function Methods:_cachedExecute(sql, params)
+    return Builder.fetchRows(self._cache, self._adapter, sql, params)
+end
+
+---@return OrvexInstance[]
+function Methods:get()
+    local sql, params = self:_buildSQL()
+    local rows, shared = self:_cachedExecute(sql, params)
+    if self._wrapFn then
+        return Builder.wrapRows(rows, shared, self._wrapFn)
+    end
+    return rows
+end
+
+--- Runs on a clone: the builder keeps no LIMIT and can be reused.
+---@return OrvexInstance|nil
+function Methods:first()
+    local probe = self:clone()
+    probe._limit = 1
+    return probe:get()[1]
+end
+
+---@return integer
+function Methods:count()
+    local sql, params = self:_buildCountSQL()
+    local rows = self:_cachedExecute(sql, params)
+    if rows[1] then return tonumber(rows[1].cnt) or 0 end
+    return 0
+end
+
+--- SUM / AVG are numeric: MySQL may return them as strings through the
+--- text protocol, hence the tonumber().
+---@param column string
+---@return number
+function Methods:sum(column)
+    local value = aggregate(self, "SUM", column)
+    return tonumber(value) or value or 0
+end
+
+---@param column string
+---@return number
+function Methods:avg(column)
+    local value = aggregate(self, "AVG", column)
+    return tonumber(value) or value or 0
+end
+
+---@param column string
+---@return any
+function Methods:min(column)
+    return numericIfDecimal(aggregate(self, "MIN", column))
+end
+
+---@param column string
+---@return any
+function Methods:max(column)
+    return numericIfDecimal(aggregate(self, "MAX", column))
+end
+
+--- MySQL names a `table.column` result after the bare column. The column
+--- is always quoted, so a keyword-like name (CURRENT_USER) or a numeric
+--- one is read as a column, never as a function or a literal.
+---@param column string
+---@return any[]
+function Methods:pluck(column)
+    assertId(column)
+    local sql, params = self:_buildSQL(quoteId(column))
+    local rows = self:_cachedExecute(sql, params)
+
+    local key = unqualified(column)
+    local values = {}
+    for i, row in ipairs(rows) do
+        values[i] = row[key]
+    end
+    return values
+end
+
+---@return boolean
+function Methods:exists()
+    local probe = self:clone()
+    probe._limit = 1
+    local sql, params = probe:_buildSQL("1")
+    local rows = self:_cachedExecute(sql, params)
+    return #rows > 0
+end
+
+OrvexBuilderFetch = Fetch
+return Fetch

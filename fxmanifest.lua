@@ -20,6 +20,12 @@ server_scripts {
 
     'core/schema.lua',
     'core/query.lua',
+    'core/builder/conditions.lua',
+    'core/builder/where.lua',
+    'core/builder/clauses.lua',
+    'core/builder/sql.lua',
+    'core/builder/fetch.lua',
+    'core/builder/scan.lua',
     'core/builder.lua',
     'core/relations.lua',
     'core/transaction.lua',
@@ -39,6 +45,15 @@ server_scripts {
     'core/orm.lua',
 
     'lib/export.lua',
+    'lib/studio/json.lua',
+    'lib/studio/request.lua',
+    'lib/studio/token.lua',
+    'lib/studio/response.lua',
+    'lib/studio/limits.lua',
+    'lib/studio/network.lua',
+    'lib/studio/api.lua',
+    'lib/studio/session.lua',
+    'lib/studio/command.lua',
     'lib/studio.lua',
 }
 

@@ -29,12 +29,19 @@ local orvexGlobals = {
     "OrvexCache", "OrvexErrors", "OrvexLogger", "OrvexMySQLDriver",
     "OrvexAdapter", "OrvexSchema", "OrvexQuery", "OrvexRelations",
     "OrvexBuilder", "OrvexTransaction", "OrvexMigration", "OrvexModelFactory",
+    -- core/builder/*.lua building blocks of the query builder
+    "OrvexBuilderConditions", "OrvexBuilderWhere", "OrvexBuilderClauses", "OrvexBuilderSQL",
+    "OrvexBuilderFetch", "OrvexBuilderScan",
     -- core/migration/*.lua building blocks of the migration runner
     "OrvexMigrationColumns", "OrvexMigrationTableBuilder", "OrvexMigrationSchema",
     "OrvexMigrationTracking",
     -- core/model/*.lua building blocks of the model factory
     "OrvexModelHooks", "OrvexModelInstance", "OrvexModelQuerying", "OrvexModelCrud",
     "OrvexModelRelations", "OrvexModelNested", "OrvexModelWrite",
+    -- lib/studio/*.lua building blocks of the Studio
+    "OrvexStudioJson", "OrvexStudioRequest", "OrvexStudioToken", "OrvexStudioResponse",
+    "OrvexStudioLimits", "OrvexStudioNetwork", "OrvexStudioApi", "OrvexStudioSession",
+    "OrvexStudioCommand",
 }
 
 local function concat(...)
@@ -80,4 +87,4 @@ files["tests/**"] = {
 }
 
 -- First-value extraction from a SHOW TABLES row: the loop runs once on purpose.
-files["lib/studio.lua"] = { ignore = { "512" } }
+files["lib/studio/api.lua"] = { ignore = { "512" } }

@@ -6,8 +6,9 @@
 -- orvexorm folder to use it.
 --
 -- Builder, Instance and Transaction methods are declared on their classes in
--- core/builder.lua, core/model/instance.lua and core/transaction.lua. The
--- model class is assembled at runtime by several modules (core/model/*.lua),
+-- core/builder.lua (and core/builder/*.lua), core/model/instance.lua and
+-- core/transaction.lua. The model class is assembled at runtime by several
+-- modules (core/model/*.lua),
 -- which LuaLS cannot follow, so its methods are declared here.
 
 -- ─── Model options ─────────────────────────────────────────────────
