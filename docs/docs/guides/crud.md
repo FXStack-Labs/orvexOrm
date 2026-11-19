@@ -85,6 +85,10 @@ Utilise `upsert` quand tu ne sais pas si la ligne existe déjà. C'est le cas ty
 Avec `timestamps = true`, `created_at` n'est pas écrasé quand la ligne existe déjà : seuls les autres champs sont mis à jour.
 :::
 
+:::caution[upsert et soft delete]
+Sur un modèle `softDelete`, `upsert` remet `deleted_at` à `NULL` : si la ligne qui a la même clé avait été supprimée en douceur, elle est **restaurée** avec les nouvelles valeurs. C'est voulu (enregistrer un joueur qui revient le réactive), mais vérifie avant qu'aucun `upsert` ne vise des lignes que tu veux garder supprimées.
+:::
+
 ---
 
 ## Read — Lire
@@ -193,6 +197,13 @@ end
 **SQL généré :**
 ```sql
 UPDATE users SET job = ?, money = ? WHERE identifier = ?
+```
+
+Pour vider une colonne (la mettre à `NULL`), passe `OrvexORM.NULL` : une valeur `nil` disparaît de la table Lua et ne serait jamais envoyée.
+
+```lua
+player:update({ gang = OrvexORM.NULL })
+-- UPDATE users SET gang = NULL WHERE identifier = ?
 ```
 
 ### Classe : `User.update(data, where)`
@@ -421,6 +432,8 @@ player:forceDelete()     -- Supprime vraiment
 player:restore()         -- Restaure (remet deleted_at à NULL)
 ```
 
+`restore` ne touche que les lignes déjà supprimées : sur une ligne active, il renvoie `0` sans modifier `updated_at`. De même, `delete()` sur une ligne déjà supprimée renvoie `0` et garde sa date de suppression d'origine.
+
 Les requêtes `find`, `findAll`, `first`, `count` et `query()` excluent automatiquement les lignes supprimées, y compris quand tu combines des `orWhere` (le filtre reste toujours appliqué). Pour lire une ligne supprimée avec `find`, mets une condition explicite sur `deleted_at`, ou utilise `withTrashed()`.
 
 ```lua
@@ -444,7 +457,7 @@ p:update({ money = 1000 })
 -- updated_at est mis à jour automatiquement
 ```
 
-Tu n'as pas besoin de déclarer `created_at` / `updated_at` (ni `deleted_at` avec `softDelete`) dans les champs du modèle : la validation les accepte quand l'option est active. Les dates sont écrites en UTC, au format `AAAA-MM-JJ HH:MM:SS`.
+Tu n'as pas besoin de déclarer `created_at` / `updated_at` (ni `deleted_at` avec `softDelete`) dans les champs du modèle : la validation les accepte quand l'option est active. Les dates sont écrites en UTC, au format `AAAA-MM-JJ HH:MM:SS`. À la lecture, ces colonnes (et tous les champs `date`, `datetime` ou `timestamp`) reviennent toujours sous forme de chaîne au même format, même si le driver les renvoie en nombre (oxmysql renvoie des millisecondes) : `p.created_at` vaut par exemple `"2026-11-19 10:00:00"`. Une ligne insérée en SQL brut doit fournir `created_at` et `updated_at` elle-même : les colonnes n'ont pas de valeur par défaut côté MySQL.
 
 ---
 

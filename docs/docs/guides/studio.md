@@ -121,13 +121,13 @@ openssl rand -hex 32
 set orvex_studio_token "colle-ici-les-64-caracteres-generes"
 ```
 
-Le token est **vérifié** au lancement : il faut au moins 32 caractères, au moins 10 caractères différents et environ 128 bits d'entropie (longueur × log2 du nombre de caractères différents). Un token trop court ou trop répétitif (`aaaa...`, `12341234...`, un mot de passe) fait refuser le démarrage, avec ce message dans la console :
+Le token est **vérifié** au lancement : il faut au moins 32 caractères, au moins 10 caractères différents et environ 128 bits d'entropie (longueur × log2 du nombre de caractères différents). Un token trop court ou trop répétitif (`aaaa...`, `12341234...`, un motif répété comme `0123456789` quatre fois, un mot de passe) fait refuser le démarrage, avec ce message dans la console :
 
 ```
 orvex_studio_token is too weak: use at least 32 random characters (128 bits or more). Generate one with: openssl rand -hex 32
 ```
 
-`openssl rand -hex 32` (64 caractères hexadécimaux) et `openssl rand -base64 32` passent largement.
+`openssl rand -hex 32` (64 caractères hexadécimaux) et `openssl rand -base64 32` passent largement. Ce contrôle reste une heuristique : il écarte les tokens manifestement faibles, il ne mesure pas l'entropie réelle d'un token choisi à la main. Si ton token actuel est refusé après une mise à jour, régénère-le avec `openssl rand -hex 32`.
 
 :::info[Hôte sans `/dev/urandom` (Windows)]
 Le nonce CSP de la page, qui ne protège que contre l'injection de script, est alors tiré de `math.random` (initialisé avec l'horloge et le token) et la console affiche un avertissement : `No /dev/urandom on this host: the CSP nonce is weaker on this host ...`. Le token, lui, ne retombe jamais sur cette source : il vient de `orvex_studio_token`.
@@ -140,9 +140,9 @@ Le nonce CSP de la page, qui ne protège que contre l'injection de script, est a
 - Le token dans l'URL (`?token=`) n'est accepté **que pour le premier chargement de la page**. La page le retire de la barre d'adresse, le garde en mémoire et l'envoie ensuite dans l'en-tête `X-Studio-Token`. Les routes `/api/*` refusent le token en paramètre d'URL (`403`)
 - Recharger la page après le retrait du token donne un `403` : rouvre l'URL affichée dans la console
 - Aucun cookie d'authentification n'est créé
-- Le token expire après **30 minutes** ; relance `orvexstudio` pour obtenir une nouvelle session
+- Le token expire après **30 minutes** ; relance `orvexstudio` pour obtenir une nouvelle session (nouveau token, nouvelle URL), sans passer par `orvexstudio stop`. Les verrouillages et les compteurs de l'ancienne session sont effacés. Tant que la session n'a pas expiré, `orvexstudio` répond « Already running »
 - Sans token valide, la requête est refusée avec un `403`
-- **Protection anti-bruteforce** : une IP est verrouillée pendant **5 minutes** après **5 tokens invalides**
+- **Protection anti-bruteforce** : une IP est verrouillée pendant **5 minutes** après **5 tokens invalides** envoyés dans l'en-tête `X-Studio-Token`. Un mauvais token en paramètre d'URL (`/?token=...`) reçoit un `403` mais ne compte pas pour le verrouillage : une page web tierce ne peut donc pas verrouiller ton adresse (ni l'entrée du tunnel SSH) en multipliant les liens. Ces essais restent limités par le plafond de requêtes
 - Les requêtes sont limitées à **120 par minute et par adresse** (vérifié avant le token) et les corps à **1 Mio** (au-delà : `422`). Le corps n'est lu qu'après la vérification du token
 - Une écriture (ajout, modification, suppression) n'accepte que des valeurs **chaîne, nombre, booléen ou `null`** pour les colonnes et la clé primaire : un objet ou un tableau JSON reçoit un `422`
 - Les refus pour limite de requêtes ou verrouillage sont journalisés **une fois** par fenêtre ou par verrouillage, pas à chaque requête
@@ -170,13 +170,17 @@ Le panneau de gauche liste toutes les tables de ta base, avec leur nombre de lig
 - **Modifier une ligne** : utilise le bouton d'édition de la ligne pour ouvrir l'éditeur
 - **Supprimer une ligne** : clique sur le bouton de suppression (avec confirmation)
 
+L'éditeur n'envoie que les colonnes que tu as **modifiées** (y compris une colonne qui passe à `NULL` ou qui en sort). Une colonne que le serveur de jeu change pendant que l'éditeur est ouvert n'est donc plus écrasée par l'ancienne valeur. Si rien n'a changé, aucune requête ne part et le message « No changes to save » s'affiche. Il n'y a pas de verrou : si deux personnes modifient la même colonne, la dernière écriture l'emporte.
+
+Si la ligne n'existe plus (supprimée entre-temps par le jeu ou par quelqu'un d'autre), la modification ou la suppression reçoit un `404` avec le code `NOT_FOUND` : le Studio affiche l'erreur, ferme l'éditeur et recharge la grille. Une modification qui ne change aucune valeur d'une ligne existante réussit toujours, avec `affectedRows = 0`.
+
 Les champs du formulaire s'adaptent automatiquement au type de la colonne :
 
 | Type MySQL | Champ |
 |---|---|
 | VARCHAR, TEXT | Champ texte |
 | INT, BIGINT, FLOAT | Champ nombre |
-| TINYINT(1) | Case à cocher |
+| TINYINT(1) | Case à cocher ; champ nombre si la valeur n'est pas 0, 1 ou `NULL` (par exemple 3 ou -1), pour ne pas la réécrire à 0 |
 | JSON | Zone de texte |
 | DATE | Sélecteur de date |
 | DATETIME | Sélecteur date + heure |

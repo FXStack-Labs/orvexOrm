@@ -1,7 +1,10 @@
 # Changelog
 
 Toutes les évolutions notables d'OrvexORM. Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
-et le projet respecte le [versionnage sémantique](https://semver.org/lang/fr/).
+et le projet respecte le [versionnage sémantique](https://semver.org/lang/fr/) : à partir de la
+prochaine version, une section qui contient des **Changements cassants** est publiée en version
+**majeure** (voir [CONTRIBUTING.md](CONTRIBUTING.md#publier-une-version)). La 1.3.0, publiée en
+version mineure avec des changements cassants, fait exception.
 
 ## [Non publié]
 
@@ -11,6 +14,27 @@ et le projet respecte le [versionnage sémantique](https://semver.org/lang/fr/).
   `"number"` reste une colonne `INT`, où MySQL arrondit les décimales.
   `ORM.introspect()` et `ORM.fromTable()` déclarent les colonnes `float`, `double` et `decimal` en
   `"float"`.
+- **`OrvexORM.NULL`** pour écrire un `NULL` SQL : `User.update({ job = OrvexORM.NULL }, where)`.
+  Accepté dans `create`, `createMany`, `update`, `updateWhere`, `upsert`, `instance:update()` et
+  `tx:insert` / `tx:update` / `tx:upsert`, pour tous les types de champ (`json` compris). Il produit
+  un `NULL` littéral, sans paramètre lié ; sur l'instance, la clé devient `nil`. Refusé dans un
+  `where` (utiliser `whereNull()`) et dans les paramètres bruts, avec le message `ORM.NULL is only a
+  write value; use whereNull() in a where, or write NULL in raw SQL`, ainsi que sur `deleted_at`. La valeur est en
+  lecture seule (`[OrvexORM] ORM.NULL is read-only`). Aussi exposé en `OrvexHelpers.NULL`, avec
+  `OrvexHelpers.isNull(value)`.
+- **`OrvexORM.escapeLike(text)`** échappe `\`, `%` et `_` pour chercher un texte saisi par un
+  joueur tel quel : `whereLike("name", "%" .. OrvexORM.escapeLike(search) .. "%")`. Un argument
+  qui n'est pas une chaîne lève `[OrvexORM] escapeLike(): expected a string, got <type>`.
+- **`tx:commit()` et `OrvexORM.transaction(fn)` retournent trois valeurs** : `success`,
+  `partiallyCommitted` (un commit non atomique en échec a appliqué une partie des requêtes) et
+  `cause` (par exemple `query 2 failed: <erreur>`). La première valeur ne change pas. Un échec dont
+  la cause est connue est journalisé en avertissement (`[OrvexORM] transaction commit failed`).
+- **Convar `orvex_query_timeout`** (mysql-async) : délai maximal d'une requête en millisecondes,
+  60000 par défaut, `0` ou moins pour le désactiver. Une requête dont la callback ne revient jamais
+  lève `[OrvexORM] query timed out after N ms: <début de la requête>` au lieu de bloquer le thread
+  indéfiniment. S'applique aussi aux transactions mysql-async ; oxmysql n'est pas concerné.
+- **Guide de contribution** (`CONTRIBUTING.md`) : prérequis, tests, lint, conventions, documentation
+  et procédure de release.
 
 ### Changements cassants
 
@@ -31,9 +55,105 @@ et le projet respecte le [versionnage sémantique](https://semver.org/lang/fr/).
 - **`t:timestamps()`** ne pose plus `DEFAULT CURRENT_TIMESTAMP` ni `ON UPDATE` : MySQL les
   remplissait dans le fuseau de la session alors que l'ORM écrit en UTC. Une ligne insérée en SQL
   brut doit maintenant fournir `created_at`/`updated_at`.
+- **Dates relues en chaîne.** À chaque lecture de modèle (`find`, `findAll`, `query`, `refresh`,
+  relations), une colonne `date`, `datetime` ou `timestamp`, y compris `created_at`, `updated_at`
+  et `deleted_at`, que le driver renvoie en nombre (epoch en millisecondes ou en secondes, comme
+  oxmysql) devient la chaîne `"AAAA-MM-JJ[ HH:MM:SS]"` stockée, au lieu d'un nombre. Une valeur lue
+  peut ainsi être réécrite sans l'erreur `expected string, got number`. Du code qui faisait des
+  calculs sur ces nombres doit être adapté. `Serializer.decode` renvoie maintenant l'heure locale
+  au lieu de l'heure UTC.
+- **Paramètres bruts contrôlés.** `whereRaw`, `whereInSub`, `whereNotInSub`, `whereExists`,
+  `having`, `ORM.raw`, `ORM.rawExec` et `tx:addRaw` lèvent
+  `[OrvexORM] <méthode> param <n>: the value must be a string, number or boolean, got <type>` pour
+  une table, une fonction, `nil` ou `ORM.NULL` en paramètre (message `finite number` pour `NaN` et
+  l'infini), et `[OrvexORM] <méthode>: the params array has a nil hole` pour un tableau à trou
+  comme `{ 1, nil, 3 }`. `params` doit être une table. Un `NULL` s'écrit directement dans le SQL.
+  `having()` avec une clause qui n'est pas une chaîne lève
+  `[OrvexORM] having() requires a SQL string, got <type>`.
+- **Valeurs d'écriture contrôlées.** Une table (hors champ `json`/`auto`), une fonction, `NaN` ou
+  l'infini dans les données d'une écriture lèvent
+  `[OrvexORM] <méthode>('<table>') column '<colonne>': the value must be ...`, y compris pour
+  `tx:insert`, `tx:update` et `tx:upsert`, qui les envoyaient sans contrôle. Les champs `number` et
+  `float` refusent aussi `NaN` et l'infini à la validation :
+  `[OrvexORM] Field 'x': expected a finite number, got nan`.
+- **`upsert` sur un modèle `softDelete` restaure la ligne** : `deleted_at` est remis à `NULL` dans
+  l'`INSERT` et dans `ON DUPLICATE KEY UPDATE`. `afterUpsert` reçoit `deleted_at = ORM.NULL`.
+- **`restore` ne touche plus les lignes actives** : la requête ajoute `deleted_at IS NOT NULL`, donc
+  `updated_at` des lignes actives n'est plus modifié et elles ne sont plus comptées. `inst:delete()`
+  sur une instance déjà supprimée renvoie `0` et garde la date de suppression d'origine ;
+  `inst:restore()` sur une ligne active renvoie `0` sans modifier l'instance.
+- **`min()` et `max()` ne convertissent plus que les décimaux canoniques** : `"0612345678"`,
+  `"0x1F"`, `" 12 "` ou `"1e5"` sont renvoyés tels quels (avant : `612345678`, `31`, `12`,
+  `100000`). `"42"`, `"-3.25"` et `"0.5"` restent convertis. `sum` et `avg` ne changent pas.
+- **Agrégats sur une requête regroupée.** `sum`, `avg`, `min` et `max` sur un builder avec
+  `groupBy`, `having` ou `distinct` portent sur les lignes retournées, à travers une table dérivée,
+  comme `count()` (avant : seul le premier groupe était lu). Avec la sélection par défaut et un
+  `groupBy`, agréger une colonne absente du `groupBy` fait lever par MySQL `Unknown column 't.x'`
+  au lieu de renvoyer une valeur fausse.
+- **`whereHas` sur une relation vers la même table** aliase la table liée en `orvex_rel`
+  (`OrvexRelations.SUBQUERY_ALIAS`) pour corréler la sous-requête. Dans la callback, une colonne
+  qualifiée doit s'écrire `orvex_rel.colonne` : le nom de la table désigne désormais la ligne
+  parente. Entre deux tables différentes, le SQL ne change pas.
+- **Studio : `404 NOT_FOUND` sur une ligne absente.** `PUT` ou `DELETE /api/tables/:t/rows` sur
+  une ligne qui n'existe pas renvoie `404` avec le code `NOT_FOUND` au lieu de `200` avec
+  `affectedRows = 0`. Un `UPDATE` qui ne change aucune valeur d'une ligne existante renvoie
+  toujours `200`.
+- **Studio : tokens périodiques refusés.** `orvex_studio_token` refuse un motif répété
+  (`0123456789` quatre fois, un motif de 16 caractères doublé), même s'il passait le contrôle
+  d'entropie : le Studio ne démarre pas. Régénère le token avec `openssl rand -hex 32`.
+- **Requêtes longues sous mysql-async** : une requête de plus de 60 secondes lève maintenant
+  l'erreur de `orvex_query_timeout`. Une migration longue doit relever ce convar ; la requête a pu
+  s'exécuter côté MySQL malgré l'erreur.
+- **Migrations : ordre des requêtes et messages.** La ligne de suivi est écrite **avant** le `up`
+  (et supprimée s'il échoue) ; `rollback()` passe le lot de la ligne en négatif avant le `down`.
+  Si la ligne de suivi ne peut pas être écrite, la migration n'est plus exécutée du tout :
+  `migration 'X' could not be recorded, so it was not run (N migration(s) applied before it)`
+  remplace `was applied but could not be recorded`. Un serveur arrêté pendant un `up` laisse la
+  migration enregistrée (elle n'est plus rejouée) ; arrêté pendant un `down`, il laisse la ligne
+  avec un lot négatif, à rétablir à la main.
 
 ### Corrections
 
+- **Migrations concurrentes** : deux `migrate()` lancés en même temps (deux serveurs ou deux
+  threads) n'exécutent plus deux fois le même `up` ; le perdant s'arrête sans erreur avec un compte
+  partiel. Deux `rollback()` concurrents n'exécutent plus deux fois le même `down`.
+  `ensureTrackingTable` tolère qu'un autre processus ajoute la colonne `resource` en même temps.
+- `after()` et `before()` sont des contraintes placées en `AND` devant les conditions de
+  l'utilisateur, mises entre parenthèses : `where(a):orWhere(b):after("id", 100)` produit
+  `` `id` > ? AND (a OR b) `` au lieu de laisser le `OR` contourner le curseur. Le paramètre du
+  curseur vient désormais en premier.
+- Deux appels à `having()` se combinent en `HAVING (a) AND (b)` au lieu que le second remplace le
+  premier en silence. Un paramètre `nil` passé à `having()` lève une erreur au lieu de décaler les
+  suivants.
+- `pluck(column)` entoure toujours le nom de backticks : `pluck("CURRENT_USER")` lit une colonne et
+  non la fonction SQL.
+- `include` et `countByRelation` découpent les clés en lots de `OrvexBuilder.MAX_IN_VALUES` au lieu
+  de lever `IN(...) accepts at most N values` au-delà de 10 000 parents. Une valeur invalide de
+  `MAX_IN_VALUES` lève `[OrvexORM] Builder.MAX_IN_VALUES must be a positive integer, got <valeur>`.
+- L'eager loading et `countByRelation` apparient `1`, `1.0` et `"1"` comme la même clé, comme le
+  fait MySQL en chargement paresseux.
+- `find`, `findAll`, `all` et `findOrFail` avec `select` et `include` ajoutent les clés des
+  relations incluses au `SELECT` : la relation est chargée au lieu de valoir `nil` en silence.
+- Une instance servie par le cache est copiée en profondeur : modifier une table imbriquée (colonne
+  JSON décodée) ne corrompt plus l'entrée du cache.
+- Les caches internes d'identifiants SQL sont bornés (4096 entrées) : des clés de `where`
+  distinctes envoyées par des clients ne font plus grossir la mémoire sans limite.
+- Sous mysql-async, une requête précédée d'un commentaire (`/* ... */`, `-- `, `#`), un `CALL` et
+  un `WITH ... SELECT` passent par `fetchAll` et retournent leurs lignes (avant : `{}`) ;
+  `WITH ... UPDATE` / `DELETE` passe par `execute`. Une écriture précédée d'un commentaire invalide
+  bien le cache de sa table.
+- Studio : l'éditeur n'envoie plus que les colonnes modifiées, ce qui n'écrase plus une valeur
+  changée par le jeu pendant l'édition ; une édition sans changement n'envoie rien (« No changes
+  to save »). Une colonne `TINYINT(1)` qui vaut autre chose que 0 ou 1 s'édite dans un champ
+  numérique au lieu d'être réécrite à 0.
+- Studio : un mauvais token passé en paramètre d'URL (`/?token=`) ne compte plus pour le
+  verrouillage, ce qui empêchait une page tierce de verrouiller l'adresse locale. Après les
+  30 minutes d'expiration, `orvexstudio` démarre une nouvelle session au lieu de répondre
+  « Already running », et efface les verrouillages de l'ancienne.
+- Documentation : `t:timestamps()` n'est plus décrit comme rempli par MySQL ; message exact de
+  l'erreur de type inconnu (préfixe `[OrvexORM]` et `float`) ; détection du driver MySQL dans
+  chaque ressource qui importe l'ORM ; `groupBy` signalé parmi les méthodes qui insèrent leur
+  argument tel quel.
 - `paginate()` et `chunk()` trient par clé primaire quand aucun ordre ne la contient, pour ne plus
   sauter ni répéter de lignes d'une page à l'autre. Les requêtes avec `groupBy`, `distinct` ou
   `having` gardent leur propre ordre.

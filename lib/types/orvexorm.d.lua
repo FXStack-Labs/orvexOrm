@@ -34,8 +34,8 @@
 
 --- Options of `Model.find` / `Model.findAll` / `Model.all`.
 ---@class OrvexFindOpts
----@field select? string[]|string column names (plain identifiers), or a comma-separated string; the primary key is always added
----@field include? string[] relation names to eager load (one query per relation)
+---@field select? string[]|string column names (plain identifiers), or a comma-separated string; the primary key and the source keys of the included relations are always added
+---@field include? string[] relation names to eager load (one query per batch of `OrvexBuilder.MAX_IN_VALUES` keys and per relation)
 
 ---@class OrvexPaginateResult
 ---@field data OrvexInstance[]
@@ -59,6 +59,24 @@
 
 ---@class OrvexORM
 ---@field op fun(operator: OrvexWhereOperator, value: any): OrvexOpMarker `{ money = OrvexORM.op(">", 1000) }`; a nil value raises (use whereNull / ORM.op("IS", "NULL"))
+---@field NULL OrvexNull write value that sets a column to SQL NULL; refused in a where (use whereNull)
+---@field escapeLike fun(text: string): string escapes `\`, `%` and `_` for a LIKE pattern: `whereLike("name", "%" .. ORM.escapeLike(search) .. "%")`; a non-string raises
+
+-- ─── NULL sentinel ─────────────────────────────────────────────────
+
+--- `OrvexORM.NULL` (also `OrvexHelpers.NULL`, tested with `OrvexHelpers.isNull`):
+--- a unique read-only value. In write data (create, createMany, update,
+--- updateWhere, upsert, Instance:update, tx:insert / tx:update / tx:upsert) it
+--- writes a literal `NULL`, with no bound parameter, whatever the field type.
+--- On an instance the key becomes nil. Refused in a where, in raw params
+--- (`ORM.raw`, `whereRaw`, `tx:addRaw`...) and on `deleted_at`; assigning a
+--- field of it raises `[OrvexORM] ORM.NULL is read-only`.
+---@class OrvexNull
+
+--- Value accepted in write data: a bindable scalar (string, boolean, finite
+--- number), a table for json / auto fields, or `OrvexORM.NULL`. NaN and
+--- infinity raise.
+---@alias OrvexWriteValue string|number|boolean|table|OrvexNull
 
 --- Table-form where: `{ column = value }` (equality) or
 --- `{ column = ORM.op(operator, value) }`. Values must be strings, booleans or
@@ -70,7 +88,7 @@
 ---@alias OrvexEqualityWhere table<string, string|number|boolean>
 
 -- ─── Model class ───────────────────────────────────────────────────
--- Write methods return the number of rows the driver reports as affected
+-- Write data maps columns to OrvexWriteValue. Write methods return the number of rows the driver reports as affected
 -- (0: nothing matched). Misuse (missing where, invalid data) raises an error
 -- located at the caller's line. On a softDelete model, class-level update,
 -- increment / decrement and delete skip rows already deleted (deleted_at IS
@@ -81,7 +99,7 @@
 ---@field create fun(data: table<string, any>): OrvexInstance
 ---@field createMany fun(rows: table[]): boolean one multi-row INSERT (one per key set, in a transaction, when rows have different keys)
 ---@field createWith fun(data: table<string, any>): OrvexInstance creates the row and its nested hasOne / hasMany / belongsToMany rows; every relation-named key is a nested write, never pass unfiltered client data
----@field upsert fun(data: table<string, any>): boolean INSERT ... ON DUPLICATE KEY UPDATE
+---@field upsert fun(data: table<string, any>): boolean INSERT ... ON DUPLICATE KEY UPDATE; on a softDelete model, also sets deleted_at = NULL (revives a soft-deleted row)
 ---@field find fun(where?: OrvexWhere, opts?: OrvexFindOpts): OrvexInstance|nil first matching row (LIMIT 1)
 ---@field findAll fun(where?: OrvexWhere, opts?: OrvexFindOpts): OrvexInstance[]
 ---@field all fun(opts?: OrvexFindOpts): OrvexInstance[]
@@ -93,7 +111,7 @@
 ---@field delete fun(where: OrvexEqualityWhere): integer soft delete when enabled; affected rows
 ---@field deleteWhere fun(where: OrvexEqualityWhere): integer alias of delete; affected rows
 ---@field forceDelete fun(where: OrvexEqualityWhere): integer always a real DELETE; affected rows
----@field restore fun(where: OrvexEqualityWhere): integer requires softDelete; affected rows
+---@field restore fun(where: OrvexEqualityWhere): integer requires softDelete; only rows already deleted (deleted_at IS NOT NULL); affected rows
 ---@field increment fun(column: string, amount: number, where: OrvexEqualityWhere): integer amount required here (finite number); affected rows
 ---@field decrement fun(column: string, amount: number, where: OrvexEqualityWhere): integer amount required here (finite number); affected rows
 ---@field first fun(where?: OrvexWhere): OrvexInstance|nil
@@ -102,8 +120,8 @@
 ---@field count fun(where?: OrvexWhere): integer where first
 ---@field sum fun(column: string, where?: OrvexWhere): number column first
 ---@field avg fun(column: string, where?: OrvexWhere): number column first
----@field min fun(column: string, where?: OrvexWhere): any column first
----@field max fun(column: string, where?: OrvexWhere): any column first
+---@field min fun(column: string, where?: OrvexWhere): any column first; a canonical decimal string becomes a number, any other value ('0612', '0x1F', '1e5') is returned as is
+---@field max fun(column: string, where?: OrvexWhere): any column first; same conversion as min
 ---@field query fun(): OrvexBuilder excludes soft-deleted rows when softDelete is on
 ---@field withTrashed fun(): OrvexBuilder
 ---@field onlyTrashed fun(): OrvexBuilder
@@ -155,6 +173,10 @@
 --- What `OrvexAdapter.new(driver, opts?)` expects. Every method may yield: call
 --- them from a thread (Citizen.CreateThread, event or command handler). In the
 --- non-atomic fallback, a partial commit still invalidates the touched tables' cache.
+--- The built-in MySQL driver also reads the `orvex_query_timeout` convar
+--- (milliseconds, default 60000, 0 or less disables it) in mysql-async mode: a
+--- query whose callback never comes back raises
+--- `[OrvexORM] query timed out after N ms: <first 80 characters>`.
 ---@class OrvexDriver
 ---@field execute fun(self: OrvexDriver, query: string, params: any[]): table[] rows of a SELECT
 ---@field scalar fun(self: OrvexDriver, query: string, params: any[]): any insert id for INSERT, affected rows (number or { affectedRows = n }) for UPDATE / DELETE

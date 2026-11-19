@@ -85,6 +85,10 @@ Use `upsert` when you want to save data without knowing whether the row already 
 With `timestamps = true`, `created_at` is not overwritten when the row already exists: only the other fields are updated.
 :::
 
+:::caution[upsert and soft delete]
+On a `softDelete` model, `upsert` sets `deleted_at` back to `NULL`: if the row with the same key had been soft-deleted, it is **restored** with the new values. This is on purpose (saving a returning player reactivates them), but check first that no `upsert` targets rows you want to keep deleted.
+:::
+
 ---
 
 ## Read
@@ -193,6 +197,13 @@ end
 **Generated SQL:**
 ```sql
 UPDATE users SET job = ?, money = ? WHERE identifier = ?
+```
+
+To clear a column (set it to `NULL`), pass `OrvexORM.NULL`: a `nil` value disappears from the Lua table and would never be sent.
+
+```lua
+player:update({ gang = OrvexORM.NULL })
+-- UPDATE users SET gang = NULL WHERE identifier = ?
 ```
 
 ### Class: `User.update(data, where)`
@@ -417,6 +428,8 @@ player:forceDelete()     -- Really deletes
 player:restore()         -- Restores (sets deleted_at back to NULL)
 ```
 
+`restore` only touches rows already deleted: on an active row, it returns `0` without changing `updated_at`. Likewise, `delete()` on a row already deleted returns `0` and keeps its original deletion date.
+
 Queries using `find`, `findAll`, `first`, `count` and `query()` automatically exclude soft-deleted rows, including when you combine `orWhere` calls (the filter always stays applied). To read a deleted row with `find`, put an explicit condition on `deleted_at`, or use `withTrashed()`.
 
 ```lua
@@ -440,7 +453,7 @@ p:update({ money = 1000 })
 -- updated_at is updated automatically
 ```
 
-You do not need to declare `created_at` / `updated_at` (nor `deleted_at` with `softDelete`) in the model's fields: validation accepts them when the option is on. Dates are written in UTC, as `YYYY-MM-DD HH:MM:SS`.
+You do not need to declare `created_at` / `updated_at` (nor `deleted_at` with `softDelete`) in the model's fields: validation accepts them when the option is on. Dates are written in UTC, as `YYYY-MM-DD HH:MM:SS`. On reads, these columns (and every `date`, `datetime` or `timestamp` field) always come back as a string in the same format, even if the driver returns them as a number (oxmysql returns milliseconds): `p.created_at` is for example `"2026-11-19 10:00:00"`. A row inserted with raw SQL must provide `created_at` and `updated_at` itself: the columns have no default value on the MySQL side.
 
 ---
 

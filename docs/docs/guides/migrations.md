@@ -128,6 +128,17 @@ Préfixe donc chaque nom par celui de ta ressource : `"garage_001_create_vehicle
 
 Deux ressources qui appellent `migrate()` au même instant peuvent recevoir le même numéro de lot. C'est sans conséquence : `rollback()` ne touche que les lignes de la ressource qui l'appelle.
 
+### Migrations lancées en même temps
+
+Deux `migrate()` concurrents (deux serveurs sur la même base, ou deux threads) n'exécutent jamais deux fois le même `up`. Avant de lancer `up`, OrvexORM écrit la ligne de suivi de la migration dans `orvex_migrations`, et la contrainte d'unicité sur le nom sert de réservation : un seul appel réussit cet `INSERT`. Celui qui perd s'arrête là, sans erreur, et renvoie le nombre de migrations qu'il a déjà appliquées ; le gagnant applique la suite. De la même façon, `rollback()` réclame chaque ligne avant son `down` en passant son numéro de lot en négatif : deux `rollback()` concurrents n'exécutent jamais deux fois le même `down`.
+
+Limites à connaître :
+
+- si le serveur s'arrête pendant un `up`, la ligne reste enregistrée : la migration est considérée comme appliquée, peut-être en partie, et ne sera pas rejouée. Vérifie la base et supprime la ligne à la main si besoin ;
+- si l'arrêt survient pendant un `down`, la ligne garde un numéro de lot négatif : la migration reste considérée comme appliquée, mais `rollback()` ne la vise plus tant que tu ne lui rends pas son numéro à la main ;
+- si le `up` du gagnant échoue, le perdant a déjà rendu la main sans erreur, avec un compte partiel ;
+- sous mysql-async, une requête qui dépasse `orvex_query_timeout` (voir [Installation](/docs/installation#driver-mysql)) fait échouer la migration et supprime sa réservation, alors que MySQL peut encore exécuter le DDL. Augmente ce convar avant une migration longue.
+
 ### Quand une migration échoue
 
 `migrate()` s'arrête à la **première** migration en échec et **lève une erreur** :
@@ -136,11 +147,13 @@ Deux ressources qui appellent `migrate()` au même instant peuvent recevoir le m
 [OrvexORM] Migration of migration 'maressource_003_create_roles' failed (2 migration(s) applied before it): <erreur MySQL>
 ```
 
-- la migration en échec n'est **pas** enregistrée dans `orvex_migrations` : elle sera retentée au prochain `migrate()` ;
+- la migration en échec n'est **pas** enregistrée dans `orvex_migrations` (sa réservation est supprimée) : elle sera retentée au prochain `migrate()`. Si cette suppression échoue elle aussi, l'erreur se termine par `the tracking row of migration '<nom>' could not be removed, delete it before retrying` : supprime la ligne à la main avant de relancer ;
 - les migrations suivantes ne sont **pas** lancées ;
 - les migrations précédentes du même appel restent appliquées et enregistrées.
 
 Une requête pour laquelle le driver retourne `nil` (oxmysql le fait sur une erreur SQL, sans lever d'erreur) compte comme un échec. Une erreur levée dans ta fonction `up` aussi.
+
+Si la ligne de suivi ne peut pas être écrite, la migration n'est pas lancée du tout et `migrate()` lève `[OrvexORM] migration '<nom>' could not be recorded, so it was not run (N migration(s) applied before it): <cause>`.
 
 Pour décider quoi faire au démarrage, capture l'erreur :
 
@@ -168,7 +181,7 @@ CreateThread(function()
 end)
 ```
 
-`rollback()` annule le **dernier lot de la ressource qui l'appelle** (son dernier `migrate()`), de la plus récente à la plus ancienne. Seules les migrations que cette ressource enregistre avec `OrvexORM.migrations` sont annulées : les migrations d'une autre ressource ne sont jamais touchées. Si un `down` échoue, sa migration **reste enregistrée**, les suivantes ne sont pas annulées, et une erreur est levée, comme pour `migrate()`.
+`rollback()` annule le **dernier lot de la ressource qui l'appelle** (son dernier `migrate()`), de la plus récente à la plus ancienne. Seules les migrations que cette ressource enregistre avec `OrvexORM.migrations` sont annulées : les migrations d'une autre ressource ne sont jamais touchées. Si un `down` échoue, sa migration **reste enregistrée** avec son numéro de lot d'origine, les suivantes ne sont pas annulées, et une erreur est levée, comme pour `migrate()`. Si ce numéro ne peut pas être rétabli, l'erreur se termine par `the batch of migration '<nom>' could not be restored, set it back to N`. Une ligne qui ne peut pas être réclamée lève `[OrvexORM] migration '<nom>' could not be claimed for rollback: <cause>`.
 
 ## Le Schema Builder
 
@@ -251,7 +264,7 @@ Dans un même appel à `table()`, les instructions `ALTER TABLE` sont générée
 | `t:unique(columns, name?)` | Index unique | `uq_<colonnes>` |
 | `t:foreignKey(column, refTable, refColumn, opts?)` | Clé étrangère ; `opts.onDelete` / `opts.onUpdate` parmi `CASCADE` (défaut), `RESTRICT`, `SET NULL`, `NO ACTION`, `SET DEFAULT` | `fk_<table>_<colonne>` |
 | `t:enum(name, values)` | Colonne `ENUM(...)` | — |
-| `t:timestamps()` | `created_at` et `updated_at` (`DATETIME`, remplis par MySQL) | — |
+| `t:timestamps()` | `created_at` et `updated_at` (`DATETIME NULL`, sans valeur par défaut). L'ORM les remplit en UTC ; une ligne insérée en SQL brut (`rawExec`, Studio, script externe) doit les fournir elle-même | — |
 | `t:softDeletes()` | `deleted_at` (`DATETIME NULL`) | — |
 
 Toutes ces méthodes fonctionnent dans `schema:create()` comme dans `schema:table()`.
@@ -377,9 +390,9 @@ end)
 1. OrvexORM crée une table `orvex_migrations` pour suivre les migrations appliquées
 2. Quand tu appelles `OrvexORM.migrate()`, il compare tes migrations avec celles déjà appliquées
 3. Les nouvelles migrations sont exécutées dans l'ordre ; chaque requête de leur `up` est envoyée dans l'ordre d'appel
-4. Une migration n'est enregistrée qu'après le succès de toutes ses requêtes ; au premier échec, `migrate()` lève une erreur. `migrate()` en lève une aussi si l'écriture de la ligne de suivi échoue
+4. La ligne de suivi d'une migration est écrite juste avant son `up`, pour la réserver ; si une requête du `up` échoue, la ligne est supprimée et `migrate()` lève une erreur. Si la ligne ne peut pas être écrite, la migration n'est pas lancée et `migrate()` lève une erreur
 5. Chaque lot de migrations reçoit un numéro de lot (« batch ») et le nom de la ressource (utiles pour le rollback)
-6. `OrvexORM.rollback()` annule uniquement le dernier batch de la ressource qui l'appelle
+6. `OrvexORM.rollback()` annule uniquement le dernier batch de la ressource qui l'appelle : chaque ligne est réclamée (lot passé en négatif), puis le `down` s'exécute, puis la ligne est supprimée
 
 `OrvexORM.migrate()` et `rollback()` utilisent le nom de la ressource courante (`GetCurrentResourceName()`). Le module bas niveau accepte un nom explicite : `OrvexMigration.migrate(migrations, adapter, resource?)` et `OrvexMigration.rollback(migrations, adapter, resource?)`.
 

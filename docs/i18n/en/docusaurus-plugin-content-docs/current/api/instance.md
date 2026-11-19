@@ -41,6 +41,9 @@ Updates this row in the database and returns the affected row count. The local o
 ```lua
 player:update({ money = 1000, job = "medic" })
 print(player.money)  -- 1000 (updated locally too)
+
+player:update({ gang = OrvexORM.NULL })  -- SET `gang` = NULL
+print(player.gang)   -- nil
 ```
 
 **Generated SQL:**
@@ -52,7 +55,7 @@ UPDATE `users` SET `job` = ?, `money` = ? WHERE `identifier` = ?
 
 ### `instance:delete()` → `integer`
 
-Deletes this row from the database (or fills `deleted_at` when the model has `softDelete`). Fires `beforeDelete` / `afterDelete`.
+Deletes this row from the database (or fills `deleted_at` when the model has `softDelete`). Fires `beforeDelete` / `afterDelete`. With soft delete, only a row that is still active is marked (`AND deleted_at IS NULL`): on an instance already deleted (loaded with `withTrashed()`), `delete()` returns `0` and the instance keeps its original deletion date.
 
 ```lua
 player:delete()
@@ -175,7 +178,7 @@ player:forceDelete()
 
 ### `instance:restore()` → `integer`
 
-Restores a soft-deleted row. Requires `softDelete = true`. No hook fires.
+Restores a soft-deleted row. Requires `softDelete = true`. No hook fires. Only a deleted row is touched (`AND deleted_at IS NOT NULL`): on an active row, `restore()` returns `0` and the instance keeps its values (`updated_at` and `deleted_at` unchanged).
 
 ```lua
 player:restore()

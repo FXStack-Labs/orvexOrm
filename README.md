@@ -537,6 +537,10 @@ sont dans le [CHANGELOG](CHANGELOG.md). Avant de mettre à jour, vérifie ces po
 
 Les contributions sont les bienvenues ! N'hésite pas à ouvrir une [issue](https://github.com/slayercode1/orvexOrm/issues) ou une [pull request](https://github.com/slayercode1/orvexOrm/pulls).
 
+Avant de proposer une modification, lis le [guide de contribution](CONTRIBUTING.md) : prérequis
+(Lua 5.4, luacheck 1.2.0), commandes des tests et du lint, conventions du code, documentation FR
+puis EN, et procédure de release.
+
 ---
 
 ## Licence

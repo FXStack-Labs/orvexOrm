@@ -45,7 +45,8 @@ Une erreur SQL remontée par le driver est une erreur Lua elle aussi. Utilise `p
 - Dans une table `{ colonne = valeur }`, chaque valeur est une **égalité**. Un opérateur s'écrit `OrvexORM.op(operateur, valeur)` : `{ money = OrvexORM.op(">", 100) }`. Une table ordinaire (l'ancienne syntaxe `{ money = { ">", 100 } }`) lève une erreur.
 - `OrvexORM.op` est accepté par `find`, `findAll`, `findOrFail`, `first`, `exists`, `count`, `pluck`, `sum` / `avg` / `min` / `max`, `countByRelation` et le query builder (donc les scopes).
 - `update` / `updateWhere`, `delete` / `deleteWhere`, `forceDelete`, `restore`, `increment` / `decrement`, `findOrCreate` et `updateOrCreate` n'acceptent que des égalités : un `OrvexORM.op` y lève une erreur.
-- Une valeur doit être une chaîne, un booléen ou un nombre fini (pas de table, de `NaN` ni d'infini). Ne passe jamais un argument d'event client sans le convertir : voir [Valeurs venues du client](/docs/guides/query-builder#valeurs-venues-du-client).
+- Une valeur doit être une chaîne, un booléen ou un nombre fini (pas de table, de `NaN` ni d'infini). Ne passe jamais un argument d'event client sans le convertir : voir [Valeurs venues du client](/docs/guides/query-builder#valeurs-venues-du-client). `OrvexORM.NULL` est refusé dans un `where` : utilise `whereNull()`.
+- Dans les **données** d'écriture (`create`, `update`, `upsert`...), un champ `number` ou `float` refuse aussi `NaN` et l'infini (`[OrvexORM] Field 'x': expected a finite number, got nan`). Pour mettre une colonne à `NULL`, passe [`OrvexORM.NULL`](/docs/api/orm#ormnull) : une valeur `nil` est simplement absente de la table.
 
 ### Ordre des arguments
 
@@ -90,7 +91,7 @@ Retourne la première ligne correspondante, ou `nil`. La requête porte un `LIMI
 | Option | Type | Description |
 |---|---|---|
 | `include` | `string[]` | Relations à charger en même temps (eager loading) |
-| `select` | `string[]` ou `string` | Colonnes à lire (noms simples, validés et échappés ; une chaîne est découpée sur les virgules) ; la clé primaire est toujours ajoutée |
+| `select` | `string[]` ou `string` | Colonnes à lire (noms simples, validés et échappés ; une chaîne est découpée sur les virgules) ; la clé primaire est toujours ajoutée, ainsi que les clés des relations de `include` |
 
 ```lua
 local player = User.find({ identifier = "license:abc" })
@@ -100,6 +101,15 @@ local player = User.find({ identifier = "license:abc" }, {
     include = { "profile", "vehicles" }
 })
 ```
+
+Avec `select` et `include` ensemble, les colonnes dont les relations ont besoin pour se charger sont ajoutées au `SELECT`, sans doublon, après les colonnes demandées et la clé primaire : la clé étrangère pour un `belongsTo`, la clé locale (ou la clé primaire) pour les autres relations. Les instances portent donc ces colonnes en plus.
+
+```lua
+Vehicle.findAll({}, { select = { "plate" }, include = { "owner" } })
+-- SELECT `plate`, `id`, `owner_id` FROM `vehicles`
+```
+
+Les colonnes `date`, `datetime` et `timestamp` (dont `created_at`, `updated_at` et `deleted_at`) sont toujours lues sous forme de chaîne `"AAAA-MM-JJ[ HH:MM:SS]"`, même quand le driver renvoie un nombre : voir [Types de champs](/docs/api/orm#types-de-champs-disponibles).
 
 ---
 
@@ -111,7 +121,7 @@ Retourne toutes les lignes correspondantes (`{}` si aucune). Sans `where`, retou
 local cops = User.findAll({ job = "police" })
 ```
 
-Avec `opts.include`, les relations sont chargées en **eager loading batché** : une seule requête par relation, quel que soit le nombre de résultats (pas de problème N+1). `hasOne`, `hasMany` et `belongsTo` utilisent `WHERE fk IN (...)`, `belongsToMany` une seule jointure sur la table pivot pour tous les parents.
+Avec `opts.include`, les relations sont chargées en **eager loading batché** : une requête par relation et par lot de `OrvexBuilder.MAX_IN_VALUES` clés (10 000 par défaut), quel que soit le nombre de résultats (pas de problème N+1). `hasOne`, `hasMany` et `belongsTo` utilisent `WHERE fk IN (...)`, `belongsToMany` une jointure sur la table pivot pour tous les parents du lot. Les clés sont appariées sans tenir compte de leur type : `1`, `1.0` et `"1"` désignent la même ligne, comme en MySQL.
 
 ```lua
 local cops = User.findAll({ job = "police" }, {
@@ -142,6 +152,8 @@ local everyone = User.all({ include = { "vehicles" } })
 ### `Model.upsert(data)` → `boolean`
 
 Insère ou met à jour si la clé primaire (ou une clé unique) existe déjà. Déclenche `beforeUpsert(data)` puis `afterUpsert(data)`. Avec `timestamps = true`, `created_at` n'est **pas** réécrasé sur les lignes existantes : seuls les autres champs sont mis à jour via `ON DUPLICATE KEY UPDATE`.
+
+Sur un modèle `softDelete`, `upsert` remet aussi `deleted_at` à `NULL`, dans l'`INSERT` comme dans le `ON DUPLICATE KEY UPDATE` : une ligne supprimée en douceur qui a la même clé est **restaurée**. `afterUpsert` reçoit alors une ligne avec `deleted_at = OrvexORM.NULL`.
 
 ```lua
 User.upsert({ identifier = "license:abc", money = 2000 })
@@ -316,7 +328,7 @@ User.forceDelete({ identifier = "license:old" })
 
 ### `Model.restore(where)` → `integer`
 
-Restaure des lignes supprimées en douceur (remet `deleted_at` à `NULL`). Nécessite `softDelete = true` et un `where` non vide. Aucun hook n'est déclenché.
+Restaure des lignes supprimées en douceur (remet `deleted_at` à `NULL`). Nécessite `softDelete = true` et un `where` non vide. Seules les lignes déjà supprimées sont touchées (`AND deleted_at IS NOT NULL`) : une ligne active qui correspond au `where` n'est pas modifiée (son `updated_at` reste le même) et n'est pas comptée. Aucun hook n'est déclenché.
 
 ```lua
 User.restore({ identifier = "license:abc" })
@@ -370,6 +382,8 @@ Seules les lignes `hasOne` / `hasMany` et les lignes pivot sont dans la transact
 
 Filtre les enregistrements qui ont au moins un enregistrement lié. Utilise `WHERE EXISTS` en SQL. Les lignes liées supprimées en douceur (si le modèle lié a `softDelete`) ne comptent pas. Pour `belongsToMany`, la callback filtre la table **liée** (jointe à la table pivot). Un `orWhere` dans la callback reste lié à la ligne parente.
 
+Pour une relation vers **la même table** (parrain et filleuls, catégorie parente), la table liée est aliasée `orvex_rel` dans la sous-requête (constante `OrvexRelations.SUBQUERY_ALIAS`) : `` EXISTS (SELECT 1 FROM `users` AS `orvex_rel` WHERE `orvex_rel`.`referrer_id` = `users`.`id`) ``. Dans la callback, une colonne non qualifiée vise toujours la table liée ; une colonne qualifiée doit s'écrire `orvex_rel.colonne`, car le nom de la table désigne la ligne parente.
+
 ```lua
 -- Joueurs qui ont au moins un véhicule
 local players = User.whereHas("vehicles"):get()
@@ -391,7 +405,7 @@ SELECT * FROM `users` WHERE EXISTS (
 
 ### `Model.countByRelation(relationName, where?)` → `table`
 
-Compte les enregistrements liés pour chaque enregistrement parent. Utilise une **seule** requête `GROUP BY` pour compter tous les parents d'un coup (au lieu d'un `COUNT` par parent). Les lignes liées supprimées en douceur ne sont pas comptées. Ne fonctionne pas avec `belongsTo`.
+Compte les enregistrements liés pour chaque enregistrement parent. Utilise une requête `GROUP BY` par lot de `OrvexBuilder.MAX_IN_VALUES` parents (une seule dans la plupart des cas) au lieu d'un `COUNT` par parent. Les lignes liées supprimées en douceur ne sont pas comptées. Ne fonctionne pas avec `belongsTo`.
 
 ```lua
 local results = User.countByRelation("vehicles", { job = "police" })
@@ -601,7 +615,7 @@ User.applyRelations()
 
 ## Soft Delete
 
-Quand `softDelete = true`, les suppressions marquent la ligne avec `deleted_at` au lieu de la supprimer. Les écritures de classe `update` / `updateWhere`, `increment` / `decrement` et `delete` ajoutent `deleted_at IS NULL` : elles ne touchent pas les lignes déjà supprimées (sauf si le `where` contient `deleted_at`). `restore` vise toujours les lignes supprimées, `forceDelete` toutes les lignes du `where`.
+Quand `softDelete = true`, les suppressions marquent la ligne avec `deleted_at` au lieu de la supprimer. Les écritures de classe `update` / `updateWhere`, `increment` / `decrement` et `delete` ajoutent `deleted_at IS NULL` : elles ne touchent pas les lignes déjà supprimées (sauf si le `where` contient `deleted_at`). `restore` ne vise que les lignes supprimées (`deleted_at IS NOT NULL`), `forceDelete` toutes les lignes du `where`. `upsert` restaure une ligne supprimée qui a la même clé. Sur une instance, `delete()` d'une ligne déjà supprimée renvoie `0` et garde la date de suppression d'origine ; `restore()` d'une ligne active renvoie `0` et ne change ni `updated_at` ni `deleted_at`.
 
 ```lua
 local User = ORM.model("users", { ... }, { softDelete = true })

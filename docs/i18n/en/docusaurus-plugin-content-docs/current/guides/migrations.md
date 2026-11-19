@@ -128,6 +128,17 @@ So prefix every name with your resource's: `"garage_001_create_vehicles"`, `"ban
 
 Two resources calling `migrate()` at the same instant may get the same batch number. This is harmless: `rollback()` only touches the rows of the resource that calls it.
 
+### Migrations run at the same time
+
+Two concurrent `migrate()` calls (two servers on the same database, or two threads) never run the same `up` twice. Before running `up`, OrvexORM writes the migration's tracking row to `orvex_migrations`, and the unique constraint on the name acts as a reservation: only one call's `INSERT` succeeds. The one that loses stops there, without an error, and returns the number of migrations it already applied; the winner applies the rest. In the same way, `rollback()` claims each row before its `down` by making its batch number negative: two concurrent `rollback()` calls never run the same `down` twice.
+
+Limits to know about:
+
+- if the server stops during an `up`, the row stays recorded: the migration counts as applied, maybe partly, and is not run again. Check the database and delete the row by hand if needed;
+- if it stops during a `down`, the row keeps a negative batch number: the migration still counts as applied, but `rollback()` no longer targets it until you give its number back by hand;
+- if the winner's `up` fails, the loser has already returned without an error, with a partial count;
+- under mysql-async, a query that exceeds `orvex_query_timeout` (see [Installation](/docs/installation#mysql-driver)) fails the migration and removes its reservation, while MySQL may still run the DDL. Raise this convar before a long migration.
+
 ### When a migration fails
 
 `migrate()` stops at the **first** failing migration and **raises an error**:
@@ -136,11 +147,13 @@ Two resources calling `migrate()` at the same instant may get the same batch num
 [OrvexORM] Migration of migration 'myresource_003_create_roles' failed (2 migration(s) applied before it): <MySQL error>
 ```
 
-- the failing migration is **not** recorded in `orvex_migrations`: it will be retried on the next `migrate()`;
+- the failing migration is **not** recorded in `orvex_migrations` (its reservation is deleted): it will be retried on the next `migrate()`. If that deletion fails too, the error ends with `the tracking row of migration '<name>' could not be removed, delete it before retrying`: delete the row by hand before retrying;
 - the following migrations are **not** run;
 - the earlier migrations of the same call stay applied and recorded.
 
 A statement for which the driver returns `nil` (oxmysql does on a SQL error, without raising) counts as a failure. So does an error raised in your `up` function.
+
+If the tracking row cannot be written, the migration is not run at all and `migrate()` raises `[OrvexORM] migration '<name>' could not be recorded, so it was not run (N migration(s) applied before it): <cause>`.
 
 To decide what to do at startup, catch the error:
 
@@ -168,7 +181,7 @@ CreateThread(function()
 end)
 ```
 
-`rollback()` reverts the **last batch of the resource that calls it** (its last `migrate()` call), newest first. Only the migrations this resource registers with `OrvexORM.migrations` are rolled back: another resource's migrations are never touched. If a `down` fails, its migration **stays recorded**, the next ones are not rolled back, and an error is raised, as with `migrate()`.
+`rollback()` reverts the **last batch of the resource that calls it** (its last `migrate()` call), newest first. Only the migrations this resource registers with `OrvexORM.migrations` are rolled back: another resource's migrations are never touched. If a `down` fails, its migration **stays recorded** with its original batch number, the next ones are not rolled back, and an error is raised, as with `migrate()`. If that number cannot be restored, the error ends with `the batch of migration '<name>' could not be restored, set it back to N`. A row that cannot be claimed raises `[OrvexORM] migration '<name>' could not be claimed for rollback: <cause>`.
 
 ## The Schema Builder
 
@@ -251,7 +264,7 @@ Within one `table()` call, the `ALTER TABLE` statements are generated in this or
 | `t:unique(columns, name?)` | Unique index | `uq_<columns>` |
 | `t:foreignKey(column, refTable, refColumn, opts?)` | Foreign key; `opts.onDelete` / `opts.onUpdate` among `CASCADE` (default), `RESTRICT`, `SET NULL`, `NO ACTION`, `SET DEFAULT` | `fk_<table>_<column>` |
 | `t:enum(name, values)` | `ENUM(...)` column | — |
-| `t:timestamps()` | `created_at` and `updated_at` (`DATETIME`, filled by MySQL) | — |
+| `t:timestamps()` | `created_at` and `updated_at` (`DATETIME NULL`, no default value). The ORM fills them in UTC; a row inserted with raw SQL (`rawExec`, Studio, external script) must provide them itself | — |
 | `t:softDeletes()` | `deleted_at` (`DATETIME NULL`) | — |
 
 They work in `schema:create()` as well as in `schema:table()`.
@@ -377,9 +390,9 @@ end)
 1. OrvexORM creates an `orvex_migrations` table to track applied migrations
 2. When you call `OrvexORM.migrate()`, it compares your migrations with those already applied
 3. New migrations are executed in order; the statements of each `up` are sent in call order
-4. A migration is only recorded once all its statements succeeded; on the first failure, `migrate()` raises an error. Writing the tracking row is checked too: if it fails, `migrate()` raises an error
+4. A migration's tracking row is written right before its `up`, to reserve it; if a statement of the `up` fails, the row is deleted and `migrate()` raises an error. If the row cannot be written, the migration is not run and `migrate()` raises an error
 5. Each batch of migrations receives a "batch" number and the resource name (useful for rollback)
-6. `OrvexORM.rollback()` only reverts the last batch of the resource that calls it
+6. `OrvexORM.rollback()` only reverts the last batch of the resource that calls it: each row is claimed (batch made negative), then the `down` runs, then the row is deleted
 
 `OrvexORM.migrate()` and `rollback()` use the current resource's name (`GetCurrentResourceName()`). The low-level module accepts an explicit name: `OrvexMigration.migrate(migrations, adapter, resource?)` and `OrvexMigration.rollback(migrations, adapter, resource?)`.
 

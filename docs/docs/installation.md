@@ -57,24 +57,24 @@ Ta librairie MySQL (`oxmysql` ou `mysql-async`) doit **toujours** être démarr�
 
 ## Driver MySQL
 
-Au premier appel, OrvexORM essaie, dans cet ordre (le premier trouvé gagne) :
+Au premier appel, OrvexORM essaie, dans cet ordre (le premier trouvé gagne). La détection a lieu **dans chaque ressource qui importe l'ORM** : avec `lib/import.lua`, l'ORM s'exécute dans ta ressource et lit les globales de ta ressource.
 
 | Ordre | Condition | Mode | Fonctions utilisées |
 |---|---|---|---|
-| 1 | Global `MySQL` d'oxmysql (`@oxmysql/lib/MySQL.lua` chargé **dans orvexorm**) | `oxmysql_global` | `MySQL.query.await`, `MySQL.insert.await`, `MySQL.update.await`, `MySQL.transaction.await` |
-| 2 | Global `MySQL.Async` (`@mysql-async/lib/MySQL.lua` chargé **dans orvexorm**) | `mysql-async` | `MySQL.Async.fetchAll`, `execute`, `insert`, `transaction` |
+| 1 | Global `MySQL` d'oxmysql (`@oxmysql/lib/MySQL.lua` chargé dans la ressource) | `oxmysql_global` | `MySQL.query.await`, `MySQL.insert.await`, `MySQL.update.await`, `MySQL.transaction.await` |
+| 2 | Global `MySQL.Async` (`@mysql-async/lib/MySQL.lua` chargé dans la ressource) | `mysql-async` | `MySQL.Async.fetchAll`, `execute`, `insert`, `transaction` |
 | 3 | Ressource `oxmysql` démarrée | `oxmysql_export` | `exports.oxmysql:executeSync`, `insertSync`, `updateSync`, `transactionSync` |
 | 4 | Ressource `mysql-async` démarrée | `mysql-async` | `exports['mysql-async']:mysql_fetch_all`, `mysql_execute`, `mysql_insert`, `mysql_transaction` |
 
-Avec le `fxmanifest.lua` livré, orvexorm ne charge aucun des deux fichiers `MySQL.lua` : ce sont donc les **exports** (lignes 3 et 4) qui servent. Si oxmysql et mysql-async sont démarrés tous les deux, **oxmysql est choisi**. Les modes 1 et 2 ne s'activent que si tu ajoutes toi-même `@oxmysql/lib/MySQL.lua` ou `@mysql-async/lib/MySQL.lua` aux `server_scripts` d'orvexorm.
+C'est donc le `fxmanifest.lua` de ta ressource qui décide. S'il charge `@oxmysql/lib/MySQL.lua` avant `@orvexorm/lib/import.lua`, comme le font la plupart des ressources ESX et QBCore, ton instance de l'ORM passe en mode 1 (`oxmysql_global`). S'il charge `@mysql-async/lib/MySQL.lua`, elle passe en mode 2. Sinon, ce sont les **exports** (lignes 3 et 4) qui servent. Deux ressources peuvent donc utiliser deux modes différents. Si oxmysql et mysql-async sont démarrés tous les deux sans `MySQL.lua` chargé, **oxmysql est choisi**. Avec l'ancien `exports.orvexorm:lib()`, l'ORM tourne dans la ressource orvexorm, dont le `fxmanifest.lua` livré ne charge aucun `MySQL.lua` : ce sont alors les exports.
 
 Bon à savoir :
 
 - Les lectures passent par `MySQL.query` / `executeSync` (protocole texte), pas par `MySQL.prepare`, qui aplatit les résultats d'une seule ligne et interprète une table de paramètres comme un lot.
 - En mode `oxmysql_global`, une erreur SQL lève une erreur Lua (la forme `.await` est utilisée). Dans les versions précédentes, le thread pouvait rester bloqué.
 - **mysql-async 3.3 ou plus** est nécessaire pour les transactions : OrvexORM utilise sa transaction native (`MySQL.Async.transaction`), seule façon atomique sous mysql-async. Sur une version plus ancienne, `commit()` lève `atomic transactions need mysql-async >= 3.3` sans rien envoyer.
-- Sous mysql-async, les requêtes qui commencent par `SELECT`, `SHOW`, `DESCRIBE` / `DESC`, `EXPLAIN` ou `WITH` (y compris un `(SELECT ...) UNION (SELECT ...)` entre parenthèses) passent par `fetchAll` et retournent des lignes. Une lecture pour laquelle mysql-async ne retourne rien (`nil`, la requête a échoué) lève une erreur au lieu d'être prise pour un résultat vide (et mise en cache comme tel).
-- Sous mysql-async, une erreur SQL hors transaction peut ne jamais rappeler le callback (limite de mysql-async) : le thread attend alors indéfiniment. Préfère oxmysql.
+- Sous mysql-async, les requêtes qui commencent par `SELECT`, `SHOW`, `DESCRIBE` / `DESC`, `EXPLAIN` ou `CALL` (y compris un `(SELECT ...) UNION (SELECT ...)` entre parenthèses) passent par `fetchAll` et retournent des lignes. Les commentaires placés en tête (`/* ... */`, `-- ` suivi d'un espace, `#`) sont ignorés pour ce choix, sauf `/*! ... */`, que MySQL exécute. Un `WITH` suit la requête qui vient après ses CTE : `WITH ... SELECT` est une lecture, `WITH ... UPDATE` ou `WITH ... DELETE` une écriture ; si cette requête ne peut pas être repérée, le `WITH` reste traité comme une lecture. Une lecture pour laquelle mysql-async ne retourne rien (`nil`, la requête a échoué) lève une erreur au lieu d'être prise pour un résultat vide (et mise en cache comme tel).
+- Sous mysql-async, une erreur SQL hors transaction peut ne jamais rappeler le callback (limite de mysql-async). Pour ne pas bloquer le thread indéfiniment, chaque requête mysql-async, transactions comprises, a un délai maximal fixé par le convar `orvex_query_timeout`, en millisecondes : 60000 par défaut, `0` ou une valeur négative le désactive. Le convar est relu à chaque requête. Passé ce délai, l'appel lève `[OrvexORM] query timed out after 60000 ms: <les 80 premiers caractères de la requête>`. Une réponse qui arrive plus tard est ignorée, mais la requête a pu s'exécuter côté MySQL : une écriture expirée n'est pas forcément annulée. Une migration dont le DDL dure plus longtemps échoue de la même façon (voir [Migrations](/docs/guides/migrations)) : augmente le convar avant de lancer une migration longue. Ce délai ne concerne pas oxmysql. Préfère oxmysql quand c'est possible.
 - Tous les appels **attendent** la base : voir [Async et threads](/docs/getting-started#async-et-threads).
 
 ## Utiliser dans ta ressource

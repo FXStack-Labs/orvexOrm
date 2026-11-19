@@ -41,6 +41,9 @@ Met à jour cette ligne en base et retourne le nombre de lignes touchées. L'obj
 ```lua
 player:update({ money = 1000, job = "medic" })
 print(player.money)  -- 1000 (mis à jour localement aussi)
+
+player:update({ gang = OrvexORM.NULL })  -- SET `gang` = NULL
+print(player.gang)   -- nil
 ```
 
 **SQL généré :**
@@ -52,7 +55,7 @@ UPDATE `users` SET `job` = ?, `money` = ? WHERE `identifier` = ?
 
 ### `instance:delete()` → `integer`
 
-Supprime cette ligne de la base de données (ou remplit `deleted_at` si le modèle a `softDelete`). Déclenche `beforeDelete` / `afterDelete`.
+Supprime cette ligne de la base de données (ou remplit `deleted_at` si le modèle a `softDelete`). Déclenche `beforeDelete` / `afterDelete`. En soft delete, seule une ligne encore active est marquée (`AND deleted_at IS NULL`) : sur une instance déjà supprimée (chargée avec `withTrashed()`), `delete()` renvoie `0` et l'instance garde sa date de suppression d'origine.
 
 ```lua
 player:delete()
@@ -175,7 +178,7 @@ player:forceDelete()
 
 ### `instance:restore()` → `integer`
 
-Restaure une ligne supprimée en douceur. Nécessite `softDelete = true`. Aucun hook n'est déclenché.
+Restaure une ligne supprimée en douceur. Nécessite `softDelete = true`. Aucun hook n'est déclenché. Seule une ligne supprimée est touchée (`AND deleted_at IS NOT NULL`) : sur une ligne active, `restore()` renvoie `0` et l'instance garde ses valeurs (`updated_at` et `deleted_at` inchangés).
 
 ```lua
 player:restore()

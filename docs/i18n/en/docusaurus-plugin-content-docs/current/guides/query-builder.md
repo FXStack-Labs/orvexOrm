@@ -114,6 +114,8 @@ The `%` is a wildcard that matches any text:
 - `"poli%"` → starts with "poli"
 - `"%poli"` → ends with "poli"
 
+`_` is a wildcard too (a single character). If the searched text comes from a player, escape these wildcards with `OrvexORM.escapeLike` so it is matched literally: `OrvexORM.op("LIKE", "%" .. OrvexORM.escapeLike(search) .. "%")`.
+
 ### IN (among a list)
 
 ```lua
@@ -208,6 +210,8 @@ User.query()
 :::caution[SQL injection]
 **Always** pass values through `params`, never by string concatenation. `:whereRaw("name = '" .. input .. "'")` is an open door to SQL injection.
 :::
+
+`params` are checked like the values of a `where`: a table, a function or `OrvexORM.NULL` raise an error, and so does an array with a hole (`{ 1, nil, 3 }`), which would shift every later parameter.
 
 ---
 
@@ -438,7 +442,7 @@ On a model query with a join, the default select is `users.*` (the model's table
 
 ### GROUP BY
 
-Groups results by a column, useful with aggregation functions.
+Groups results by a column, useful with aggregation functions. Like `:select()`, `:groupBy()` keeps an expression (`DATE(created_at)`) as is: never put a value that comes from a client in it.
 
 ```lua
 -- Count the number of players per job
@@ -461,6 +465,8 @@ User.query()
     :having("COUNT(*) > ?", 5)
     :get()
 ```
+
+Two `:having()` calls are combined with `AND`: `:having("COUNT(*) > ?", 5):having("SUM(money) > ?", 10000)` produces `HAVING (COUNT(*) > ?) AND (SUM(money) > ?)`.
 
 ---
 

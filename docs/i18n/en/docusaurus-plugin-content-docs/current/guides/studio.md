@@ -121,13 +121,13 @@ openssl rand -hex 32
 set orvex_studio_token "paste-the-64-generated-characters-here"
 ```
 
-The token is **checked** on launch: it needs at least 32 characters, at least 10 distinct characters and about 128 bits of entropy (length x log2 of the number of distinct characters). A token that is too short or too repetitive (`aaaa...`, `12341234...`, a password) makes the Studio refuse to start, with this console message:
+The token is **checked** on launch: it needs at least 32 characters, at least 10 distinct characters and about 128 bits of entropy (length x log2 of the number of distinct characters). A token that is too short or too repetitive (`aaaa...`, `12341234...`, a repeated pattern such as `0123456789` four times, a password) makes the Studio refuse to start, with this console message:
 
 ```
 orvex_studio_token is too weak: use at least 32 random characters (128 bits or more). Generate one with: openssl rand -hex 32
 ```
 
-`openssl rand -hex 32` (64 hex characters) and `openssl rand -base64 32` pass comfortably.
+`openssl rand -hex 32` (64 hex characters) and `openssl rand -base64 32` pass comfortably. This check is a heuristic: it rules out obviously weak tokens, it does not measure the real entropy of a hand-picked token. If your current token is refused after an update, generate a new one with `openssl rand -hex 32`.
 
 :::info[Host without `/dev/urandom` (Windows)]
 The page's CSP nonce, which only guards against script injection, then comes from `math.random` (seeded from the clock and the token) and the console prints a warning: `No /dev/urandom on this host: the CSP nonce is weaker on this host ...`. The token itself never falls back to that source: it comes from `orvex_studio_token`.
@@ -140,9 +140,9 @@ The page's CSP nonce, which only guards against script injection, then comes fro
 - The token in the URL (`?token=`) is accepted **only for the first page load**. The page removes it from the address bar, keeps it in memory and then sends it in the `X-Studio-Token` header. The `/api/*` routes refuse the token as a URL parameter (`403`)
 - Reloading the page after the token was removed gives a `403`: reopen the URL printed in the console
 - No authentication cookie is created
-- The token expires after **30 minutes**; run `orvexstudio` again to start a new session
+- The token expires after **30 minutes**; run `orvexstudio` again to start a new session (new token, new URL), without going through `orvexstudio stop`. The lockouts and counters of the old session are cleared. As long as the session has not expired, `orvexstudio` answers "Already running"
 - Without a valid token, the request returns `403`
-- **Brute-force protection**: an IP is locked out for **5 minutes** after **5 invalid tokens**
+- **Brute-force protection**: an IP is locked out for **5 minutes** after **5 invalid tokens** sent in the `X-Studio-Token` header. A wrong token in the URL (`/?token=...`) gets a `403` but does not count towards the lockout: a third-party web page therefore cannot lock your address (or the SSH tunnel's entry) by firing links at it. These attempts are still capped by the request limit
 - Requests are limited to **120 per minute per address** (checked before the token), and request bodies to **1 MiB** (beyond that: `422`). The body is only read after the token is verified
 - A write (insert, update, delete) accepts only **string, number, boolean or `null`** values for the columns and the primary key: a JSON object or array gets a `422`
 - Rejections for the request limit or the lockout are logged **once** per window or per lockout, not on every request
@@ -170,13 +170,17 @@ The left panel displays all tables in your database with the row count. Click on
 - **Edit a row**: use the row's edit button to open the editor
 - **Delete a row**: click the delete button (with confirmation)
 
+The editor only sends the columns you **changed** (including a column that becomes `NULL` or stops being `NULL`). A column the game server changes while the editor is open is therefore no longer overwritten with the old value. If nothing changed, no request is sent and the "No changes to save" message is shown. There is no lock: if two people change the same column, the last write wins.
+
+If the row no longer exists (deleted in the meantime by the game or by someone else), the edit or the deletion gets a `404` with the `NOT_FOUND` code: the Studio shows the error, closes the editor and reloads the grid. An edit that changes no value of an existing row still succeeds, with `affectedRows = 0`.
+
 Form fields automatically adapt to the column type:
 
 | MySQL Type | Field |
 |---|---|
 | VARCHAR, TEXT | Text input |
 | INT, BIGINT, FLOAT | Number input |
-| TINYINT(1) | Checkbox |
+| TINYINT(1) | Checkbox; number field if the value is not 0, 1 or `NULL` (for example 3 or -1), so it is not rewritten to 0 |
 | JSON | Text area |
 | DATE | Date picker |
 | DATETIME | Date + time picker |

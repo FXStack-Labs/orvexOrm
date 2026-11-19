@@ -74,6 +74,8 @@ local richest = User.max("money")
 print(richest)  -- 999999
 ```
 
+`min` and `max` only turn a canonical decimal string into a number (`"42"`, `"-3.25"`). On a text column, `"0612345678"`, `"0x1F"` or `"1e5"` are returned as is, without losing the leading zero or being read as hexadecimal.
+
 ---
 
 ## Via the Query Builder
@@ -106,6 +108,22 @@ end
 -- police : 15000$ on average (12 players)
 -- medic : 12000$ on average (8 players)
 ```
+
+On a query with `groupBy`, `having` or `distinct`, `count`, `sum`, `avg`, `min` and `max` work on the rows the query returns (the groups), through a derived table:
+
+```lua
+-- Number of jobs with more than 2 players
+local jobs = User.query():groupBy("job"):having("COUNT(*) > ?", 2):count()
+
+-- Largest amount of money held by one job
+local top = User.query()
+    :select("job, SUM(money) AS money")
+    :groupBy("job")
+    :max("money")
+-- SELECT MAX(`t`.`money`) AS val FROM (SELECT `job`, SUM(money) AS money FROM `users` GROUP BY `job`) AS t
+```
+
+The aggregated column must be part of the selection: without `select`, only the `groupBy` columns are visible, and `:groupBy("job"):sum("money")` makes MySQL raise `Unknown column 't.money'`.
 
 ---
 

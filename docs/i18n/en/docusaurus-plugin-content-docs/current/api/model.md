@@ -45,7 +45,8 @@ A SQL error reported by the driver is a Lua error too. Use `pcall` to catch them
 - In a `{ column = value }` table, every value is an **equality**. An operator is written `OrvexORM.op(operator, value)`: `{ money = OrvexORM.op(">", 100) }`. A plain table (the old `{ money = { ">", 100 } }` syntax) raises an error.
 - `OrvexORM.op` is accepted by `find`, `findAll`, `findOrFail`, `first`, `exists`, `count`, `pluck`, `sum` / `avg` / `min` / `max`, `countByRelation` and the query builder (so scopes too).
 - `update` / `updateWhere`, `delete` / `deleteWhere`, `forceDelete`, `restore`, `increment` / `decrement`, `findOrCreate` and `updateOrCreate` accept equalities only: an `OrvexORM.op` raises an error there.
-- A value must be a string, a boolean or a finite number (no table, `NaN` or infinity). Never pass a client's net-event argument without converting it: see [Values coming from the client](/docs/guides/query-builder#values-coming-from-the-client).
+- A value must be a string, a boolean or a finite number (no table, `NaN` or infinity). Never pass a client's net-event argument without converting it: see [Values coming from the client](/docs/guides/query-builder#values-coming-from-the-client). `OrvexORM.NULL` is refused in a `where`: use `whereNull()`.
+- In write **data** (`create`, `update`, `upsert`...), a `number` or `float` field also refuses `NaN` and infinity (`[OrvexORM] Field 'x': expected a finite number, got nan`). To set a column to `NULL`, pass [`OrvexORM.NULL`](/docs/api/orm#ormnull): a `nil` value is simply missing from the table.
 
 ### Argument order
 
@@ -90,7 +91,7 @@ Returns the first matching row, or `nil`. The query carries a `LIMIT 1`. `where`
 | Option | Type | Description |
 |---|---|---|
 | `include` | `string[]` | Relations to load at the same time (eager loading) |
-| `select` | `string[]` or `string` | Columns to read (plain names, validated and quoted; a string is split on commas); the primary key is always added |
+| `select` | `string[]` or `string` | Columns to read (plain names, validated and quoted; a string is split on commas); the primary key is always added, and so are the keys of the `include` relations |
 
 ```lua
 local player = User.find({ identifier = "license:abc" })
@@ -100,6 +101,15 @@ local player = User.find({ identifier = "license:abc" }, {
     include = { "profile", "vehicles" }
 })
 ```
+
+With `select` and `include` together, the columns the relations need to load are added to the `SELECT`, without duplicates, after the requested columns and the primary key: the foreign key for a `belongsTo`, the local key (or the primary key) for the other relations. The instances therefore carry these extra columns.
+
+```lua
+Vehicle.findAll({}, { select = { "plate" }, include = { "owner" } })
+-- SELECT `plate`, `id`, `owner_id` FROM `vehicles`
+```
+
+`date`, `datetime` and `timestamp` columns (including `created_at`, `updated_at` and `deleted_at`) are always read as a `"YYYY-MM-DD[ HH:MM:SS]"` string, even when the driver returns a number: see [Field types](/docs/api/orm#available-field-types).
 
 ---
 
@@ -111,7 +121,7 @@ Returns all matching rows (`{}` if none). Without `where`, returns the whole tab
 local cops = User.findAll({ job = "police" })
 ```
 
-With `opts.include`, relations are loaded with **batched eager loading**: a single query per relation, whatever the number of results (no N+1 problem). `hasOne`, `hasMany` and `belongsTo` use `WHERE fk IN (...)`, `belongsToMany` a single join on the pivot table for all parents.
+With `opts.include`, relations are loaded with **batched eager loading**: one query per relation and per batch of `OrvexBuilder.MAX_IN_VALUES` keys (10,000 by default), whatever the number of results (no N+1 problem). `hasOne`, `hasMany` and `belongsTo` use `WHERE fk IN (...)`, `belongsToMany` a join on the pivot table for all the parents of the batch. Keys are matched regardless of their type: `1`, `1.0` and `"1"` designate the same row, as in MySQL.
 
 ```lua
 local cops = User.findAll({ job = "police" }, {
@@ -142,6 +152,8 @@ local everyone = User.all({ include = { "vehicles" } })
 ### `Model.upsert(data)` → `boolean`
 
 Inserts, or updates if the primary key (or a unique key) already exists. With `timestamps = true`, `created_at` is **not** overwritten on existing rows: only the other fields are updated through `ON DUPLICATE KEY UPDATE`. Fires `beforeUpsert(data)` then `afterUpsert(data)`.
+
+On a `softDelete` model, `upsert` also sets `deleted_at` back to `NULL`, in the `INSERT` as in the `ON DUPLICATE KEY UPDATE`: a soft-deleted row with the same key is **restored**. `afterUpsert` then receives a row with `deleted_at = OrvexORM.NULL`.
 
 ```lua
 User.upsert({ identifier = "license:abc", money = 2000 })
@@ -316,7 +328,7 @@ User.forceDelete({ identifier = "license:old" })
 
 ### `Model.restore(where)` → `integer`
 
-Restores soft-deleted rows (sets `deleted_at` back to `NULL`). Requires `softDelete = true` and a non-empty `where`. No hook fires.
+Restores soft-deleted rows (sets `deleted_at` back to `NULL`). Requires `softDelete = true` and a non-empty `where`. Only rows already deleted are touched (`AND deleted_at IS NOT NULL`): an active row that matches the `where` is not modified (its `updated_at` stays the same) and is not counted. No hook fires.
 
 ```lua
 User.restore({ identifier = "license:abc" })
@@ -370,6 +382,8 @@ Only the `hasOne` / `hasMany` rows and the pivot rows are in the transaction. Th
 
 Filters the records that have at least one related record. Uses `WHERE EXISTS` in SQL. Soft-deleted related rows (when the related model has `softDelete`) do not count. For `belongsToMany`, the callback filters the **related** table (joined to the pivot table). An `orWhere` inside the callback stays tied to the parent row.
 
+For a relation to **the same table** (referrer and referrals, parent category), the related table is aliased `orvex_rel` in the subquery (constant `OrvexRelations.SUBQUERY_ALIAS`): `` EXISTS (SELECT 1 FROM `users` AS `orvex_rel` WHERE `orvex_rel`.`referrer_id` = `users`.`id`) ``. In the callback, an unqualified column still targets the related table; a qualified column must be written `orvex_rel.column`, because the table name designates the parent row.
+
 ```lua
 -- Players who own at least one vehicle
 local players = User.whereHas("vehicles"):get()
@@ -391,7 +405,7 @@ SELECT * FROM `users` WHERE EXISTS (
 
 ### `Model.countByRelation(relationName, where?)` → `table`
 
-Counts the related records of each parent record. Uses a **single** `GROUP BY` query for all parents at once (instead of one `COUNT` per parent). Soft-deleted related rows are not counted. Not supported for `belongsTo`.
+Counts the related records of each parent record. Uses one `GROUP BY` query per batch of `OrvexBuilder.MAX_IN_VALUES` parents (a single one in most cases) instead of one `COUNT` per parent. Soft-deleted related rows are not counted. Not supported for `belongsTo`.
 
 ```lua
 local results = User.countByRelation("vehicles", { job = "police" })
@@ -601,7 +615,7 @@ User.applyRelations()
 
 ## Soft Delete
 
-With `softDelete = true`, deletions mark the row with `deleted_at` instead of removing it. The class-level writes `update` / `updateWhere`, `increment` / `decrement` and `delete` add `deleted_at IS NULL`: they leave rows already deleted alone (unless the `where` holds `deleted_at`). `restore` still targets the deleted rows, `forceDelete` every row of the `where`.
+With `softDelete = true`, deletions mark the row with `deleted_at` instead of removing it. The class-level writes `update` / `updateWhere`, `increment` / `decrement` and `delete` add `deleted_at IS NULL`: they leave rows already deleted alone (unless the `where` holds `deleted_at`). `restore` only targets deleted rows (`deleted_at IS NOT NULL`), `forceDelete` every row of the `where`. `upsert` restores a deleted row with the same key. On an instance, `delete()` of a row already deleted returns `0` and keeps the original deletion date; `restore()` of an active row returns `0` and changes neither `updated_at` nor `deleted_at`.
 
 ```lua
 local User = ORM.model("users", { ... }, { softDelete = true })

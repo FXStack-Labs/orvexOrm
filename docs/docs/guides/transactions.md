@@ -85,6 +85,8 @@ Le cache partagé par les modèles (`OrvexORM.enableCache`) est invalidé pour c
 
 ## Les méthodes disponibles
 
+Les valeurs de `data` passées à `tx:insert`, `tx:update` et `tx:upsert` doivent être des chaînes, des booléens ou des nombres finis. `OrvexORM.NULL` écrit un `NULL` SQL (voir [`ORM.NULL`](/docs/api/orm#ormnull)). Une table, une fonction, `NaN` ou l'infini lèvent `[OrvexORM] <méthode>('<table>') column '<colonne>': the value must be ...` dès l'appel, avant le commit.
+
 ### `tx:insert(table, data)`
 
 ```lua
@@ -117,9 +119,24 @@ Pour les requêtes SQL personnalisées (toujours avec des `?`, jamais de concat�
 tx:addRaw("UPDATE users SET money = money + ? WHERE job = ?", { 100, "police" })
 ```
 
+Les paramètres sont contrôlés comme ceux d'`ORM.raw` : chaque valeur doit être une chaîne, un booléen ou un nombre fini, sinon l'appel lève `[OrvexORM] tx:addRaw() param <n>: the value must be a string, number or boolean, got table`. Un tableau avec un trou (`{ 1, nil, 3 }`) est refusé lui aussi. `OrvexORM.NULL` est refusé lui aussi (`ORM.NULL is only a write value`) : pour un `NULL`, écris-le directement dans le SQL.
+
 ### `tx:commit()` → `boolean`
 
-Exécute toutes les requêtes d'un coup. Retourne `true` si le driver a tout appliqué, `false` sinon. Une transaction vide retourne `true` sans rien envoyer.
+Exécute toutes les requêtes d'un coup et retourne trois valeurs :
+
+1. `success` (`boolean`) : `true` si le driver a tout appliqué, `false` sinon ;
+2. `partiallyCommitted` (`boolean`) : `true` quand un commit en échec a quand même appliqué une partie des requêtes. Cela n'arrive qu'en mode non atomique (adaptateur créé avec `allowNonAtomicTransactions`) ;
+3. `cause` (`string?`) : la raison de l'échec quand l'adaptateur la connaît, par exemple `query 2 failed: <erreur MySQL>`.
+
+Une transaction vide retourne `true, false` sans rien envoyer. Un échec dont la cause est connue est aussi écrit dans les logs, en avertissement (`[OrvexORM] transaction commit failed`). La première valeur ne change pas : un code qui ne lit que `success` continue de fonctionner. `OrvexORM.transaction(fn)` renvoie les mêmes trois valeurs.
+
+```lua
+local success, partial, cause = OrvexORM.transaction(function(tx) ... end)
+if not success and partial then
+    print("^1Commit partiel : " .. tostring(cause) .. "^0")
+end
+```
 
 :::caution[Un échec peut aussi lever une erreur]
 Selon le driver, un échec peut remonter comme une **erreur Lua** plutôt que `false` (l'export `transactionSync` d'oxmysql lève l'erreur SQL ; mysql-async < 3.3 lève `atomic transactions need mysql-async >= 3.3`). Si tu dois toujours obtenir un booléen, entoure l'appel d'un `pcall` :

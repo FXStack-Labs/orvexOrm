@@ -114,6 +114,8 @@ Le `%` est un joker qui remplace n'importe quel texte :
 - `"poli%"` → commence par "poli"
 - `"%poli"` → finit par "poli"
 
+`_` est aussi un joker (un seul caractère). Si le texte cherché vient d'un joueur, échappe ces jokers avec `OrvexORM.escapeLike` pour qu'il soit cherché tel quel : `OrvexORM.op("LIKE", "%" .. OrvexORM.escapeLike(search) .. "%")`.
+
 ### IN (parmi une liste)
 
 ```lua
@@ -208,6 +210,8 @@ User.query()
 :::caution[Injection SQL]
 Passe **toujours** les valeurs via `params`, jamais par concaténation de chaîne. `:whereRaw("name = '" .. input .. "'")` est une porte ouverte à l'injection SQL.
 :::
+
+Les `params` sont contrôlés comme les valeurs d'un `where` : une table, une fonction ou `OrvexORM.NULL` lèvent une erreur, de même qu'un tableau avec un trou (`{ 1, nil, 3 }`), qui décalerait tous les paramètres suivants.
 
 ---
 
@@ -438,7 +442,7 @@ Sur une requête de modèle avec une jointure, la sélection par défaut est `us
 
 ### GROUP BY
 
-Regroupe les résultats selon une colonne. Surtout utile avec les fonctions d'agrégation.
+Regroupe les résultats selon une colonne. Surtout utile avec les fonctions d'agrégation. Comme `:select()`, `:groupBy()` garde telle quelle une expression (`DATE(created_at)`) : n'y mets jamais une valeur venue d'un client.
 
 ```lua
 -- Compter le nombre de joueurs par job
@@ -461,6 +465,8 @@ User.query()
     :having("COUNT(*) > ?", 5)
     :get()
 ```
+
+Deux appels à `:having()` se combinent en `AND` : `:having("COUNT(*) > ?", 5):having("SUM(money) > ?", 10000)` produit `HAVING (COUNT(*) > ?) AND (SUM(money) > ?)`.
 
 ---
 

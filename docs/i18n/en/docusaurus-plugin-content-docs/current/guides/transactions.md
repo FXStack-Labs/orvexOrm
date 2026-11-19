@@ -85,6 +85,8 @@ The cache shared by models (`OrvexORM.enableCache`) is invalidated for every tab
 
 ## Available methods
 
+The `data` values given to `tx:insert`, `tx:update` and `tx:upsert` must be strings, booleans or finite numbers. `OrvexORM.NULL` writes a SQL `NULL` (see [`ORM.NULL`](/docs/api/orm#ormnull)). A table, a function, `NaN` or infinity raise `[OrvexORM] <method>('<table>') column '<column>': the value must be ...` right away, before the commit.
+
 ### `tx:insert(table, data)`
 
 ```lua
@@ -117,9 +119,24 @@ For custom SQL queries (always with `?`, never string concatenation):
 tx:addRaw("UPDATE users SET money = money + ? WHERE job = ?", { 100, "police" })
 ```
 
+Params are checked like those of `ORM.raw`: each value must be a string, a boolean or a finite number, otherwise the call raises `[OrvexORM] tx:addRaw() param <n>: the value must be a string, number or boolean, got table`. An array with a hole (`{ 1, nil, 3 }`) is refused too. `OrvexORM.NULL` is refused too (`ORM.NULL is only a write value`): for a `NULL`, write it directly in the SQL.
+
 ### `tx:commit()` → `boolean`
 
-Executes all the queries at once. Returns `true` if the driver applied everything, `false` otherwise. An empty transaction returns `true` without sending anything.
+Executes all the queries at once and returns three values:
+
+1. `success` (`boolean`): `true` if the driver applied everything, `false` otherwise;
+2. `partiallyCommitted` (`boolean`): `true` when a failed commit still applied some of the queries. This only happens in non-atomic mode (adapter created with `allowNonAtomicTransactions`);
+3. `cause` (`string?`): why the commit failed, when the adapter knows it, for example `query 2 failed: <MySQL error>`.
+
+An empty transaction returns `true, false` without sending anything. A failure whose cause is known is also logged as a warning (`[OrvexORM] transaction commit failed`). The first value is unchanged: code that only reads `success` keeps working. `OrvexORM.transaction(fn)` returns the same three values.
+
+```lua
+local success, partial, cause = OrvexORM.transaction(function(tx) ... end)
+if not success and partial then
+    print("^1Partial commit: " .. tostring(cause) .. "^0")
+end
+```
 
 :::caution[A failure can also raise an error]
 Depending on the driver, a failure can surface as a **Lua error** instead of `false` (oxmysql's `transactionSync` export raises the SQL error; mysql-async < 3.3 raises `atomic transactions need mysql-async >= 3.3`). If you always need a boolean, wrap the call in `pcall`:

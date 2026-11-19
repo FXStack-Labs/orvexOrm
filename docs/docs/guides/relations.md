@@ -309,7 +309,7 @@ print(#player.vehicles)
 
 ### Eager loading sur plusieurs résultats
 
-`findAll` (et son raccourci `all`) accepte aussi `include`. Le chargement est **batché** : une seule requête `WHERE fk IN (...)` par relation, quel que soit le nombre de résultats. Tu évites ainsi le problème **N+1** (une requête par joueur).
+`findAll` (et son raccourci `all`) accepte aussi `include`. Le chargement est **batché** : une requête `WHERE fk IN (...)` par relation, quel que soit le nombre de résultats. Tu évites ainsi le problème **N+1** (une requête par joueur). Au-delà de `OrvexBuilder.MAX_IN_VALUES` clés (10 000 par défaut), les clés sont découpées en lots : une requête par lot et par relation, au lieu de l'erreur `IN(...) accepts at most N values`.
 
 ```lua
 local cops = User.findAll({ job = "police" }, {
@@ -328,6 +328,10 @@ SELECT * FROM users WHERE job = ?
 SELECT * FROM profiles WHERE user_id IN (?, ?, ?)
 SELECT * FROM vehicles WHERE owner_id IN (?, ?, ?)
 ```
+
+Les clés sont appariées sans tenir compte de leur type, comme le fait MySQL : une clé étrangère `"1"` (chaîne) retrouve bien le parent d'id `1`. Une chaîne non canonique comme `"01"` n'est pas ramenée au nombre.
+
+Avec `select`, les colonnes nécessaires au chargement (clé étrangère d'un `belongsTo`, clé locale des autres relations) sont ajoutées d'office : `Vehicle.findAll({}, { select = { "plate" }, include = { "owner" } })` lit `plate`, `id` et `owner_id`, et `owner` est bien chargé.
 
 :::info[belongsToMany]
 Le chargement batché fonctionne pour les 4 types de relations. Pour `belongsToMany`, une seule jointure sur la table pivot charge les lignes liées de tous les parents :
@@ -369,11 +373,31 @@ SELECT * FROM users WHERE EXISTS (
 
 La condition de liaison est une contrainte : un `orWhere` dans la callback reste groupé avec elle (`liaison AND (cond1 OR cond2)`) et ne peut pas faire correspondre des véhicules d'autres joueurs. Pour `belongsToMany`, la callback filtre la table **liée** (jointe à la table pivot) : qualifie les colonnes ambiguës (`b:where("roles.name", "admin")`).
 
+Une relation peut viser **la même table** que son modèle, par exemple les filleuls d'un joueur :
+
+```lua
+User.hasMany("referrals", User, { foreignKey = "referrer_id" })
+
+local sponsors = User.whereHas("referrals", function(b)
+    b:where({ job = "police" })             -- colonne de la table liée
+    -- b:where("orvex_rel.job", "police")   -- forme qualifiée équivalente
+end):get()
+```
+
+```sql
+SELECT * FROM `users` WHERE EXISTS (
+    SELECT 1 FROM `users` AS `orvex_rel`
+    WHERE `orvex_rel`.`referrer_id` = `users`.`id` AND `job` = ?
+)
+```
+
+Dans ce cas, la table liée est aliasée `orvex_rel` (`OrvexRelations.SUBQUERY_ALIAS`) pour que la sous-requête soit bien corrélée à la ligne parente. Dans la callback, une colonne qualifiée doit s'écrire `orvex_rel.colonne` : `users.job` désignerait le parent. Entre deux tables différentes, le SQL ne change pas.
+
 ---
 
 ## countByRelation — Compter les relations
 
-Compte les enregistrements liés à chaque parent, en **une seule** requête `GROUP BY` plutôt qu'avec un `COUNT` par parent. Les lignes liées supprimées en soft delete ne sont pas comptées.
+Compte les enregistrements liés à chaque parent avec une requête `GROUP BY` (une par lot de `OrvexBuilder.MAX_IN_VALUES` parents) plutôt qu'avec un `COUNT` par parent. Les lignes liées supprimées en soft delete ne sont pas comptées.
 
 ```lua
 local results = User.countByRelation("vehicles")

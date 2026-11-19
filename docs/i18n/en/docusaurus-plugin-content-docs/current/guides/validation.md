@@ -65,6 +65,12 @@ User.create({
 
 The date format is not checked, only the Lua type (`string`) is. MySQL will reject a malformed date.
 
+A `number` or `float` field also refuses `NaN` and infinity, which MySQL cannot store: `[OrvexORM] Field 'money': expected a finite number, got nan` (the end of the message is `nan`, `-nan`, `inf` or `-inf` depending on the value and the system). This is the typical result of a computation on a value from a client (`tonumber(x) / 0`).
+
+When the SQL is written, each value is checked one last time, including for `tx:insert`, `tx:update` and `tx:upsert`, which do not go through the schema: a table (outside a `json` or `auto` field), a function, `NaN` or infinity raise `[OrvexORM] <method>('<table>') column '<column>': the value must be ...`.
+
+`OrvexORM.NULL` is accepted for every type, `json` included: it writes a SQL `NULL`.
+
 ## Unknown columns
 
 A key that is **not in the model's schema** is rejected, even if the column exists in the MySQL table:

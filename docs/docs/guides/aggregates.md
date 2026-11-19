@@ -74,6 +74,8 @@ local richest = User.max("money")
 print(richest)  -- 999999
 ```
 
+`min` et `max` ne convertissent en nombre qu'une chaîne décimale canonique (`"42"`, `"-3.25"`). Sur une colonne texte, `"0612345678"`, `"0x1F"` ou `"1e5"` sont retournés tels quels, sans perdre le zéro de tête ni être lus comme de l'hexadécimal.
+
 ---
 
 ## Via le Query Builder
@@ -106,6 +108,22 @@ end
 -- police : 15000$ en moyenne (12 joueurs)
 -- medic : 12000$ en moyenne (8 joueurs)
 ```
+
+Sur une requête avec `groupBy`, `having` ou `distinct`, `count`, `sum`, `avg`, `min` et `max` portent sur les lignes que la requête retourne (les groupes), à travers une table dérivée :
+
+```lua
+-- Nombre de jobs qui comptent plus de 2 joueurs
+local jobs = User.query():groupBy("job"):having("COUNT(*) > ?", 2):count()
+
+-- Plus grosse masse d'argent d'un job
+local top = User.query()
+    :select("job, SUM(money) AS money")
+    :groupBy("job")
+    :max("money")
+-- SELECT MAX(`t`.`money`) AS val FROM (SELECT `job`, SUM(money) AS money FROM `users` GROUP BY `job`) AS t
+```
+
+La colonne agrégée doit faire partie de la sélection : sans `select`, seules les colonnes du `groupBy` sont visibles, et `:groupBy("job"):sum("money")` fait lever par MySQL `Unknown column 't.money'`.
 
 ---
 

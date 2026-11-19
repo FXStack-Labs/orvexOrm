@@ -17,7 +17,7 @@ local builder = User.query()
 - Les **valeurs** passent toujours par des paramètres `?` : jamais concaténées au SQL. Une valeur de condition (y compris les éléments de `IN` / `BETWEEN` et les curseurs `after` / `before`) doit être une chaîne, un booléen ou un nombre fini : une table, `NaN` ou l'infini lèvent une erreur. Voir [Valeurs venues du client](/docs/guides/query-builder#valeurs-venues-du-client).
 - Les **noms** de colonnes et de tables sont validés (lettres, chiffres, `_` et `.` uniquement, sans segment vide : `a..b`, `.a` ou `a.` sont refusés ; sinon `Invalid SQL identifier`) puis entourés de backticks : `` `group` ``, `` `users`.`money` ``. Les mots réservés de MySQL (`group`, `key`, `order`, `rank`...) sont donc utilisables comme noms de colonnes.
 - Les opérateurs sont limités à `=`, `!=`, `<>`, `>`, `<`, `>=`, `<=`, `LIKE`, `NOT LIKE`, `IN`, `NOT IN`, `BETWEEN`, `IS`, `IS NOT`.
-- `:whereRaw()`, `:having()`, `:whereExists()`, `:whereInSub()` et `:whereNotInSub()` sont insérés **tels quels** : n'y mets jamais de données du joueur, passe-les en paramètres. `:whereIn()` / `:whereNotIn()` n'acceptent qu'un tableau, toujours lié en paramètres : une chaîne (par exemple un payload d'event client mal formé) lève une erreur au lieu d'être insérée comme sous-requête.
+- `:whereRaw()`, `:having()`, `:whereExists()`, `:whereInSub()` et `:whereNotInSub()` sont insérés **tels quels** : n'y mets jamais de données du joueur, passe-les en paramètres. Leurs paramètres sont contrôlés : chaque valeur doit être une chaîne, un booléen ou un nombre fini (une table, une fonction ou `nil` lèvent `[OrvexORM] <méthode> param <n>: the value must be a string, number or boolean, got <type>` ; `OrvexORM.NULL` lève `... ORM.NULL is only a write value; use whereNull() in a where, or write NULL in raw SQL`), et un tableau avec un trou (`{ 1, nil, 3 }`) est refusé. `:groupBy()` et `:select()` gardent aussi telles quelles les entrées qui ne sont pas de simples noms de colonnes (expressions, fonctions) : ne leur passe jamais une valeur venue du client. `:whereIn()` / `:whereNotIn()` n'acceptent qu'un tableau, toujours lié en paramètres : une chaîne (par exemple un payload d'event client mal formé) lève une erreur au lieu d'être insérée comme sous-requête.
 
 Un modèle avec `softDelete` ajoute le filtre `deleted_at IS NULL` comme une **contrainte** : elle est toujours combinée en `AND` devant tes conditions, qu'un `orWhere` ne peut pas contourner.
 :::
@@ -228,22 +228,34 @@ Sur une requête de modèle (`Model.query()`) avec une jointure, la sélection p
 
 ### `:groupBy(columns)`
 
-Regroupe les résultats.
+Regroupe les résultats. Les noms de colonnes simples sont entourés de backticks ; toute autre entrée (expression, fonction comme `DATE(created_at)`) est insérée **telle quelle**, sans validation.
 
 ```lua
 :groupBy("job")
 :groupBy("job, department")
+:groupBy("DATE(created_at)")
 ```
+
+:::danger[Jamais de données du client]
+Comme `:select()`, `:groupBy()` accepte des expressions SQL. Une chaîne venue d'un event client (`:groupBy(data.group)`) permet d'injecter une sous-requête. Si le regroupement dépend du joueur, choisis la colonne dans une liste fixe côté serveur.
+:::
 
 ---
 
 ### `:having(clause, ...params)`
 
-Filtre les groupes ; s'utilise avec `groupBy`.
+Filtre les groupes ; s'utilise avec `groupBy`. `clause` est insérée telle quelle et doit être une chaîne (sinon `[OrvexORM] having() requires a SQL string, got <type>`) ; les valeurs passent en paramètres. Chaque paramètre doit être une chaîne, un booléen ou un nombre fini : un `nil`, même en dernière position, lève `[OrvexORM] having() param <n>: the value must be a string, number or boolean, got nil`.
 
 ```lua
 :having("COUNT(*) > ?", 5)
 :having("SUM(money) > ?", 10000)
+```
+
+Plusieurs appels se combinent en `AND`, chaque clause entre parenthèses, avec leurs paramètres dans l'ordre des appels. Un seul `having` reste sans parenthèses.
+
+```lua
+:having("COUNT(*) > ?", 5):having("SUM(money) > ?", 10000)
+-- SQL: HAVING (COUNT(*) > ?) AND (SUM(money) > ?)
 ```
 
 ---
@@ -356,6 +368,12 @@ Raccourci pour LIKE.
 -- SQL: WHERE name LIKE ?
 ```
 
+`%` et `_` gardent leur sens de joker. Pour chercher un texte saisi par un joueur tel quel, échappe-le avec [`OrvexORM.escapeLike`](/docs/api/orm#ormescapeliketext) :
+
+```lua
+:whereLike("name", "%" .. OrvexORM.escapeLike(search) .. "%")
+```
+
 ---
 
 ### `:whereExists(subSQL, params?)`
@@ -398,6 +416,13 @@ User.query():after("id", 50):limit(10):get()
 
 User.query():after("id", 50, "DESC"):limit(10):get()
 -- SQL: WHERE `id` < ? ORDER BY `id` DESC LIMIT 10
+```
+
+Le curseur est une **contrainte**, comme le filtre `softDelete` : il est placé en `AND` devant tes conditions, qui sont mises entre parenthèses. Un `orWhere` ne peut donc pas le contourner, quel que soit l'ordre des appels. Son paramètre vient en premier.
+
+```lua
+User.query():where({ job = "police" }):orWhere({ job = "medic" }):after("id", 100):get()
+-- SQL: WHERE `id` > ? AND (`job` = ? OR `job` = ?) ORDER BY `id` ASC
 ```
 
 ---
@@ -464,6 +489,8 @@ local total = User.query()
     :sum("money")
 ```
 
+Avec `:groupBy()`, `:having()` ou `:distinct()`, `sum`, `avg`, `min` et `max` portent, comme `count()`, sur les lignes que la requête retourne, à travers une table dérivée : `` SELECT SUM(`t`.`money`) AS val FROM (SELECT ...) AS t ``. La colonne agrégée doit donc faire partie de la sélection de la requête. Avec la sélection par défaut et un `groupBy`, seules les colonnes du `groupBy` sont exposées : agréger une autre colonne fait lever par MySQL `Unknown column 't.x'`. Ajoute-la au `:select()` (par exemple `:select("job, SUM(money) AS money")`). Sans regroupement, le SQL est direct, comme avant.
+
 ---
 
 ### `:avg(column)` → `number`
@@ -484,6 +511,8 @@ Retourne la valeur minimale.
 local min = User.query():min("money")
 ```
 
+`min` et `max` ne convertissent en nombre qu'une chaîne décimale canonique (`"42"`, `"-3.25"`, `"0.5"`, `"0"`). Toute autre valeur est retournée telle quelle : `"0612345678"`, `"0x1F"`, `" 12 "` ou `"1e5"` restent des chaînes, ce qui garde intacts les numéros de téléphone, plaques et codes. Un nombre de plus de 19 chiffres est converti en flottant. `sum` et `avg` retournent toujours un nombre (`0` si aucune ligne).
+
 ---
 
 ### `:max(column)` → `any`
@@ -498,7 +527,7 @@ local max = User.query():max("money")
 
 ### `:pluck(column)` → `any[]`
 
-Retourne un tableau des valeurs d'une seule colonne. Une colonne qualifiée (`"users.job"`) fonctionne aussi.
+Retourne un tableau des valeurs d'une seule colonne. Une colonne qualifiée (`"users.job"`) fonctionne aussi. Le nom est toujours entouré de backticks : `pluck("CURRENT_USER")` lit une colonne nommée `CURRENT_USER`, jamais la fonction SQL.
 
 ```lua
 local jobs = User.query():pluck("job")

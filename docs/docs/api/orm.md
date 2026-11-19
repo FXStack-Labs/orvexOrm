@@ -61,7 +61,9 @@ Crée un nouveau modèle lié à une table MySQL.
 | `"timestamp"` | Horodatage (`"2024-03-15 14:30:00"`) |
 | `"auto"` | Détection automatique (table → JSON, chaîne JSON → table) |
 
-Un autre type (une faute de frappe comme `"int"` ou `"text"`) lève une erreur dès la définition du modèle : `Field 'x': unknown type 'int' (supported: string, number, boolean, json, auto, date, datetime, timestamp)`.
+Un autre type (une faute de frappe comme `"int"` ou `"text"`) lève une erreur dès la définition du modèle : `[OrvexORM] Field 'x': unknown type 'int' (supported: string, number, float, boolean, json, auto, date, datetime, timestamp)`.
+
+Les champs `date`, `datetime` et `timestamp` sont décodés à chaque lecture : si le driver renvoie un nombre (epoch en millisecondes ou en secondes, comme oxmysql), le modèle le convertit en chaîne `"AAAA-MM-JJ"` ou `"AAAA-MM-JJ HH:MM:SS"`, en heure locale du serveur, identique à la valeur stockée. Une chaîne reste telle quelle. `created_at`, `updated_at` et `deleted_at` sont décodés aussi. Une valeur lue peut donc être réécrite telle quelle.
 
 ### Retour
 
@@ -112,7 +114,7 @@ local success = tx:commit()
 
 ### Retour
 
-- Mode callback : `boolean` — `true` si la transaction a réussi. Selon le driver, un échec peut aussi lever une erreur (voir [commit](/docs/guides/transactions#txcommit--boolean)).
+- Mode callback : `boolean, boolean, string?` — `success` (`true` si la transaction a réussi), `partiallyCommitted` (`true` si un commit non atomique en échec a appliqué une partie des requêtes) et `cause` (la raison de l'échec, quand l'adaptateur la connaît). Selon le driver, un échec peut aussi lever une erreur (voir [commit](/docs/guides/transactions#txcommit--boolean)).
 - Mode builder : `OrvexTransaction` — Un objet transaction avec les méthodes `insert`, `update`, `delete`, `upsert`, `addRaw`, `getQueries`, `commit`
 
 Après un commit réussi, le cache global est invalidé pour chaque table écrite.
@@ -354,7 +356,9 @@ Exécute une requête SQL brute (SELECT) et retourne les lignes (`{}` si aucune)
 local rows = OrvexORM.raw("SELECT * FROM users WHERE money > ?", { 1000 })
 ```
 
-Si la requête écrit (`INSERT`, `UPDATE`, `DELETE`...), le cache global est invalidé pour la table écrite, ou vidé entièrement quand la table ne peut pas être déterminée (jointures, sous-requêtes complexes).
+Si la requête écrit (`INSERT`, `UPDATE`, `DELETE`...), le cache global est invalidé pour la table écrite, ou vidé entièrement quand la table ne peut pas être déterminée (jointures, sous-requêtes complexes). Les commentaires placés en tête de la requête sont ignorés pour le savoir.
+
+`params` doit être une table, et chaque valeur une chaîne, un booléen ou un nombre fini. Les clés nommées (`{ ["@id"] = 1 }`) sont acceptées. Une table ou une fonction en paramètre lèvent `[OrvexORM] ORM.raw() param <n>: the value must be a string, number or boolean, got table`, et `OrvexORM.NULL` lève `[OrvexORM] ORM.raw() param <n>: ORM.NULL is only a write value; use whereNull() in a where, or write NULL in raw SQL` ; `NaN` et l'infini sont refusés avec un message `finite number`. Un tableau avec un trou (`{ 1, nil, 3 }`) lève `[OrvexORM] ORM.raw(): the params array has a nil hole`. Pour un `NULL`, écris-le directement dans le SQL (`SET job = NULL`). Les mêmes règles valent pour `ORM.rawExec`, `tx:addRaw` et les méthodes brutes du query builder.
 
 ---
 
@@ -366,6 +370,40 @@ Exécute une requête SQL brute (INSERT/UPDATE/DELETE) et retourne ce que le dri
 local affected = OrvexORM.rawExec("UPDATE users SET money = money + ? WHERE job = ?", { 100, "police" })
 print(affected .. " policier(s) payé(s)")
 ```
+
+---
+
+## `ORM.NULL`
+
+Valeur à écrire pour mettre une colonne à `NULL` SQL. Une valeur `nil` disparaît de la table Lua et n'est donc jamais envoyée ; `ORM.NULL` est envoyée.
+
+```lua
+User.update({ job = OrvexORM.NULL }, { identifier = "license:abc" })
+-- UPDATE `users` SET `job` = NULL WHERE `identifier` = ?
+
+player:update({ gang = OrvexORM.NULL })   -- player.gang vaut ensuite nil
+```
+
+- Acceptée dans les données d'écriture : `create`, `createMany`, `update`, `updateWhere`, `upsert`, `instance:update()`, `tx:insert`, `tx:update` et `tx:upsert`. Elle produit `NULL` dans le `VALUES` ou `` `col` = NULL `` dans le `SET`, sans paramètre lié, quel que soit le type du champ (`json` compris).
+- Sur l'instance, la clé devient `nil`.
+- **Refusée dans un `where`** (erreur `ORM.NULL is only a write value; use whereNull() in a where, or write NULL in raw SQL`) : utilise `whereNull()` / `whereNotNull()`. Refusée aussi dans les paramètres bruts (`ORM.raw`, `whereRaw`, `tx:addRaw`...) et sur `deleted_at`.
+- C'est une valeur unique en lecture seule : `OrvexORM.NULL.x = 1` lève `[OrvexORM] ORM.NULL is read-only`. `OrvexHelpers.isNull(value)` dit si une valeur est `ORM.NULL`.
+
+---
+
+## `ORM.escapeLike(text)`
+
+Échappe `\`, `%` et `_` avec une barre oblique inverse, pour qu'un texte venu d'un joueur soit cherché tel quel dans un motif `LIKE` :
+
+```lua
+local search = "100%"
+User.query():whereLike("name", "%" .. OrvexORM.escapeLike(search) .. "%"):get()
+-- motif : %100\%%  (le % du joueur n'est plus un joker)
+```
+
+Retourne une chaîne. Un argument qui n'est pas une chaîne lève `[OrvexORM] escapeLike(): expected a string, got <type>`.
+
+L'échappement repose sur le caractère d'échappement par défaut de `LIKE`, la barre oblique inverse. Si le mode SQL `NO_BACKSLASH_ESCAPES` est actif sur le serveur, MySQL n'utilise plus aucun caractère d'échappement : `%` et `_` redeviennent des jokers. Dans ce cas, écris la condition avec `whereRaw("name LIKE ? ESCAPE '\\'", { motif })`.
 
 ---
 
