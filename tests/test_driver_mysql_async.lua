@@ -239,6 +239,176 @@ assert_error(function() newDriver():transaction(queries) end,
     "mysql-async >= 3.3", "old mysql-async without transaction -> clear error")
 assert_eq(#calls, 0, "nothing is sent when transactions are unavailable")
 
+-- ─── Queries that never call back time out ─────────────────────────
+
+do
+    local function contains(str, fragment)
+        return type(str) == "string" and str:find(fragment, 1, true) ~= nil
+    end
+
+    promise = {
+        new = function()
+            local p = { _done = false }
+            function p:resolve(v)
+                if self._done then return end
+                self._value = v; self._done = true
+            end
+            return p
+        end,
+    }
+    Citizen = {
+        Await = function(p)
+            while not p._done do coroutine.yield() end
+            return p._value
+        end,
+    }
+
+    local convars, timers, pendingCallbacks = {}, {}, {}
+    function GetConvarInt(name, default)
+        local value = convars[name]
+        if value == nil then return default end
+        return value
+    end
+    function SetTimeout(ms, fn) timers[#timers + 1] = { ms = ms, fn = fn } end
+    local clockMs = 0
+    function GetGameTimer() return clockMs end
+    function GetResourceState() return "started" end
+
+    local asyncBehaviour = "hang"
+    local function asyncCall(cb, value)
+        if asyncBehaviour == "hang" then
+            pendingCallbacks[#pendingCallbacks + 1] = cb
+        else
+            cb(value)
+        end
+    end
+
+    exports = setmetatable({}, {
+        __index = function(_, resource)
+            if resource ~= "mysql-async" then return setmetatable({}, { __index = function() return nil end }) end
+            return {
+                mysql_execute = function(_, _, _, cb) asyncCall(cb, 3) end,
+                mysql_fetch_all = function(_, _, _, cb) asyncCall(cb, { { id = 1 } }) end,
+                mysql_insert = function(_, _, _, cb) asyncCall(cb, 7) end,
+                mysql_transaction = function(_, _, _, cb) asyncCall(cb, true) end,
+            }
+        end,
+    })
+
+    local Driver = require("database.mysql")
+
+    local function freshAsyncDriver(behaviour)
+        MySQL = nil
+        Driver._mode = nil
+        convars, timers, pendingCallbacks = {}, {}, {}
+        asyncBehaviour = behaviour
+        return Driver.new()
+    end
+
+    local MAX_RESUMES = 100
+
+    --- Runs `fn` in a coroutine, fires every pending timer, then lets it finish.
+    local function runFiringTimers(fn)
+        local co = coroutine.create(fn)
+        local ok, value = coroutine.resume(co)
+        clockMs = clockMs + 10 ^ 9
+        for _, timer in ipairs(timers) do timer.fn() end
+        for _ = 1, MAX_RESUMES do
+            if not ok or coroutine.status(co) == "dead" then return ok, value end
+            ok, value = coroutine.resume(co)
+        end
+        return false, "still waiting after the timers fired"
+    end
+
+    print("\n== A mysql-async query that never calls back times out ==")
+
+    do
+        local driver = freshAsyncDriver("hang")
+        convars.orvex_query_timeout = 50
+        local ok, err = runFiringTimers(function() return driver:execute("UPDATE users SET a = ?", { 1 }) end)
+        check(not ok, "the hung query raises")
+        assert_eq(err, "[OrvexORM] query timed out after 50 ms: UPDATE users SET a = ?", "the error names the timeout and query")
+        assert_eq(timers[1] and timers[1].ms, 50, "the timer uses orvex_query_timeout")
+        local late = pcall(pendingCallbacks[1], 5)
+        check(late, "a late callback is ignored without error")
+    end
+
+    do
+        local driver = freshAsyncDriver("hang")
+        local longQuery = "SELECT * FROM users WHERE " .. string.rep("a = 1 AND ", 40) .. "b = 2"
+        local _, err = runFiringTimers(function() return driver:execute(longQuery, {}) end)
+        assert_eq(timers[1] and timers[1].ms, 60000, "the default timeout is 60000 ms")
+        check(contains(err, "query timed out after 60000 ms: SELECT * FROM users WHERE"), "read queries time out too")
+        check(#tostring(err) < #longQuery, "the error carries only the start of a long query")
+    end
+
+    do
+        local driver = freshAsyncDriver("hang")
+        local ok, err = runFiringTimers(function() return driver:transaction({ { query = "UPDATE a SET b = 1", values = {} } }) end)
+        check(not ok and contains(err, "query timed out after 60000 ms"), "a hung mysql-async transaction times out")
+    end
+
+    print("\n== One shared timer for concurrent queries ==")
+
+    do
+        local driver = freshAsyncDriver("hang")
+        local waiting = {}
+        for i = 1, 3 do
+            waiting[i] = coroutine.create(function() return driver:execute("UPDATE users SET a = ?", { i }) end)
+            coroutine.resume(waiting[i])
+        end
+        assert_eq(#timers, 1, "three hung queries share a single timer")
+        clockMs = clockMs + 10 ^ 9
+        for _, timer in ipairs(timers) do timer.fn() end
+        local timedOut = 0
+        for _, co in ipairs(waiting) do
+            local ok, err = coroutine.resume(co)
+            if not ok and contains(err, "query timed out") then timedOut = timedOut + 1 end
+        end
+        assert_eq(timedOut, 3, "each hung query still times out")
+    end
+
+    do
+        local driver = freshAsyncDriver("answer")
+        for i = 1, 5 do
+            local co = coroutine.create(function() return driver:scalar("UPDATE users SET a = ?", { i }) end)
+            coroutine.resume(co)
+        end
+        check(#timers <= 1, "answered queries do not pile up timers")
+    end
+
+    print("\n== Timeout disabled and normal answers ==")
+
+    do
+        local driver = freshAsyncDriver("answer")
+        convars.orvex_query_timeout = 0
+        local ok, value = runFiringTimers(function() return driver:scalar("UPDATE users SET a = 1", {}) end)
+        check(ok and value == 3, "the query answers normally")
+        assert_eq(#timers, 0, "orvex_query_timeout = 0 sets no timer")
+    end
+
+    do
+        local driver = freshAsyncDriver("answer")
+        local ok, value = runFiringTimers(function() return driver:scalar("INSERT INTO users (a) VALUES (1)", {}) end)
+        check(ok and value == 7, "a timer firing after the answer changes nothing")
+    end
+
+    print("\n== oxmysql keeps its behaviour ==")
+
+    do
+        freshAsyncDriver("answer")
+        MySQL = {
+            prepare = function() end,
+            query = function(_, _, cb) cb({ { id = 9 } }) end,
+        }
+        local driver = Driver.new()
+        local ok, rows = runFiringTimers(function() return driver:execute("SELECT 1", {}) end)
+        check(ok and rows[1].id == 9, "oxmysql callback form still answers")
+        assert_eq(#timers, 0, "no timer is set for oxmysql")
+        MySQL = nil
+    end
+end
+
 -- ─── Summary ───────────────────────────────────────────────────────
 
 print(("\n%d passed, %d failed"):format(passed, failed))

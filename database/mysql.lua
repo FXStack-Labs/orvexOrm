@@ -22,7 +22,8 @@ local MYSQL_ASYNC_TRANSACTION_REQUIRED = "[OrvexORM] atomic transactions need my
 local MYSQL_ASYNC_READ_FAILED = "[OrvexORM] mysql-async returned no result for a read query "
     .. "(the query most likely failed): %s"
 
-local QUERY_TIMED_OUT = "[OrvexORM] query timed out after %d ms: %s"
+local QUERY_TIMED_OUT_PREFIX = "[OrvexORM] query timed out after "
+local QUERY_TIMED_OUT = QUERY_TIMED_OUT_PREFIX .. "%d ms: %s"
 
 local QUERY_TIMEOUT_CONVAR = "orvex_query_timeout"
 local DEFAULT_QUERY_TIMEOUT_MS = 60000
@@ -394,6 +395,14 @@ end
 ---@return boolean success
 function AutoDriver:transaction(queries)
     return runYielding(self._transaction, self, queries)
+end
+
+--- True when `err` is the watchdog timeout of mysqlAsyncAwait: the query
+--- was abandoned by the caller but may still complete on the MySQL server.
+---@param err any
+---@return boolean
+function AutoDriver.isQueryTimeout(err)
+    return tostring(err):find(QUERY_TIMED_OUT_PREFIX, 1, true) ~= nil
 end
 
 OrvexMySQLDriver = AutoDriver

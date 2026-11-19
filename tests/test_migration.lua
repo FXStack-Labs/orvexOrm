@@ -533,6 +533,76 @@ do
     check(not ok, "migrate raises when the tracking table cannot be created")
 end
 
+-- ─── Writes that time out but may still complete on the server ──────
+-- The mysql-async watchdog raises while MySQL can still finish the query.
+
+local function timedOut(sql)
+    return "[OrvexORM] query timed out after 100 ms: " .. sql
+end
+
+--- Adapter whose scalar runs the query, then raises a timeout for `fragment`.
+local function timingOutAdapter(db, fragment, runsAnyway)
+    local adapter = db:adapter()
+    local scalar = adapter.scalar
+    adapter.scalar = function(self, sql, params)
+        if not contains(sql, fragment) then return scalar(self, sql, params) end
+        if runsAnyway then scalar(self, sql, params) end
+        error(timedOut(sql), 0)
+    end
+    return adapter
+end
+
+print("\n== a reservation that times out but is written ==")
+
+do
+    local db = sharedDatabase()
+    local upRuns = 0
+    local mig = createTableMigration("001_a", "a")
+    local up = mig.up
+    mig.up = function(schema) upRuns = upRuns + 1; up(schema) end
+    local adapter = timingOutAdapter(db, "INSERT INTO orvex_migrations", true)
+    local ok, err = pcall(Migration.migrate, { mig, createTableMigration("002_b", "b") }, adapter, "res_a")
+    check(not ok, "migrate raises instead of reporting a partial success")
+    check(contains(tostring(err), "migration '001_a' is recorded but its run could not be confirmed"),
+        "the error says the migration is recorded but unconfirmed: " .. tostring(err))
+    check(contains(tostring(err), "delete its tracking row to retry"), "the error tells how to retry")
+    check(upRuns == 0, "up does not run on an unconfirmed reservation")
+    check(db:recorded("001_a"), "the tracking row is left for a manual check")
+    check(not db:recorded("002_b"), "the following migrations are not run")
+end
+
+print("\n== a reservation that times out and is not written yet ==")
+
+do
+    local db = sharedDatabase()
+    local adapter = timingOutAdapter(db, "INSERT INTO orvex_migrations", false)
+    local ok, err = pcall(Migration.migrate, { createTableMigration("001_a", "a") }, adapter, "res_a")
+    check(not ok, "migrate raises when the reservation times out")
+    check(contains(tostring(err), "001_a") and contains(tostring(err), "may still be written"),
+        "the error warns that the row may still be written: " .. tostring(err))
+    check(contains(tostring(err), "delete it before retrying"),
+        "the error tells to delete a late row, whose up never ran: " .. tostring(err))
+end
+
+print("\n== an up that times out ==")
+
+do
+    local db = sharedDatabase()
+    local adapter = timingOutAdapter(db, "ALTER TABLE `players`", false)
+    local alter = {
+        name = "001_alter",
+        up = function(schema) schema:table("players", function(t) t:string("nickname") end) end,
+        down = function(schema) schema:table("players", function(t) t:dropColumn("nickname") end) end,
+    }
+    local ok, err = pcall(Migration.migrate, { alter }, adapter, "res_a")
+    check(not ok, "migrate raises when up times out")
+    check(contains(tostring(err), "001_alter") and contains(tostring(err), "timed out"),
+        "the error names the migration and the timeout: " .. tostring(err))
+    check(contains(tostring(err), "check"), "the error asks for a manual check")
+    check(db:recorded("001_alter"), "the tracking row is kept, so the next start does not replay up")
+    check(not db:ran("DELETE FROM orvex_migrations"), "the reservation is not released")
+end
+
 -- ─── columnToSQL DEFAULT values ─────────────────────────────────────
 
 print("\n== columnToSQL DEFAULT ==")
@@ -567,6 +637,297 @@ do
     local sql = Migration.generateCreateSQL("items", { id = "number", price = "float" }, "id")
     check(contains(sql, "`price` DOUBLE"), "sync() creates float fields as DOUBLE")
     check(contains(sql, "`id` INT"), "number fields stay INT")
+end
+
+-- ─── Concurrent migrate() / rollback() run each step once ──────────
+-- One in-memory orvex_migrations table reached by several callers. Every
+-- adapter call yields first, so callers running as coroutines interleave
+-- the way two FiveM threads do on real queries.
+
+do
+    --- Error raised by `fn` as a string, or nil.
+    local function errorOf(fn)
+        local ok, err = pcall(fn)
+        if ok then return nil end
+        return tostring(err)
+    end
+
+    local function eq(actual, expected, message)
+        check(actual == expected, ("%s (expected: %s, got: %s)"):format(message, tostring(expected), tostring(actual)))
+    end
+
+
+    ---@param opts? { hasResourceColumn?: boolean, columnAddedConcurrently?: boolean }
+    local function concurrentDatabase(opts)
+        opts = opts or {}
+        local db = { log = {}, rows = {}, nextId = 1, hasTable = true, ran = {} }
+        db.hasResourceColumn = opts.hasResourceColumn ~= false
+
+        local function findRow(name)
+            for i, row in ipairs(db.rows) do
+                if row.name == name then return i, row end
+            end
+        end
+
+        local function copyRows()
+            local out = {}
+            for i, row in ipairs(db.rows) do
+                out[i] = { id = row.id, name = row.name, batch = row.batch, resource = row.resource }
+            end
+            return out
+        end
+
+        local function execute(sql)
+            if contains(sql, "information_schema") then
+                return db.hasResourceColumn and { { COLUMN_NAME = "resource" } } or {}
+            end
+            if sql:match("^SELECT id, name, batch, resource FROM orvex_migrations") then return copyRows() end
+            return {}
+        end
+
+        local function updateBatch(params)
+            local newBatch, name, resource, oldBatch = params[1], params[2], params[3], params[4]
+            local _, row = findRow(name)
+            if not row or row.resource ~= resource or row.batch ~= oldBatch then return 0 end
+            row.batch = newBatch
+            return 1
+        end
+
+        local function scalar(sql, params)
+            if sql:match("^CREATE TABLE IF NOT EXISTS `orvex_migrations`") then return 0 end
+            if sql:match("^ALTER TABLE `orvex_migrations` ADD COLUMN `resource`") then
+                if opts.columnAddedConcurrently then db.hasResourceColumn = true end
+                if db.hasResourceColumn then error("Duplicate column name 'resource'") end
+                db.hasResourceColumn = true
+                return 0
+            end
+            if sql:match("^INSERT INTO orvex_migrations") then
+                if findRow(params[1]) then error("Duplicate entry '" .. params[1] .. "' for key 'name'") end
+                db.rows[#db.rows + 1] = { id = db.nextId, name = params[1], batch = params[2], resource = params[3] }
+                db.nextId = db.nextId + 1
+                return db.nextId - 1
+            end
+            if sql:match("^UPDATE orvex_migrations SET batch") then return updateBatch(params) end
+            if sql:match("^DELETE FROM orvex_migrations") then
+                local index, row = findRow(params[1])
+                if not index or row.resource ~= params[2] then return 0 end
+                table.remove(db.rows, index)
+                return 1
+            end
+            db.ran[#db.ran + 1] = sql
+            return 0
+        end
+
+        local function logged(fn)
+            return function(_, sql, params)
+                db.log[#db.log + 1] = { sql = sql, params = params }
+                if coroutine.isyieldable() then coroutine.yield() end
+                return fn(sql, params)
+            end
+        end
+
+        function db:adapter()
+            return { execute = logged(execute), scalar = logged(scalar) }
+        end
+
+        function db:row(name)
+            local _, row = findRow(name)
+            return row
+        end
+
+        function db:indexOf(fragment)
+            for i, entry in ipairs(self.log) do
+                if contains(entry.sql, fragment) then return i end
+            end
+        end
+
+        return db
+    end
+
+    --- Runs every function as a coroutine, round-robin, until all are done.
+    ---@return { ok: boolean, value: any }[]
+    local function runConcurrently(...)
+        local tasks = {}
+        for i, fn in ipairs({ ... }) do tasks[i] = { co = coroutine.create(fn) } end
+        local pending = #tasks
+        while pending > 0 do
+            pending = 0
+            for _, task in ipairs(tasks) do
+                if coroutine.status(task.co) ~= "dead" then
+                    local ok, value = coroutine.resume(task.co)
+                    if coroutine.status(task.co) == "dead" then
+                        task.ok, task.value = ok, value
+                    else
+                        pending = pending + 1
+                    end
+                end
+            end
+        end
+        return tasks
+    end
+
+    local function countingMigration(name, tableName, counter)
+        counter[name] = { up = 0, down = 0 }
+        return {
+            name = name,
+            up = function(schema)
+                counter[name].up = counter[name].up + 1
+                schema:create(tableName, function(t) t:id() end)
+            end,
+            down = function(schema)
+                counter[name].down = counter[name].down + 1
+                schema:drop(tableName)
+            end,
+        }
+    end
+
+    -- ─── migrate() reserves before running up ──────────────────────────
+
+    print("\n== Concurrent migrate() runs each up once ==")
+
+    do
+        local db, counter = concurrentDatabase(), {}
+        local list = {
+            countingMigration("001_a", "a", counter),
+            countingMigration("002_b", "b", counter),
+        }
+        local tasks = runConcurrently(
+            function() return Migration.migrate(list, db:adapter(), "res") end,
+            function() return Migration.migrate(list, db:adapter(), "res") end
+        )
+        local winner, loser = tasks[1], tasks[2]
+        if not winner.ok then winner, loser = loser, winner end
+        check(winner.ok, "the caller that reserves first succeeds: " .. tostring(winner.value))
+        eq(winner.value, 2, "the winner applies both migrations")
+        check(not loser.ok and contains(loser.value, "is recorded but its run could not be confirmed"),
+            "the caller that loses the race raises instead of a silent success: " .. tostring(loser.value))
+        eq(counter["001_a"].up, 1, "001_a up ran exactly once")
+        eq(counter["002_b"].up, 1, "002_b up ran exactly once")
+        check(db:row("001_a") and db:row("002_b"), "both migrations are recorded")
+    end
+
+    print("\n== The tracking row is written before up ==")
+
+    do
+        local db, counter = concurrentDatabase(), {}
+        Migration.migrate({ countingMigration("001_a", "a", counter) }, db:adapter(), "res")
+        local insertAt, createAt = db:indexOf("INSERT INTO orvex_migrations"), db:indexOf("CREATE TABLE IF NOT EXISTS `a`")
+        check(insertAt and createAt and insertAt < createAt, "INSERT reservation precedes the up statements")
+    end
+
+    print("\n== A failing up releases its reservation ==")
+
+    do
+        local db = concurrentDatabase()
+        local failing = { name = "001_a", up = function() error("boom") end, down = function() end }
+        local err = errorOf(function() Migration.migrate({ failing }, db:adapter(), "res") end)
+        check(contains(err, "Migration of migration '001_a' failed") and contains(err, "boom"),
+            "the up error is raised as before: " .. tostring(err))
+        eq(db:row("001_a"), nil, "the reserved row is deleted")
+    end
+
+    print("\n== A reservation that fails for another reason raises ==")
+
+    do
+        local db = concurrentDatabase()
+        local adapter = db:adapter()
+        local scalar = adapter.scalar
+        adapter.scalar = function(self, sql, params)
+            if contains(sql, "INSERT INTO orvex_migrations") then return nil end
+            return scalar(self, sql, params)
+        end
+        local counter = {}
+        local err = errorOf(function() Migration.migrate({ countingMigration("001_a", "a", counter) }, adapter, "res") end)
+        check(contains(err, "001_a") and contains(err, "record"), "the error names the unrecorded migration")
+        eq(counter["001_a"].up, 0, "up does not run without a reservation")
+    end
+
+    print("\n== A name taken by another resource during the run still raises ==")
+
+    do
+        local db, counter = concurrentDatabase(), {}
+        local tasks = runConcurrently(
+            function() return Migration.migrate({ countingMigration("001_a", "a", counter) }, db:adapter(), "res_a") end,
+            function() return Migration.migrate({ countingMigration("001_a", "a", counter) }, db:adapter(), "res_b") end
+        )
+        local failures = (tasks[1].ok and 0 or 1) + (tasks[2].ok and 0 or 1)
+        eq(failures, 1, "exactly one resource is refused")
+        local err = tasks[1].ok and tasks[2].value or tasks[1].value
+        check(contains(err, "already recorded by resource"), "the refusal names the owning resource: " .. tostring(err))
+        eq(counter["001_a"].up, 1, "up ran once")
+    end
+
+    print("\n== ensureTrackingTable tolerates a concurrent ADD COLUMN ==")
+
+    do
+        local db = concurrentDatabase({ hasResourceColumn = false, columnAddedConcurrently = true })
+        local err = errorOf(function() Migration.ensureTrackingTable(db:adapter()) end)
+        eq(err, nil, "a duplicate column added by another caller is not an error")
+    end
+
+    do
+        local db = concurrentDatabase({ hasResourceColumn = false })
+        local adapter = db:adapter()
+        adapter.scalar = function(_, sql)
+            if contains(sql, "ALTER TABLE") then error("Access denied") end
+            return 0
+        end
+        local err = errorOf(function() Migration.ensureTrackingTable(adapter) end)
+        check(contains(err, "cannot add the resource column"), "any other ALTER failure still raises")
+    end
+
+    -- ─── rollback() claims a row before running down ───────────────────
+
+    local function seeded(counter)
+        local db = concurrentDatabase()
+        local list = {
+            countingMigration("001_a", "a", counter),
+            countingMigration("002_b", "b", counter),
+        }
+        Migration.migrate(list, db:adapter(), "res")
+        db.log = {}
+        return db, list
+    end
+
+    print("\n== Concurrent rollback() runs each down once ==")
+
+    do
+        local counter = {}
+        local db, list = seeded(counter)
+        local tasks = runConcurrently(
+            function() return Migration.rollback(list, db:adapter(), "res") end,
+            function() return Migration.rollback(list, db:adapter(), "res") end
+        )
+        check(tasks[1].ok and tasks[2].ok, "neither concurrent caller raises: " .. tostring(tasks[1].value) .. " / " .. tostring(tasks[2].value))
+        eq(counter["001_a"].down, 1, "001_a down ran exactly once")
+        eq(counter["002_b"].down, 1, "002_b down ran exactly once")
+        eq(#db.rows, 0, "both rows are deleted")
+    end
+
+    print("\n== Rollback claims, runs down, then deletes ==")
+
+    do
+        local counter = {}
+        local db, list = seeded(counter)
+        Migration.rollback(list, db:adapter(), "res")
+        local claimAt = db:indexOf("UPDATE orvex_migrations SET batch")
+        local dropAt = db:indexOf("DROP TABLE")
+        local deleteAt = db:indexOf("DELETE FROM orvex_migrations")
+        check(claimAt and dropAt and deleteAt and claimAt < dropAt and dropAt < deleteAt,
+            "claim, down and DELETE happen in that order")
+    end
+
+    print("\n== A failing down restores the claimed row ==")
+
+    do
+        local counter = {}
+        local db, list = seeded(counter)
+        list[2] = { name = "002_b", up = list[2].up, down = function() error("down boom") end }
+        local err = errorOf(function() Migration.rollback(list, db:adapter(), "res") end)
+        check(contains(err, "Rollback of migration '002_b' failed"), "the down error is raised as before")
+        eq(db:row("002_b") and db:row("002_b").batch, 1, "the row keeps its original batch")
+        eq(db:row("001_a") and db:row("001_a").batch, 1, "the next migration is left untouched")
+    end
 end
 
 print(("\n%d passed, %d failed"):format(passed, failed))

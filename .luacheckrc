@@ -29,6 +29,9 @@ local orvexGlobals = {
     "OrvexCache", "OrvexErrors", "OrvexLogger", "OrvexMySQLDriver",
     "OrvexAdapter", "OrvexSchema", "OrvexQuery", "OrvexRelations",
     "OrvexBuilder", "OrvexTransaction", "OrvexMigration", "OrvexModelFactory",
+    -- core/migration/*.lua building blocks of the migration runner
+    "OrvexMigrationColumns", "OrvexMigrationTableBuilder", "OrvexMigrationSchema",
+    "OrvexMigrationTracking",
     -- core/model/*.lua building blocks of the model factory
     "OrvexModelHooks", "OrvexModelInstance", "OrvexModelQuerying", "OrvexModelCrud",
     "OrvexModelRelations", "OrvexModelNested", "OrvexModelWrite",
