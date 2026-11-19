@@ -1,5 +1,7 @@
 -- utils/validator.lua
 
+local Helpers = OrvexHelpers or require("utils.helpers")
+
 local type = type
 
 ---@class OrvexValidator
@@ -47,9 +49,12 @@ function Validator.checkType(field, value, fieldType)
     if not expected then
         return false, ("Field '%s': unknown type '%s'"):format(field, tostring(fieldType))
     end
-    if value == nil then return true end
+    if value == nil or Helpers.isNull(value) then return true end
     if type(value) ~= expected then
         return false, ("Field '%s': expected %s, got %s"):format(field, expected, type(value))
+    end
+    if expected == "number" and not Helpers.isFiniteNumber(value) then
+        return false, ("Field '%s': expected a finite number, got %s"):format(field, tostring(value))
     end
     return true
 end

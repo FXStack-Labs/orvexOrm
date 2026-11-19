@@ -17,6 +17,7 @@ local MigrationLib = OrvexMigration or require("core.migration")
 local Hooks        = OrvexModelHooks or require("core.model.hooks")
 local Write        = OrvexModelWrite or require("core.model.write")
 local Transaction  = OrvexTransaction or require("core.transaction")
+local Relations    = OrvexRelations or require("core.relations")
 
 local ensure  = Helpers.ensure
 local raise   = Helpers.raise
@@ -41,21 +42,41 @@ local function selectEntries(selectOpt)
     return entries
 end
 
+--- Columns find() must read besides `findOpts.select`: the primary key,
+--- then the source key of each included relation, without which eager
+--- loading would find no key and load nothing (an unknown name is left to
+--- the eager loading, which raises).
+---@param pk string
+---@param include? string[]
+---@param relations table<string, OrvexRelationDef>
+---@return string[]
+local function requiredColumns(pk, include, relations)
+    local required = { pk }
+    for _, name in ipairs(include or {}) do
+        local rel = relations[name]
+        if rel then required[#required + 1] = Relations.sourceKey(rel, pk) end
+    end
+    return required
+end
+
 --- Builds the quoted column list of `findOpts.select`. Entries must be
 --- plain identifiers: they often come from callers forwarding client input.
 ---@param selectOpt? string|string[]
----@param pk string
+---@param required string[] columns added when the select lacks them
 ---@return string
-local function buildColumns(selectOpt, pk)
+local function buildColumns(selectOpt, required)
     if not selectOpt then return "*" end
-    local cols = {}
-    local hasPK = false
+    local cols, seen = {}, {}
+    local function add(column)
+        if seen[column] then return end
+        seen[column] = true
+        cols[#cols + 1] = Helpers.quoteId(column)
+    end
     for _, c in ipairs(selectEntries(selectOpt)) do
         Helpers.assertSafeIdentifier(c)
-        cols[#cols + 1] = Helpers.quoteId(c)
-        if c == pk then hasPK = true end
+        add(c)
     end
-    if not hasPK then cols[#cols + 1] = Helpers.quoteId(pk) end
+    for _, column in ipairs(required) do add(column) end
     return table.concat(cols, ", ")
 end
 
@@ -161,7 +182,7 @@ local function installCreate(M, ctx, execWrite)
             row[ctx.primaryKey] = insertId
         end
 
-        local instance = M._wrapRow(row)
+        local instance = M._wrapRow(Write.withoutNulls(row))
         Hooks.fire(hooks, "afterCreate", instance)
         return instance
     end
@@ -220,6 +241,8 @@ local function installCreate(M, ctx, execWrite)
         Write.refuseManagedColumns(data, schema, "upsert")
         data = Helpers.shallowCopy(data)
         Hooks.fire(hooks, "beforeUpsert", data)
+        -- Upserting a trashed row brings it back, as a fresh insert would.
+        if ctx.softDelete then data.deleted_at = Helpers.NULL end
         local row, encoded = prepareInsert(data)
 
         local updateFields
@@ -363,6 +386,12 @@ end
 local function installFind(M, ctx)
     local tableName, primaryKey, cache = ctx.tableName, ctx.primaryKey, ctx.cache
 
+    ---@param findOpts { select?: string[], include?: string[] }
+    ---@return string
+    local function columnsFor(findOpts)
+        return buildColumns(findOpts.select, requiredColumns(primaryKey, findOpts.include, ctx.relations))
+    end
+
     --- Operator values and soft delete filtering need the query builder;
     --- plain equality lookups take the prebuilt, cached fast path.
     ---@param where table<string, any>
@@ -404,7 +433,7 @@ local function installFind(M, ctx)
     function M.find(where, findOpts)
         where = where or {}
         findOpts = findOpts or {}
-        local columns = buildColumns(findOpts.select, primaryKey)
+        local columns = columnsFor(findOpts)
 
         local instance
         if needsBuilder(where) then
@@ -427,7 +456,7 @@ local function installFind(M, ctx)
     function M.findAll(where, findOpts)
         where = where or {}
         findOpts = findOpts or {}
-        local columns = buildColumns(findOpts.select, primaryKey)
+        local columns = columnsFor(findOpts)
 
         local results
         if needsBuilder(where) then

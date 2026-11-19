@@ -8,6 +8,7 @@ local assertId = Helpers.assertSafeIdentifier
 local assertOp = Helpers.assertValidOperator
 local ensure   = Helpers.ensure
 local ensureBindable = Helpers.ensureBindable
+local ensureBindableParams = Helpers.ensureBindableParams
 local quoteId  = Helpers.quoteId
 local quoteColumnList = Helpers.quoteColumnList
 
@@ -28,6 +29,7 @@ local UNBOUNDED_LIMIT = "18446744073709551615"
 ---@field MAX_PER_PAGE integer paginate() perPage ceiling (default 1000)
 ---@field MAX_IN_VALUES integer whereIn/whereNotIn list ceiling (default 10000)
 ---@field private _table string
+---@field private _tableAlias? string FROM alias set by `_as`
 ---@field private _adapter OrvexAdapter
 ---@field private _wrapFn? fun(row: table): OrvexInstance
 ---@field private _selects string
@@ -96,6 +98,18 @@ function Builder:clone()
     copy._joins        = Helpers.shallowCopy(self._joins)
     copy._havingParams = Helpers.shallowCopy(self._havingParams)
     return copy
+end
+
+--- Internal: names the FROM table `alias` (`FROM t AS alias`), so that a
+--- correlated subquery over the outer query's own table stays correlated.
+--- Qualified columns of this builder must then use the alias.
+---@private
+---@param alias string
+---@return OrvexBuilder
+function Builder:_as(alias)
+    assertId(alias)
+    self._tableAlias = alias
+    return self
 end
 
 -- ─── Internal: argument validation ────────────────────────────────
@@ -193,7 +207,7 @@ local function equalityOrMarker(field, value)
     if Helpers.isOp(value) then
         return buildCondition(field, value.operator, value.value)
     end
-    ensure(type(value) ~= "table",
+    ensure(type(value) ~= "table" or Helpers.isNull(value),
         ("where('%s'): a plain table is not a value; build operator conditions with ORM.op(operator, value)")
             :format(field))
     return buildCondition(field, "=", value)
@@ -322,7 +336,7 @@ end
 ---@param params? any[]
 ---@return OrvexBuilder
 function Builder:whereRaw(clause, params)
-    return andWhere(self, "(" .. clause .. ")", params or {})
+    return andWhere(self, "(" .. clause .. ")", ensureBindableParams(params or {}, "whereRaw()"))
 end
 
 --- Values are always bound as placeholders: a string is never read as a
@@ -353,7 +367,8 @@ end
 local function addInSub(self, method, operator, column, subSQL, subParams)
     assertId(column)
     Helpers.ensure(type(subSQL) == "string", ("%s('%s') requires a SQL string"):format(method, column))
-    return andWhere(self, quoteId(column) .. " " .. operator .. " (" .. subSQL .. ")", subParams or {})
+    local params = ensureBindableParams(subParams or {}, ("%s('%s')"):format(method, column))
+    return andWhere(self, quoteId(column) .. " " .. operator .. " (" .. subSQL .. ")", params)
 end
 
 ---@param column string
@@ -468,6 +483,9 @@ function Builder:rightJoin(joinTable, col1, col2)
     return addJoin(self, "RIGHT", joinTable, col1, col2)
 end
 
+--- Comma-separated GROUP BY list. Like select(), plain column names are
+--- quoted and any other entry (expressions, functions) is inserted verbatim:
+--- the string must NEVER come from client input.
 ---@param columns string
 ---@return OrvexBuilder
 function Builder:groupBy(columns)
@@ -475,12 +493,22 @@ function Builder:groupBy(columns)
     return self
 end
 
+--- HAVING condition with `?` placeholders bound to the varargs. The clause
+--- is inserted verbatim: NEVER interpolate user input into it. A second
+--- call is AND-ed with the first (`(a) AND (b)`), its params appended.
 ---@param clause string
 ---@param ... any
 ---@return OrvexBuilder
 function Builder:having(clause, ...)
-    self._having = clause
-    self._havingParams = { ... }
+    ensure(type(clause) == "string", ("having() requires a SQL string, got %s"):format(type(clause)))
+    local packed = table.pack(...)
+    local params = Helpers.shallowCopy(self._havingParams)
+    for i = 1, packed.n do
+        ensureBindable(packed[i], ("having() param %d"):format(i))
+        params[#params + 1] = packed[i]
+    end
+    self._having = self._having and ("(%s) AND (%s)"):format(self._having, clause) or clause
+    self._havingParams = params
     return self
 end
 
@@ -549,7 +577,9 @@ end
 local function addCursor(self, method, column, value, direction, ascendingOp, descendingOp)
     direction = normalizeDirection(direction, method)
     local op = direction == "DESC" and descendingOp or ascendingOp
-    andWhere(self, buildCondition(column, op, value))
+    local clause, params = buildCondition(column, op, value)
+    -- A constraint, like chunkById's key: an orWhere cannot bypass it.
+    self:constrain(function(q) andWhere(q, clause, params) end)
     return setOrder(self, column, direction)
 end
 
@@ -573,7 +603,7 @@ end
 ---@param subParams? any[]
 ---@return OrvexBuilder
 function Builder:whereExists(subSQL, subParams)
-    return andWhere(self, "EXISTS (" .. subSQL .. ")", subParams or {})
+    return andWhere(self, "EXISTS (" .. subSQL .. ")", ensureBindableParams(subParams or {}, "whereExists()"))
 end
 
 -- ─── SQL assembly ──────────────────────────────────────────────────
@@ -627,7 +657,9 @@ end
 ---@return string sql starts with " FROM "
 ---@return any[] params
 function Builder:_buildBody()
-    local parts = { " FROM " .. quoteId(self._table) }
+    local from = quoteId(self._table)
+    if self._tableAlias then from = from .. " AS " .. quoteId(self._tableAlias) end
+    local parts = { " FROM " .. from }
 
     for _, j in ipairs(self._joins) do
         parts[#parts + 1] = " " .. j
@@ -709,19 +741,36 @@ function Builder:_countedSelect()
     return self._groupBy or (self._table .. ".*")
 end
 
---- Counts the rows the query would return, ignoring ORDER BY / LIMIT /
---- OFFSET. DISTINCT, GROUP BY and HAVING change what a "row" is, so the
---- query is then counted as a derived table.
+--- DISTINCT, GROUP BY and HAVING change what a "row" is: counts and
+--- aggregates then run over the query as a derived table.
+---@private
+---@return boolean
+function Builder:_reshapesRows()
+    return self._distinct or self._groupBy ~= nil or self._having ~= nil
+end
+
+--- `fnExpr` computed over the rows the query would return, ignoring
+--- ORDER BY / LIMIT / OFFSET. Over a derived table (see `_reshapesRows`),
+--- columns must be qualified with its alias `t`.
+---@private
+---@param directExpr string select expression over the query's own table
+---@param derivedExpr string the same expression over the derived table `t`
+---@return string sql
+---@return any[] params
+function Builder:_buildAggregateSQL(directExpr, derivedExpr)
+    local body, params = self:_buildBody()
+    if not self:_reshapesRows() then
+        return "SELECT " .. directExpr .. body, params
+    end
+    local inner = self:_selectClause(self:_countedSelect()) .. body
+    return "SELECT " .. derivedExpr .. " FROM (" .. inner .. ") AS t", params
+end
+
 ---@private
 ---@return string sql
 ---@return any[] params
 function Builder:_buildCountSQL()
-    local body, params = self:_buildBody()
-    if self._distinct or self._groupBy or self._having then
-        local inner = self:_selectClause(self:_countedSelect()) .. body
-        return "SELECT COUNT(*) AS cnt FROM (" .. inner .. ") AS t", params
-    end
-    return "SELECT COUNT(*) AS cnt" .. body, params
+    return self:_buildAggregateSQL("COUNT(*) AS cnt", "COUNT(*) AS cnt")
 end
 
 -- ─── Terminal methods ──────────────────────────────────────────────
@@ -753,9 +802,10 @@ function Builder.fetchRows(cache, adapter, sql, params)
     return rows, cache:setIfFresh(cacheKey, rows, snapshot)
 end
 
---- Wraps every row. Shared rows live in the cache, so copies are wrapped:
---- wrapping decodes JSON fields and attaches a metatable in place, which
---- would corrupt the cached entry for subsequent hits.
+--- Wraps every row. Shared rows live in the cache, so deep copies are
+--- wrapped: wrapping decodes JSON fields and attaches a metatable in place,
+--- and a driver may return JSON columns already decoded as tables, which a
+--- caller editing `instance.meta.level` would otherwise change in the cache.
 ---@param rows table[]
 ---@param shared boolean
 ---@param wrapFn fun(row: table): OrvexInstance
@@ -763,7 +813,7 @@ end
 function Builder.wrapRows(rows, shared, wrapFn)
     local results = {}
     for i, row in ipairs(rows) do
-        results[i] = wrapFn(shared and Helpers.shallowCopy(row) or row)
+        results[i] = wrapFn(shared and Helpers.deepCopy(row) or row)
     end
     return results
 end
@@ -799,52 +849,79 @@ function Builder:count()
     return 0
 end
 
---- Runs `FN(column)` over the filtered rows (paging is ignored).
---- MySQL may return strings for aggregate results via the text protocol,
---- hence the tonumber().
+--- Runs `FN(column)` over the rows the query would return (paging is
+--- ignored). Over a derived table (grouped, DISTINCT or HAVING query), the
+--- column is read from the derived table, where MySQL names a
+--- `table.column` result after the bare column.
 ---@param self OrvexBuilder
 ---@param fn "SUM"|"AVG"|"MIN"|"MAX"
 ---@param column string
 ---@return any
 local function aggregate(self, fn, column)
     assertId(column)
-    local body, params = self:_buildBody()
-    local sql = ("SELECT %s(%s) AS val"):format(fn, quoteId(column)) .. body
+    local sql, params = self:_buildAggregateSQL(
+        ("%s(%s) AS val"):format(fn, quoteId(column)),
+        ("%s(%s) AS val"):format(fn, quoteId("t." .. unqualified(column))))
     local rows = self:_cachedExecute(sql, params)
-    local value = rows[1] and rows[1].val
-    return tonumber(value) or value
+    return rows[1] and rows[1].val
 end
 
+--- A decimal string the text protocol may return for a numeric column:
+--- optional minus, no leading zero (but "0" and "0.x"), optional fraction.
+--- Hexadecimal, exponents, padding and leading zeros ("0612...") are text.
+---@param value string
+---@return boolean
+local function isCanonicalDecimal(value)
+    local integerPart = value:match("^%-?(%d+)$") or value:match("^%-?(%d+)%.%d+$")
+    if not integerPart then return false end
+    return integerPart == "0" or integerPart:sub(1, 1) ~= "0"
+end
+
+--- MIN / MAX also apply to text columns: only a canonical decimal string
+--- is converted to a number.
+---@param value any
+---@return any
+local function numericIfDecimal(value)
+    if type(value) == "string" and isCanonicalDecimal(value) then return tonumber(value) end
+    return value
+end
+
+--- SUM / AVG are numeric: MySQL may return them as strings through the
+--- text protocol, hence the tonumber().
 ---@param column string
 ---@return number
 function Builder:sum(column)
-    return aggregate(self, "SUM", column) or 0
+    local value = aggregate(self, "SUM", column)
+    return tonumber(value) or value or 0
 end
 
 ---@param column string
 ---@return number
 function Builder:avg(column)
-    return aggregate(self, "AVG", column) or 0
+    local value = aggregate(self, "AVG", column)
+    return tonumber(value) or value or 0
 end
 
 ---@param column string
 ---@return any
 function Builder:min(column)
-    return aggregate(self, "MIN", column)
+    return numericIfDecimal(aggregate(self, "MIN", column))
 end
 
 ---@param column string
 ---@return any
 function Builder:max(column)
-    return aggregate(self, "MAX", column)
+    return numericIfDecimal(aggregate(self, "MAX", column))
 end
 
---- MySQL names a `table.column` result after the bare column.
+--- MySQL names a `table.column` result after the bare column. The column
+--- is always quoted, so a keyword-like name (CURRENT_USER) or a numeric
+--- one is read as a column, never as a function or a literal.
 ---@param column string
 ---@return any[]
 function Builder:pluck(column)
     assertId(column)
-    local sql, params = self:_buildSQL(column)
+    local sql, params = self:_buildSQL(quoteId(column))
     local rows = self:_cachedExecute(sql, params)
 
     local key = unqualified(column)
@@ -873,7 +950,7 @@ end
 ---@return OrvexBuilder
 local function withStableOrder(self)
     local pk = self._primaryKey
-    if not pk or self._groupBy or self._distinct or self._having then return self end
+    if not pk or self:_reshapesRows() then return self end
     local qualifiedKey = self._table .. "." .. pk
     local column = self._orderColumn
     if not column then return setOrder(self, qualifiedKey, "ASC") end

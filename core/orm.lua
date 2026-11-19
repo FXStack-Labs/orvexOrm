@@ -43,6 +43,14 @@ local globalCache = Cache.new({ ttl = 60, enabled = false })
 --- turn an equality into another comparison.
 ORM.op = Helpers.op
 
+--- Escapes `%`, `_` and `\` so client text matches literally in a LIKE
+--- pattern: `whereLike("name", "%" .. ORM.escapeLike(search) .. "%")`.
+ORM.escapeLike = Helpers.escapeLike
+
+--- Write value that sets a column to SQL NULL:
+--- `User.update({ job = ORM.NULL }, { id = 1 })`. Refused in a where.
+ORM.NULL = Helpers.NULL
+
 ---@param tableName string
 ---@param fields table<string, OrvexFieldType>
 ---@param opts? OrvexModelOpts
@@ -61,9 +69,13 @@ end
 --- tables cannot be told). Models built with their own `opts.cache` are
 --- not covered: call `Model.flushCache()` on them.
 --- Without a function, returns the transaction to fill and `commit()`.
+--- With a function, returns what `commit()` returns: success, then
+--- whether a failed commit still applied some queries, then the cause.
 ---@param adapterOrFn fun(tx: OrvexTransaction)
 ---@param adapter? OrvexAdapter
 ---@return boolean success
+---@return boolean partiallyCommitted
+---@return string? cause
 ---@overload fun(adapter?: OrvexAdapter): OrvexTransaction
 function ORM.transaction(adapterOrFn, adapter)
     if type(adapterOrFn) == "function" then
@@ -104,11 +116,13 @@ end
 
 --- Runs a raw statement, then invalidates what it may have written even
 --- when the driver raises: the server may have applied it before the error.
+--- Params must be strings, booleans or finite numbers, without nil holes.
 ---@param method "execute"|"scalar"
 ---@param sql string
 ---@param params any[]
 ---@return any
 local function runRaw(method, sql, params)
+    Helpers.ensureBindableParams(params, method == "execute" and "ORM.raw()" or "ORM.rawExec()")
     Logger.query(sql, params)
     local ok, result = pcall(defaultAdapter[method], defaultAdapter, sql, params)
     Transaction.invalidateWritten(globalCache, sql)

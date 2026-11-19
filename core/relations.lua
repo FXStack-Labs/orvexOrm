@@ -26,35 +26,57 @@ Relations.BELONGS_TO_MANY  = "belongsToMany"
 
 -- ─── Related rows lookup ───────────────────────────────────────────
 
---- Column of the lookup table that holds the parent's key: the related
---- table for hasOne/hasMany/belongsTo, the pivot for belongsToMany.
+--- Alias of the related table in a correlated subquery whose outer query
+--- reads the same table (self-referencing relation): without it, the inner
+--- table name would shadow the outer one and the subquery would no longer
+--- depend on the parent row.
+Relations.SUBQUERY_ALIAS = "orvex_rel"
+
+--- Parent column a relation reads: the foreign key for belongsTo, the
+--- local key (the parent's primary key by default) otherwise.
 ---@param rel OrvexRelationDef
+---@param primaryKey string the parent model's primary key
+---@return string
+function Relations.sourceKey(rel, primaryKey)
+    if rel.type == Relations.BELONGS_TO then return rel.foreignKey end
+    return rel.localKey or primaryKey
+end
+
+--- Column of the lookup table that holds the parent's key: the related
+--- table (or its `alias`) for hasOne/hasMany/belongsTo, the pivot for
+--- belongsToMany.
+---@param rel OrvexRelationDef
+---@param alias? string name the related table goes by in the query
 ---@return string qualified `table.column`
-function Relations.lookupColumn(rel)
+function Relations.lookupColumn(rel, alias)
     if rel.type == Relations.BELONGS_TO_MANY then
         return rel.pivot .. "." .. rel.foreignKey
-    elseif rel.type == Relations.BELONGS_TO then
-        return rel.model._tableName .. "." .. rel.ownerKey
     end
-    return rel.model._tableName .. "." .. rel.foreignKey
+    local relatedName = alias or rel.model._tableName
+    if rel.type == Relations.BELONGS_TO then
+        return relatedName .. "." .. rel.ownerKey
+    end
+    return relatedName .. "." .. rel.foreignKey
 end
 
 --- Raw-row builder over the related table: joined through the pivot for
 --- belongsToMany, and without the related model's trashed rows. Shared by
 --- relation loading, whereHas and countByRelation so they always agree.
 ---@param rel OrvexRelationDef
+---@param alias? string FROM alias of the related table (see SUBQUERY_ALIAS)
 ---@return OrvexBuilder
-function Relations.relatedQuery(rel)
+function Relations.relatedQuery(rel, alias)
     local related = rel.model
-    local relatedTable = related._tableName
-    local b = Builder.new(relatedTable, related._adapter, nil, nil)
+    local b = Builder.new(related._tableName, related._adapter, nil, nil)
+    if alias then b:_as(alias) end
+    local relatedName = alias or related._tableName
 
     if rel.type == Relations.BELONGS_TO_MANY then
-        b:select(relatedTable .. ".*")
-        b:innerJoin(rel.pivot, rel.pivot .. "." .. rel.otherKey, relatedTable .. "." .. related._primaryKey)
+        b:select(relatedName .. ".*")
+        b:innerJoin(rel.pivot, rel.pivot .. "." .. rel.otherKey, relatedName .. "." .. related._primaryKey)
     end
     if related._softDelete then
-        b:constrain(function(q) q:whereNull(relatedTable .. ".deleted_at") end)
+        b:constrain(function(q) q:whereNull(relatedName .. ".deleted_at") end)
     end
     return b
 end

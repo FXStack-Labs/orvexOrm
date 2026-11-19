@@ -223,7 +223,7 @@ assertEq(db.log[2].params[2], 2, "update after a PK change uses the new primary 
 print("\n== #37 restore ==")
 
 q = Query.restore("posts", { id = 3 })
-assertEq(q.sql, "UPDATE `posts` SET `deleted_at` = NULL WHERE `id` = ?", "Query.restore builds the statement")
+assertEq(q.sql, "UPDATE `posts` SET `deleted_at` = NULL WHERE `id` = ? AND `deleted_at` IS NOT NULL", "Query.restore builds the statement")
 assertEq(q.params[1], 3, "Query.restore binds the where values")
 assertErrors(function() Query.restore("posts", {}) end, "Query.restore rejects an empty where")
 assertErrors(function() Post.restore({}) end, "Model.restore rejects an empty where")
@@ -231,13 +231,13 @@ assertErrors(function() Post.restore(nil) end, "Model.restore rejects a nil wher
 
 db:reset()
 Post.restore({ id = 3 })
-assertEq(db.log[1].sql, "UPDATE `posts` SET `deleted_at` = NULL, `updated_at` = ? WHERE `id` = ?",
+assertEq(db.log[1].sql, "UPDATE `posts` SET `deleted_at` = NULL, `updated_at` = ? WHERE `id` = ? AND `deleted_at` IS NOT NULL",
     "Model.restore runs the statement (and stamps updated_at)")
 
 db:reset()
 local trashed = Post._wrapRow({ id = 4, deleted_at = "2024-01-01 00:00:00" })
 trashed:restore()
-assertEq(db.log[1].sql, "UPDATE `posts` SET `deleted_at` = NULL, `updated_at` = ? WHERE `id` = ?",
+assertEq(db.log[1].sql, "UPDATE `posts` SET `deleted_at` = NULL, `updated_at` = ? WHERE `id` = ? AND `deleted_at` IS NOT NULL",
     "Instance:restore runs the statement (and stamps updated_at)")
 assertEq(db.log[1].params[2], 4, "Instance:restore targets its row")
 assertEq(trashed.deleted_at, nil, "Instance:restore clears deleted_at")

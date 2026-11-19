@@ -3,8 +3,9 @@
 -- When given a cache, it records the tables its queries write and
 -- invalidates them once the commit succeeds (or partially commits).
 
-local Query  = OrvexQuery or require("core.query")
-local Logger = OrvexLogger or require("utils.logger")
+local Query   = OrvexQuery or require("core.query")
+local Logger  = OrvexLogger or require("utils.logger")
+local Helpers = OrvexHelpers or require("utils.helpers")
 
 ---@class OrvexTransactionQuery
 ---@field query string
@@ -74,16 +75,27 @@ local function invalidateTouched(self)
     end
 end
 
+---@param self OrvexTransaction
+---@param sql string
+---@param params any[]
+---@return OrvexTransaction
+local function queue(self, sql, params)
+    self._queries[#self._queries + 1] = {
+        query  = sql,
+        values = params,
+    }
+    recordWrite(self, sql)
+    return self
+end
+
+--- The statement is sent verbatim: NEVER interpolate user input into it.
+--- Every param must be a string, boolean or finite number, without nil
+--- holes (see `Helpers.ensureBindableParams`).
 ---@param sql string
 ---@param params any[]
 ---@return OrvexTransaction
 function Transaction:addRaw(sql, params)
-    self._queries[#self._queries + 1] = {
-        query  = sql,
-        values = params or {},
-    }
-    recordWrite(self, sql)
-    return self
+    return queue(self, sql, Helpers.ensureBindableParams(params or {}, "tx:addRaw()"))
 end
 
 ---@param tableName string
@@ -91,7 +103,7 @@ end
 ---@return OrvexTransaction
 function Transaction:insert(tableName, data)
     local q = Query.insert(tableName, data)
-    return self:addRaw(q.sql, q.params)
+    return queue(self, q.sql, q.params)
 end
 
 ---@param tableName string
@@ -100,7 +112,7 @@ end
 ---@return OrvexTransaction
 function Transaction:update(tableName, data, where)
     local q = Query.update(tableName, data, where)
-    return self:addRaw(q.sql, q.params)
+    return queue(self, q.sql, q.params)
 end
 
 ---@param tableName string
@@ -108,7 +120,7 @@ end
 ---@return OrvexTransaction
 function Transaction:delete(tableName, where)
     local q = Query.delete(tableName, where)
-    return self:addRaw(q.sql, q.params)
+    return queue(self, q.sql, q.params)
 end
 
 ---@param tableName string
@@ -116,7 +128,7 @@ end
 ---@return OrvexTransaction
 function Transaction:upsert(tableName, data)
     local q = Query.upsert(tableName, data)
-    return self:addRaw(q.sql, q.params)
+    return queue(self, q.sql, q.params)
 end
 
 ---@return OrvexTransactionQuery[]
@@ -129,22 +141,30 @@ end
 --- every table the transaction touches is then invalidated, so no stale
 --- row can be served. A driver that raises may have committed before failing
 --- (timeout, connection reset): the cache is invalidated before re-raising.
---- Queries are logged here, when they are sent.
+--- Queries are logged here, when they are sent. A failure the adapter
+--- explains (`cause`) is logged as a warning.
 ---@return boolean success
+---@return boolean partiallyCommitted true when a failed commit still applied some queries
+---@return string? cause why the commit failed, when the adapter tells it
 function Transaction:commit()
     if #self._queries == 0 then
-        return true
+        return true, false
     end
     for _, q in ipairs(self._queries) do
         Logger.query(q.query, q.values)
     end
-    local ok, success, partiallyCommitted = pcall(self._adapter.transaction, self._adapter, self._queries)
+    local ok, success, partiallyCommitted, cause = pcall(self._adapter.transaction, self._adapter, self._queries)
     if not ok then
         invalidateTouched(self)
         error(success, 0)
     end
+    partiallyCommitted = partiallyCommitted == true
     if success or partiallyCommitted then invalidateTouched(self) end
-    return success
+    if not success and cause then
+        Logger.warn("[OrvexORM] transaction commit failed",
+            { cause = tostring(cause), partiallyCommitted = partiallyCommitted })
+    end
+    return success, partiallyCommitted, cause
 end
 
 OrvexTransaction = Transaction

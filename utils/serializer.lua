@@ -1,5 +1,7 @@
 -- utils/serializer.lua
 
+local Helpers = OrvexHelpers or require("utils.helpers")
+
 local type = type
 local string_byte = string.byte
 
@@ -17,12 +19,18 @@ local function looksLikeJSON(s)
     return b == BYTE_LBRACE or b == BYTE_LBRACKET
 end
 
+--- A table to JSON-encode: ORM.NULL is a table too, but it stays SQL NULL.
+---@param value any
+---@return boolean
+local function isEncodableTable(value)
+    return type(value) == "table" and not Helpers.isNull(value)
+end
+
 ---@param value any
 ---@param fieldType? OrvexFieldType
 ---@return any
 function Serializer.encode(value, fieldType)
-    if value == nil then return value end
-    if type(value) == "table" and (fieldType == "json" or fieldType == "auto") then
+    if isEncodableTable(value) and (fieldType == "json" or fieldType == "auto") then
         return json.encode(value)
     end
     return value
@@ -38,7 +46,7 @@ function Serializer.encodeRow(data, encodeSet)
 
     local needsCopy = false
     for name in pairs(encodeSet) do
-        if type(data[name]) == "table" then
+        if isEncodableTable(data[name]) then
             needsCopy = true
             break
         end
@@ -47,7 +55,7 @@ function Serializer.encodeRow(data, encodeSet)
 
     local encoded = {}
     for k, v in pairs(data) do
-        if encodeSet[k] and type(v) == "table" then
+        if encodeSet[k] and isEncodableTable(v) then
             encoded[k] = json.encode(v)
         else
             encoded[k] = v
@@ -94,6 +102,8 @@ end
 
 --- Note: oxmysql may return DATE/DATETIME/TIMESTAMP columns as epoch numbers
 --- (milliseconds, or seconds for a custom driver) instead of formatted strings.
+--- mysql2 reads the stored string in the process's local time zone, so it is
+--- formatted back in local time (os.date without "!") to give the same string.
 ---@param value any
 ---@param fieldType? OrvexFieldType
 ---@param fieldName? string named in the warning of a malformed json value
@@ -109,11 +119,11 @@ function Serializer.decode(value, fieldType, fieldName)
     end
 
     if fieldType == "date" and type(value) == "number" then
-        return os.date("!%Y-%m-%d", toEpochSeconds(value))
+        return os.date("%Y-%m-%d", toEpochSeconds(value))
     end
 
     if (fieldType == "datetime" or fieldType == "timestamp") and type(value) == "number" then
-        return os.date("!%Y-%m-%d %H:%M:%S", toEpochSeconds(value))
+        return os.date("%Y-%m-%d %H:%M:%S", toEpochSeconds(value))
     end
 
     return value

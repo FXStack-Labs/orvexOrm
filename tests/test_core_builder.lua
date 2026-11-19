@@ -185,7 +185,7 @@ assertEq(softFilters, 1, "softDelete find filters trashed rows exactly once")
 
 reset()
 SoftPost.restore({ id = 1 })
-assertEq(dbLog[1].sql, "UPDATE `cb_posts` SET `deleted_at` = NULL WHERE `id` = ?", "restore quotes identifiers")
+assertEq(dbLog[1].sql, "UPDATE `cb_posts` SET `deleted_at` = NULL WHERE `id` = ? AND `deleted_at` IS NOT NULL", "restore quotes identifiers")
 
 b = users()
 assertErrors(function() b:constrain(function(q) q:where("x", ">", nil) end) end, "constrain propagates errors")

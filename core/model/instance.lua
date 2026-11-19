@@ -116,10 +116,12 @@ local function syncWhere(self, data)
     end
 end
 
+--- Copies `row` onto the instance; an ORM.NULL value clears the column.
 ---@param self OrvexInstance
 ---@param row table<string, any>
 local function assignColumns(self, row)
     for k, v in pairs(row) do
+        if Helpers.isNull(v) then v = nil end
         self[k] = v
     end
 end
@@ -156,10 +158,11 @@ function Instance:delete()
     local where = identityOf(self, "delete")
     local affected
     if self._softDelete then
+        -- An already trashed row keeps its original deletion date.
         local data = Write.touchStamp(self._timestamps) or {}
         data.deleted_at = Helpers.nowUtc()
-        affected = exec(self, Query.update(self._tableName, data, where))
-        assignColumns(self, data)
+        affected = exec(self, Query.update(self._tableName, data, where, { "deleted_at" }))
+        if affected > 0 then assignColumns(self, data) end
     else
         affected = exec(self, Query.delete(self._tableName, where))
     end
@@ -182,6 +185,8 @@ function Instance:restore()
     ensure(self._softDelete, "restore() requires soft delete to be enabled")
     local stamp = Write.touchStamp(self._timestamps)
     local affected = exec(self, Query.restore(self._tableName, identityOf(self, "restore"), stamp))
+    -- A live row is not touched by the restore: the instance keeps its stamp.
+    if affected == 0 then return affected end
     self.deleted_at = nil
     if stamp then assignColumns(self, stamp) end
     return affected
@@ -326,7 +331,7 @@ function Instance:toTable()
     return out
 end
 
---- Decodes the json / auto columns of a raw row in place (pre-computed
+--- Decodes the json / auto and date columns of a raw row in place (pre-computed
 --- list, skips string / number / boolean columns).
 ---@param row table<string, any>
 ---@param schema OrvexSchema

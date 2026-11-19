@@ -7,7 +7,6 @@ local Helpers = OrvexHelpers or require("utils.helpers")
 local assertId = Helpers.assertSafeIdentifier
 local quoteId = Helpers.quoteId
 local sortedKeys = Helpers.sortedKeys
-local placeholders = Helpers.placeholders
 local table_concat = table.concat
 
 ---@param keys string[]
@@ -37,6 +36,49 @@ local function equalities(keys, values, params)
     for i, k in ipairs(keys) do
         parts[i] = quoteId(k) .. " = ?"
         params[#params + 1] = values[k]
+    end
+    return parts
+end
+
+--- A written value as SQL: `NULL` for ORM.NULL, otherwise `?` with the
+--- value appended to `params`. Like a where value, it must be a scalar the
+--- driver binds as data (a table or NaN is refused before reaching it).
+---@param label string e.g. "update('users')"
+---@param column string
+---@param value any
+---@param params any[] appended in place
+---@return string
+local function dataPlaceholder(label, column, value, params)
+    if Helpers.isNull(value) then return "NULL" end
+    Helpers.ensureBindable(value, ("%s column '%s'"):format(label, column))
+    params[#params + 1] = value
+    return "?"
+end
+
+--- `(?, NULL, ...)`: one placeholder per key of `row`, in `keys` order.
+---@param label string
+---@param keys string[]
+---@param row table<string, any>
+---@param params any[] appended in place
+---@return string
+local function valuesTuple(label, keys, row, params)
+    local parts = {}
+    for i, k in ipairs(keys) do
+        parts[i] = dataPlaceholder(label, k, row[k], params)
+    end
+    return "(" .. table_concat(parts, ", ") .. ")"
+end
+
+--- `` `k` = ? `` (or `` = NULL``) for each written column.
+---@param label string
+---@param keys string[]
+---@param values table<string, any>
+---@param params any[] appended in place
+---@return string[]
+local function assignments(label, keys, values, params)
+    local parts = {}
+    for i, k in ipairs(keys) do
+        parts[i] = quoteId(k) .. " = " .. dataPlaceholder(label, k, values[k], params)
     end
     return parts
 end
@@ -75,14 +117,15 @@ end
 
 --- `` , `k` = ?`` for each extra SET column (e.g. updated_at stamped by
 --- the ORM), values appended to `params`.
+---@param label string
 ---@param extraSet? table<string, any>
 ---@param params any[] appended in place
 ---@return string
-local function extraAssignments(extraSet, params)
+local function extraAssignments(label, extraSet, params)
     if not extraSet then return "" end
     local keys = sortedKeys(extraSet)
     validateKeys(keys)
-    local parts = equalities(keys, extraSet, params)
+    local parts = assignments(label, keys, extraSet, params)
     if #parts == 0 then return "" end
     return ", " .. table_concat(parts, ", ")
 end
@@ -127,12 +170,10 @@ function Query.insert(table_name, data)
     local keys = sortedKeys(data)
     validateKeys(keys)
     local params = {}
-    for i, k in ipairs(keys) do
-        params[i] = data[k]
-    end
+    local values = valuesTuple(("insert('%s')"):format(table_name), keys, data, params)
 
     return {
-        sql = "INSERT INTO " .. quoteId(table_name) .. " (" .. columnList(keys) .. ") VALUES (" .. placeholders(#keys) .. ")",
+        sql = "INSERT INTO " .. quoteId(table_name) .. " (" .. columnList(keys) .. ") VALUES " .. values,
         params = params,
     }
 end
@@ -145,17 +186,12 @@ function Query.insertMany(table_name, rows)
     Helpers.ensure(#rows > 0, "insertMany requires at least one row")
     local keys = sharedKeys(rows)
     validateKeys(keys)
-    local rowPlace = "(" .. placeholders(#keys) .. ")"
+    local label = ("insertMany('%s')"):format(table_name)
 
     local valueParts = {}
     local params = {}
-    local pi = 0
     for ri, row in ipairs(rows) do
-        valueParts[ri] = rowPlace
-        for _, k in ipairs(keys) do
-            pi = pi + 1
-            params[pi] = row[k]
-        end
+        valueParts[ri] = valuesTuple(label, keys, row, params)
     end
 
     return {
@@ -256,7 +292,7 @@ function Query.update(table_name, data, where, nullColumns)
     local whereKeys = whereKeysOf("update", where)
 
     local params = {}
-    local setParts = equalities(setKeys, data, params)
+    local setParts = assignments(("update('%s')"):format(table_name), setKeys, data, params)
 
     return {
         sql = "UPDATE " .. quoteId(table_name) .. " SET " .. table_concat(setParts, ", ")
@@ -281,7 +317,8 @@ function Query.delete(table_name, where)
     }
 end
 
---- Clears `deleted_at` on the soft-deleted rows matching `where`.
+--- Clears `deleted_at` on the soft-deleted rows matching `where`: live
+--- rows are left alone (`deleted_at IS NOT NULL`).
 ---@param table_name string
 ---@param where table<string, any>
 ---@param extraSet? table<string, any> other columns to set, e.g. { updated_at = now }
@@ -291,8 +328,9 @@ function Query.restore(table_name, where, extraSet)
     local keys = whereKeysOf("restore", where)
 
     local params = {}
-    local extra = extraAssignments(extraSet, params)
+    local extra = extraAssignments(("restore('%s')"):format(table_name), extraSet, params)
     local clauses = equalities(keys, where, params)
+    clauses[#clauses + 1] = "`deleted_at` IS NOT NULL"
 
     return {
         sql = "UPDATE " .. quoteId(table_name) .. " SET `deleted_at` = NULL" .. extra
@@ -310,9 +348,7 @@ function Query.upsert(table_name, data, updateFields)
     local keys = sortedKeys(data)
     validateKeys(keys)
     local params = {}
-    for i, k in ipairs(keys) do
-        params[i] = data[k]
-    end
+    local values = valuesTuple(("upsert('%s')"):format(table_name), keys, data, params)
 
     local upsertKeys = updateFields and sortedKeys(updateFields) or keys
     if updateFields then validateKeys(upsertKeys) end
@@ -323,8 +359,8 @@ function Query.upsert(table_name, data, updateFields)
     end
 
     return {
-        sql = "INSERT INTO " .. quoteId(table_name) .. " (" .. columnList(keys) .. ") VALUES (" .. placeholders(#keys)
-            .. ") ON DUPLICATE KEY UPDATE " .. table_concat(updates, ", "),
+        sql = "INSERT INTO " .. quoteId(table_name) .. " (" .. columnList(keys) .. ") VALUES " .. values
+            .. " ON DUPLICATE KEY UPDATE " .. table_concat(updates, ", "),
         params = params,
     }
 end
@@ -377,7 +413,7 @@ local function buildAdjust(table_name, column, op, amount, where, nullColumns, e
     local whereKeys = whereKeysOf(method, where)
     local params = { amount }
     local target = quoteId(column)
-    local extra = extraAssignments(extraSet, params)
+    local extra = extraAssignments(("%s('%s')"):format(method, table_name), extraSet, params)
     return {
         sql = "UPDATE " .. quoteId(table_name) .. " SET " .. target .. " = " .. target .. " " .. op .. " ?" .. extra
             .. whereClause(whereKeys, where, params, nullColumns),

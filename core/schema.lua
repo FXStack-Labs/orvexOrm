@@ -1,17 +1,24 @@
 -- core/schema.lua
--- Pre-computes which fields need JSON decode and which columns a write may set.
+-- Pre-computes which fields need decoding (JSON, dates) and which columns a write may set.
 
 local Helpers   = OrvexHelpers or require("utils.helpers")
 local Validator = OrvexValidator or require("utils.validator")
 
 local SUPPORTED_TYPES = table.concat(Validator.SUPPORTED_TYPES, ", ")
 
+--- Types whose raw driver value is decoded on read. Dates come back as
+--- epoch numbers from oxmysql / mysql-async; only json / auto are encoded.
+---@type table<OrvexFieldType, boolean>
+local DECODED_TYPES = { json = true, auto = true, date = true, datetime = true, timestamp = true }
+---@type table<OrvexFieldType, boolean>
+local ENCODED_TYPES = { json = true, auto = true }
+
 ---@alias OrvexFieldType "string"|"number"|"float"|"boolean"|"json"|"auto"|"date"|"datetime"|"timestamp"
 
 ---@class OrvexSchema
 ---@field fields table<string, OrvexFieldType> declared fields, as given
 ---@field allFields table<string, OrvexFieldType> declared fields plus the ORM-managed columns
----@field decodeFields table[]
+---@field decodeFields table[] fields decoded on read (json, auto, date, datetime, timestamp, managed columns included)
 ---@field encodeSet table<string, boolean>
 ---@field managedColumns table<string, string> column -> option ("timestamps"/"softDelete") of the columns the ORM writes
 ---@field allowManagedColumns boolean callers may set the timestamp columns themselves
@@ -74,13 +81,13 @@ function Schema.new(fields, opts)
     self.decodeFields = {}
     self.encodeSet = {}
 
-    for name, fieldType in pairs(fields) do
+    for name, fieldType in pairs(self.allFields) do
         Helpers.ensure(Validator.isKnownType(fieldType),
             ("Field '%s': unknown type '%s' (supported: %s)"):format(tostring(name), tostring(fieldType), SUPPORTED_TYPES))
-        if fieldType == "json" or fieldType == "auto" then
+        if DECODED_TYPES[fieldType] then
             self.decodeFields[#self.decodeFields + 1] = { name = name, type = fieldType }
-            self.encodeSet[name] = true
         end
+        if ENCODED_TYPES[fieldType] then self.encodeSet[name] = true end
     end
 
     return self

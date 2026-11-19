@@ -4,6 +4,7 @@
 -- core/relations.lua.
 
 local Relations = OrvexRelations or require("core.relations")
+local Builder   = OrvexBuilder or require("core.builder")
 local Helpers   = OrvexHelpers or require("utils.helpers")
 local Logger    = OrvexLogger or require("utils.logger")
 
@@ -34,19 +35,44 @@ local PIVOT_KEY_ALIAS = "__pivot_fk"
 
 -- ─── Pure helpers ──────────────────────────────────────────────────
 
+--- Key a parent and its related rows are matched on. The same id can come
+--- back as 1, 1.0 or "1" (INT on one side and VARCHAR on the other, or a
+--- driver returning BIGINT/DECIMAL as strings) where MySQL would compare
+--- them equal: numbers are folded onto their canonical string.
+---@param value any
+---@return any
+local function matchKey(value)
+    if type(value) ~= "number" then return value end
+    return tostring(math.tointeger(value) or value)
+end
+
 ---@param instances OrvexInstance[]
 ---@param key string
----@return any[] keys distinct, in first-seen order
+---@return any[] keys distinct (by matchKey), in first-seen order
 local function collectKeys(instances, key)
     local keys, seen = {}, {}
     for _, inst in ipairs(instances) do
         local kv = inst[key]
-        if kv ~= nil and not seen[kv] then
-            seen[kv] = true
+        local id = matchKey(kv)
+        if kv ~= nil and not seen[id] then
+            seen[id] = true
             keys[#keys + 1] = kv
         end
     end
     return keys
+end
+
+--- Calls `fn` with consecutive slices of `keys`, each within the IN list
+--- ceiling (Builder.MAX_IN_VALUES), so any number of parents can load.
+---@param keys any[]
+---@param fn fun(batch: any[])
+local function forEachKeyBatch(keys, fn)
+    local size = Builder.MAX_IN_VALUES
+    ensure(math.type(size) == "integer" and size > 0,
+        ("Builder.MAX_IN_VALUES must be a positive integer, got %s"):format(tostring(size)))
+    for first = 1, #keys, size do
+        fn(table.move(keys, first, math.min(first + size - 1, #keys), 1, {}))
+    end
 end
 
 ---@param rel OrvexRelationDef
@@ -64,25 +90,26 @@ local function appendTo(byKey, key, value)
     bucket[#bucket + 1] = value
 end
 
---- belongsToMany: one JOIN query for every parent. The pivot key is
---- selected to group the rows, then stripped before wrapping them.
+--- belongsToMany: one JOIN query per key batch. The pivot key is selected
+--- to group the rows, then stripped before wrapping them.
 ---@param rel OrvexRelationDef
 ---@param keys any[]
----@return table byKey
+---@return table byKey indexed by matchKey
 local function loadThroughPivot(rel, keys)
     local lookupColumn = Relations.lookupColumn(rel)
     local selectExpr = ("%s.*, %s AS %s"):format(
         rel.model._tableName, Helpers.quoteId(lookupColumn), PIVOT_KEY_ALIAS
     )
-    local sql, params = Relations.relatedQuery(rel):whereIn(lookupColumn, keys):_buildSQL(selectExpr)
-    Logger.query(sql, params)
-
     local byKey = {}
-    for _, row in ipairs(rel.model._adapter:execute(sql, params) or {}) do
-        local fk = row[PIVOT_KEY_ALIAS]
-        row[PIVOT_KEY_ALIAS] = nil
-        appendTo(byKey, fk, rel.model._wrapRow(row))
-    end
+    forEachKeyBatch(keys, function(batch)
+        local sql, params = Relations.relatedQuery(rel):whereIn(lookupColumn, batch):_buildSQL(selectExpr)
+        Logger.query(sql, params)
+        for _, row in ipairs(rel.model._adapter:execute(sql, params) or {}) do
+            local fk = row[PIVOT_KEY_ALIAS]
+            row[PIVOT_KEY_ALIAS] = nil
+            appendTo(byKey, matchKey(fk), rel.model._wrapRow(row))
+        end
+    end)
     return byKey
 end
 
@@ -170,10 +197,8 @@ function ModelRelations.installQueries(M, ctx)
     ---@param rel OrvexRelationDef
     ---@return { sourceKey: string, lookupKey: string }
     local function relationShape(rel)
-        if rel.type == Relations.BELONGS_TO then
-            return { sourceKey = rel.foreignKey, lookupKey = rel.ownerKey }
-        end
-        return { sourceKey = rel.localKey or primaryKey, lookupKey = rel.foreignKey }
+        local lookupKey = rel.type == Relations.BELONGS_TO and rel.ownerKey or rel.foreignKey
+        return { sourceKey = Relations.sourceKey(rel, primaryKey), lookupKey = lookupKey }
     end
 
     ---@param name string
@@ -184,25 +209,28 @@ function ModelRelations.installQueries(M, ctx)
         return rel
     end
 
-    --- hasOne / hasMany / belongsTo: one whereIn query, rows indexed by the
-    --- lookup key (a list per key for hasMany, the first row otherwise).
+    --- hasOne / hasMany / belongsTo: one whereIn query per key batch, rows
+    --- indexed by the lookup key (a list per key for hasMany, the first row
+    --- otherwise).
     ---@param rel OrvexRelationDef
     ---@param keys any[]
-    ---@return table byKey
+    ---@return table byKey indexed by matchKey
     local function loadDirect(rel, keys)
         local lookupKey = relationShape(rel).lookupKey
+        local toMany = isToMany(rel)
         local byKey = {}
-        for _, r in ipairs(rel.model.query():whereIn(lookupKey, keys):get()) do
-            local fk = r[lookupKey]
-            if isToMany(rel) then
-                appendTo(byKey, fk, r)
-            elseif byKey[fk] == nil then
-                byKey[fk] = r
+        forEachKeyBatch(keys, function(batch)
+            for _, r in ipairs(rel.model.query():whereIn(lookupKey, batch):get()) do
+                local fk = matchKey(r[lookupKey])
+                if toMany then
+                    appendTo(byKey, fk, r)
+                elseif byKey[fk] == nil then
+                    byKey[fk] = r
+                end
             end
-        end
+        end)
         return byKey
     end
-
 
     ---@param instances OrvexInstance[]
     ---@param name string
@@ -219,7 +247,7 @@ function ModelRelations.installQueries(M, ctx)
         local toMany = isToMany(rel)
         for _, inst in ipairs(instances) do
             local kv = inst[sourceKey]
-            local loaded = kv ~= nil and byKey[kv] or nil
+            local loaded = kv ~= nil and byKey[matchKey(kv)] or nil
             if toMany then loaded = loaded or {} end
             inst[name] = loaded
         end
@@ -248,11 +276,15 @@ function ModelRelations.installQueries(M, ctx)
     function M.whereHas(relationName, callback)
         local rel = requireRelation(relationName)
 
+        -- A relation to the parent's own table aliases the related table,
+        -- or its name would shadow the outer one and break the correlation.
+        local alias = rel.model._tableName == tableName and Relations.SUBQUERY_ALIAS or nil
+
         -- The correlation is a constraint so that an orWhere in the callback
         -- stays tied to the parent row: `corr AND (cb1 OR cb2)`.
-        local inner = Relations.relatedQuery(rel)
+        local inner = Relations.relatedQuery(rel, alias)
         inner:constrain(function(q)
-            q:whereColumn(Relations.lookupColumn(rel), tableName .. "." .. relationShape(rel).sourceKey)
+            q:whereColumn(Relations.lookupColumn(rel, alias), tableName .. "." .. relationShape(rel).sourceKey)
         end)
         if callback then callback(inner) end
         local subSQL, subParams = inner:_buildSQL("1")
@@ -262,24 +294,25 @@ function ModelRelations.installQueries(M, ctx)
         return b
     end
 
-    --- Related row counts per key, in a single GROUP BY query.
+    --- Related row counts per key, one GROUP BY query per key batch.
     ---@param rel OrvexRelationDef
     ---@param keys any[]
-    ---@return table<any, integer>
+    ---@return table<any, integer> indexed by matchKey
     local function countRelated(rel, keys)
         local lookupColumn = Relations.lookupColumn(rel)
-        local sql, params = Relations.relatedQuery(rel)
-            :whereIn(lookupColumn, keys)
-            :groupBy(lookupColumn)
-            :_buildSQL(Helpers.quoteId(lookupColumn) .. " AS fk, COUNT(*) AS cnt")
-        Logger.query(sql, params)
-
         local byKey = {}
-        for _, row in ipairs(ctx.adapter:execute(sql, params) or {}) do
-            if row.fk ~= nil then
-                byKey[row.fk] = tonumber(row.cnt) or 0
+        forEachKeyBatch(keys, function(batch)
+            local sql, params = Relations.relatedQuery(rel)
+                :whereIn(lookupColumn, batch)
+                :groupBy(lookupColumn)
+                :_buildSQL(Helpers.quoteId(lookupColumn) .. " AS fk, COUNT(*) AS cnt")
+            Logger.query(sql, params)
+            for _, row in ipairs(ctx.adapter:execute(sql, params) or {}) do
+                if row.fk ~= nil then
+                    byKey[matchKey(row.fk)] = tonumber(row.cnt) or 0
+                end
             end
-        end
+        end)
         return byKey
     end
 
@@ -305,7 +338,7 @@ function ModelRelations.installQueries(M, ctx)
 
         for _, inst in ipairs(results) do
             local kv = inst[sourceKey]
-            local cnt = (kv ~= nil and byKey[kv]) or 0
+            local cnt = (kv ~= nil and byKey[matchKey(kv)]) or 0
             inst["_count_" .. relationName] = cnt
             counts[#counts + 1] = { instance = inst, count = cnt }
         end

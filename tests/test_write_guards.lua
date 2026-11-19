@@ -61,7 +61,7 @@ T.eq((dbLog[1] or {}).sql, "UPDATE `w_soft` SET `deleted_at` = ? WHERE `id` = ? 
 
 reset()
 Soft.restore({ id = 1 })
-T.eq((dbLog[1] or {}).sql, "UPDATE `w_soft` SET `deleted_at` = NULL WHERE `id` = ?",
+T.eq((dbLog[1] or {}).sql, "UPDATE `w_soft` SET `deleted_at` = NULL WHERE `id` = ? AND `deleted_at` IS NOT NULL",
     "restore still targets trashed rows")
 
 reset()

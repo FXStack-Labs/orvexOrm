@@ -62,6 +62,18 @@ function Write.touchStamp(timestamps)
     return { updated_at = Helpers.nowUtc() }
 end
 
+--- A copy of `row` without its ORM.NULL values: what an instance holds
+--- once those columns are NULL in the database (a nil column).
+---@param row table<string, any>
+---@return table<string, any>
+function Write.withoutNulls(row)
+    local out = {}
+    for k, v in pairs(row) do
+        if not Helpers.isNull(v) then out[k] = v end
+    end
+    return out
+end
+
 --- Raises the first validation error, located at the caller's line.
 ---@param data table<string, any>
 ---@param fields table<string, OrvexFieldType>
