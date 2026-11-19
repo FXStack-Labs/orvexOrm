@@ -1,8 +1,8 @@
 # Mainteneur seul : une PR groupee par ecosysteme et par semaine pour les mises a
 # jour mineures/patch ; les majeures restent separees pour qu'une qui casse ne
 # bloque pas les autres. Les PR mineures et correctives se mergent seules si les
-# controles passent ; les majeures attendent une relecture humaine et sont
-# signalees sur Discord (dependabot-auto-merge.yml).
+# controles passent ; les majeures (et tout type inattendu) attendent une
+# relecture humaine et sont signalees sur Discord (dependabot-auto-merge.yml).
 version: 2
 
 updates:
@@ -13,10 +13,11 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Paris
-    # Une version publiee depuis moins de 3 jours n'est pas proposee : la plupart
-    # des paquets compromis sont retires du registre avant.
+    # Une version publiee depuis moins de 7 jours n'est pas proposee : la plupart
+    # des paquets compromis sont retires du registre avant, et les mineures et
+    # correctives se mergent puis se deploient sans relecture humaine.
     cooldown:
-      default-days: 3
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       docusaurus:
@@ -34,8 +35,10 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Paris
+    # Meme delai que pour bun : un tag d'action compromis est souvent retire
+    # avant, et les mineures et correctives se mergent sans relecture humaine.
     cooldown:
-      default-days: 3
+      default-days: 7
     open-pull-requests-limit: 3
     groups:
       actions-minor-patch:

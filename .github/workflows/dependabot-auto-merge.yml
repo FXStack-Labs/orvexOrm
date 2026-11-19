@@ -2,11 +2,14 @@ name: Dependabot auto-merge
 
 # Le mainteneur pousse directement sur main et ne suit pas les PR : celles de
 # Dependabot se mergent seules si les tests Lua, luacheck et la doc passent,
-# sauf les mises a jour majeures. Celles-ci peuvent changer les entrees d'une
-# action que test.yml et docs-check.yml n'executent pas (release.yml,
-# deploy-docs.yml) : elles restent ouvertes pour une relecture humaine.
-# Une PR qui echoue ou une majeure en attente est signalee par l'alerte Discord
-# si le secret DISCORD_ALERT_WEBHOOK existe.
+# et seulement pour une mise a jour mineure ou corrective (liste blanche : un
+# type vide ou inattendu ne se merge pas). Une majeure peut changer les entrees
+# d'une action que test.yml et docs-check.yml n'executent pas (release.yml,
+# deploy-docs.yml) : elle reste ouverte pour une relecture humaine.
+# Chaque job exige que la PR et le run viennent de Dependabot : un commit pousse
+# par un autre compte sur la branche dependabot/* ne declenche rien.
+# Une PR qui echoue ou une PR hors mineure/corrective en attente est signalee
+# par l'alerte Discord si le secret DISCORD_ALERT_WEBHOOK existe.
 on:
   pull_request:
 
@@ -19,17 +22,17 @@ concurrency:
 
 jobs:
   lua:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'
     uses: ./.github/workflows/test.yml
 
   docs:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'
     uses: ./.github/workflows/docs-check.yml
 
   # Lecture seule : l'action lit les metadonnees de la PR, sans checkout.
   # Pour une PR groupee, update-type est le plus fort changement du groupe.
   metadata:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -47,7 +50,7 @@ jobs:
   # action tierce.
   merge:
     needs: [lua, docs, metadata]
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && needs.metadata.outputs.update-type != 'version-update:semver-major'
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' && (needs.metadata.outputs.update-type == 'version-update:semver-minor' || needs.metadata.outputs.update-type == 'version-update:semver-patch')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -92,10 +95,11 @@ jobs:
 
   # Sans checkout : le webhook ne cotoie aucun code de la PR. Le secret doit
   # aussi exister dans les secrets Dependabot, seuls visibles depuis ces runs.
-  # Une majeure saute le job merge (resultat skipped) : elle est signalee a part.
+  # Une PR ni mineure ni corrective (majeure, type vide ou inattendu) saute le
+  # job merge (resultat skipped) : elle est signalee a part.
   alert:
     needs: [lua, docs, metadata, merge]
-    if: ${{ !cancelled() && github.event.pull_request.user.login == 'dependabot[bot]' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.metadata.outputs.update-type == 'version-update:semver-major') }}
+    if: ${{ !cancelled() && github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || (needs.metadata.outputs.update-type != 'version-update:semver-minor' && needs.metadata.outputs.update-type != 'version-update:semver-patch')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -104,13 +108,13 @@ jobs:
           DISCORD_ALERT_WEBHOOK: ${{ secrets.DISCORD_ALERT_WEBHOOK }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_URL: ${{ github.event.pull_request.html_url }}
-          IS_MAJOR: ${{ needs.metadata.outputs.update-type == 'version-update:semver-major' }}
+          NEEDS_REVIEW: ${{ needs.metadata.outputs.update-type != 'version-update:semver-minor' && needs.metadata.outputs.update-type != 'version-update:semver-patch' }}
           HAS_FAILURE: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: |
           [ -n "$DISCORD_ALERT_WEBHOOK" ] || exit 0
           reason="Auto-merge Dependabot bloque"
-          if [ "$IS_MAJOR" = "true" ] && [ "$HAS_FAILURE" != "true" ]; then
-            reason="Mise a jour majeure Dependabot a relire et fusionner a la main"
+          if [ "$NEEDS_REVIEW" = "true" ] && [ "$HAS_FAILURE" != "true" ]; then
+            reason="Mise a jour Dependabot ni mineure ni corrective a relire et fusionner a la main"
           fi
           jq -n --arg content "⚠️ $reason : $PR_TITLE"$'\n'"$PR_URL" \
             '{ content: $content, allowed_mentions: { parse: [] } }' \
