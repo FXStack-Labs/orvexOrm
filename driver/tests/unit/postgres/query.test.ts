@@ -265,7 +265,7 @@ describe("session parameters and idle messages", () => {
       client.sendRaw(Buffer.concat([pg.notice("NOTICE"), pg.notification(), pg.parameter("TimeZone", "UTC")]));
       await answerQuery(client, [], [], "SELECT 0");
     });
-    await sleep(20);
+    for (let wait = 0; wait < 100 && subject.parameter("TimeZone") !== "UTC"; wait += 1) await sleep(10);
     expect(subject.isOpen).toBe(true);
     expect(subject.parameter("TimeZone")).toBe("UTC");
     await subject.query("SELECT 1");
@@ -275,7 +275,7 @@ describe("session parameters and idle messages", () => {
     const subject = await open(async (client) => {
       client.sendRaw(pg.error("57P01", "terminating connection due to administrator command", "FATAL"));
     });
-    await sleep(20);
+    for (let wait = 0; wait < 100 && subject.isOpen; wait += 1) await sleep(10);
     expect(subject.isOpen).toBe(false);
   });
 

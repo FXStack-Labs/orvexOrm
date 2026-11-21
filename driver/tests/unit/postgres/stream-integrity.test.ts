@@ -220,7 +220,7 @@ describe("session parameters the decoder relies on", () => {
         ]),
       );
     });
-    await sleep(20);
+    for (let wait = 0; wait < 100 && subject.parameter("application_name")?.length !== 256; wait += 1) await sleep(10);
     expect(subject.parameter("custom.flood")).toBeUndefined();
     expect(subject.parameter("application_name")?.length).toBe(256);
     expect(subject.parameter("server_version")).toBe("17.2");
