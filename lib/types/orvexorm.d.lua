@@ -61,7 +61,32 @@
 ---@class OrvexORM
 ---@field op fun(operator: OrvexWhereOperator, value: any): OrvexOpMarker `{ money = OrvexORM.op(">", 1000) }`; a nil value raises (use whereNull / ORM.op("IS", "NULL"))
 ---@field NULL OrvexNull write value that sets a column to SQL NULL; refused in a where (use whereNull)
+---@field ready fun(timeoutMs?: integer): OrvexDriverInfo waits (in a thread) until the bundled driver reaches the database, checks the dialect and caches the info; raises an OrvexDbError (CONNECT_TIMEOUT, AUTH_FAILED, CONFIG_INVALID...)
+---@field dialect fun(): "mysql"|"postgres" dialect named by the connection string convar, without touching the database
+---@field serverInfo fun(): OrvexDriverInfo|nil info cached by the last successful ORM.ready()
+---@field binary fun(bytes: string): table binary value for a BLOB / bytea param (raw bytes do not survive the FiveM bridge); needs OrvexDriver until the 2.0 switch (the AutoDriver refuses it)
 ---@field escapeLike fun(text: string): string escapes `!`, `%` and `_` (prefixing them with `!`, the escape character the builder declares) for a LIKE pattern: `whereLike("name", "%" .. ORM.escapeLike(search) .. "%")`; a non-string raises
+
+---@class OrvexDriverInfo
+---@field version string driver version (fxmanifest.lua)
+---@field dialect "mysql"|"postgres"|nil
+---@field flavor "mysql"|"mariadb"|"postgres"|nil engine behind the dialect, read at the handshake
+---@field serverVersion string|nil
+---@field ready boolean
+---@field tls boolean|nil
+---@field limits { acquireTimeoutMs: integer, queryTimeoutMs: integer }|nil effective timeouts of the driver (nil without a valid configuration)
+
+--- Error raised by the bundled driver: `tostring(err)` is `"[OrvexORM] CODE: message"`.
+--- Compare `err.code`, never the text. `dbMessage` is the raw server text: never show it to players.
+---@class OrvexDbError
+---@field code string stable code (UNIQUE_VIOLATION, QUERY_TIMEOUT, DRIVER_NOT_LOADED...)
+---@field message string never contains a value
+---@field dbMessage? string
+---@field sqlState? string
+---@field dbCode? integer
+---@field constraint? string
+---@field index? integer failing query of a batch, 1-based
+---@field retryable boolean
 
 -- ─── NULL sentinel ─────────────────────────────────────────────────
 

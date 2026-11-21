@@ -1,0 +1,250 @@
+// driver/tests/unit/driver.test.ts
+// Driver behind the exports, with an in-memory connector: validation, timings, batch,
+// configuration failures, info/stats and the synchronous shutdown.
+
+import { afterEach, describe, expect, test } from "bun:test";
+import { loadDriverConfig } from "../../src/config/load";
+import { Driver } from "../../src/driver";
+import type { Logger } from "../../src/fivem/log";
+import { DriverError } from "../../src/protocol/envelope";
+import {
+  type FakeDriverConnector,
+  fakeDriverConnector,
+  OK_RESULT,
+  silentLogger,
+  sleep,
+} from "../support/fake-pool-connection";
+
+const URL = "mysql://app:S3ntinel-Pa55@127.0.0.1:3306/game";
+
+let driver: Driver | undefined;
+
+afterEach(() => {
+  driver?.shutdown();
+  driver = undefined;
+});
+
+function config(url = URL, convars: Record<string, string> = {}) {
+  const values: Record<string, string> = { orvex_connection_string: url, orvex_boot_wait_ms: "0", ...convars };
+  return loadDriverConfig((name) => values[name] ?? "");
+}
+
+function makeDriver(connector: FakeDriverConnector, logger: Logger = silentLogger, url = URL) {
+  driver = new Driver(config(url), { connector: connector.open, logger });
+  driver.start();
+  return driver;
+}
+
+async function failureOf(promise: Promise<unknown>): Promise<DriverError> {
+  try {
+    await promise;
+  } catch (error) {
+    return error as DriverError;
+  }
+  throw new Error("expected a failure");
+}
+
+describe("Driver.query", () => {
+  test("binds the params read against n and adds durationMs and waitMs", async () => {
+    const connector = fakeDriverConnector();
+    let seen: readonly unknown[] = [];
+    connector.handler = (_sql, params) => {
+      seen = params;
+      return { ...OK_RESULT, rows: [{ id: 1 }] };
+    };
+    const result = await makeDriver(connector).query("res", "SELECT ? , ?", { 1: "a" }, 2, undefined);
+    expect(seen).toEqual(["a", null]);
+    expect(result.rows).toEqual([{ id: 1 }]);
+    expect(result.durationMs).toBeGreaterThanOrEqual(0);
+    expect(result.waitMs).toBeGreaterThanOrEqual(0);
+  });
+
+  test("returns the column names on request", async () => {
+    const connector = fakeDriverConnector();
+    connector.handler = () => ({ ...OK_RESULT, columns: ["id"] });
+    const subject = makeDriver(connector);
+    expect((await subject.query("res", "SELECT 1", [], 0, { columns: true })).columns).toEqual(["id"]);
+  });
+
+  test("invalid params fail before any connection is used", async () => {
+    const connector = fakeDriverConnector();
+    const subject = makeDriver(connector);
+    await sleep(5);
+    const sent = connector.created[0]?.sent.length;
+    const error = await failureOf(subject.query("res", "SELECT ?", [{ nested: 1 }], 1, undefined));
+    expect(error.code).toBe("PARAMS_INVALID");
+    expect(connector.created[0]?.sent.length).toBe(sent);
+  });
+
+  test("gives the connection back to the pool after a failure", async () => {
+    const connector = fakeDriverConnector();
+    connector.handler = () => {
+      throw new DriverError("SYNTAX_ERROR", "syntax error", { dbCode: 1064 });
+    };
+    const subject = makeDriver(connector);
+    await failureOf(subject.query("res", "SELEC 1", [], 0, undefined));
+    expect(subject.stats().pool).toMatchObject({ busy: 0, idle: 1 });
+  });
+
+  test("warns once per resource above 10 000 rows, naming no SQL", async () => {
+    const lines: string[] = [];
+    const logger = { warn: (line: string) => lines.push(line), error: () => undefined };
+    const connector = fakeDriverConnector();
+    connector.handler = () => ({ ...OK_RESULT, rows: Array.from({ length: 10_001 }, () => ({})) });
+    const subject = makeDriver(connector, logger);
+    await subject.query("big_reader", "SELECT secret_column FROM t", [], 0, undefined);
+    await subject.query("big_reader", "SELECT secret_column FROM t", [], 0, undefined);
+    const warnings = lines.filter((line) => line.includes("rows"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("big_reader");
+    expect(warnings[0]).not.toContain("secret_column");
+  });
+});
+
+describe("Driver: shared session safety", () => {
+  test("transaction control through query is refused before any connection is used", async () => {
+    const connector = fakeDriverConnector();
+    const subject = makeDriver(connector);
+    await sleep(5);
+    const error = await failureOf(subject.query("res", "START TRANSACTION", [], 0, undefined));
+    expect(error.code).toBe("STATEMENT_UNSUPPORTED");
+    expect(connector.created[0]?.sent ?? []).toEqual([]);
+  });
+
+  test("a statement that changes the session drops its connection after use", async () => {
+    const connector = fakeDriverConnector();
+    const subject = makeDriver(connector);
+    await subject.query("res", "SET @counter = 1", [], 0, undefined);
+    expect(connector.created[0]?.destroyed).toBe(true);
+    await subject.query("res", "SELECT 1", [], 0, undefined);
+    expect(connector.created).toHaveLength(2);
+    expect(connector.created[1]?.destroyed).toBe(false);
+  });
+
+  test("a batch with a session statement drops its connection too", async () => {
+    const connector = fakeDriverConnector();
+    const subject = makeDriver(connector);
+    await subject.batch("res", [{ sql: "SELECT GET_LOCK('job', 1)", params: [], n: 0 }], undefined);
+    expect(connector.created[0]?.destroyed).toBe(true);
+  });
+});
+
+describe("Driver.batch", () => {
+  test("result limits apply to the batch as a whole", async () => {
+    const connector = fakeDriverConnector();
+    const subject = makeDriver(connector, silentLogger, `${URL}?maxRows=500`);
+    await subject.batch("res", [{ sql: "SELECT 1", params: [], n: 0 }], undefined);
+    const sent = connector.created[0]?.options.at(-2);
+    expect(sent?.limits?.maxRows).toBe(500);
+  });
+
+  test("warns once per resource when a batch returns more than 10 000 rows in total", async () => {
+    const lines: string[] = [];
+    const logger = { warn: (line: string) => lines.push(line), error: () => undefined };
+    const connector = fakeDriverConnector();
+    connector.handler = (sql) =>
+      sql.startsWith("SELECT") ? { ...OK_RESULT, rows: Array.from({ length: 6000 }, () => ({})) } : OK_RESULT;
+    const subject = makeDriver(connector, logger);
+    const read = { sql: "SELECT a FROM t", params: [], n: 0 };
+    await subject.batch("bulk_reader", [read, read], undefined);
+    expect(lines.filter((line) => line.includes("bulk_reader"))).toHaveLength(1);
+  });
+
+  test("runs the queries in one transaction and returns one result each", async () => {
+    const connector = fakeDriverConnector();
+    const subject = makeDriver(connector);
+    const { results } = await subject.batch(
+      "res",
+      [
+        { sql: "INSERT INTO t VALUES (?)", params: [1], n: 1 },
+        { sql: "INSERT INTO t VALUES (?)", params: [2], n: 1 },
+      ],
+      undefined,
+    );
+    expect(results).toHaveLength(2);
+    expect(connector.created[0]?.sent.slice(-4)).toEqual([
+      "START TRANSACTION",
+      "INSERT INTO t VALUES (?)",
+      "INSERT INTO t VALUES (?)",
+      "COMMIT",
+    ]);
+  });
+
+  test("an empty batch answers without touching the database", async () => {
+    const connector = fakeDriverConnector();
+    const subject = makeDriver(connector);
+    await sleep(5);
+    expect(await subject.batch("res", [], undefined)).toEqual({ results: [] });
+    expect(connector.created[0]?.sent ?? []).toEqual([]);
+  });
+});
+
+describe("Driver: configuration failures", () => {
+  test("every database call answers the configuration error (CONFIG_MISSING)", async () => {
+    driver = new Driver(config(""), { connector: fakeDriverConnector().open, logger: silentLogger });
+    driver.start();
+    expect((await failureOf(driver.query("res", "SELECT 1", [], 0, undefined))).code).toBe("CONFIG_MISSING");
+    expect((await failureOf(driver.ping())).code).toBe("CONFIG_MISSING");
+    expect((await failureOf(driver.batch("res", [], undefined))).code).toBe("CONFIG_MISSING");
+  });
+
+  test("a postgres connection string is refused until the PostgreSQL milestone", async () => {
+    const connector = fakeDriverConnector();
+    makeDriver(connector, silentLogger, "postgres://app:pw@localhost/game");
+    const error = await failureOf((driver as Driver).query("res", "SELECT 1", [], 0, undefined));
+    expect(error.code).toBe("CONFIG_INVALID");
+    expect(connector.created).toHaveLength(0);
+  });
+});
+
+describe("Driver.info, stats, ping", () => {
+  test("info reports the server facts once connected, never the host or the password", async () => {
+    const subject = makeDriver(fakeDriverConnector());
+    expect(subject.info()).toMatchObject({ dialect: "mysql", ready: false });
+    await subject.ping();
+    const info = subject.info();
+    expect(info).toMatchObject({
+      dialect: "mysql",
+      flavor: "mariadb",
+      serverVersion: "11.4.4-MariaDB",
+      ready: true,
+      tls: false,
+    });
+    expect(info.limits).toEqual({ acquireTimeoutMs: 10_000, queryTimeoutMs: 60_000 });
+    expect(JSON.stringify(info)).not.toContain("S3ntinel-Pa55");
+    expect(JSON.stringify(info)).not.toContain("127.0.0.1");
+  });
+
+  test("ping measures a COM_PING", async () => {
+    const subject = makeDriver(fakeDriverConnector());
+    expect((await subject.ping()).latencyMs).toBeGreaterThanOrEqual(0);
+  });
+
+  test("stats count queries and errors by code, without SQL or params", async () => {
+    const connector = fakeDriverConnector();
+    const subject = makeDriver(connector);
+    await subject.query("res_a", "SELECT 'secret-param'", [], 0, undefined);
+    connector.handler = () => {
+      throw new DriverError("UNIQUE_VIOLATION", "duplicate", { dbCode: 1062 });
+    };
+    await failureOf(subject.query("res_b", "INSERT x", [], 0, undefined));
+    const stats = subject.stats();
+    expect(stats.counters).toMatchObject({ queries: 2, failures: 1 });
+    expect(stats.errors).toEqual({ UNIQUE_VIOLATION: 1 });
+    expect(stats.resources).toEqual({ res_a: 1, res_b: 1 });
+    expect(stats.sessions).toEqual({ open: 0, byResource: {} });
+    expect(JSON.stringify(stats)).not.toContain("secret-param");
+  });
+});
+
+describe("Driver.shutdown", () => {
+  test("is synchronous and closes the pool: later calls get POOL_CLOSED", async () => {
+    const connector = fakeDriverConnector();
+    const subject = makeDriver(connector);
+    await subject.ping();
+    subject.shutdown();
+    expect(connector.created[0]?.destroyed).toBe(true);
+    expect((await failureOf(subject.query("res", "SELECT 1", [], 0, undefined))).code).toBe("POOL_CLOSED");
+    expect(subject.info().ready).toBe(false);
+  });
+});

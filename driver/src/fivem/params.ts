@@ -13,7 +13,15 @@ export const MAX_PARAMS = 65535;
 
 const CANONICAL_POSITIVE_INTEGER = /^[1-9][0-9]*$/;
 
+/** Key of the binary marker built by database/driver.lua (S1: raw bytes are corrupted by the bridge). */
+export const BINARY_MARKER = "__orvex_b64";
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
 // ─── Helpers ───
+
+function nested(position: number): never {
+  throw invalid(`params[${position}] is a nested table`, position);
+}
 
 function invalid(message: string, position?: number): DriverError {
   return new DriverError("PARAMS_INVALID", message, position === undefined ? {} : { index: position });
@@ -32,6 +40,17 @@ function assertCount(count: number): void {
   }
 }
 
+/** `{ __orvex_b64 = "..." }` and nothing else: the bytes of a binary Lua string. */
+function binaryFrom(value: object, position: number): Buffer | null {
+  const keys = Object.keys(value);
+  if (!keys.includes(BINARY_MARKER)) return null;
+  const encoded = (value as Record<string, unknown>)[BINARY_MARKER];
+  if (keys.length !== 1 || typeof encoded !== "string" || !BASE64.test(encoded)) {
+    throw invalid(`params[${position}] is not a valid binary value`, position);
+  }
+  return Buffer.from(encoded, "base64");
+}
+
 function toBindValue(value: unknown, position: number): BindValue {
   if (value === undefined || value === null) return null;
   switch (typeof value) {
@@ -42,7 +61,7 @@ function toBindValue(value: unknown, position: number): BindValue {
       return value;
     default:
       if (Buffer.isBuffer(value)) return value;
-      if (typeof value === "object") throw invalid(`params[${position}] is a nested table`, position);
+      if (typeof value === "object") return binaryFrom(value, position) ?? nested(position);
       throw invalid(`params[${position}] has an unsupported type (${typeof value})`, position);
   }
 }

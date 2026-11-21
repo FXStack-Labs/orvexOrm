@@ -2,6 +2,9 @@
 -- FiveM runtime double for the model-level suites. Requiring it installs the
 -- globals the ORM expects (json, promise, Citizen, exports, MySQL) and a
 -- MySQL driver that records every statement instead of running it.
+-- exports.orvexorm is the driver double of tests/support/driver_mock.lua: it
+-- records into the same Mock.log / results / txLog (see that file for the
+-- extra fields: serverInfo, batchResult, driverLoaded, hang, calls).
 -- Usage:
 --   local Mock = require("tests.support.fivem_mock")
 --   Mock.results[1] = { { id = 1 } }  -- rows returned by the 1st statement
@@ -10,10 +13,14 @@
 --   ... Mock.log[1].sql, Mock.txLog[1] ...
 --   Mock.reset()                       -- clears log, results and txLog in place
 
+local DriverMock = require("tests.support.driver_mock")
+
 local Mock = {
     log     = {}, ---@type { sql: string, params: any[] }[] statements, in order
     results = {}, ---@type table<integer, any> result of the n-th statement, or a function computing it
-    txLog   = {}, ---@type table[] query batches sent to MySQL.transaction
+    txLog   = {}, ---@type table[] query batches sent to MySQL.transaction or the batch export
+    calls   = {}, ---@type table[] every call to an orvexorm export
+    hang    = {}, ---@type table<string, boolean> orvexorm exports that never answer
 }
 
 -- Real JSON codec: escaping and array round-trips are exercised for real.
@@ -27,11 +34,26 @@ promise = {
     end,
 }
 
-Citizen = { Await = function(p) return p._value end }
+--- Runs `fn` as a FiveM thread: it starts at once and may yield.
+local function runThread(fn)
+    local co = coroutine.create(fn)
+    local ok, err = coroutine.resume(co)
+    if not ok then error(err, 0) end
+end
 
--- Every export resolves to a no-op: the driver falls back to the MySQL global.
+Citizen = {
+    Await = function(p) return p._value end,
+    CreateThreadNow = runThread,
+    CreateThread = runThread,
+}
+
+local orvexExports = DriverMock.exports(Mock)
+
+-- exports.orvexorm is the driver double; any other resource resolves to a
+-- no-op, so the AutoDriver falls back to the MySQL global.
 exports = setmetatable({}, {
-    __index = function()
+    __index = function(_, resource)
+        if resource == "orvexorm" then return orvexExports end
         return setmetatable({}, {
             __index = function() return function() return nil end end,
         })
@@ -80,6 +102,12 @@ function Mock.reset()
     clear(Mock.log)
     clear(Mock.results)
     clear(Mock.txLog)
+    clear(Mock.calls)
+    clear(Mock.hang)
+    Mock.serverInfo = nil
+    Mock.batchResult = nil
+    Mock.pingResult = nil
+    Mock.driverLoaded = nil
 end
 
 return Mock

@@ -27,6 +27,7 @@ local fivemGlobals = {
 local orvexGlobals = {
     "OrvexORM", "OrvexHelpers", "OrvexSerializer", "OrvexValidator",
     "OrvexCache", "OrvexErrors", "OrvexLogger", "OrvexMySQLDriver",
+    "OrvexResult", "OrvexDriverAwait", "OrvexDriver",
     "OrvexAdapter", "OrvexSchema", "OrvexQuery", "OrvexRelations",
     "OrvexBuilder", "OrvexTransaction", "OrvexMigration", "OrvexModelFactory",
     -- core/builder/*.lua building blocks of the query builder

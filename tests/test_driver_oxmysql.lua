@@ -208,6 +208,19 @@ coroutine.resume(thread)
 assert_eq(threadRows and threadRows[1].one, 1, "inside a thread the call yields then resumes with rows")
 MySQL.query = savedQuery
 
+-- ─── ORM.binary ────────────────────────────────────────────────────
+
+print("\n== oxmysql_global: ORM.binary values are refused ==")
+local Result = require("database.result")
+local blob = Result.binary("\0\255")
+assert_error(function() newDriver():execute("UPDATE t SET b = ? WHERE id = 1", { blob }) end,
+    "OrvexDriver", "execute with ORM.binary() names the 2.0 driver instead of writing the marker")
+assert_error(function() newDriver():scalar("INSERT INTO t (b) VALUES (?)", { blob }) end,
+    "OrvexDriver", "scalar too")
+assert_error(function()
+    newDriver():transaction({ { query = "INSERT INTO t (b) VALUES (?)", values = { blob } } })
+end, "OrvexDriver", "and transaction")
+
 -- ─── Summary ───────────────────────────────────────────────────────
 
 print(("\n%d passed, %d failed"):format(passed, failed))

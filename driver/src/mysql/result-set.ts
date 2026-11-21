@@ -20,7 +20,14 @@ export type RowDecoder = (payload: Buffer, columns: readonly Column[]) => Array<
 
 export type Response =
   | { readonly kind: "ok"; readonly ok: OkPacket }
-  | { readonly kind: "rows"; readonly columns: readonly Column[]; readonly rows: Row[]; readonly end: OkPacket };
+  | {
+      readonly kind: "rows";
+      readonly columns: readonly Column[];
+      readonly rows: Row[];
+      readonly end: OkPacket;
+      /** Size of the column definitions and rows read. */
+      readonly bytes: number;
+    };
 
 /** Result of a command whose last packet was read: the stream is ready for the next one. */
 export type Outcome<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: DriverError };
@@ -92,7 +99,7 @@ async function readRows(
     if (payload[0] === PACKET.ERR) return serverFailure(payload);
     if (isEofPacket(payload)) {
       const end = checkSingleResult(parseEofPacket(payload));
-      return overflow ? failure(tooLarge(limits)) : success({ kind: "rows", columns, rows, end });
+      return overflow ? failure(tooLarge(limits)) : success({ kind: "rows", columns, rows, end, bytes });
     }
     if (overflow) continue;
     bytes += payload.length;

@@ -122,3 +122,23 @@ describe("readParams", () => {
     expect(error.message).not.toContain("secret-value");
   });
 });
+
+describe("readParams: binary marker (S1: raw bytes do not survive the bridge)", () => {
+  test("{ __orvex_b64 } becomes the decoded Buffer", () => {
+    const [value] = readParams([{ __orvex_b64: Buffer.from([0, 255, 128]).toString("base64") }], 1);
+    expect(Buffer.isBuffer(value)).toBe(true);
+    expect([...(value as Buffer)]).toEqual([0, 255, 128]);
+  });
+
+  test("an empty marker is an empty Buffer", () => {
+    expect(readParams([{ __orvex_b64: "" }], 1)).toEqual([Buffer.alloc(0)]);
+  });
+
+  test.each([
+    [{ __orvex_b64: "not base64!" }, "invalid characters"],
+    [{ __orvex_b64: 12 }, "not a string"],
+    [{ __orvex_b64: "AA==", extra: 1 }, "extra keys"],
+  ])("refuses %p (%s) with PARAMS_INVALID", (marker) => {
+    expect(() => readParams([marker], 1)).toThrow(expect.objectContaining({ code: "PARAMS_INVALID" }));
+  });
+});

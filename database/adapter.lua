@@ -1,6 +1,7 @@
 -- database/adapter.lua
 
 local Helpers = OrvexHelpers or require("utils.helpers")
+local Result = OrvexResult or require("database.result")
 
 ---@class OrvexAdapterOptions
 ---@field allowNonAtomicTransactions? boolean run transactions query by query when the driver has no :transaction()
@@ -28,6 +29,19 @@ function Adapter.new(driver, opts)
     }, Adapter)
 end
 
+--- Full result of one statement: OrvexDriver:run() when the driver has it, otherwise
+--- the 1.x execute() answer normalized by Result.fromLegacy (transitional, until J9).
+---@param query string
+---@param params any[]
+---@param opts? { columns?: boolean, insertIdColumn?: string, timeoutMs?: integer }
+---@return OrvexResult
+function Adapter:run(query, params, opts)
+    if self.driver.run then
+        return self.driver:run(query, params, opts)
+    end
+    return Result.fromLegacy(self.driver:execute(query, params))
+end
+
 ---@param query string
 ---@param params any[]
 ---@return table[]
@@ -50,10 +64,11 @@ end
 ---@param queries OrvexTransactionQuery[]
 ---@return boolean success
 ---@return boolean partiallyCommitted false on success or when nothing was committed
----@return string? cause the failing query index and driver error, from the non-atomic fallback only
+---@return string? cause the failing query index and driver error (OrvexDriver, non-atomic fallback)
 function Adapter:transaction(queries)
     if self.driver.transaction then
-        return self.driver:transaction(queries), false
+        local success, partiallyCommitted, cause = self.driver:transaction(queries)
+        return success, partiallyCommitted == true, cause
     end
     if not self.allowNonAtomicTransactions then
         error(NON_ATOMIC_REFUSED, 2)

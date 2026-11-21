@@ -1,0 +1,412 @@
+-- tests/test_driver_bridge.lua
+-- database/driver.lua (OrvexDriver) against the orvexorm export double: envelopes, typed
+-- errors, params on the wire, watchdog, DRIVER_NOT_LOADED, THREAD_REQUIRED, the legacy
+-- execute/scalar/transaction contract, Adapter, ORM.ready() and ORM.dialect().
+-- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_driver_bridge.lua
+
+package.path = "./?/init.lua;./?.lua;" .. package.path
+
+local T = require("tests.support.harness")
+local Mock = require("tests.support.fivem_mock")
+local DriverMock = require("tests.support.driver_mock")
+
+-- ─── Fake FiveM clock and scheduler ───
+
+local clock = 0
+local timers = {}
+local convars = {}
+local eventHandlers = {}
+
+function GetGameTimer() return clock end
+function SetTimeout(ms, fn) timers[#timers + 1] = { at = clock + ms, fn = fn } end
+function GetConvarInt(name, default) return tonumber(convars[name]) or default end
+function GetConvar(name, default) return convars[name] or default end
+function AddEventHandler(name, fn) eventHandlers[name] = eventHandlers[name] or {}; table.insert(eventHandlers[name], fn) end
+
+--- Fires the earliest timer; false when none is left.
+local function fireNextTimer()
+    table.sort(timers, function(a, b) return a.at < b.at end)
+    local timer = table.remove(timers, 1)
+    if not timer then return false end
+    clock = math.max(clock, timer.at)
+    timer.fn()
+    return true
+end
+
+function Wait(ms)
+    local target = clock + ms
+    while timers[1] and timers[1].at <= target do fireNextTimer() end
+    clock = target
+end
+
+--- An unresolved await lets time pass until a timer settles it, like the FiveM scheduler.
+local plainAwait = Citizen.Await
+Citizen.Await = function(p)
+    while p._value == nil and fireNextTimer() do end
+    return plainAwait(p)
+end
+
+local Driver = require("database.driver")
+local Adapter = require("database.adapter")
+local Helpers = require("utils.helpers")
+local Result = require("database.result")
+
+--- Pending timers (the watchdog sweep) run out, as time would pass between tests.
+local function reset()
+    Mock.reset()
+    while fireNextTimer() do end
+    convars = {}
+end
+
+local function caught(fn)
+    local ok, err = pcall(fn)
+    if ok then return nil end
+    return err
+end
+
+local driver = Driver.new()
+
+-- ─── run ───
+
+T.section("run: query export and result")
+
+reset()
+Mock.results[1] = { { id = 1, avatar = { __orvex_b64 = "AP8=" } } }
+local result = driver:run("SELECT id, avatar FROM users WHERE id = ?", { 1 })
+T.eq(result.rows[1].id, 1, "rows come from the envelope value")
+T.eq(result.rows[1].avatar, "\0\255", "a BLOB marker is decoded into a binary Lua string")
+T.eq(Mock.log[1].sql, "SELECT id, avatar FROM users WHERE id = ?", "the SQL reaches the export unchanged")
+T.eq(Mock.log[1].n, 1, "the param count n travels explicitly")
+T.eq(Mock.log[1].opts, nil, "no options table when none is given (an empty table would arrive as [])")
+
+reset()
+driver:run("SELECT 1", nil, { columns = true, timeoutMs = 2000 })
+T.eq(Mock.log[1].n, 0, "nil params send n = 0")
+T.eq(Mock.log[1].opts.columns, true, "columns option is forwarded")
+T.eq(Mock.log[1].opts.timeoutMs, 2000, "timeoutMs option is forwarded")
+
+T.section("ensureBindableParams")
+
+local original = { 9007199254740991, 9007199254740992, -9007199254740993, math.maxinteger, 1.5, "x", true }
+local wire, n = Driver.ensureBindableParams(original)
+T.eq(n, 7, "n counts every positional param")
+T.eq(wire[1], 9007199254740991, "2^53 - 1 stays an integer")
+T.eq(wire[2], "9007199254740992", "2^53 is sent as a string")
+T.eq(wire[3], "-9007199254740993", "below -2^53 is sent as a string")
+T.eq(wire[4], "9223372036854775807", "math.maxinteger (Steam64, Discord ids) is sent as a string")
+T.eq(wire[5], 1.5, "floats are kept")
+T.eq(original[4], math.maxinteger, "the caller's table is not modified")
+
+local holes, holeCount = Driver.ensureBindableParams({ 1, Helpers.NULL, 3, [5] = "e" })
+T.eq(holeCount, 5, "n is the highest index: holes and ORM.NULL become SQL NULL")
+T.eq(holes[2], nil, "ORM.NULL is sent as nil (NULL)")
+T.eq(holes[4], nil, "a hole is sent as nil (NULL)")
+local binaryWire = Driver.ensureBindableParams({ Driver.binary("\0\1") })
+T.eq(binaryWire[1].__orvex_b64, "AAE=", "Driver.binary() values travel as the base64 marker")
+
+local named = caught(function() Driver.ensureBindableParams({ ["@id"] = 1 }) end)
+T.eq(Driver.errorCode(named), "PARAMS_INVALID", "named @params are refused with PARAMS_INVALID")
+T.match(tostring(named), "@name", "the refusal names the @name form")
+T.eq(Driver.errorCode(caught(function() Driver.ensureBindableParams({ { 1 } }) end)), "PARAMS_INVALID",
+    "a nested table is refused")
+T.eq(Driver.errorCode(caught(function() Driver.ensureBindableParams("x") end)), "PARAMS_INVALID",
+    "params that are not a table are refused")
+
+T.section("typed errors")
+
+reset()
+Mock.results[1] = DriverMock.failure("UNIQUE_VIOLATION", "duplicate value on constraint users_email",
+    { dbMessage = "Duplicate entry 'a@b.c' for key 'users_email'", sqlState = "23000", constraint = "users_email" })
+local err = caught(function() driver:run("INSERT INTO users (email) VALUES (?)", { "a@b.c" }) end)
+T.eq(type(err), "table", "a failure envelope is raised as a table")
+T.eq(err.code, "UNIQUE_VIOLATION", "the code survives the bridge")
+T.eq(err.constraint, "users_email", "constraint is kept")
+T.eq(err.sqlState, "23000", "sqlState is kept")
+T.eq(err.dbMessage, "Duplicate entry 'a@b.c' for key 'users_email'", "dbMessage is kept on the table")
+T.eq(tostring(err), "[OrvexORM] UNIQUE_VIOLATION: duplicate value on constraint users_email",
+    "tostring gives [OrvexORM] CODE: message, without the server text")
+T.eq(Driver.errorCode(err), "UNIQUE_VIOLATION", "OrvexDriver.errorCode reads the code")
+T.eq(Driver.errorCode("plain string"), nil, "errorCode of a string error is nil")
+T.check(not Driver.isQueryTimeout(err), "a unique violation is not a timeout")
+
+reset()
+local longSql = "SELECT " .. string.rep("x", 200)
+Mock.results[1] = DriverMock.failure("QUERY_TIMEOUT", "query timed out after 500 ms", { retryable = true })
+local timeout = caught(function() driver:run(longSql) end)
+T.check(Driver.isQueryTimeout(timeout), "QUERY_TIMEOUT is recognized by isQueryTimeout")
+T.eq(timeout.message, "query timed out after 500 ms: " .. longSql:sub(1, 80) .. "...",
+    "the Lua side adds the 80-character excerpt core/migration.lua expects")
+T.check(Driver.isQueryTimeout("[OrvexORM] query timed out after 60000 ms: SELECT 1"),
+    "the legacy AutoDriver timeout text is recognized too")
+
+T.section("DRIVER_NOT_LOADED")
+
+reset()
+Mock.driverLoaded = false
+local notLoaded = caught(function() driver:run("SELECT 1") end)
+T.eq(Driver.errorCode(notLoaded), "DRIVER_NOT_LOADED", "'No such export' becomes DRIVER_NOT_LOADED")
+T.match(tostring(notLoaded), "Node 22", "the message says what to check (Node 22)")
+T.match(tostring(notLoaded), "12913", "and the FXServer artifact")
+
+T.section("watchdog: DRIVER_UNRESPONSIVE")
+
+reset()
+convars.orvex_query_timeout = "1000"
+Mock.hang.query = true
+local startedAt = clock
+local stuck = caught(function() driver:run("SELECT 1") end)
+T.eq(Driver.errorCode(stuck), "DRIVER_UNRESPONSIVE", "a driver that never answers releases the thread")
+T.check(clock - startedAt >= 1000 + 10000 + 5000,
+    "the deadline is queryTimeout + acquireTimeout + 5 s once the driver answered before")
+
+reset()
+convars.orvex_query_timeout = "0"
+Mock.hang.query = true
+SetTimeout(50, function()
+    for _, handler in ipairs(eventHandlers.onResourceStop or {}) do handler("orvexorm") end
+end)
+local stopStartedAt = clock
+local stopped = caught(function() driver:run("SELECT 1") end)
+T.eq(Driver.errorCode(stopped), "DRIVER_UNRESPONSIVE", "stopping orvexorm releases pending calls at once")
+T.check(clock - stopStartedAt < 1000, "without waiting for a deadline (none with orvex_query_timeout = 0)")
+
+reset()
+for _, handler in ipairs(eventHandlers.onResourceStop or {}) do handler("another_resource") end
+T.eq(#driver:run("SELECT 1").rows, 0, "the stop of another resource changes nothing")
+
+T.section("THREAD_REQUIRED")
+
+reset()
+Mock.hang.query = true
+local savedAwait = Citizen.Await
+Citizen.Await = function(p)
+    if p._value == nil then error("attempt to yield from outside a coroutine") end
+    return p._value
+end
+local outside = caught(function() driver:run("SELECT 1") end)
+Citizen.Await = savedAwait
+T.eq(Driver.errorCode(outside), "THREAD_REQUIRED", "a yield outside a thread raises THREAD_REQUIRED")
+T.match(tostring(outside), "Citizen.CreateThread", "the message says where to run the call")
+
+-- ─── Legacy contract ───
+
+T.section("execute / scalar")
+
+reset()
+Mock.results[1] = { { id = 3 } }
+T.eq(driver:execute("SELECT id FROM t", {})[1].id, 3, "execute returns the rows of a read")
+Mock.results[2] = 2
+local written = driver:execute("UPDATE t SET a = 1", {})
+T.eq(written.affectedRows, 2, "execute of a write returns its affectedRows, as oxmysql did")
+Mock.results[3] = 9
+T.eq(driver:scalar("INSERT INTO t (a) VALUES (?)", { 1 }), 9, "scalar of an INSERT returns insertId")
+Mock.results[4] = 4
+T.eq(driver:scalar("DELETE FROM t WHERE a = ?", { 1 }), 4, "scalar of a DELETE returns the rows found")
+Mock.results[5] = { { n = 1 } }
+T.eq(driver:scalar("SELECT COUNT(*) AS n FROM t", {})[1].n, 1, "scalar of a read returns the rows")
+
+T.section("transaction (batch export)")
+
+reset()
+local queries = {
+    { query = "INSERT INTO a (v) VALUES (?)", values = { 1 } },
+    { query = "UPDATE b SET v = ? WHERE id = ?", values = { math.maxinteger, 2 } },
+}
+local success, partial = driver:transaction(queries)
+T.eq(success, true, "a committed batch returns true")
+T.eq(partial, false, "never partially committed")
+T.eq(Mock.txLog[1][1].sql, "INSERT INTO a (v) VALUES (?)", "queries are sent as { sql, params, n }")
+T.eq(Mock.txLog[1][2].n, 2, "each query carries its n")
+T.eq(Mock.txLog[1][2].params[1], "9223372036854775807", "big integers are converted in batches too")
+
+reset()
+Mock.batchResult = DriverMock.failure("UNIQUE_VIOLATION", "duplicate value on constraint a_v", { index = 2 })
+local failed, partially, cause = driver:transaction(queries)
+T.eq(failed, false, "a failing query makes the transaction return false")
+T.eq(partially, false, "atomic: nothing was committed")
+T.eq(cause, "query 2 failed: UNIQUE_VIOLATION: duplicate value on constraint a_v", "cause names the query and code")
+
+reset()
+Mock.batchResult = DriverMock.failure("COMMIT_UNKNOWN", "the connection was lost during COMMIT")
+T.eq(Driver.errorCode(caught(function() driver:transaction(queries) end)), "COMMIT_UNKNOWN",
+    "COMMIT_UNKNOWN is raised, not returned as false")
+
+T.section("Adapter with OrvexDriver")
+
+reset()
+local adapter = Adapter.new(Driver.new())
+Mock.results[1] = { { id = 1 } }
+T.eq(adapter:run("SELECT id FROM t", {}).rows[1].id, 1, "Adapter:run returns the full result")
+Mock.batchResult = DriverMock.failure("DEADLOCK", "deadlock detected", { index = 1 })
+local adapterOk, adapterPartial, adapterCause = adapter:transaction(queries)
+T.eq(adapterOk, false, "Adapter:transaction returns the driver failure")
+T.eq(adapterPartial, false, "partiallyCommitted stays false")
+T.eq(adapterCause, "query 1 failed: DEADLOCK: deadlock detected", "and passes the cause through")
+
+local legacy = { execute = function() return { { id = 5 } } end, scalar = function() return 1 end }
+T.eq(Adapter.new(legacy):run("SELECT 1", {}).rows[1].id, 5, "Adapter:run wraps a legacy driver's rows")
+
+-- ─── ORM.ready / ORM.dialect ───
+
+local ORM = require("core.orm")
+
+T.section("ORM.dialect")
+
+reset()
+T.eq(ORM.dialect(), "mysql", "no convar: mysql")
+convars.mysql_connection_string = "postgresql://u:p@db/game"
+T.eq(ORM.dialect(), "postgres", "the oxmysql convar is the fallback")
+convars.orvex_connection_string = "mariadb://u:p@db/game"
+T.eq(ORM.dialect(), "mysql", "orvex_connection_string wins; mariadb:// is the mysql dialect")
+convars.orvex_connection_string = "  Postgres://u:p@db/game"
+T.eq(ORM.dialect(), "postgres", "the scheme is case-insensitive")
+convars.orvex_connection_string = "host=db;user=u;database=game"
+T.eq(ORM.dialect(), "mysql", "the oxmysql key=value form is mysql")
+
+T.section("ORM.ready")
+
+reset()
+local pings = 0
+Mock.pingResult = function()
+    pings = pings + 1
+    if pings < 3 then return DriverMock.failure("CONNECT_FAILED", "the database server refused the connection") end
+    return DriverMock.ok({ latencyMs = 1 })
+end
+local info = ORM.ready(10000)
+T.eq(pings, 3, "ready retries while the database is not reachable yet")
+T.eq(info.flavor, "mariadb", "ready returns the driver info")
+T.eq(ORM.serverInfo().serverVersion, "11.4.4-MariaDB", "and caches it for the migrations")
+
+reset()
+Mock.pingResult = DriverMock.failure("AUTH_FAILED", "access denied for the configured user")
+local authErr = caught(function() ORM.ready(10000) end)
+T.eq(Driver.errorCode(authErr), "AUTH_FAILED", "a permanent error is raised at once")
+
+reset()
+Mock.pingResult = DriverMock.failure("CONNECT_FAILED", "refused")
+local before = clock
+local late = caught(function() ORM.ready(2000) end)
+T.eq(Driver.errorCode(late), "CONNECT_TIMEOUT", "past timeoutMs, ready raises CONNECT_TIMEOUT")
+T.match(tostring(late), "CONNECT_FAILED", "naming the last error code")
+T.check(clock - before >= 1750 and clock - before < 4000, "after about timeoutMs (" .. (clock - before) .. " ms)")
+
+reset()
+convars.orvex_connection_string = "postgres://u:p@db/game"
+local mismatch = caught(function() ORM.ready(1000) end)
+T.eq(Driver.errorCode(mismatch), "CONFIG_INVALID", "a dialect that differs from the driver's is refused")
+T.match(tostring(mismatch), "restart orvexorm", "the message says to restart orvexorm")
+
+T.section("review fixes: watchdog, limits, batch errors")
+
+--- Runs fn in a coroutine whose awaits yield (a second FiveM thread), so another call can
+--- run meanwhile from the main thread.
+local function inBackground(fn)
+    local background
+    local plain = Citizen.Await
+    Citizen.Await = function(p)
+        if coroutine.running() == background then
+            while p._value == nil do coroutine.yield() end
+            return p._value
+        end
+        return plain(p)
+    end
+    background = coroutine.create(fn)
+    coroutine.resume(background)
+    return function() Citizen.Await = plain end
+end
+
+reset()
+convars.orvex_query_timeout = "60000"
+Mock.hang.batch = true
+Mock.hang.info = true
+local manyQueries = {}
+for index = 1, 50 do manyQueries[index] = { query = "INSERT INTO t (v) VALUES (?)", values = { index } } end
+local restoreAwait = inBackground(function() pcall(driver.batch, driver, manyQueries) end)
+local infoStartedAt = clock
+local stuckInfo = caught(function() Driver.new():info() end)
+restoreAwait()
+T.eq(Driver.errorCode(stuckInfo), "DRIVER_UNRESPONSIVE", "a stuck info() is released while a long batch is pending")
+T.check(clock - infoStartedAt <= 10000 + 100,
+    "at its own deadline, not the batch's (" .. (clock - infoStartedAt) .. " ms)")
+
+reset()
+local limited = Driver.new()
+Mock.serverInfo = DriverMock.defaultServerInfo()
+Mock.serverInfo.limits = { acquireTimeoutMs = 30000, queryTimeoutMs = 2000 }
+limited:ready(1000)
+Mock.hang.query = true
+local limitedStartedAt = clock
+caught(function() limited:run("SELECT 1") end)
+T.eq(clock - limitedStartedAt, 2000 + 30000 + 5000,
+    "the watchdog uses the limits the driver reports (queryTimeout + acquireTimeout + 5 s)")
+
+reset()
+convars.orvex_query_timeout = "1000"
+convars.orvex_connection_string = "mysql://u:p@db/game?acquireTimeout=40000"
+local parsed = Driver.new()
+parsed:run("SELECT 1")
+Mock.hang.query = true
+local parsedStartedAt = clock
+caught(function() parsed:run("SELECT 1") end)
+T.eq(clock - parsedStartedAt, 1000 + 40000 + 5000,
+    "before info(), acquireTimeout is read from the connection string")
+
+reset()
+local longSecond = "SELECT * FROM second_table_with_a_long_name WHERE some_column = ? AND another_column = ? ORDER BY id"
+Mock.batchResult = DriverMock.failure("QUERY_TIMEOUT", "query timed out after 500 ms", { index = 2 })
+local batchTimeout = caught(function()
+    driver:batch({ { query = "SELECT 1", values = {} }, { query = longSecond, values = { 1, 2 } } })
+end)
+T.eq(batchTimeout.message, "query timed out after 500 ms: " .. longSecond:sub(1, 80) .. "...",
+    "a batch timeout names the SQL of the query that timed out")
+
+reset()
+local okBad, partialBad, causeBad = driver:transaction({
+    { query = "INSERT INTO a (v, w) VALUES (?, ?)", values = { 1, { 2 } } },
+    { query = "INSERT INTO b (v) VALUES (?)", values = { 3 } },
+})
+T.eq(okBad, false, "an invalid param makes the transaction return false")
+T.eq(partialBad, false, "nothing was sent")
+T.match(causeBad, "^query 1 failed: PARAMS_INVALID", "the cause names the query, not the param position")
+T.match(causeBad, "params%[2%]", "and the param position in the message")
+local _, _, causeNamed = driver:transaction({
+    { query = "SELECT 1", values = {} },
+    { query = "SELECT @a", values = { a = 1 } },
+})
+T.match(causeNamed, "^query 2 failed: PARAMS_INVALID", "named params are returned as a failed query too")
+T.eq(#Mock.txLog, 0, "no batch reached the driver")
+
+local started = os.clock()
+local sparse = caught(function() Driver.ensureBindableParams({ [2 ^ 40 // 1] = 1 }) end)
+T.eq(Driver.errorCode(sparse), "PARAMS_INVALID", "a sparse table with a huge index is refused")
+T.check(os.clock() - started < 0.5, "at once, without looping over the holes")
+T.eq(Driver.errorCode(caught(function() Driver.ensureBindableParams({ [65536] = 1 }) end)), "PARAMS_INVALID",
+    "more than 65535 params are refused")
+local _, maxN = Driver.ensureBindableParams({ [65535] = 1 })
+T.eq(maxN, 65535, "65535 params are allowed")
+
+reset()
+for _, bad in ipairs({ "100", 0, -5, 1.5 }) do
+    local badTimeout = caught(function() driver:run("SELECT 1", {}, { timeoutMs = bad }) end)
+    T.eq(Driver.errorCode(badTimeout), "PARAMS_INVALID", "opts.timeoutMs " .. tostring(bad) .. " is PARAMS_INVALID")
+end
+T.eq(#Mock.log, 0, "an invalid timeout never reaches the driver")
+
+reset()
+convars.orvex_query_timeout = "0"
+local hanging = {}
+function hanging.query() coroutine.yield(); error("answered after the stop", 0) end
+rawset(exports, "orvexorm_dev", hanging)
+SetTimeout(50, function()
+    for _, handler in ipairs(eventHandlers.onResourceStop or {}) do handler("orvexorm_dev") end
+end)
+local devStartedAt = clock
+local devStopped = caught(function() Driver.new({ resource = "orvexorm_dev" }):run("SELECT 1") end)
+rawset(exports, "orvexorm_dev", nil)
+T.eq(Driver.errorCode(devStopped), "DRIVER_UNRESPONSIVE", "the stop of the driver's own resource releases its calls")
+T.check(clock - devStartedAt < 1000, "at once, whatever the resource is named")
+
+T.section("Result stays reachable")
+T.eq(Driver.binary("x").__orvex_b64, Result.binary("x").__orvex_b64, "Driver.binary is Result.binary")
+
+T.finish()

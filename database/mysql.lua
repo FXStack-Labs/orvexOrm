@@ -377,10 +377,25 @@ function AutoDriver:_transaction(queries)
     end
 end
 
+local BINARY_UNSUPPORTED = "[OrvexORM] ORM.binary() values need the OrvexORM 2.0 driver: "
+    .. "ORM.setAdapter(OrvexAdapter.new(OrvexDriver.new())); oxmysql and mysql-async would store the marker, "
+    .. "not the bytes"
+
+--- oxmysql and mysql-async do not know the binary marker: refuse it rather than store it.
+---@param params any
+local function refuseBinary(params)
+    if type(params) ~= "table" then return end
+    local Result = OrvexResult or require("database.result")
+    for _, value in pairs(params) do
+        if Result.isBinary(value) then error(BINARY_UNSUPPORTED, 0) end
+    end
+end
+
 ---@param query string
 ---@param params any[]
 ---@return table[]
 function AutoDriver:execute(query, params)
+    refuseBinary(params)
     return runYielding(self._execute, self, query, params)
 end
 
@@ -388,12 +403,14 @@ end
 ---@param params any[]
 ---@return any
 function AutoDriver:scalar(query, params)
+    refuseBinary(params)
     return runYielding(self._scalar, self, query, params)
 end
 
 ---@param queries OrvexTransactionQuery[]
 ---@return boolean success
 function AutoDriver:transaction(queries)
+    for _, q in ipairs(queries) do refuseBinary(q.values) end
     return runYielding(self._transaction, self, queries)
 end
 

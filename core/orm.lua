@@ -5,6 +5,7 @@
 local ModelFactory  = OrvexModelFactory or require("core.model")
 local Adapter       = OrvexAdapter or require("database.adapter")
 local MySQLDriver   = OrvexMySQLDriver or require("database.mysql")
+local OrvexDriverLib = OrvexDriver or require("database.driver")
 local Transaction   = OrvexTransaction or require("core.transaction")
 local Cache         = OrvexCache or require("utils.cache")
 local Migration     = OrvexMigration or require("core.migration")
@@ -32,6 +33,10 @@ ORM.version = resourceVersion()
 
 ---@type OrvexAdapter
 local defaultAdapter = Adapter.new(MySQLDriver.new())
+
+--- Bridge to the driver bundled in orvexorm, for ORM.ready(). The default adapter keeps
+--- the 1.x AutoDriver until the switch (plan J9); Adapter.new(OrvexDriver.new()) opts in.
+local bridgeDriver = OrvexDriverLib.new()
 
 ---@type OrvexCache
 local globalCache = Cache.new({ ttl = 60, enabled = false })
@@ -146,6 +151,34 @@ end
 function ORM.rawExec(sql, params)
     return runRaw("scalar", sql, params or {})
 end
+
+--- Waits until the bundled driver reaches the database (boot wait), checks that its
+--- dialect matches the connection string, and caches its info. Call it in a thread
+--- before the first query or migration. Raises a typed error (CONNECT_TIMEOUT,
+--- AUTH_FAILED, CONFIG_INVALID...) when the database is not usable.
+---@param timeoutMs? integer orvex_boot_wait_ms + 5 s by default
+---@return table info { version, dialect, flavor, serverVersion, ready, tls }
+function ORM.ready(timeoutMs)
+    return bridgeDriver:ready(timeoutMs)
+end
+
+--- Dialect chosen by the connection string scheme ("mysql" or "postgres"), without
+--- touching the database.
+---@return "mysql"|"postgres"
+function ORM.dialect()
+    return OrvexDriverLib.dialectFromConvar()
+end
+
+--- Driver info cached by the last successful ORM.ready(), or nil.
+---@return table|nil
+function ORM.serverInfo()
+    return bridgeDriver.serverInfo
+end
+
+--- Value written as binary (BLOB / bytea): raw bytes do not survive the FiveM bridge.
+--- Until the 2.0 switch (J9) only the bundled driver accepts it
+--- (ORM.setAdapter(OrvexAdapter.new(OrvexDriver.new()))); the AutoDriver refuses it.
+ORM.binary = OrvexDriverLib.binary
 
 ---@param enabled boolean
 function ORM.debug(enabled)

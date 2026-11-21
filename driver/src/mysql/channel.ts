@@ -8,7 +8,7 @@
 import type { Socket } from "node:net";
 import { DriverError } from "../protocol/envelope";
 import { protocolError } from "../transport/packet-reader";
-import { mapSocketError } from "../transport/socket";
+import { mapConnectionLoss } from "../transport/socket";
 import { PACKET } from "./constants";
 import { parseErrPacket } from "./err-packet";
 import { DEFAULT_MAX_PACKET_BYTES, type MysqlFramer } from "./framing";
@@ -56,7 +56,8 @@ export class PacketChannel {
   };
 
   private readonly onError = (error: Error): void => {
-    this.fail(mapSocketError(error));
+    // While opening, connect turns CONNECTION_LOST into CONNECT_FAILED.
+    this.fail(mapConnectionLoss(error));
   };
 
   private readonly onClose = (): void => {
@@ -158,7 +159,7 @@ export class PacketChannel {
     if (socket === null) return Promise.reject(new DriverError("INTERNAL_ERROR", "packet channel has no socket"));
     const frames = this.framer.encode(payload);
     return new Promise((resolve, reject) => {
-      socket.write(frames, (error) => (error ? reject(mapSocketError(error)) : resolve()));
+      socket.write(frames, (error) => (error ? reject(mapConnectionLoss(error)) : resolve()));
     });
   }
 

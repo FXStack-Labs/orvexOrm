@@ -9,6 +9,13 @@ import type { Endpoint } from "../config/fields";
 import { type AllLookup, createLoopbackLookup } from "../config/local-host";
 import { DriverError } from "../protocol/envelope";
 
+/**
+ * TCP keepalive delay (plan §3.5): detects half-open connections that no timeout bounds.
+ * libuv then probes every second, 10 times (TCP_KEEPINTVL / TCP_KEEPCNT, Node 22 on Linux
+ * and Windows): a mute peer ends in CONNECTION_LOST after about 40 s (measured: 39.6 s).
+ */
+export const KEEPALIVE_DELAY_MS = 30_000;
+
 export type SocketTracker = <T extends Socket>(socket: T) => T;
 
 export type OpenSocketOptions = {
@@ -49,6 +56,14 @@ function errorCode(error: unknown): string {
 export function mapSocketError(error: unknown): DriverError {
   if (error instanceof DriverError) return error;
   return new DriverError("CONNECT_FAILED", `could not reach the database server (${errorCode(error)})`, {
+    retryable: true,
+  });
+}
+
+/** A socket failure once connected (reset, keepalive timeout): the connection is lost. */
+export function mapConnectionLoss(error: unknown): DriverError {
+  if (error instanceof DriverError) return error;
+  return new DriverError("CONNECTION_LOST", `the connection to the database server was lost (${errorCode(error)})`, {
     retryable: true,
   });
 }
@@ -105,6 +120,7 @@ function connectOne(target: Target, track: SocketTracker): Promise<Socket> {
     socket.connect(target, () => {
       socket.off("error", onError);
       socket.setNoDelay(true);
+      socket.setKeepAlive(true, KEEPALIVE_DELAY_MS);
       resolve(socket);
     });
   });

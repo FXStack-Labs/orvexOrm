@@ -343,3 +343,45 @@ describe("query with params: prepared statements", () => {
     await expect(conn().query("LOCK TABLES t WRITE", [1])).rejects.toMatchObject({ code: "STATEMENT_UNSUPPORTED" });
   });
 });
+
+describe("session state and per-call limits", () => {
+  const IN_TRANSACTION = 0x0003;
+  const AUTOCOMMIT_OFF = 0x0000;
+
+  test("holdsTransaction follows the status flags of the last OK or end-of-rows packet", async () => {
+    await open(async (client) => {
+      await readCommand(client);
+      await client.reply(ok({ status: IN_TRANSACTION }));
+      await readCommand(client);
+      await client.reply(ok());
+      await readCommand(client);
+      await client.reply(ok({ status: AUTOCOMMIT_OFF }));
+      await readCommand(client);
+      await replyAll(client, [columnCount(1), columnDef(ID), textRow(["1"]), eof({ status: 0x0002 })]);
+    });
+    expect(conn().holdsTransaction).toBe(false);
+    await conn().query("START TRANSACTION");
+    expect(conn().holdsTransaction).toBe(true);
+    await conn().query("COMMIT");
+    expect(conn().holdsTransaction).toBe(false);
+    await conn().query("SET autocommit = 0");
+    expect(conn().holdsTransaction).toBe(true);
+    await conn().query("SELECT 1");
+    expect(conn().holdsTransaction).toBe(false);
+  });
+
+  test("options.limits replaces the result limits for one call, and lastResultBytes counts what was read", async () => {
+    await open(async (client) => {
+      await readCommand(client);
+      await answerRows(client, [ID], [textRow(["1"]), textRow(["2"])]);
+      await readCommand(client);
+      await answerRows(client, [ID], [textRow(["1"]), textRow(["2"])]);
+    });
+    const first = await conn().query("SELECT id FROM t");
+    expect(first.rows).toHaveLength(2);
+    expect(conn().lastResultBytes).toBeGreaterThan(0);
+    await expect(
+      conn().query("SELECT id FROM t", [], { limits: { maxRows: 1, maxResultBytes: 1 << 20 } }),
+    ).rejects.toMatchObject({ code: "RESULT_TOO_LARGE" });
+  });
+});

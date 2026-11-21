@@ -14,6 +14,10 @@ declare global {
   function GetConvar(name: string, defaultValue: string): string;
   /** Name of the resource that called the current export, or null/"" when there is none. */
   function GetInvokingResource(): string | null;
+  /** Absolute path of a resource folder. */
+  function GetResourcePath(resourceName: string): string;
+  /** Registers a handler for a local event (onResourceStop...). */
+  function on(eventName: string, handler: (...args: unknown[]) => void): void;
   /** Asks the runtime to tick the resource so pending promise results reach Lua promptly. */
   function ScheduleResourceTick(resourceName: string): void;
 }

@@ -1,0 +1,114 @@
+-- database/driver_await.lua
+-- Awaits an export of the driver resource under a watchdog (taken from database/mysql.lua):
+-- one timer, always armed for the earliest deadline, settles the calls the driver never
+-- answers, and the stop of the driver resource settles its pending calls at once.
+
+-- luacheck: read globals SetTimeout GetGameTimer AddEventHandler
+
+---@class OrvexDriverAwait
+local Await = {}
+
+--- Settles an await abandoned by the watchdog; never a value an export returns.
+local TIMED_OUT = {}
+--- Settles an await abandoned because orvexorm stopped.
+local RESOURCE_STOPPED = {}
+
+---@type table<table, true> awaits not settled yet, each { resource, deadline?, settle }
+local pendingAwaits = {}
+--- Deadline the watchdog timer is armed for (nil: not armed). A sweep scheduled for a later
+--- deadline that was replaced by an earlier one finds a newer generation and does nothing.
+local armedAt
+local watchdogGeneration = 0
+local stopHandlerAdded = false
+
+local function nowMs()
+    if type(GetGameTimer) == "function" then return GetGameTimer() end
+    return os.clock() * 1000
+end
+
+local sweepExpiredAwaits
+
+--- Arms the single watchdog timer for `deadline`; an older, later timer becomes a no-op.
+local function armWatchdog(deadline, now)
+    watchdogGeneration = watchdogGeneration + 1
+    armedAt = deadline
+    local generation = watchdogGeneration
+    SetTimeout(math.max(1, math.ceil(deadline - now)), function()
+        if generation == watchdogGeneration then sweepExpiredAwaits() end
+    end)
+end
+
+--- Settles the expired awaits, then re-arms for the earliest remaining deadline.
+function sweepExpiredAwaits()
+    local now = nowMs()
+    local earliest
+    for entry in pairs(pendingAwaits) do
+        if entry.deadline and entry.deadline <= now then
+            entry.settle(TIMED_OUT)
+        elseif entry.deadline and (not earliest or entry.deadline < earliest) then
+            earliest = entry.deadline
+        end
+    end
+    armedAt = nil
+    if earliest then armWatchdog(earliest, now) end
+end
+
+--- One timer for every await, always armed for the earliest deadline.
+local function watchAwait(entry)
+    pendingAwaits[entry] = true
+    if not entry.deadline then return end
+    if armedAt and armedAt <= entry.deadline then return end
+    armWatchdog(entry.deadline, nowMs())
+end
+
+--- A stopping driver resource never answers: release its waiting threads at once.
+local function listenForStop()
+    if stopHandlerAdded or type(AddEventHandler) ~= "function" then return end
+    stopHandlerAdded = true
+    AddEventHandler("onResourceStop", function(name)
+        for entry in pairs(pendingAwaits) do
+            if entry.resource == name then entry.settle(RESOURCE_STOPPED) end
+        end
+    end)
+end
+
+---@param resource string
+---@param name string export name
+---@param args table packed arguments
+local function invoke(resource, name, args)
+    local driverExports = exports[resource]
+    return driverExports[name](driverExports, table.unpack(args, 1, args.n))
+end
+
+--- Calls the export in its own thread and awaits it under the watchdog (0 = no deadline).
+--- Returns { ok, value } from the export call, TIMED_OUT or RESOURCE_STOPPED.
+---@param resource string
+---@param name string export name
+---@param args table packed arguments
+---@param deadlineMs integer
+---@return table
+function Await.call(resource, name, args, deadlineMs)
+    local p = promise.new()
+    local entry, settled = { resource = resource }, false
+    function entry.settle(outcome)
+        if settled then return end
+        settled = true
+        pendingAwaits[entry] = nil
+        p:resolve(outcome)
+    end
+    if deadlineMs > 0 and type(SetTimeout) == "function" then entry.deadline = nowMs() + deadlineMs end
+    listenForStop()
+    watchAwait(entry)
+    Citizen.CreateThreadNow(function()
+        local ok, value = pcall(invoke, resource, name, args)
+        entry.settle({ ok = ok, value = value })
+    end)
+    return Citizen.Await(p)
+end
+
+Await.TIMED_OUT = TIMED_OUT
+Await.RESOURCE_STOPPED = RESOURCE_STOPPED
+Await.nowMs = nowMs
+
+OrvexDriverAwait = Await
+return Await

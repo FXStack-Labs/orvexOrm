@@ -7,6 +7,7 @@ Ce dossier sert aux vérifications manuelles sur un vrai FXServer (plan 2.0, jal
 | `spike-bridge/` | `orvex-spike` | Exports JS, enregistrés par `globalThis.exports` comme le bundle du pilote : `echo`, `echoAsync`, `inspect`, `make`, `describeKind`, `delayed`, `fail`, `throwSync`, `big`, `whoami`, `whoamiSelf`, `socketLog` |
 | `spike-probe/` | `orvex-spike-probe` | Sonde Lua, commande console `orvexspike` |
 | `j0-consumer/` | `orvex-j0-consumer` | Consommateur via `@orvexorm/lib/import.lua`, commande console `orvexj0` |
+| `j4-consumer/` | `orvex-j4-consumer` | Critères J4 avec une vraie base, commande console `orvexj4` (section 8) |
 | `spec/` | — | Tests des fonctions pures de la sonde et du pont (hors serveur) |
 
 ## 1. Prérequis
@@ -125,3 +126,60 @@ bun test tests/fivem/spec
 # Biome, avec la configuration de ce dossier
 cd tests/fivem && ../../driver/node_modules/.bin/biome check .
 ```
+
+## 8. Jalon J4 : pool, exports et contrat Lua
+
+Il faut une base MySQL ou MariaDB joignable. Avec les bases de test du pilote (`driver/tests/docker/up.sh`), `server.cfg` contient :
+
+```cfg
+set orvex_connection_string "mysql://orvex_sha2:sha2-secret@127.0.0.1:33084/orvex_test"
+ensure orvexorm
+ensure orvex-j4-consumer
+```
+
+`orvex-j4-consumer` ne déclare pas `dependency 'orvexorm'`, exprès : avec cette ligne, `stop orvexorm` arrêterait d'abord le consommateur et le test 3 ne prouverait rien.
+
+1. **`orvexj4`** : la console doit finir par `critères J4 : 7/7 OK`. Les sept lignes couvrent `ORM.ready()`, 10 threads × 1 000 requêtes avec le pool revenu au repos, un `batch` qui échoue à la 3e requête (`index=3`, aucune ligne écrite), une erreur typée (`SYNTAX_ERROR`), `QUERY_TIMEOUT`, les types (BIGINT au-delà de 2^53, BLOB, NULL) et un modèle complet via `OrvexAdapter.new(OrvexDriver.new())`.
+2. **20 redémarrages** : tapez 20 fois `restart orvexorm`, puis `ensure orvex-j4-consumer` et `orvexj4`. Sur la base, `SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE USER = 'orvex_sha2'` ne doit pas dépasser 11 (10 connexions du pool et la connexion annexe de `KILL QUERY`).
+3. **Arrêt pendant un appel** : `orvexj4 hang` lance un `SELECT SLEEP(30)`. Tapez `stop orvexorm` pendant l'attente : la ligne `après … ms : DRIVER_UNRESPONSIVE` doit s'afficher aussitôt, sans attendre la fin de la requête.
+
+Résultats du 2026-11-21 (FXServer 38435 Linux, Node 22.23.4, MySQL 8.4.13) :
+
+| Critère | Résultat |
+|---|---|
+| `orvexj4` | 7/7 OK ; 10 000 requêtes en 3,3 à 4,2 s, pool à `open=10 busy=0 waiting=0` |
+| 20 `restart orvexorm` | 11 connexions après les redémarrages et un nouveau `orvexj4`, 0 après `quit` |
+| `stop orvexorm` pendant un `SLEEP(30)` | `DRIVER_UNRESPONSIVE` au moment de l'arrêt |
+
+### Mesures complémentaires
+
+Elles utilisent deux ressources de test de plus : `orvex-j4-consumer` porte aussi `lag.js` (commande `orvexlag`) et `boot.lua`, et `orvex-j4-bench` (dans `tests/fivem/j4-bench`) compare le même travail via le pilote intégré et via oxmysql. Pour le banc, `server.cfg` ajoute oxmysql avec une taille de pool identique :
+
+```cfg
+set mysql_connection_string "mysql://orvex_sha2:sha2-secret@127.0.0.1:33084/orvex_test?connectionLimit=10"
+ensure oxmysql
+ensure orvexorm
+ensure orvex-j4-consumer
+ensure orvex-j4-bench
+```
+
+4. **Retard de l'event loop** : `orvexlag start`, `orvexj4 load`, puis `orvexlag stop` une fois la ligne `OK` affichée. Faites d'abord la même mesure au repos (`orvexlag start`, 10 s, `orvexlag stop`). `monitorEventLoopDelay` ne relève rien sous FXServer : la boucle de Node y est pompée par le tick du serveur (50 ms au repos). `lag.js` mesure donc le retard d'un minuteur de 1 ms, et seul l'écart avec la mesure au repos compte.
+5. **Banc comparé à oxmysql** : `orvexbench 6`. Dix threads enchaînent `create`, `update`, `find` et un `SELECT` brut, 200 fois chacun, via `OrvexAdapter.new(OrvexDriver.new())` puis via oxmysql (`@oxmysql/lib/MySQL.lua`), dans un ordre qui alterne à chaque tour. La dernière ligne donne le rapport, qui doit rester ≤ 1,10. Pour 20 ms de latence, la base passe par un relais TCP dans un conteneur avec `tc qdisc add dev eth0 root netem delay 10ms` (10 ms à chaque passage, soit +21 ms d'aller-retour mesurés) ; les deux convars visent ce relais. N'utilisez pas `socat` comme relais : avec dix connexions ouvertes en même temps, il en coupe certaines pendant la poignée de main (oxmysql reste alors bloqué).
+6. **Base démarrée 30 s après `orvexorm`** : `set orvex_j4_boot_migrate 1` et une chaîne de connexion vers un port encore fermé, ouvert 30 s après le lancement du serveur (relais TCP vers la base). Au démarrage, la ressource appelle `ORM.ready()`, applique une migration, puis l'annule. La console doit afficher `boot : base prête après … ms, 1 migration(s) appliquée(s)`.
+
+Résultats du 2026-11-21 (même serveur, MySQL 8.4.13 en conteneur, WSL2) :
+
+| Critère | Résultat |
+|---|---|
+| Retard au repos (référence) | p50 49,2 ms, p99 50,1 ms ; un arrêt de 900 ms toutes les 32 s environ, présent sans aucune charge (FXServer lui-même) |
+| Retard sous `orvexj4 load`, en local | 10 000 requêtes en 4,4 s ; p99 60,5 ms, max 86,9 ms, soit **+10 ms au p99 et +37 ms au max** au-delà du tick |
+| Retard sous `orvexj4 load`, +21 ms d'aller-retour | 10 000 requêtes en 22,3 s ; p99 57,9 ms (+8 ms) ; seul retard > 100 ms : l'arrêt périodique de 900 ms du serveur |
+| Banc en local, 6 tours | orvexorm 22 561 ms, oxmysql 20 629 ms : rapport **1,094** (un premier passage de 3 tours a donné 1,106) |
+| Banc avec +21 ms d'aller-retour, 4 tours | orvexorm 79 869 ms, oxmysql 76 583 ms : rapport **1,042** |
+| Base ouverte 29 s après le serveur | `ORM.ready()` aboutit après 36,4 s, la migration passe puis est annulée |
+| Keepalive face à un pair muet (Node 22.23, Linux, paquets bloqués par iptables) | `CONNECTION_LOST` (ETIMEDOUT) après 39,6 s : 30 s de délai puis 10 sondes à 1 s d'intervalle (réglage de libuv) |
+
+Ce qui reste ouvert, donc J4 n'est pas clos :
+
+- le critère « lag p99 < 5 ms » n'est pas atteint tel quel : la mesure sous FXServer inclut le tick du serveur et le travail Lua des dix threads, et l'écart au p99 est de 8 à 10 ms. Le max (+37 ms) reste sous 50 ms. Il faut décider si le critère porte sur cet écart ou sur la seule boucle de Node, qui ne se mesure pas séparément sous FXServer ;
+- le banc local est à la limite (1,094 et 1,106 selon le passage) : les temps d'orvexorm varient d'un tour à l'autre (3,2 à 4,0 s pour un même travail), ceux d'oxmysql non (3,4 à 3,5 s). La cause n'est pas identifiée ; les mêmes écarts existaient avant les corrections de la revue (3,3 à 4,2 s pour 10 000 requêtes).

@@ -10,11 +10,12 @@ import { DriverError } from "../protocol/envelope";
 import type { PacketChannel } from "./channel";
 import { type CommandContext, runText } from "./commands";
 import { type Established, establish, type MysqlConnectParams, type ResultSettings } from "./connect";
-import { COMMAND, PACKET } from "./constants";
+import { COMMAND, PACKET, SERVER_STATUS } from "./constants";
 import { parseErrPacket } from "./err-packet";
 import type { Flavor } from "./handshake";
 import { parseOkPacket } from "./ok-packet";
 import { type MysqlQueryResult, toQueryResult } from "./query-result";
+import type { Response, ResultLimits } from "./result-set";
 import { StatementCache } from "./statements";
 
 export type { MysqlConnectParams, ResultSettings } from "./connect";
@@ -40,6 +41,8 @@ export type QueryOptions = {
   readonly columns?: boolean | undefined;
   /** Without one, a timed-out query closes the connection. */
   readonly canceller?: QueryCanceller | undefined;
+  /** Result limits of this call instead of the configured ones (the remaining budget of a batch). */
+  readonly limits?: ResultLimits | undefined;
 };
 
 const DEFAULT_CANCEL_GRACE_MS = 5000;
@@ -72,6 +75,9 @@ export class MysqlConnection {
   private readonly cancelGraceMs: number;
   private current: ConnectionState = "idle";
   private idleWaiters: Array<(reusable: boolean) => void> = [];
+  /** Server status flags of the last OK or end-of-rows packet; autocommit on at connect. */
+  private status: number = SERVER_STATUS.AUTOCOMMIT;
+  private resultBytes = 0;
   readonly serverVersion: string;
   readonly flavor: Flavor;
   /** Server thread id, the target of KILL QUERY; null when it cannot be bound exactly. */
@@ -99,6 +105,22 @@ export class MysqlConnection {
 
   get state(): ConnectionState {
     return this.current;
+  }
+
+  /** No socket or protocol failure so far: the pool drops a connection the server closed while idle. */
+  get isOpen(): boolean {
+    return this.current !== "closed" && this.channel.isOpen;
+  }
+
+  /** Inside a transaction or with autocommit off, as the server last reported. */
+  get holdsTransaction(): boolean {
+    const inTransaction = (this.status & SERVER_STATUS.IN_TRANSACTION) !== 0;
+    return inTransaction || (this.status & SERVER_STATUS.AUTOCOMMIT) === 0;
+  }
+
+  /** Size of the last result set read (0 for an OK answer). */
+  get lastResultBytes(): number {
+    return this.resultBytes;
   }
 
   /** The thread id (0 when it is unknown: such a connection is closed on timeout, never killed). */
@@ -194,7 +216,7 @@ export class MysqlConnection {
           dbMessage: error.message,
         });
       }
-      parseOkPacket(reply);
+      this.status = parseOkPacket(reply).statusFlags;
     } finally {
       this.release();
     }
@@ -207,7 +229,7 @@ export class MysqlConnection {
   async query(sql: string, params: readonly BindValue[] = [], options: QueryOptions = {}): Promise<MysqlQueryResult> {
     this.claim();
     const stop = new AbortController();
-    const work = this.run(sql, params, options.columns === true, stop.signal);
+    const work = this.run(sql, params, options, stop.signal);
     const timeoutMs = options.timeoutMs ?? 0;
     if (timeoutMs <= 0) {
       try {
@@ -222,14 +244,20 @@ export class MysqlConnection {
   private async run(
     sql: string,
     params: readonly BindValue[],
-    withColumns: boolean,
+    options: QueryOptions,
     signal: AbortSignal,
   ): Promise<MysqlQueryResult> {
+    const context = options.limits === undefined ? this.context : { ...this.context, limits: options.limits };
     const response =
-      params.length === 0
-        ? await runText(this.context, sql)
-        : await this.statements.run(this.context, sql, params, signal);
-    return toQueryResult(sql, response, withColumns);
+      params.length === 0 ? await runText(context, sql) : await this.statements.run(context, sql, params, signal);
+    this.remember(response);
+    return toQueryResult(sql, response, options.columns === true);
+  }
+
+  private remember(response: Response): void {
+    const end = response.kind === "ok" ? response.ok : response.end;
+    this.status = end.statusFlags;
+    this.resultBytes = response.kind === "ok" ? 0 : response.bytes;
   }
 
   /** On expiry the signal stops the remaining commands of the query (no EXECUTE after a late PREPARE). */
@@ -332,22 +360,41 @@ async function open(params: MysqlConnectParams, track: <T extends Socket>(socket
   return connection;
 }
 
-/** Opens and authenticates a connection, bounded by connectTimeoutMs as a whole. */
-export async function connectMysql(params: MysqlConnectParams): Promise<MysqlConnection> {
+function abortError(signal: AbortSignal): DriverError {
+  return signal.reason instanceof DriverError
+    ? signal.reason
+    : new DriverError("POOL_CLOSED", "the orvexorm driver is stopping");
+}
+
+/**
+ * Opens and authenticates a connection, bounded by connectTimeoutMs as a whole. Aborting
+ * the signal (resource stop) destroys every socket of the attempt synchronously.
+ */
+export async function connectMysql(params: MysqlConnectParams, signal?: AbortSignal): Promise<MysqlConnection> {
+  if (signal?.aborted) throw abortError(signal);
   const group = socketGroup();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       group.destroyAll();
       reject(timeoutError(params.connectTimeoutMs));
     }, params.connectTimeoutMs);
+    onAbort = () => {
+      group.destroyAll();
+      reject(abortError(signal as AbortSignal));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
   try {
-    return await Promise.race([open(params, group.track), deadline]);
+    const connection = await Promise.race([open(params, group.track), deadline]);
+    if (signal?.aborted) connection.destroy();
+    return connection;
   } catch (error) {
     group.destroyAll();
     throw asConnectError(error);
   } finally {
     clearTimeout(timer);
+    if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
   }
 }

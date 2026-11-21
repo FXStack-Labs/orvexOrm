@@ -17,6 +17,9 @@ server_scripts {
     'utils/errors.lua',
     'utils/logger.lua',
 
+    'database/result.lua',
+    'database/driver_await.lua',
+    'database/driver.lua',
     'database/mysql.lua',
     'database/adapter.lua',
 

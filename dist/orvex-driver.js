@@ -11,7 +11,7 @@
     var unsupported = function () {
       return { ok: false, error: { code: "RUNTIME_UNSUPPORTED", message: message, retryable: false } };
     };
-    var names = ["ping","info"];
+    var names = ["query","batch","info","stats","ping"];
     for (var i = 0; i < names.length; i++) {
       root.exports(names[i], unsupported);
     }
@@ -283,6 +283,9 @@ function parseKeyValue(text, base) {
 // src/config/local-host.ts
 var import_node_net2 = require("node:net");
 var LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
+var IPV4_MAPPED_PREFIX = "::ffff:";
+var LOOPBACK_V4_FIRST_OCTET = "127";
+var NOT_LOOPBACK_MESSAGE = "the local host did not connect through the loopback; TLS is required for any other address";
 function stripBrackets(host) {
   return host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
 }
@@ -300,6 +303,36 @@ function normalizeHost(host) {
 }
 function isLocalHost(host) {
   return LOCAL_HOSTS.has(normalizeHost(host));
+}
+function isLoopbackV4(address) {
+  return import_node_net2.isIPv4(address) && address.split(".")[0] === LOOPBACK_V4_FIRST_OCTET;
+}
+function isLoopbackAddress(address) {
+  if (address === undefined)
+    return false;
+  const normalized = address.toLowerCase();
+  if (normalized.startsWith(IPV4_MAPPED_PREFIX))
+    return isLoopbackV4(normalized.slice(IPV4_MAPPED_PREFIX.length));
+  return isLoopbackV4(normalized) || canonicalIPv6(normalized) === "::1";
+}
+function assertLoopbackPeer(remoteAddress) {
+  if (!isLoopbackAddress(remoteAddress))
+    throw new DriverError("TLS_REQUIRED", NOT_LOOPBACK_MESSAGE);
+}
+function createLoopbackLookup(base) {
+  return (hostname, options, callback) => {
+    base(hostname, { ...options, all: true }, (error, addresses) => {
+      if (error)
+        return callback(error, []);
+      const loopback = addresses.filter((entry) => isLoopbackAddress(entry.address));
+      const first = loopback[0];
+      if (first === undefined)
+        return callback(new DriverError("TLS_REQUIRED", NOT_LOOPBACK_MESSAGE), []);
+      if (options.all)
+        return callback(null, loopback);
+      return callback(null, first.address, first.family);
+    });
+  };
 }
 
 // src/config/url-format.ts
@@ -726,6 +759,9 @@ function readSettings(readConvar) {
 }
 
 // src/config/tls-policy.ts
+var import_node_net3 = require("node:net");
+var import_node_path2 = require("node:path");
+var MIN_TLS_VERSION = "TLSv1.2";
 var CLEAR_MODES = new Set(["disable", "allow", "prefer"]);
 var LOOPBACK_CLEAR = { mode: "none", local: true, verified: false, peerCheck: "loopback" };
 var SOCKET_CLEAR = { mode: "none", local: true, verified: false, peerCheck: "unix-socket" };
@@ -777,6 +813,33 @@ function resolveTlsPolicy(input) {
   if (sslmode !== undefined && CLEAR_MODES.has(sslmode))
     throw clearTextRefused(sslmode);
   return encrypted(false, input);
+}
+function skipHostnameCheck() {
+  return;
+}
+function missingCa() {
+  return new DriverError("INTERNAL_ERROR", "the root certificate content is missing for a verifying TLS policy");
+}
+function tlsConnectOptions(policy, host, ca) {
+  if (policy.rootCert?.kind === "file" && ca === undefined)
+    throw missingCa();
+  if (policy.mode === "verify-ca" && ca === undefined)
+    throw missingCa();
+  const options = {
+    host,
+    minVersion: MIN_TLS_VERSION,
+    rejectUnauthorized: policy.mode !== "require"
+  };
+  if (import_node_net3.isIP(host) === 0)
+    options.servername = host;
+  if (ca !== undefined)
+    options.ca = ca;
+  if (policy.mode === "verify-ca")
+    options.checkServerIdentity = skipHostnameCheck;
+  return options;
+}
+function rootCertFile(resourceDir, rootCert) {
+  return rootCert.kind === "file" ? import_node_path2.join(resourceDir, rootCert.path) : null;
 }
 
 // src/config/load.ts
@@ -855,15 +918,3213 @@ function reportConfig(result, logger) {
     logger.error(`${result.error.code}: ${result.error.message}`);
 }
 
+// src/batch.ts
+var BATCH_TIMEOUT_FACTOR = 2;
+var UNEXPECTED_MESSAGE2 = "unexpected driver error while running the batch";
+var COMMIT_UNKNOWN_MESSAGE = "the connection was lost during COMMIT: the batch may or may not have been written; check before retrying";
+function typed(error) {
+  return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE2);
+}
+function withIndex(error, index) {
+  const failure = typed(error);
+  return new DriverError(failure.code, failure.message, { ...failure.details, index });
+}
+function implicitCommit(index) {
+  return new DriverError("COMMIT_UNKNOWN", `query ${index} of the batch ended its transaction (implicit commit, as DDL or LOCK TABLES do): ` + `the queries before it were written, the next ones did not run; keep such statements out of a batch`, { retryable: false });
+}
+function batchTooLarge(limits, index) {
+  return new DriverError("RESULT_TOO_LARGE", `the batch results exceed ${limits.maxRows} rows or ${limits.maxResultBytes} bytes in total; ` + "split the batch or paginate its reads", { index });
+}
+function batchTimeout(timeoutMs, index) {
+  return new DriverError("QUERY_TIMEOUT", `the batch did not finish within ${BATCH_TIMEOUT_FACTOR * timeoutMs} ms (${BATCH_TIMEOUT_FACTOR} x the query timeout)`, { retryable: true, index });
+}
+async function abort(connection, options) {
+  if (connection.state !== "idle") {
+    connection.destroy();
+    return;
+  }
+  try {
+    await connection.query("ROLLBACK", [], options);
+  } catch {
+    connection.destroy();
+  }
+}
+async function begin(connection, options) {
+  try {
+    await connection.query("START TRANSACTION", [], options);
+  } catch (error) {
+    await abort(connection, options);
+    throw typed(error);
+  }
+}
+async function commit(connection, options) {
+  try {
+    await connection.query("COMMIT", [], options);
+  } catch (error) {
+    const failure = typed(error);
+    if (failure.details.dbCode !== undefined) {
+      await abort(connection, options);
+      throw failure;
+    }
+    connection.destroy();
+    throw new DriverError("COMMIT_UNKNOWN", COMMIT_UNKNOWN_MESSAGE, { retryable: false });
+  }
+}
+function queryOptions(options, deadline, used, index) {
+  const { limits } = options;
+  const budget = limits === undefined ? undefined : { maxRows: limits.maxRows - used.rows, maxResultBytes: limits.maxResultBytes - used.bytes };
+  if (deadline === null)
+    return { ...options, limits: budget };
+  const left = Math.floor(deadline - performance.now());
+  if (left <= 0)
+    throw batchTimeout(options.timeoutMs ?? 0, index);
+  return { ...options, limits: budget, timeoutMs: Math.min(options.timeoutMs ?? left, left) };
+}
+function failureOf(error, options, index) {
+  const failure = withIndex(error, index);
+  if (failure.code === "RESULT_TOO_LARGE" && options.limits !== undefined)
+    return batchTooLarge(options.limits, index);
+  return failure;
+}
+async function runQueries(connection, queries, options) {
+  const timeoutMs = options.timeoutMs ?? 0;
+  const deadline = timeoutMs > 0 ? performance.now() + BATCH_TIMEOUT_FACTOR * timeoutMs : null;
+  const results = [];
+  let used = { rows: 0, bytes: 0 };
+  for (const [position, query] of queries.entries()) {
+    const index = position + 1;
+    const startedAt = performance.now();
+    try {
+      const result = await connection.query(query.sql, query.params, queryOptions(options, deadline, used, index));
+      results.push({ ...result, durationMs: performance.now() - startedAt });
+      used = { rows: used.rows + result.rows.length, bytes: used.bytes + connection.lastResultBytes };
+    } catch (error) {
+      await abort(connection, options);
+      throw failureOf(error, options, index);
+    }
+    if (!connection.holdsTransaction)
+      throw implicitCommit(index);
+  }
+  return results;
+}
+async function runBatch(connection, queries, options) {
+  const statementOptions = { ...options, limits: undefined };
+  await begin(connection, statementOptions);
+  const results = await runQueries(connection, queries, options);
+  await commit(connection, statementOptions);
+  return results;
+}
+
+// src/driver-results.ts
+function queryResult(result, durationMs, waitMs) {
+  const shaped = {
+    rows: result.rows,
+    affectedRows: result.affectedRows,
+    changedRows: result.changedRows,
+    insertId: result.insertId,
+    warnings: result.warnings,
+    durationMs,
+    waitMs
+  };
+  if (result.columns !== undefined)
+    shaped.columns = result.columns;
+  return shaped;
+}
+function batchOptions(options, canceller, limits) {
+  return { timeoutMs: options.timeoutMs, canceller: canceller ?? undefined, limits };
+}
+
+// src/fivem/params.ts
+var MAX_PARAMS = 65535;
+var CANONICAL_POSITIVE_INTEGER = /^[1-9][0-9]*$/;
+var BINARY_MARKER = "__orvex_b64";
+var BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+function nested(position) {
+  throw invalid2(`params[${position}] is a nested table`, position);
+}
+function invalid2(message, position) {
+  return new DriverError("PARAMS_INVALID", message, position === undefined ? {} : { index: position });
+}
+function isPlainMap(raw) {
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw) && !Buffer.isBuffer(raw);
+}
+function assertCount(count) {
+  if (!Number.isInteger(count) || count < 0) {
+    throw invalid2("param count n must be a non-negative integer");
+  }
+  if (count > MAX_PARAMS) {
+    throw invalid2(`param count n must not exceed ${MAX_PARAMS}`);
+  }
+}
+function binaryFrom(value, position) {
+  const keys = Object.keys(value);
+  if (!keys.includes(BINARY_MARKER))
+    return null;
+  const encoded = value[BINARY_MARKER];
+  if (keys.length !== 1 || typeof encoded !== "string" || !BASE64.test(encoded)) {
+    throw invalid2(`params[${position}] is not a valid binary value`, position);
+  }
+  return Buffer.from(encoded, "base64");
+}
+function toBindValue(value, position) {
+  if (value === undefined || value === null)
+    return null;
+  switch (typeof value) {
+    case "string":
+    case "number":
+    case "bigint":
+    case "boolean":
+      return value;
+    default:
+      if (Buffer.isBuffer(value))
+        return value;
+      if (typeof value === "object")
+        return binaryFrom(value, position) ?? nested(position);
+      throw invalid2(`params[${position}] has an unsupported type (${typeof value})`, position);
+  }
+}
+function rawAt(raw, index) {
+  if (raw === undefined || raw === null)
+    return;
+  if (Array.isArray(raw))
+    return raw[index];
+  if (isPlainMap(raw))
+    return raw[String(index + 1)];
+  throw invalid2(`params must be a table, got ${typeof raw}`);
+}
+function assertArrayFits(raw, count) {
+  if (raw.length > count) {
+    throw invalid2(`params has ${raw.length} values but n is ${count}`);
+  }
+}
+function assertMapKeysFit(raw, count) {
+  for (const key of Object.keys(raw)) {
+    const position = CANONICAL_POSITIVE_INTEGER.test(key) ? Number(key) : Number.NaN;
+    if (!(position >= 1 && position <= count)) {
+      throw invalid2(`params key is outside 1..${count}`);
+    }
+  }
+}
+function paramAt(raw, index) {
+  return toBindValue(rawAt(raw, index), index + 1);
+}
+function readParams(raw, count) {
+  assertCount(count);
+  if (Array.isArray(raw))
+    assertArrayFits(raw, count);
+  else if (isPlainMap(raw))
+    assertMapKeysFit(raw, count);
+  return Array.from({ length: count }, (_, index) => paramAt(raw, index));
+}
+
+// src/mysql/kill-switch.ts
+var DEFAULT_MAX_PENDING_KILLS = 8;
+var KILL_SQL = "KILL QUERY ?";
+var KILL_TIMEOUT_MS = 5000;
+var UNKNOWN_THREAD = 1094;
+function isUnknownThread(error) {
+  return error instanceof DriverError && error.details.dbCode === UNKNOWN_THREAD;
+}
+function isServerError(error) {
+  return error instanceof DriverError && error.details.dbCode !== undefined;
+}
+
+class KillSwitch {
+  open;
+  maxPending;
+  target = null;
+  pending = 0;
+  queue = Promise.resolve();
+  constructor(open, maxPending = DEFAULT_MAX_PENDING_KILLS) {
+    this.open = open;
+    this.maxPending = maxPending;
+  }
+  cancel(connectionId) {
+    if (this.pending >= this.maxPending)
+      return null;
+    this.pending += 1;
+    const run = this.queue.then(() => this.kill(connectionId)).finally(() => {
+      this.pending -= 1;
+    });
+    this.queue = run;
+    return run;
+  }
+  async kill(connectionId) {
+    const reused = this.target !== null;
+    const target = await this.connection();
+    if (target === null)
+      return;
+    const failed = await this.tryKill(target, connectionId);
+    if (failed && reused) {
+      const fresh = await this.connection();
+      if (fresh !== null)
+        await this.tryKill(fresh, connectionId);
+    }
+  }
+  async tryKill(target, connectionId) {
+    try {
+      await target.query(KILL_SQL, [connectionId], { timeoutMs: KILL_TIMEOUT_MS });
+      return false;
+    } catch (error) {
+      if (isUnknownThread(error) || isServerError(error))
+        return false;
+      this.drop(target);
+      return true;
+    }
+  }
+  async connection() {
+    if (this.target !== null)
+      return this.target;
+    try {
+      this.target = await this.open();
+      return this.target;
+    } catch {
+      return null;
+    }
+  }
+  drop(target) {
+    target.destroy();
+    if (this.target === target)
+      this.target = null;
+  }
+  close() {
+    const target = this.target;
+    this.target = null;
+    target?.destroy();
+  }
+}
+
+// src/transport/root-cert.ts
+var import_node_fs = require("node:fs");
+var import_promises = require("node:fs/promises");
+var import_node_path3 = require("node:path");
+var MAX_ROOT_CERT_BYTES = 1024 * 1024;
+var UNREADABLE = "the sslrootcert file cannot be read (path relative to the orvexorm resource)";
+var OUTSIDE = "the sslrootcert file resolves outside the orvexorm resource";
+var TOO_LARGE = "the sslrootcert file is larger than 1 MiB";
+var OPEN_FLAGS = import_node_fs.constants.O_RDONLY | (import_node_fs.constants.O_NOFOLLOW ?? 0);
+async function resolveInside(resourceDir, file) {
+  let root;
+  let target;
+  try {
+    root = await import_promises.realpath(resourceDir);
+    target = await import_promises.realpath(file);
+  } catch {
+    throw new DriverError("CONFIG_INVALID", UNREADABLE);
+  }
+  if (!target.startsWith(root + import_node_path3.sep))
+    throw new DriverError("CONFIG_INVALID", OUTSIDE);
+  return target;
+}
+async function readCapped(handle) {
+  const stats = await handle.stat();
+  if (!stats.isFile())
+    throw new DriverError("CONFIG_INVALID", UNREADABLE);
+  if (stats.size > MAX_ROOT_CERT_BYTES)
+    throw new DriverError("CONFIG_INVALID", TOO_LARGE);
+  const buffer = Buffer.alloc(MAX_ROOT_CERT_BYTES + 1);
+  let length = 0;
+  for (;; ) {
+    const { bytesRead } = await handle.read(buffer, length, buffer.length - length, null);
+    if (bytesRead === 0)
+      break;
+    length += bytesRead;
+    if (length > MAX_ROOT_CERT_BYTES)
+      throw new DriverError("CONFIG_INVALID", TOO_LARGE);
+  }
+  return Buffer.from(buffer.subarray(0, length));
+}
+async function loadRootCert(resourceDir, rootCert) {
+  if (rootCert === null)
+    return;
+  const file = rootCertFile(resourceDir, rootCert);
+  if (file === null)
+    return;
+  const target = await resolveInside(resourceDir, file);
+  let handle;
+  try {
+    handle = await import_promises.open(target, OPEN_FLAGS);
+  } catch {
+    throw new DriverError("CONFIG_INVALID", UNREADABLE);
+  }
+  try {
+    return await readCapped(handle);
+  } catch (error) {
+    throw error instanceof DriverError ? error : new DriverError("CONFIG_INVALID", UNREADABLE);
+  } finally {
+    await handle.close();
+  }
+}
+
+// src/transport/packet-reader.ts
+var LENENC_2_BYTES = 252;
+var LENENC_3_BYTES = 253;
+var LENENC_8_BYTES = 254;
+var LENENC_NULL = 251;
+var LENENC_ONE_BYTE_MAX = 250;
+var MAX_SAFE_HIGH_WORD = 2097151;
+function protocolError(detail) {
+  return new DriverError("PROTOCOL_ERROR", `unexpected data from the database server: ${detail}`);
+}
+
+class PacketReader {
+  payload;
+  offset = 0;
+  constructor(payload) {
+    this.payload = payload;
+  }
+  get remaining() {
+    return this.payload.length - this.offset;
+  }
+  atEnd() {
+    return this.remaining === 0;
+  }
+  take(count) {
+    if (count > this.remaining)
+      throw protocolError("truncated packet");
+    const start = this.offset;
+    this.offset += count;
+    return start;
+  }
+  u8() {
+    return this.payload.readUInt8(this.take(1));
+  }
+  u16() {
+    return this.payload.readUInt16LE(this.take(2));
+  }
+  u24() {
+    return this.payload.readUIntLE(this.take(3), 3);
+  }
+  u32() {
+    return this.payload.readUInt32LE(this.take(4));
+  }
+  peekU8() {
+    if (this.remaining < 1)
+      throw protocolError("truncated packet");
+    return this.payload.readUInt8(this.offset);
+  }
+  i8() {
+    return this.payload.readInt8(this.take(1));
+  }
+  i16() {
+    return this.payload.readInt16LE(this.take(2));
+  }
+  i32() {
+    return this.payload.readInt32LE(this.take(4));
+  }
+  u64() {
+    return this.payload.readBigUInt64LE(this.take(8));
+  }
+  i64() {
+    return this.payload.readBigInt64LE(this.take(8));
+  }
+  f32() {
+    return this.payload.readFloatLE(this.take(4));
+  }
+  f64() {
+    return this.payload.readDoubleLE(this.take(8));
+  }
+  lenencBigInt() {
+    if (this.peekU8() !== LENENC_8_BYTES)
+      return BigInt(this.lenencInt());
+    this.u8();
+    return this.u64();
+  }
+  bytes(count) {
+    const start = this.take(count);
+    return this.payload.subarray(start, start + count);
+  }
+  skip(count) {
+    this.take(count);
+  }
+  rest() {
+    return this.bytes(this.remaining);
+  }
+  lenencInt() {
+    const first = this.u8();
+    if (first <= LENENC_ONE_BYTE_MAX)
+      return first;
+    if (first === LENENC_2_BYTES)
+      return this.u16();
+    if (first === LENENC_3_BYTES)
+      return this.u24();
+    if (first !== LENENC_8_BYTES) {
+      throw protocolError(first === LENENC_NULL ? "NULL where an integer was expected" : "invalid integer marker");
+    }
+    const low = this.u32();
+    const high = this.u32();
+    if (high > MAX_SAFE_HIGH_WORD)
+      throw protocolError("integer above 2^53");
+    return high * 4294967296 + low;
+  }
+  lenencBytes() {
+    return this.bytes(this.lenencInt());
+  }
+  nulBytes() {
+    const end = this.payload.indexOf(0, this.offset);
+    if (end < 0)
+      throw protocolError("missing string terminator");
+    const value = this.payload.subarray(this.offset, end);
+    this.offset = end + 1;
+    return value;
+  }
+  nulBytesOrRest() {
+    return this.payload.indexOf(0, this.offset) < 0 ? this.rest() : this.nulBytes();
+  }
+  nulString() {
+    return this.nulBytes().toString("utf8");
+  }
+}
+
+// src/mysql/constants.ts
+var CAPABILITIES = {
+  LONG_PASSWORD: 1,
+  FOUND_ROWS: 1 << 1,
+  LONG_FLAG: 1 << 2,
+  CONNECT_WITH_DB: 1 << 3,
+  NO_SCHEMA: 1 << 4,
+  COMPRESS: 1 << 5,
+  ODBC: 1 << 6,
+  LOCAL_FILES: 1 << 7,
+  IGNORE_SPACE: 1 << 8,
+  PROTOCOL_41: 1 << 9,
+  INTERACTIVE: 1 << 10,
+  SSL: 1 << 11,
+  IGNORE_SIGPIPE: 1 << 12,
+  TRANSACTIONS: 1 << 13,
+  RESERVED: 1 << 14,
+  SECURE_CONNECTION: 1 << 15,
+  MULTI_STATEMENTS: 1 << 16,
+  MULTI_RESULTS: 1 << 17,
+  PS_MULTI_RESULTS: 1 << 18,
+  PLUGIN_AUTH: 1 << 19,
+  CONNECT_ATTRS: 1 << 20,
+  PLUGIN_AUTH_LENENC_DATA: 1 << 21,
+  CAN_HANDLE_EXPIRED_PASSWORDS: 1 << 22,
+  SESSION_TRACK: 1 << 23,
+  DEPRECATE_EOF: 1 << 24,
+  OPTIONAL_RESULTSET_METADATA: 1 << 25,
+  ZSTD: 1 << 26,
+  QUERY_ATTRIBUTES: 1 << 27
+};
+var PACKET = {
+  OK: 0,
+  AUTH_MORE_DATA: 1,
+  LOCAL_INFILE: 251,
+  AUTH_SWITCH: 254,
+  ERR: 255
+};
+var COMMAND = {
+  QUIT: 1,
+  QUERY: 3,
+  PING: 14,
+  STMT_PREPARE: 22,
+  STMT_EXECUTE: 23,
+  STMT_CLOSE: 25
+};
+var COLUMN_TYPE = {
+  DECIMAL: 0,
+  TINY: 1,
+  SHORT: 2,
+  LONG: 3,
+  FLOAT: 4,
+  DOUBLE: 5,
+  NULL: 6,
+  TIMESTAMP: 7,
+  LONGLONG: 8,
+  INT24: 9,
+  DATE: 10,
+  TIME: 11,
+  DATETIME: 12,
+  YEAR: 13,
+  NEWDATE: 14,
+  VARCHAR: 15,
+  BIT: 16,
+  JSON: 245,
+  NEWDECIMAL: 246,
+  ENUM: 247,
+  SET: 248,
+  TINY_BLOB: 249,
+  MEDIUM_BLOB: 250,
+  LONG_BLOB: 251,
+  BLOB: 252,
+  VAR_STRING: 253,
+  STRING: 254,
+  GEOMETRY: 255
+};
+var COLUMN_FLAG = {
+  NOT_NULL: 1,
+  PRIMARY_KEY: 2,
+  UNSIGNED: 32,
+  BINARY: 128,
+  ENUM: 256
+};
+var SERVER_STATUS = {
+  IN_TRANSACTION: 1,
+  AUTOCOMMIT: 2,
+  MORE_RESULTS_EXISTS: 8
+};
+var BINARY_CHARSET = 63;
+var PROTOCOL_VERSION = 10;
+var CHARSET_UTF8MB4 = { mysql: 255, mariadb: 45 };
+var CLIENT_MAX_PACKET_SIZE = 16777216;
+var HANDSHAKE_FILLER_BYTES = 23;
+var NONCE_BYTES = 20;
+var MARIADB_VERSION_PREFIX = "5.5.5-";
+
+// src/mysql/temporal.ts
+var DATE_TEXT = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?)?$/;
+var MICRO_DIGITS = 6;
+var MINUTE_MS = 60000;
+var OFFSET = /^([+-])(\d{2}):(\d{2})$/;
+function offsetMinutes(timezone) {
+  const match = OFFSET.exec(timezone);
+  if (match === null)
+    return 0;
+  const minutes = Number(match[2]) * 60 + Number(match[3]);
+  return match[1] === "-" ? -minutes : minutes;
+}
+function partsToMs(parts, timezone) {
+  if (parts.month === 0 || parts.day === 0)
+    return null;
+  const ms = Math.floor(parts.microsecond / 1000);
+  const date = new Date(0);
+  if (timezone === "local") {
+    date.setFullYear(parts.year, parts.month - 1, parts.day);
+    date.setHours(parts.hour, parts.minute, parts.second, ms);
+    return date.getTime();
+  }
+  date.setUTCFullYear(parts.year, parts.month - 1, parts.day);
+  date.setUTCHours(parts.hour, parts.minute, parts.second, ms);
+  return date.getTime() - offsetMinutes(timezone) * MINUTE_MS;
+}
+function parseDateText(text) {
+  const match = DATE_TEXT.exec(text);
+  if (match === null)
+    throw protocolError("malformed date value");
+  const fraction = match[7] ?? "";
+  return {
+    year: Number(match[1]),
+    month: Number(match[2]),
+    day: Number(match[3]),
+    hour: Number(match[4] ?? 0),
+    minute: Number(match[5] ?? 0),
+    second: Number(match[6] ?? 0),
+    microsecond: fraction === "" ? 0 : Number(fraction.padEnd(MICRO_DIGITS, "0"))
+  };
+}
+function pad(value, width = 2) {
+  return String(value).padStart(width, "0");
+}
+function formatTime(parts, decimals) {
+  const hours = parts.days * 24 + parts.hours;
+  const base = `${parts.negative ? "-" : ""}${pad(hours)}:${pad(parts.minutes)}:${pad(parts.seconds)}`;
+  const digits = Math.min(decimals, MICRO_DIGITS);
+  if (digits <= 0)
+    return base;
+  return `${base}.${pad(parts.microsecond, MICRO_DIGITS).slice(0, digits)}`;
+}
+
+// src/mysql/values.ts
+var MIN_SAFE = BigInt(Number.MIN_SAFE_INTEGER);
+var MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+var FLOAT32_MAX_DIGITS = 9;
+function binaryValue(bytes) {
+  return { __orvex_b64: bytes.toString("base64") };
+}
+function integerValue(value) {
+  return value >= MIN_SAFE && value <= MAX_SAFE ? Number(value) : value.toString();
+}
+function isBooleanColumn(column) {
+  return column.length === 1 && (column.type === COLUMN_TYPE.TINY || column.type === COLUMN_TYPE.BIT);
+}
+function isBinaryColumn(column) {
+  return column.charset === BINARY_CHARSET && column.type !== COLUMN_TYPE.JSON;
+}
+function stringValue(bytes, column) {
+  return isBinaryColumn(column) ? binaryValue(bytes) : bytes.toString("utf8");
+}
+function bitValue(bytes, column) {
+  let value = 0n;
+  for (const byte of bytes)
+    value = value << 8n | BigInt(byte);
+  return isBooleanColumn(column) ? value !== 0n : integerValue(value);
+}
+function float32Value(value) {
+  if (!Number.isFinite(value))
+    return value;
+  for (let digits = 1;digits <= FLOAT32_MAX_DIGITS; digits += 1) {
+    const candidate = Number(value.toPrecision(digits));
+    if (Math.fround(candidate) === value)
+      return candidate;
+  }
+  return value;
+}
+function lastIndexByName(names) {
+  return new Map(names.map((name, index) => [name, index]));
+}
+function toRow(names, values) {
+  const last = lastIndexByName(names);
+  const row = {};
+  values.forEach((value, index) => {
+    const name = names[index];
+    if (value === null || last.get(name) !== index)
+      return;
+    if (name !== "__proto__") {
+      row[name] = value;
+      return;
+    }
+    Object.defineProperty(row, name, { value, enumerable: true, writable: true, configurable: true });
+  });
+  return row;
+}
+
+// src/mysql/text-row.ts
+var NULL_MARKER = 251;
+function numberText(bytes) {
+  const value = Number(bytes.toString("latin1"));
+  if (Number.isNaN(value))
+    throw protocolError("malformed numeric value");
+  return value;
+}
+function integerText(bytes) {
+  try {
+    return BigInt(bytes.toString("latin1"));
+  } catch {
+    throw protocolError("malformed integer value");
+  }
+}
+function decodeTextValue(bytes, column, settings) {
+  switch (column.type) {
+    case COLUMN_TYPE.TINY:
+      return isBooleanColumn(column) ? numberText(bytes) !== 0 : numberText(bytes);
+    case COLUMN_TYPE.SHORT:
+    case COLUMN_TYPE.INT24:
+    case COLUMN_TYPE.LONG:
+    case COLUMN_TYPE.YEAR:
+    case COLUMN_TYPE.FLOAT:
+    case COLUMN_TYPE.DOUBLE:
+      return numberText(bytes);
+    case COLUMN_TYPE.LONGLONG:
+      return integerValue(integerText(bytes));
+    case COLUMN_TYPE.DECIMAL:
+    case COLUMN_TYPE.NEWDECIMAL:
+    case COLUMN_TYPE.TIME:
+    case COLUMN_TYPE.JSON:
+      return bytes.toString("utf8");
+    case COLUMN_TYPE.DATE:
+    case COLUMN_TYPE.NEWDATE:
+    case COLUMN_TYPE.DATETIME:
+    case COLUMN_TYPE.TIMESTAMP:
+      return partsToMs(parseDateText(bytes.toString("latin1")), settings.timezone);
+    case COLUMN_TYPE.BIT:
+      return bitValue(bytes, column);
+    case COLUMN_TYPE.NULL:
+      return null;
+    default:
+      return stringValue(bytes, column);
+  }
+}
+function decodeTextRow(payload, columns, settings) {
+  const reader = new PacketReader(payload);
+  const values = columns.map((column) => {
+    if (reader.peekU8() === NULL_MARKER) {
+      reader.u8();
+      return null;
+    }
+    return decodeTextValue(reader.lenencBytes(), column, settings);
+  });
+  if (!reader.atEnd())
+    throw protocolError("extra data after the last column of a row");
+  return values;
+}
+
+// src/mysql/binary-row.ts
+var ROW_HEADER = 0;
+var NULL_BITMAP_OFFSET = 2;
+var ZERO_TIME = { negative: false, days: 0, hours: 0, minutes: 0, seconds: 0, microsecond: 0 };
+function unsigned(column) {
+  return (column.flags & COLUMN_FLAG.UNSIGNED) !== 0;
+}
+function readDate(reader, settings) {
+  const length = reader.u8();
+  if (length === 0)
+    return null;
+  const year = reader.u16();
+  const month = reader.u8();
+  const day = reader.u8();
+  const withTime = length >= 7;
+  const hour = withTime ? reader.u8() : 0;
+  const minute = withTime ? reader.u8() : 0;
+  const second = withTime ? reader.u8() : 0;
+  const microsecond = length >= 11 ? reader.u32() : 0;
+  return partsToMs({ year, month, day, hour, minute, second, microsecond }, settings.timezone);
+}
+function readTime(reader, column) {
+  const length = reader.u8();
+  if (length === 0)
+    return formatTime(ZERO_TIME, column.decimals);
+  const negative = reader.u8() === 1;
+  const days = reader.u32();
+  const hours = reader.u8();
+  const minutes = reader.u8();
+  const seconds = reader.u8();
+  const microsecond = length >= 12 ? reader.u32() : 0;
+  return formatTime({ negative, days, hours, minutes, seconds, microsecond }, column.decimals);
+}
+function readTiny(reader, column) {
+  const value = unsigned(column) ? reader.u8() : reader.i8();
+  return isBooleanColumn(column) ? value !== 0 : value;
+}
+function readValue(reader, column, settings) {
+  switch (column.type) {
+    case COLUMN_TYPE.TINY:
+      return readTiny(reader, column);
+    case COLUMN_TYPE.SHORT:
+    case COLUMN_TYPE.YEAR:
+      return unsigned(column) || column.type === COLUMN_TYPE.YEAR ? reader.u16() : reader.i16();
+    case COLUMN_TYPE.INT24:
+    case COLUMN_TYPE.LONG:
+      return unsigned(column) ? reader.u32() : reader.i32();
+    case COLUMN_TYPE.LONGLONG:
+      return integerValue(unsigned(column) ? reader.u64() : reader.i64());
+    case COLUMN_TYPE.FLOAT:
+      return float32Value(reader.f32());
+    case COLUMN_TYPE.DOUBLE:
+      return reader.f64();
+    case COLUMN_TYPE.DATE:
+    case COLUMN_TYPE.NEWDATE:
+    case COLUMN_TYPE.DATETIME:
+    case COLUMN_TYPE.TIMESTAMP:
+      return readDate(reader, settings);
+    case COLUMN_TYPE.TIME:
+      return readTime(reader, column);
+    case COLUMN_TYPE.NULL:
+      return null;
+    default:
+      return decodeTextValue(reader.lenencBytes(), column, settings);
+  }
+}
+function isNull(bitmap, index) {
+  const bit = index + NULL_BITMAP_OFFSET;
+  return ((bitmap[bit >> 3] ?? 0) & 1 << (bit & 7)) !== 0;
+}
+function decodeBinaryRow(payload, columns, settings) {
+  const reader = new PacketReader(payload);
+  if (reader.u8() !== ROW_HEADER)
+    throw protocolError("binary row without its header");
+  const bitmap = reader.bytes(Math.floor((columns.length + 7 + NULL_BITMAP_OFFSET) / 8));
+  const values = columns.map((column, index) => isNull(bitmap, index) ? null : readValue(reader, column, settings));
+  if (!reader.atEnd())
+    throw protocolError("extra data after the last column of a row");
+  return values;
+}
+
+// src/transport/packet-writer.ts
+var LENENC_ONE_BYTE_MAX2 = 250;
+var TWO_BYTES_MAX = 65535;
+var THREE_BYTES_MAX = 16777215;
+var WORD = 4294967296;
+
+class PacketWriter {
+  parts = [];
+  push(part) {
+    this.parts.push(part);
+    return this;
+  }
+  u8(value) {
+    return this.push(Buffer.from([value & 255]));
+  }
+  u16(value) {
+    const part = Buffer.alloc(2);
+    part.writeUInt16LE(value);
+    return this.push(part);
+  }
+  u32(value) {
+    const part = Buffer.alloc(4);
+    part.writeUInt32LE(value >>> 0);
+    return this.push(part);
+  }
+  bytes(value) {
+    return this.push(value);
+  }
+  zeros(count) {
+    return this.push(Buffer.alloc(count));
+  }
+  nulString(value) {
+    if (value.includes("\x00"))
+      throw new DriverError("PARAMS_INVALID", "a protocol string field contains a NUL byte");
+    return this.push(Buffer.from(`${value}\x00`, "utf8"));
+  }
+  lenencInt(value) {
+    if (value <= LENENC_ONE_BYTE_MAX2)
+      return this.u8(value);
+    if (value <= TWO_BYTES_MAX)
+      return this.u8(252).u16(value);
+    if (value <= THREE_BYTES_MAX) {
+      const part = Buffer.alloc(4);
+      part[0] = 253;
+      part.writeUIntLE(value, 1, 3);
+      return this.push(part);
+    }
+    return this.u8(254).u32(value % WORD).u32(Math.floor(value / WORD));
+  }
+  lenencBytes(value) {
+    return this.lenencInt(value.length).bytes(value);
+  }
+  toBuffer() {
+    return Buffer.concat(this.parts);
+  }
+}
+
+// src/mysql/binds.ts
+var NO_CURSOR = 0;
+var ITERATIONS = 1;
+var NEW_PARAMS_BOUND = 1;
+var UNSIGNED_FLAG = 128;
+var INT64_MIN = -(2n ** 63n);
+var INT64_MAX = 2n ** 63n - 1n;
+var UINT64_MAX = 2n ** 64n - 1n;
+function invalid3(position, reason) {
+  return new DriverError("PARAMS_INVALID", `params[${position}] ${reason}`, { index: position });
+}
+function int64(value) {
+  const bytes = Buffer.alloc(8);
+  bytes.writeBigInt64LE(value);
+  return bytes;
+}
+function bigintBind(value, position) {
+  if (value >= INT64_MIN && value <= INT64_MAX)
+    return { type: COLUMN_TYPE.LONGLONG, flag: 0, value: int64(value) };
+  if (value > INT64_MAX && value <= UINT64_MAX) {
+    const bytes = Buffer.alloc(8);
+    bytes.writeBigUInt64LE(value);
+    return { type: COLUMN_TYPE.LONGLONG, flag: UNSIGNED_FLAG, value: bytes };
+  }
+  throw invalid3(position, "is an integer outside the 64-bit range");
+}
+function numberBind(value, position) {
+  if (!Number.isFinite(value))
+    throw invalid3(position, "is NaN or infinite, which SQL cannot store");
+  if (Number.isSafeInteger(value))
+    return { type: COLUMN_TYPE.LONGLONG, flag: 0, value: int64(BigInt(value)) };
+  const bytes = Buffer.alloc(8);
+  bytes.writeDoubleLE(value);
+  return { type: COLUMN_TYPE.DOUBLE, flag: 0, value: bytes };
+}
+function lenenc(bytes) {
+  return new PacketWriter().lenencBytes(bytes).toBuffer();
+}
+function toBind(value, position) {
+  if (value === null)
+    return { type: COLUMN_TYPE.NULL, flag: 0, value: null };
+  if (Buffer.isBuffer(value))
+    return { type: COLUMN_TYPE.BLOB, flag: 0, value: lenenc(value) };
+  switch (typeof value) {
+    case "boolean":
+      return { type: COLUMN_TYPE.TINY, flag: 0, value: Buffer.from([value ? 1 : 0]) };
+    case "bigint":
+      return bigintBind(value, position);
+    case "number":
+      return numberBind(value, position);
+    default:
+      return { type: COLUMN_TYPE.VAR_STRING, flag: 0, value: lenenc(Buffer.from(value, "utf8")) };
+  }
+}
+function encodeExecute(statementId, params) {
+  const writer = new PacketWriter().u8(COMMAND.STMT_EXECUTE).u32(statementId).u8(NO_CURSOR).u32(ITERATIONS);
+  if (params.length === 0)
+    return writer.toBuffer();
+  const binds = params.map((value, index) => toBind(value, index + 1));
+  const bitmap = Buffer.alloc(Math.floor((binds.length + 7) / 8));
+  binds.forEach((bind, index) => {
+    if (bind.value === null)
+      bitmap[index >> 3] = (bitmap[index >> 3] ?? 0) | 1 << (index & 7);
+  });
+  writer.bytes(bitmap).u8(NEW_PARAMS_BOUND);
+  for (const bind of binds)
+    writer.u8(bind.type).u8(bind.flag);
+  for (const bind of binds)
+    if (bind.value !== null)
+      writer.bytes(bind.value);
+  return writer.toBuffer();
+}
+
+// src/mysql/err-packet.ts
+var SQL_STATE_MARKER = 35;
+var SQL_STATE_BYTES = 5;
+function parseErrPacket(payload) {
+  const reader = new PacketReader(payload);
+  reader.u8();
+  const errno = reader.u16();
+  let sqlState = null;
+  if (reader.remaining > SQL_STATE_BYTES && payload[3] === SQL_STATE_MARKER) {
+    reader.u8();
+    sqlState = reader.bytes(SQL_STATE_BYTES).toString("ascii");
+  }
+  return { errno, sqlState, message: reader.rest().toString("utf8") };
+}
+var AUTH_FAILED = {
+  code: "AUTH_FAILED",
+  message: "authentication failed: check the user and password of the connection string"
+};
+var CONNECT_ERRORS = new Map([
+  [1045, AUTH_FAILED],
+  [1698, AUTH_FAILED],
+  [1820, { code: "AUTH_FAILED", message: "the database password of this user has expired" }],
+  [1862, { code: "AUTH_FAILED", message: "the database password of this user has expired" }],
+  [
+    1251,
+    { code: "AUTH_UNSUPPORTED", message: "the server asks for an authentication method the driver does not support" }
+  ],
+  [1044, { code: "PERMISSION_DENIED", message: "the user may not access the database named in the connection string" }],
+  [3159, { code: "TLS_REQUIRED", message: "the server requires TLS for this user: enable TLS (sslmode)" }],
+  [1040, { code: "CONNECT_FAILED", message: "the database server has too many connections", retryable: true }]
+]);
+var DEFAULT_CONNECT_ERROR = {
+  code: "CONNECT_FAILED",
+  message: "the database server refused the connection"
+};
+function connectError(error) {
+  const mapping = CONNECT_ERRORS.get(error.errno) ?? DEFAULT_CONNECT_ERROR;
+  return new DriverError(mapping.code, `${mapping.message} (server error ${error.errno})`, {
+    dbCode: error.errno,
+    dbMessage: error.message,
+    retryable: mapping.retryable ?? false,
+    ...error.sqlState === null ? {} : { sqlState: error.sqlState }
+  });
+}
+function untrustedGreetingError(error) {
+  return new DriverError("CONNECT_FAILED", `the database server refused the connection before TLS was set up (server error ${error.errno})`, { dbCode: error.errno, retryable: true });
+}
+
+// src/mysql/query-errors.ts
+var ERRNO_GROUPS = [
+  [{ code: "UNIQUE_VIOLATION", text: "duplicate value" }, [1062, 1586, 1557, 1022]],
+  [{ code: "FOREIGN_KEY_VIOLATION", text: "foreign key violation" }, [1451, 1452, 1216, 1217]],
+  [{ code: "NOT_NULL_VIOLATION", text: "missing value for a NOT NULL column" }, [1048, 1364, 1263]],
+  [{ code: "CHECK_VIOLATION", text: "check constraint violated" }, [3819, 4025]],
+  [{ code: "DATA_TOO_LONG", text: "value too long for its column" }, [1406]],
+  [{ code: "OUT_OF_RANGE", text: "value out of range for its column" }, [1264, 1690, 1416]],
+  [
+    { code: "INVALID_VALUE", text: "invalid value for its type" },
+    [1366, 1292, 1265, 1411, 1367, 1210, 1365, 3140, 3141, 3146, 1525, 4078]
+  ],
+  [{ code: "DEADLOCK", text: "deadlock: the transaction was rolled back" }, [1213]],
+  [{ code: "LOCK_TIMEOUT", text: "lock not acquired in time" }, [1205, 3572]],
+  [{ code: "SERIALIZATION_FAILURE", text: "the row changed since it was read" }, [1020]],
+  [{ code: "SYNTAX_ERROR", text: "SQL syntax error" }, [1064, 1149, 1136, 1222]],
+  [{ code: "UNDEFINED_TABLE", text: "unknown table" }, [1146, 1051, 1109]],
+  [{ code: "UNDEFINED_COLUMN", text: "unknown column" }, [1054, 1091]],
+  [{ code: "DUPLICATE_OBJECT", text: "object already exists" }, [1050, 1060, 1061, 1007, 1826, 3822]],
+  [{ code: "PERMISSION_DENIED", text: "permission denied" }, [1142, 1143, 1044, 1045, 1227, 1370, 1095]],
+  [{ code: "QUERY_TIMEOUT", text: "the server interrupted the query" }, [1317, 3024, 1969]],
+  [{ code: "STATEMENT_UNSUPPORTED", text: "statement not supported by the driver" }, [1295, 1312]]
+];
+var BY_ERRNO = new Map(ERRNO_GROUPS.flatMap(([mapping, errnos]) => errnos.map((errno) => [errno, mapping])));
+var BY_SQLSTATE = [
+  [/^42S02$/, "UNDEFINED_TABLE"],
+  [/^42S22$/, "UNDEFINED_COLUMN"],
+  [/^42S(01|21)$/, "DUPLICATE_OBJECT"],
+  [/^22001$/, "DATA_TOO_LONG"],
+  [/^22003$/, "OUT_OF_RANGE"],
+  [/^22/, "INVALID_VALUE"],
+  [/^40001$/, "DEADLOCK"],
+  [/^70100$/, "QUERY_TIMEOUT"]
+];
+var RETRYABLE = new Set([
+  "DEADLOCK",
+  "LOCK_TIMEOUT",
+  "SERIALIZATION_FAILURE",
+  "QUERY_TIMEOUT"
+]);
+function mappingFor(error) {
+  const byErrno = BY_ERRNO.get(error.errno);
+  if (byErrno !== undefined)
+    return byErrno;
+  const state = error.sqlState ?? "";
+  const match = BY_SQLSTATE.find(([pattern]) => pattern.test(state));
+  if (match !== undefined)
+    return { code: match[1], text: match[1].toLowerCase().replaceAll("_", " ") };
+  return { code: "DB_ERROR", text: "database error" };
+}
+var CONSTRAINT_PATTERNS = [
+  ["UNIQUE_VIOLATION", /for key '([^']+)'$/],
+  ["FOREIGN_KEY_VIOLATION", /CONSTRAINT `([^`]+)` FOREIGN KEY/],
+  ["CHECK_VIOLATION", /^Check constraint '([^']+)' is violated/],
+  ["CHECK_VIOLATION", /^CONSTRAINT `([^`]+)` failed/]
+];
+function unqualified(code, name) {
+  return code === "UNIQUE_VIOLATION" ? name.slice(name.lastIndexOf(".") + 1) : name;
+}
+function constraintOf(code, message) {
+  for (const [patternCode, pattern] of CONSTRAINT_PATTERNS) {
+    if (patternCode !== code)
+      continue;
+    const name = pattern.exec(message)?.[1];
+    if (name !== undefined)
+      return unqualified(code, name);
+  }
+  return;
+}
+function queryError(error) {
+  const mapping = mappingFor(error);
+  const constraint = constraintOf(mapping.code, error.message);
+  const onConstraint = constraint === undefined ? "" : ` on constraint ${constraint}`;
+  return new DriverError(mapping.code, `${mapping.text}${onConstraint} (server error ${error.errno})`, {
+    dbCode: error.errno,
+    dbMessage: error.message,
+    retryable: RETRYABLE.has(mapping.code),
+    ...error.sqlState === null ? {} : { sqlState: error.sqlState },
+    ...constraint === undefined ? {} : { constraint }
+  });
+}
+
+// src/mysql/column.ts
+var FIXED_FIELDS_LENGTH = 12;
+function parseColumn(payload) {
+  const reader = new PacketReader(payload);
+  for (let index = 0;index < 4; index += 1)
+    reader.lenencBytes();
+  const name = reader.lenencBytes().toString("utf8");
+  reader.lenencBytes();
+  if (reader.lenencInt() < FIXED_FIELDS_LENGTH)
+    throw protocolError("short column definition");
+  const charset = reader.u16();
+  const length = reader.u32();
+  const type = reader.u8();
+  const flags = reader.u16();
+  const decimals = reader.u8();
+  return { name, type, flags, charset, length, decimals };
+}
+
+// src/statement-guard.ts
+var WORD_CHAR = /[A-Za-z0-9_$]/;
+var TRANSACTION_CONTROL = new Set([
+  "start",
+  "begin",
+  "commit",
+  "rollback",
+  "savepoint",
+  "release",
+  "xa",
+  "lock",
+  "unlock"
+]);
+var SESSION_STATEMENTS = new Set(["set", "use", "prepare", "handler"]);
+var TEMPORARY_TABLE = /^create\s+(?:or\s+replace\s+)?temporary\b/i;
+var NAMED_LOCK = /\bget_lock\s*\(/i;
+var POOL_UNSAFE = "transaction control and table locks (START TRANSACTION, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, LOCK TABLES) " + "are not supported on the shared pool: send the statements together through batch, which runs them in one transaction";
+function skipLineComment(sql, from) {
+  const end = sql.indexOf(`
+`, from);
+  return end === -1 ? sql.length : end + 1;
+}
+function skipBlockComment(sql, from) {
+  const end = sql.indexOf("*/", from + 2);
+  return end === -1 ? sql.length : end + 2;
+}
+function firstTokenIndex(sql) {
+  let index = 0;
+  while (index < sql.length) {
+    const char = sql[index];
+    if (char.trim() === "")
+      index += 1;
+    else if (char === "#" || sql.startsWith("--", index))
+      index = skipLineComment(sql, index);
+    else if (sql.startsWith("/*", index))
+      index = skipBlockComment(sql, index);
+    else
+      return index;
+  }
+  return index;
+}
+function leadingKeyword(sql) {
+  const start = firstTokenIndex(sql);
+  let end = start;
+  while (end < sql.length && WORD_CHAR.test(sql[end]))
+    end += 1;
+  return sql.slice(start, end).toLowerCase();
+}
+function assertPoolSafe(sql) {
+  if (TRANSACTION_CONTROL.has(leadingKeyword(sql)))
+    throw new DriverError("STATEMENT_UNSUPPORTED", POOL_UNSAFE);
+}
+function altersSession(sql) {
+  const keyword = leadingKeyword(sql);
+  if (SESSION_STATEMENTS.has(keyword))
+    return true;
+  if (keyword === "create" && TEMPORARY_TABLE.test(sql.slice(firstTokenIndex(sql))))
+    return true;
+  return NAMED_LOCK.test(sql);
+}
+
+// src/mysql/ok-packet.ts
+var EOF_HEADER = 254;
+function isOkPacket(payload) {
+  return payload[0] === PACKET.OK;
+}
+function isEofPacket(payload) {
+  return payload[0] === EOF_HEADER && payload.length < 16777215;
+}
+function readOk(payload) {
+  const reader = new PacketReader(payload);
+  reader.u8();
+  return {
+    affectedRows: reader.lenencInt(),
+    insertId: integerValue(reader.lenencBigInt()),
+    statusFlags: reader.u16(),
+    warnings: reader.u16(),
+    info: reader.rest().toString("utf8")
+  };
+}
+function parseOkPacket(payload) {
+  if (!isOkPacket(payload))
+    throw protocolError("expected an OK packet");
+  return readOk(payload);
+}
+function parseEofPacket(payload) {
+  if (!isEofPacket(payload))
+    throw protocolError("expected the end of a result set");
+  return readOk(payload);
+}
+var INTEGER = /\d+/g;
+var MATCHED_CHANGED_KEYWORDS = new Set(["update", "with"]);
+function changedRows(sql, ok2) {
+  if (!MATCHED_CHANGED_KEYWORDS.has(leadingKeyword(sql)))
+    return ok2.affectedRows;
+  const numbers = ok2.info.match(INTEGER);
+  const changed = numbers?.[1];
+  return changed === undefined ? ok2.affectedRows : Number(changed);
+}
+
+// src/mysql/result-set.ts
+function success(value) {
+  return { ok: true, value };
+}
+function failure(error) {
+  return { ok: false, error };
+}
+var MULTI_RESULTS_REFUSED = "the statement returned several results; multiple statements and procedures returning rows are not supported";
+function checkSingleResult(ok2) {
+  if ((ok2.statusFlags & SERVER_STATUS.MORE_RESULTS_EXISTS) !== 0) {
+    throw new DriverError("STATEMENT_UNSUPPORTED", MULTI_RESULTS_REFUSED);
+  }
+  return ok2;
+}
+function serverFailure(payload) {
+  return failure(queryError(parseErrPacket(payload)));
+}
+async function refuseLocalInfile(channel) {
+  await channel.write(Buffer.alloc(0));
+  throw protocolError("the server asked for a local file (LOCAL INFILE), which the driver never sends");
+}
+async function readColumns(channel, count, limits) {
+  const columns = [];
+  let bytes = 0;
+  for (let index = 0;index < count; index += 1) {
+    const payload = await channel.read();
+    bytes += payload.length;
+    if (bytes <= limits.maxResultBytes)
+      columns.push(parseColumn(payload));
+  }
+  return { columns, bytes };
+}
+function tooLarge(limits) {
+  return new DriverError("RESULT_TOO_LARGE", `the result has more than ${limits.maxRows} rows or ${limits.maxResultBytes} bytes; paginate the query (LIMIT)`);
+}
+async function readRows(channel, { columns, bytes: columnBytes }, decode, limits) {
+  const names = columns.map((column) => column.name);
+  let rows = [];
+  let bytes = columnBytes;
+  let overflow = bytes > limits.maxResultBytes;
+  for (;; ) {
+    const payload = await channel.read();
+    if (payload[0] === PACKET.ERR)
+      return serverFailure(payload);
+    if (isEofPacket(payload)) {
+      const end = checkSingleResult(parseEofPacket(payload));
+      return overflow ? failure(tooLarge(limits)) : success({ kind: "rows", columns, rows, end, bytes });
+    }
+    if (overflow)
+      continue;
+    bytes += payload.length;
+    if (rows.length >= limits.maxRows || bytes > limits.maxResultBytes) {
+      overflow = true;
+      rows = [];
+      continue;
+    }
+    rows.push(toRow(names, decode(payload, columns)));
+  }
+}
+async function readResponse(channel, decode, limits) {
+  const first = await channel.read();
+  const kind = first[0];
+  if (kind === PACKET.ERR)
+    return serverFailure(first);
+  if (kind === PACKET.OK)
+    return success({ kind: "ok", ok: checkSingleResult(parseOkPacket(first)) });
+  if (kind === PACKET.LOCAL_INFILE)
+    return refuseLocalInfile(channel);
+  const reader = new PacketReader(first);
+  const count = reader.lenencInt();
+  if (!reader.atEnd() || count === 0)
+    throw protocolError("malformed column count");
+  return readRows(channel, await readColumns(channel, count, limits), decode, limits);
+}
+
+// src/mysql/commands.ts
+var UNEXPECTED = "unexpected error while running a query";
+async function inCommand(channel, run) {
+  channel.beginCommand();
+  let outcome;
+  try {
+    outcome = await run();
+  } catch (error) {
+    const typed2 = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED);
+    channel.abort(typed2);
+    throw typed2;
+  }
+  channel.endCommand();
+  if (!outcome.ok)
+    throw outcome.error;
+  return outcome.value;
+}
+function withCommand(command, body) {
+  return Buffer.concat([Buffer.from([command]), body]);
+}
+function runText(context, sql) {
+  const { channel, settings, limits } = context;
+  return inCommand(channel, async () => {
+    await channel.write(withCommand(COMMAND.QUERY, Buffer.from(sql, "utf8")));
+    return readResponse(channel, (payload, columns) => decodeTextRow(payload, columns, settings), limits);
+  });
+}
+async function readPrepareAnswer(channel) {
+  const first = await channel.read();
+  if (first[0] === PACKET.ERR)
+    return failure(queryError(parseErrPacket(first)));
+  if (first[0] !== PACKET.OK)
+    throw protocolError("unexpected answer to a prepare");
+  const reader = new PacketReader(first);
+  reader.u8();
+  const id = reader.u32();
+  const columnCount = reader.u16();
+  const paramCount = reader.u16();
+  for (let index = 0;index < paramCount + columnCount; index += 1)
+    await channel.read();
+  return success({ id, paramCount });
+}
+function prepare(context, sql) {
+  const { channel } = context;
+  return inCommand(channel, async () => {
+    await channel.write(withCommand(COMMAND.STMT_PREPARE, Buffer.from(sql, "utf8")));
+    return readPrepareAnswer(channel);
+  });
+}
+function execute(context, statement, params) {
+  const { channel, settings, limits } = context;
+  const payload = encodeExecute(statement.id, params);
+  return inCommand(channel, async () => {
+    await channel.write(payload);
+    return readResponse(channel, (row, columns) => decodeBinaryRow(row, columns, settings), limits);
+  });
+}
+function closeStatement(context, statementId) {
+  const body = Buffer.alloc(4);
+  body.writeUInt32LE(statementId);
+  return inCommand(context.channel, async () => {
+    await context.channel.write(withCommand(COMMAND.STMT_CLOSE, body));
+    return success(undefined);
+  });
+}
+
+// src/transport/socket.ts
+var import_node_dns = require("node:dns");
+var import_node_net4 = require("node:net");
+var import_node_tls = require("node:tls");
+var KEEPALIVE_DELAY_MS = 30000;
+var CERTIFICATE_ERRORS = new Set([
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "CERT_HAS_EXPIRED",
+  "CERT_NOT_YET_VALID",
+  "CERT_SIGNATURE_FAILURE",
+  "CERT_UNTRUSTED",
+  "CERT_REJECTED",
+  "CERT_REVOKED",
+  "CERT_CHAIN_TOO_LONG",
+  "INVALID_CA",
+  "INVALID_PURPOSE",
+  "HOSTNAME_MISMATCH",
+  "ERR_TLS_CERT_ALTNAME_INVALID"
+]);
+var NETWORK_LOSS = new Set(["ECONNRESET", "EPIPE", "ECONNABORTED"]);
+function errorCode(error) {
+  const code = error?.code;
+  return typeof code === "string" && /^[A-Z0-9_]{1,64}$/.test(code) ? code : "unknown";
+}
+function mapSocketError(error) {
+  if (error instanceof DriverError)
+    return error;
+  return new DriverError("CONNECT_FAILED", `could not reach the database server (${errorCode(error)})`, {
+    retryable: true
+  });
+}
+function mapConnectionLoss(error) {
+  if (error instanceof DriverError)
+    return error;
+  return new DriverError("CONNECTION_LOST", `the connection to the database server was lost (${errorCode(error)})`, {
+    retryable: true
+  });
+}
+function mapTlsError(error) {
+  if (error instanceof DriverError)
+    return error;
+  const code = errorCode(error);
+  if (CERTIFICATE_ERRORS.has(code)) {
+    return new DriverError("TLS_CERT_INVALID", `the database server certificate was rejected (${code}); for a self-signed certificate use ` + "sslmode=verify-ca with sslrootcert=<CA file>");
+  }
+  if (NETWORK_LOSS.has(code))
+    return mapSocketError(error);
+  return new DriverError("TLS_UNAVAILABLE", `TLS negotiation with the database server failed (${code})`);
+}
+function ignoreError() {}
+function resolveLoopback(host, base) {
+  const lookup = createLoopbackLookup(base ?? import_node_dns.lookup);
+  return new Promise((resolve, reject) => {
+    lookup(host, { all: true }, (error, addresses) => {
+      if (error)
+        return reject(error);
+      const list = Array.isArray(addresses) ? addresses : [];
+      const ordered = [...list].sort((left, right) => left.family - right.family);
+      resolve(ordered.map((entry) => entry.address));
+    });
+  });
+}
+async function targets(options) {
+  const { endpoint } = options;
+  if (endpoint.kind === "socket")
+    return [{ path: endpoint.path }];
+  if (!options.loopbackOnly || import_node_net4.isIP(endpoint.host) !== 0)
+    return [{ host: endpoint.host, port: endpoint.port }];
+  const addresses = await resolveLoopback(endpoint.host, options.lookup);
+  return addresses.map((host) => ({ host, port: endpoint.port }));
+}
+function connectOne(target, track) {
+  const socket = track(new import_node_net4.Socket);
+  socket.on("error", ignoreError);
+  if (socket.destroyed)
+    return Promise.reject(new DriverError("CONNECT_FAILED", "connection attempt abandoned"));
+  return new Promise((resolve, reject) => {
+    const onError = (error) => reject(mapSocketError(error));
+    socket.once("error", onError);
+    socket.connect(target, () => {
+      socket.off("error", onError);
+      socket.setNoDelay(true);
+      socket.setKeepAlive(true, KEEPALIVE_DELAY_MS);
+      resolve(socket);
+    });
+  });
+}
+async function openSocket(options) {
+  const list = await targets(options).catch((error) => {
+    throw mapSocketError(error);
+  });
+  let lastError = mapSocketError(new Error("no address"));
+  for (const target of list) {
+    try {
+      return await connectOne(target, options.track);
+    } catch (error) {
+      lastError = mapSocketError(error);
+    }
+  }
+  throw lastError;
+}
+function identityError(secure, identityHost) {
+  if (identityHost === null)
+    return null;
+  const mismatch = import_node_tls.checkServerIdentity(identityHost, secure.getPeerCertificate());
+  return mismatch === undefined ? null : mapTlsError(mismatch);
+}
+function upgradeToTls(socket, options, track, identityHost) {
+  return new Promise((resolve, reject) => {
+    const secure = track(import_node_tls.connect({ ...options, socket }));
+    secure.on("error", ignoreError);
+    const onError = (error) => reject(mapTlsError(error));
+    const onClose = () => reject(new DriverError("CONNECT_FAILED", "the database server closed the connection during TLS", { retryable: true }));
+    secure.once("error", onError);
+    secure.once("close", onClose);
+    secure.once("secureConnect", () => {
+      secure.off("error", onError);
+      secure.off("close", onClose);
+      const error = identityError(secure, identityHost);
+      if (error === null)
+        return resolve(secure);
+      secure.destroy();
+      reject(error);
+    });
+  });
+}
+
+// src/mysql/auth/caching-sha2.ts
+var import_node_crypto2 = require("node:crypto");
+
+// src/mysql/auth/rsa.ts
+var import_node_crypto = require("node:crypto");
+
+// src/mysql/auth/xor.ts
+function xorWith(data, key) {
+  if (key.length === 0)
+    throw new RangeError("xorWith needs a non-empty key");
+  const out = Buffer.alloc(data.length);
+  for (let index = 0;index < data.length; index += 1) {
+    out[index] = (data[index] ?? 0) ^ (key[index % key.length] ?? 0);
+  }
+  return out;
+}
+
+// src/mysql/auth/rsa.ts
+function encryptPasswordRsa(password, nonce, publicKeyPem) {
+  const plain = xorWith(Buffer.from(`${password}\x00`, "utf8"), nonce);
+  try {
+    return import_node_crypto.publicEncrypt({ key: publicKeyPem, padding: import_node_crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha1" }, plain);
+  } catch {
+    throw protocolError("the server sent an unusable RSA public key");
+  }
+}
+
+// src/mysql/auth/caching-sha2.ts
+var CACHING_SHA2 = "caching_sha2_password";
+var FAST_AUTH_SUCCESS = 3;
+var PERFORM_FULL_AUTH = 4;
+var REQUEST_PUBLIC_KEY = 2;
+var FULL_AUTH_REFUSED = "the server has no cached credential for this user (its caching_sha2_password cache is empty after a " + "restart or FLUSH PRIVILEGES), so it asks for the password itself, which OrvexORM only sends over verified " + "TLS, a local socket or a local TCP connection; use sslmode=verify-ca with sslrootcert=<CA file> " + "(or verify-full) to fix this for good";
+function sha256(...parts) {
+  const hash = import_node_crypto2.createHash("sha256");
+  for (const part of parts)
+    hash.update(part);
+  return hash.digest();
+}
+function cachingSha2Scramble(password, nonce) {
+  if (password === "")
+    return Buffer.alloc(0);
+  const stage1 = sha256(Buffer.from(password, "utf8"));
+  return xorWith(stage1, sha256(sha256(stage1), nonce));
+}
+function startCachingSha2(context, nonce) {
+  let step = "scrambled";
+  let method = `${CACHING_SHA2}/fast`;
+  const fullAuth = () => {
+    if (context.secureTransport) {
+      step = "done";
+      method = `${CACHING_SHA2}/full-clear`;
+      return Buffer.from(`${context.password()}\x00`, "utf8");
+    }
+    if (context.rsaAllowed) {
+      step = "awaiting-key";
+      return Buffer.from([REQUEST_PUBLIC_KEY]);
+    }
+    throw new DriverError("AUTH_UNSUPPORTED", FULL_AUTH_REFUSED);
+  };
+  const onScrambled = (data) => {
+    if (data.length === 1 && data[0] === FAST_AUTH_SUCCESS) {
+      step = "done";
+      return null;
+    }
+    if (data.length === 1 && data[0] === PERFORM_FULL_AUTH)
+      return fullAuth();
+    throw protocolError("unexpected caching_sha2_password status");
+  };
+  return {
+    plugin: CACHING_SHA2,
+    initialResponse: cachingSha2Scramble(context.password(), nonce),
+    method: () => method,
+    onMoreData(data) {
+      if (step === "scrambled")
+        return onScrambled(data);
+      if (step === "awaiting-key") {
+        step = "done";
+        method = `${CACHING_SHA2}/full-rsa`;
+        return encryptPasswordRsa(context.password(), nonce, data);
+      }
+      throw protocolError("unexpected caching_sha2_password data");
+    }
+  };
+}
+
+// src/mysql/auth/native-password.ts
+var import_node_crypto3 = require("node:crypto");
+function sha1(...parts) {
+  const hash = import_node_crypto3.createHash("sha1");
+  for (const part of parts)
+    hash.update(part);
+  return hash.digest();
+}
+function nativePasswordScramble(password, nonce) {
+  if (password === "")
+    return Buffer.alloc(0);
+  const stage1 = sha1(Buffer.from(password, "utf8"));
+  return xorWith(stage1, sha1(nonce, sha1(stage1)));
+}
+
+// src/mysql/auth/index.ts
+var NATIVE_PASSWORD = "mysql_native_password";
+var SUPPORTED_PLUGINS = new Set([NATIVE_PASSWORD, CACHING_SHA2]);
+function startNative(context, nonce) {
+  return {
+    plugin: NATIVE_PASSWORD,
+    initialResponse: nativePasswordScramble(context.password(), nonce),
+    method: () => NATIVE_PASSWORD,
+    onMoreData() {
+      throw protocolError("unexpected mysql_native_password data");
+    }
+  };
+}
+function describePlugin(plugin) {
+  return /^[a-z0-9_]{1,64}$/i.test(plugin) ? plugin : "an unknown plugin";
+}
+var SWITCH_HINT = {
+  mysql: "switch the user to caching_sha2_password: ALTER USER ... IDENTIFIED WITH caching_sha2_password BY '...'",
+  mariadb: "switch the user to mysql_native_password: ALTER USER ... IDENTIFIED VIA mysql_native_password USING PASSWORD('...')"
+};
+function unsupportedPlugin(plugin, flavor) {
+  return new DriverError("AUTH_UNSUPPORTED", `the database user authenticates with ${describePlugin(plugin)}, which OrvexORM does not support; ` + SWITCH_HINT[flavor]);
+}
+function startAuth(plugin, context, nonce) {
+  if (!SUPPORTED_PLUGINS.has(plugin))
+    throw unsupportedPlugin(plugin, context.flavor);
+  if (nonce.length !== NONCE_BYTES)
+    throw protocolError("the server scramble is not 20 bytes long");
+  if (plugin === NATIVE_PASSWORD)
+    return startNative(context, nonce);
+  return startCachingSha2(context, nonce);
+}
+
+// src/mysql/auth-flow.ts
+var OLD_PASSWORD_PLUGIN = "mysql_old_password";
+function stripTrailingNul(bytes) {
+  return bytes.length > 0 && bytes[bytes.length - 1] === 0 ? bytes.subarray(0, -1) : bytes;
+}
+function switchedExchange(packet, context) {
+  if (packet.length === 1)
+    throw unsupportedPlugin(OLD_PASSWORD_PLUGIN, context.flavor);
+  const reader = new PacketReader(packet);
+  reader.u8();
+  const plugin = reader.nulString();
+  return startAuth(plugin, context, stripTrailingNul(reader.rest()));
+}
+async function authenticate(channel, first, context) {
+  let exchange = first;
+  let switched = false;
+  for (;; ) {
+    const packet = await channel.read();
+    const kind = packet[0];
+    if (kind === PACKET.OK)
+      return exchange.method();
+    if (kind === PACKET.ERR)
+      throw connectError(parseErrPacket(packet));
+    if (kind === PACKET.AUTH_SWITCH) {
+      if (switched)
+        throw protocolError("second authentication switch request");
+      switched = true;
+      exchange = switchedExchange(packet, context);
+      await channel.write(exchange.initialResponse);
+    } else if (kind === PACKET.AUTH_MORE_DATA) {
+      const reply = exchange.onMoreData(packet.subarray(1));
+      if (reply !== null)
+        await channel.write(reply);
+    } else {
+      throw protocolError("unexpected packet during authentication");
+    }
+  }
+}
+
+// src/transport/byte-queue.ts
+var COMPACT_AFTER = 1024;
+
+class ByteQueue {
+  chunks = [];
+  head = 0;
+  total = 0;
+  get length() {
+    return this.total;
+  }
+  push(chunk) {
+    if (chunk.length === 0)
+      return;
+    this.chunks.push(chunk);
+    this.total += chunk.length;
+  }
+  peek(count) {
+    const first = this.chunks[this.head];
+    if (first !== undefined && first.length >= count)
+      return first.subarray(0, count);
+    let end = this.head;
+    let gathered = 0;
+    while (gathered < count && end < this.chunks.length) {
+      gathered += this.chunks[end]?.length ?? 0;
+      end += 1;
+    }
+    const merged = Buffer.concat(this.chunks.slice(this.head, end), gathered);
+    this.chunks.splice(this.head, end - this.head, merged);
+    return merged.subarray(0, count);
+  }
+  take(count) {
+    const out = [];
+    let missing = count;
+    while (missing > 0) {
+      const chunk = this.chunks[this.head];
+      if (chunk === undefined)
+        break;
+      if (chunk.length <= missing) {
+        out.push(chunk);
+        this.head += 1;
+        missing -= chunk.length;
+      } else {
+        out.push(chunk.subarray(0, missing));
+        this.chunks[this.head] = chunk.subarray(missing);
+        missing = 0;
+      }
+    }
+    this.total -= count - missing;
+    this.compact();
+    return out.length === 1 && out[0] !== undefined ? out[0] : Buffer.concat(out, count - missing);
+  }
+  compact() {
+    if (this.head === this.chunks.length) {
+      this.chunks = [];
+      this.head = 0;
+    } else if (this.head >= COMPACT_AFTER) {
+      this.chunks = this.chunks.slice(this.head);
+      this.head = 0;
+    }
+  }
+}
+
+// src/mysql/framing.ts
+var MAX_FRAME_PAYLOAD = 16777215;
+var DEFAULT_MAX_PACKET_BYTES = 64 * 1024 * 1024;
+var HANDSHAKE_MAX_PACKET_BYTES = 64 * 1024;
+var HEADER_BYTES = 4;
+var SEQUENCE_MODULO = 256;
+
+class MysqlFramer {
+  maxPacketBytes;
+  queue = new ByteQueue;
+  sequence = 0;
+  parts = [];
+  partsLength = 0;
+  constructor(maxPacketBytes = DEFAULT_MAX_PACKET_BYTES) {
+    this.maxPacketBytes = maxPacketBytes;
+  }
+  setMaxPacketBytes(bytes) {
+    this.maxPacketBytes = bytes;
+  }
+  get buffered() {
+    return this.queue.length + this.partsLength;
+  }
+  resetSequence() {
+    this.sequence = 0;
+  }
+  nextSequence() {
+    const current = this.sequence;
+    this.sequence = (this.sequence + 1) % SEQUENCE_MODULO;
+    return current;
+  }
+  push(chunk) {
+    this.queue.push(chunk);
+    const payloads = [];
+    for (let payload = this.nextPayload();payload !== null; payload = this.nextPayload())
+      payloads.push(payload);
+    return payloads;
+  }
+  nextPayload() {
+    while (this.queue.length >= HEADER_BYTES) {
+      const header = this.queue.peek(HEADER_BYTES);
+      const length = header.readUIntLE(0, 3);
+      if (this.partsLength + length > this.maxPacketBytes)
+        throw protocolError("packet larger than maxPacketBytes");
+      if (this.queue.length < HEADER_BYTES + length)
+        return null;
+      const seq = header[3];
+      if (seq !== this.sequence)
+        throw protocolError("packet out of sequence");
+      this.nextSequence();
+      this.queue.take(HEADER_BYTES);
+      const frame = this.queue.take(length);
+      if (length === MAX_FRAME_PAYLOAD) {
+        this.parts.push(frame);
+        this.partsLength += length;
+        continue;
+      }
+      return this.complete(frame);
+    }
+    return null;
+  }
+  complete(last) {
+    if (this.parts.length === 0)
+      return last;
+    const payload = Buffer.concat([...this.parts, last], this.partsLength + last.length);
+    this.parts = [];
+    this.partsLength = 0;
+    return payload;
+  }
+  encode(payload) {
+    const frames = [];
+    let offset = 0;
+    for (;; ) {
+      const length = Math.min(MAX_FRAME_PAYLOAD, payload.length - offset);
+      const header = Buffer.alloc(HEADER_BYTES);
+      header.writeUIntLE(length, 0, 3);
+      header[3] = this.nextSequence();
+      frames.push(header, payload.subarray(offset, offset + length));
+      offset += length;
+      if (length < MAX_FRAME_PAYLOAD)
+        return Buffer.concat(frames);
+    }
+  }
+}
+
+// src/mysql/channel.ts
+var MAX_READY_BYTES = DEFAULT_MAX_PACKET_BYTES;
+function idlePacketError(payload) {
+  if (payload[0] !== PACKET.ERR)
+    return protocolError("unsolicited packet from an idle connection");
+  try {
+    const error = parseErrPacket(payload);
+    return new DriverError("CONNECTION_LOST", `the database server closed the connection (server error ${error.errno})`, {
+      dbCode: error.errno,
+      dbMessage: error.message,
+      retryable: true
+    });
+  } catch {
+    return protocolError("unsolicited packet from an idle connection");
+  }
+}
+
+class PacketChannel {
+  framer;
+  socket = null;
+  ready = [];
+  readyBytes = 0;
+  waiter = null;
+  failure = null;
+  busy = true;
+  constructor(framer) {
+    this.framer = framer;
+  }
+  onData = (chunk) => {
+    try {
+      for (const payload of this.framer.push(chunk))
+        this.deliver(payload);
+    } catch (error) {
+      this.abort(error instanceof DriverError ? error : protocolError("undecodable packet"));
+    }
+  };
+  onError = (error) => {
+    this.fail(mapConnectionLoss(error));
+  };
+  onClose = () => {
+    this.fail(new DriverError("CONNECTION_LOST", "the database server closed the connection", { retryable: true }));
+  };
+  deliver(payload) {
+    const waiter = this.waiter;
+    this.waiter = null;
+    if (waiter) {
+      waiter.resolve(payload);
+      return;
+    }
+    if (!this.busy)
+      throw idlePacketError(payload);
+    if (this.readyBytes + payload.length > MAX_READY_BYTES)
+      throw protocolError("too much unread data");
+    this.ready.push(payload);
+    this.readyBytes += payload.length;
+  }
+  fail(error) {
+    this.failure ??= error;
+    const waiter = this.waiter;
+    this.waiter = null;
+    waiter?.reject(this.failure);
+  }
+  get isOpen() {
+    return this.failure === null;
+  }
+  abort(error) {
+    this.fail(error);
+    this.socket?.destroy();
+  }
+  attach(socket) {
+    this.socket = socket;
+    socket.on("data", this.onData);
+    socket.on("error", this.onError);
+    socket.on("close", this.onClose);
+  }
+  detach() {
+    const socket = this.socket;
+    if (socket === null)
+      throw new DriverError("INTERNAL_ERROR", "packet channel has no socket");
+    if (this.failure)
+      throw this.failure;
+    if (this.ready.length > 0 || this.framer.buffered > 0) {
+      throw protocolError("clear-text data received after the TLS request");
+    }
+    socket.off("data", this.onData);
+    socket.off("error", this.onError);
+    socket.off("close", this.onClose);
+    socket.pause();
+    this.socket = null;
+    return socket;
+  }
+  beginCommand() {
+    if (this.failure)
+      throw this.failure;
+    if (this.ready.length > 0) {
+      const error = protocolError("unread packet before a new command");
+      this.abort(error);
+      throw error;
+    }
+    this.busy = true;
+    this.framer.resetSequence();
+  }
+  endCommand() {
+    this.busy = false;
+    this.framer.resetSequence();
+  }
+  read() {
+    const next = this.ready.shift();
+    if (next !== undefined) {
+      this.readyBytes -= next.length;
+      return Promise.resolve(next);
+    }
+    if (this.failure)
+      return Promise.reject(this.failure);
+    if (this.waiter)
+      return Promise.reject(new DriverError("INTERNAL_ERROR", "concurrent reads on one connection"));
+    return new Promise((resolve, reject) => {
+      this.waiter = { resolve, reject };
+    });
+  }
+  write(payload) {
+    const socket = this.socket;
+    if (this.failure)
+      return Promise.reject(this.failure);
+    if (socket === null)
+      return Promise.reject(new DriverError("INTERNAL_ERROR", "packet channel has no socket"));
+    const frames = this.framer.encode(payload);
+    return new Promise((resolve, reject) => {
+      socket.write(frames, (error) => error ? reject(mapConnectionLoss(error)) : resolve());
+    });
+  }
+  resetSequence() {
+    this.framer.resetSequence();
+  }
+}
+
+// src/mysql/handshake.ts
+var NONCE_PART1_BYTES = 8;
+var MIN_NONCE_PART2_BYTES = 13;
+var RESERVED_BYTES = 10;
+var DEFAULT_AUTH_PLUGIN = "mysql_native_password";
+var REQUIRED_SERVER = CAPABILITIES.PROTOCOL_41 | CAPABILITIES.SECURE_CONNECTION | CAPABILITIES.PLUGIN_AUTH | CAPABILITIES.DEPRECATE_EOF;
+var ALWAYS = REQUIRED_SERVER | CAPABILITIES.PLUGIN_AUTH_LENENC_DATA | CAPABILITIES.TRANSACTIONS | CAPABILITIES.FOUND_ROWS;
+function stripTrailingNul2(bytes) {
+  return bytes.length > 0 && bytes[bytes.length - 1] === 0 ? bytes.subarray(0, -1) : bytes;
+}
+function versionAndFlavor(raw) {
+  const flavor = raw.includes("MariaDB") ? "mariadb" : "mysql";
+  const prefixed = flavor === "mariadb" && raw.startsWith(MARIADB_VERSION_PREFIX);
+  return { serverVersion: prefixed ? raw.slice(MARIADB_VERSION_PREFIX.length) : raw, flavor };
+}
+function greetingError(payload, options) {
+  const error = parseErrPacket(payload);
+  return options.encrypted ? untrustedGreetingError(error) : connectError(error);
+}
+function parseGreeting(payload, options = { encrypted: false }) {
+  if (payload[0] === PACKET.ERR)
+    throw greetingError(payload, options);
+  const reader = new PacketReader(payload);
+  if (reader.u8() !== PROTOCOL_VERSION)
+    throw protocolError("unsupported handshake protocol version");
+  const { serverVersion, flavor } = versionAndFlavor(reader.nulString());
+  const connectionId = reader.u32();
+  const part1 = reader.bytes(NONCE_PART1_BYTES);
+  reader.skip(1);
+  const capsLow = reader.u16();
+  reader.skip(1 + 2);
+  const capabilities = (capsLow | reader.u16() << 16) >>> 0;
+  const nonceLength = reader.u8();
+  reader.skip(RESERVED_BYTES);
+  const part2 = reader.bytes(Math.max(MIN_NONCE_PART2_BYTES, nonceLength - NONCE_PART1_BYTES));
+  const plugin = reader.atEnd() ? DEFAULT_AUTH_PLUGIN : reader.nulBytesOrRest().toString("utf8");
+  const nonce = Buffer.concat([part1, stripTrailingNul2(part2)]);
+  if (nonce.length !== NONCE_BYTES)
+    throw protocolError("the server scramble is not 20 bytes long");
+  return { serverVersion, flavor, connectionId, capabilities, nonce, authPlugin: plugin };
+}
+var MINIMUM_VERSION = { mysql: [8, 0], mariadb: [10, 4] };
+var UNSUPPORTED_SERVER = "this database server version is not supported: OrvexORM needs MySQL 8.0 or MariaDB 10.4";
+function majorMinor(serverVersion) {
+  const match = /^(\d{1,4})\.(\d{1,4})\./.exec(serverVersion);
+  return match ? [Number(match[1]), Number(match[2])] : null;
+}
+function assertSupportedServer(greeting) {
+  const version = majorMinor(greeting.serverVersion);
+  const [minMajor, minMinor] = MINIMUM_VERSION[greeting.flavor];
+  const supported = version !== null && (version[0] > minMajor || version[0] === minMajor && version[1] >= minMinor);
+  if (!supported) {
+    throw new DriverError("CONNECT_FAILED", `${UNSUPPORTED_SERVER} or later`, { retryable: false });
+  }
+}
+function clientCapabilities(serverCaps, needs) {
+  if ((serverCaps & REQUIRED_SERVER) !== REQUIRED_SERVER) {
+    throw protocolError("the server lacks a required capability (MySQL 8.0 or MariaDB 10.4 or later is needed)");
+  }
+  let caps = ALWAYS;
+  if (needs.database)
+    caps |= CAPABILITIES.CONNECT_WITH_DB;
+  if (needs.tls)
+    caps |= CAPABILITIES.SSL;
+  return caps >>> 0;
+}
+function charsetFor(flavor) {
+  return CHARSET_UTF8MB4[flavor];
+}
+function fixedHead(capabilities, charset) {
+  return new PacketWriter().u32(capabilities).u32(CLIENT_MAX_PACKET_SIZE).u8(charset).zeros(HANDSHAKE_FILLER_BYTES);
+}
+function buildSslRequest(capabilities, charset) {
+  return fixedHead(capabilities, charset).toBuffer();
+}
+function buildHandshakeResponse(response) {
+  const writer = fixedHead(response.capabilities, response.charset).nulString(response.user).lenencBytes(response.authResponse);
+  if (response.capabilities & CAPABILITIES.CONNECT_WITH_DB)
+    writer.nulString(response.database ?? "");
+  return writer.nulString(response.authPlugin).toBuffer();
+}
+
+// src/mysql/connect.ts
+var TLS_UNAVAILABLE = "the database server does not offer TLS, which this connection requires; enable TLS on the server " + "(ssl_cert and ssl_key), or connect through localhost";
+function authContext(params, encrypted2, flavor) {
+  const viaSocket = params.endpoint.kind === "socket";
+  return {
+    password: params.password,
+    secureTransport: viaSocket || encrypted2 && params.tls.verified,
+    rsaAllowed: !viaSocket && params.tls.local,
+    flavor
+  };
+}
+async function secure(channel, params, sslRequest, track) {
+  const { endpoint } = params;
+  if (endpoint.kind !== "tcp")
+    throw new DriverError("INTERNAL_ERROR", "TLS requested on a local socket");
+  await channel.write(sslRequest);
+  const plain = channel.detach();
+  const policy = params.tls;
+  const options = tlsConnectOptions(policy, endpoint.host, params.ca);
+  const identityHost = policy.mode === "verify-full" ? endpoint.host : null;
+  const tlsSocket = await upgradeToTls(plain, options, track, identityHost);
+  channel.attach(tlsSocket);
+  return tlsSocket;
+}
+async function establish(params, track) {
+  const maxPacketBytes = params.maxPacketBytes ?? DEFAULT_MAX_PACKET_BYTES;
+  const framer = new MysqlFramer(Math.min(HANDSHAKE_MAX_PACKET_BYTES, maxPacketBytes));
+  const channel = new PacketChannel(framer);
+  let socket = await openSocket({
+    endpoint: params.endpoint,
+    loopbackOnly: params.tls.peerCheck === "loopback",
+    lookup: params.lookup,
+    track
+  });
+  if (params.tls.peerCheck === "loopback")
+    assertLoopbackPeer(socket.remoteAddress);
+  channel.attach(socket);
+  const encrypted2 = params.tls.mode !== "none";
+  const greeting = parseGreeting(await channel.read(), { encrypted: encrypted2 });
+  assertSupportedServer(greeting);
+  if (encrypted2 && (greeting.capabilities & CAPABILITIES.SSL) === 0)
+    throw new DriverError("TLS_UNAVAILABLE", TLS_UNAVAILABLE);
+  const capabilities = clientCapabilities(greeting.capabilities, {
+    tls: encrypted2,
+    database: params.database !== null
+  });
+  const charset = charsetFor(greeting.flavor);
+  if (encrypted2)
+    socket = await secure(channel, params, buildSslRequest(capabilities, charset), track);
+  const context = authContext(params, encrypted2, greeting.flavor);
+  const plugin = SUPPORTED_PLUGINS.has(greeting.authPlugin) ? greeting.authPlugin : NATIVE_PASSWORD;
+  const exchange = startAuth(plugin, context, greeting.nonce);
+  await channel.write(buildHandshakeResponse({
+    capabilities,
+    charset,
+    user: params.user,
+    authResponse: exchange.initialResponse,
+    database: params.database,
+    authPlugin: exchange.plugin
+  }));
+  const authMethod = await authenticate(channel, exchange, context);
+  framer.setMaxPacketBytes(maxPacketBytes);
+  channel.endCommand();
+  return { socket, channel, greeting, tls: encrypted2, authMethod };
+}
+
+// src/mysql/query-result.ts
+function toQueryResult(sql, response, withColumns) {
+  if (response.kind === "ok") {
+    const { ok: ok2 } = response;
+    const insertId = ok2.insertId === 0 ? null : ok2.insertId;
+    return {
+      rows: [],
+      affectedRows: ok2.affectedRows,
+      changedRows: changedRows(sql, ok2),
+      insertId,
+      warnings: ok2.warnings
+    };
+  }
+  const result = {
+    rows: response.rows,
+    affectedRows: 0,
+    changedRows: 0,
+    insertId: null,
+    warnings: response.end.warnings
+  };
+  if (withColumns)
+    result.columns = response.columns.map((column) => column.name);
+  return result;
+}
+
+// src/protocol/lru.ts
+class LruCache {
+  capacity;
+  onEvict;
+  entries = new Map;
+  constructor(capacity, onEvict) {
+    this.capacity = capacity;
+    this.onEvict = onEvict;
+    if (!Number.isInteger(capacity) || capacity < 1)
+      throw new RangeError("LRU capacity must be a positive integer");
+  }
+  get size() {
+    return this.entries.size;
+  }
+  get(key) {
+    const value = this.entries.get(key);
+    if (value === undefined)
+      return;
+    this.entries.delete(key);
+    this.entries.set(key, value);
+    return value;
+  }
+  set(key, value) {
+    const previous = this.entries.get(key);
+    this.entries.delete(key);
+    if (previous !== undefined)
+      this.onEvict(previous, key);
+    this.entries.set(key, value);
+    while (this.entries.size > this.capacity)
+      this.evictOldest();
+  }
+  delete(key) {
+    return this.entries.delete(key);
+  }
+  clear() {
+    this.entries.clear();
+  }
+  evictOldest() {
+    const oldest = this.entries.keys().next();
+    if (oldest.done)
+      return;
+    const value = this.entries.get(oldest.value);
+    this.entries.delete(oldest.value);
+    this.onEvict(value, oldest.value);
+  }
+}
+
+// src/mysql/statements.ts
+var DEFAULT_STATEMENT_CACHE_SIZE = 64;
+var NEED_REPREPARE = 1615;
+function checkParamCount(statement, params) {
+  if (statement.paramCount !== params.length) {
+    throw new DriverError("PARAMS_INVALID", `the statement has ${statement.paramCount} placeholders but ${params.length} params were given`);
+  }
+}
+function needsReprepare(error) {
+  return error instanceof DriverError && error.details.dbCode === NEED_REPREPARE;
+}
+
+class StatementCache {
+  cache;
+  toClose = [];
+  constructor(size = DEFAULT_STATEMENT_CACHE_SIZE) {
+    this.cache = new LruCache(size, (statement) => {
+      this.toClose = [...this.toClose, statement.id];
+    });
+  }
+  async flushCloses(context, signal) {
+    for (;; ) {
+      const [id, ...rest] = this.toClose;
+      if (id === undefined)
+        return;
+      signal.throwIfAborted();
+      this.toClose = rest;
+      await closeStatement(context, id);
+    }
+  }
+  async statementFor(context, sql, signal) {
+    const cached = this.cache.get(sql);
+    if (cached !== undefined)
+      return cached;
+    signal.throwIfAborted();
+    const statement = await prepare(context, sql);
+    this.cache.set(sql, statement);
+    await this.flushCloses(context, signal);
+    return statement;
+  }
+  executeChecked(context, statement, params, signal) {
+    checkParamCount(statement, params);
+    signal.throwIfAborted();
+    return execute(context, statement, params);
+  }
+  async run(context, sql, params, signal) {
+    await this.flushCloses(context, signal);
+    const statement = await this.statementFor(context, sql, signal);
+    try {
+      return await this.executeChecked(context, statement, params, signal);
+    } catch (error) {
+      if (!needsReprepare(error))
+        throw error;
+      this.cache.delete(sql);
+      signal.throwIfAborted();
+      await closeStatement(context, statement.id);
+      const fresh = await this.statementFor(context, sql, signal);
+      return this.executeChecked(context, fresh, params, signal);
+    }
+  }
+  clear() {
+    this.cache.clear();
+    this.toClose = [];
+  }
+}
+
+// src/mysql/connection.ts
+var UNEXPECTED_MESSAGE3 = "unexpected error while opening the database connection";
+function commandTimeoutError(timeoutMs) {
+  return new DriverError("CONNECTION_LOST", `the database server did not answer within ${timeoutMs} ms`, {
+    retryable: true
+  });
+}
+var DEFAULT_CANCEL_GRACE_MS = 5000;
+var CONNECTION_ID_SQL = "SELECT CONNECTION_ID()";
+var CONNECTION_ID_COLUMN = "CONNECTION_ID()";
+var BUSY_MESSAGE = "the connection is already running a command";
+function defaultResults() {
+  const { timezone, maxRows, maxResultBytes } = DEFAULT_OPTIONS;
+  return { timezone, maxRows, maxResultBytes };
+}
+function queryTimeoutError(timeoutMs) {
+  return new DriverError("QUERY_TIMEOUT", `query timed out after ${timeoutMs} ms`, { retryable: true });
+}
+function delay(ms, value) {
+  let timer;
+  const promise = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(value), ms);
+  });
+  return { promise, cancel: () => clearTimeout(timer) };
+}
+
+class MysqlConnection {
+  commandTimeoutMs;
+  socket;
+  channel;
+  context;
+  statements;
+  cancelGraceMs;
+  current = "idle";
+  idleWaiters = [];
+  status = SERVER_STATUS.AUTOCOMMIT;
+  resultBytes = 0;
+  serverVersion;
+  flavor;
+  threadId;
+  tls;
+  authMethod;
+  constructor(established, commandTimeoutMs, options = {}) {
+    this.commandTimeoutMs = commandTimeoutMs;
+    this.socket = established.socket;
+    this.channel = established.channel;
+    this.serverVersion = established.greeting.serverVersion;
+    this.flavor = established.greeting.flavor;
+    this.threadId = established.greeting.connectionId;
+    this.tls = established.tls;
+    this.authMethod = established.authMethod;
+    const results = options.results ?? defaultResults();
+    this.context = { channel: this.channel, settings: { timezone: results.timezone }, limits: results };
+    this.statements = new StatementCache(options.statementCacheSize);
+    this.cancelGraceMs = options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS;
+  }
+  get state() {
+    return this.current;
+  }
+  get isOpen() {
+    return this.current !== "closed" && this.channel.isOpen;
+  }
+  get holdsTransaction() {
+    const inTransaction = (this.status & SERVER_STATUS.IN_TRANSACTION) !== 0;
+    return inTransaction || (this.status & SERVER_STATUS.AUTOCOMMIT) === 0;
+  }
+  get lastResultBytes() {
+    return this.resultBytes;
+  }
+  get connectionId() {
+    return this.threadId ?? 0;
+  }
+  async readThreadId() {
+    const { rows } = await this.query(CONNECTION_ID_SQL);
+    const id = rows[0]?.[CONNECTION_ID_COLUMN];
+    this.threadId = typeof id === "number" ? id : null;
+  }
+  idle() {
+    if (this.current === "idle")
+      return Promise.resolve(true);
+    if (this.current === "closed")
+      return Promise.resolve(false);
+    return new Promise((resolve) => this.idleWaiters.push(resolve));
+  }
+  settle(reusable) {
+    const waiters = this.idleWaiters;
+    this.idleWaiters = [];
+    for (const resolve of waiters)
+      resolve(reusable);
+  }
+  claim() {
+    if (this.current === "closed") {
+      throw new DriverError("CONNECTION_LOST", "the database connection is closed", { retryable: true });
+    }
+    if (this.current !== "idle")
+      throw new DriverError("INTERNAL_ERROR", BUSY_MESSAGE);
+    this.current = "busy";
+  }
+  release() {
+    if (this.current === "closed")
+      return;
+    if (!this.channel.isOpen) {
+      this.markClosed();
+      return;
+    }
+    this.current = "idle";
+    this.settle(true);
+  }
+  markClosed() {
+    this.current = "closed";
+    this.statements.clear();
+    this.socket.destroy();
+    this.settle(false);
+  }
+  async withDeadline(command) {
+    let timer;
+    const deadline = new Promise((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const error = commandTimeoutError(this.commandTimeoutMs);
+        this.channel.abort(error);
+        reject(error);
+      }, this.commandTimeoutMs);
+    });
+    try {
+      return await Promise.race([command, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  async exchange(payload) {
+    await this.channel.write(payload);
+    return this.channel.read();
+  }
+  async ping() {
+    this.claim();
+    try {
+      this.channel.beginCommand();
+      const reply = await this.withDeadline(this.exchange(Buffer.from([COMMAND.PING])));
+      this.channel.endCommand();
+      if (reply[0] === PACKET.ERR) {
+        const error = parseErrPacket(reply);
+        throw new DriverError("DB_ERROR", `ping failed (server error ${error.errno})`, {
+          dbCode: error.errno,
+          dbMessage: error.message
+        });
+      }
+      this.status = parseOkPacket(reply).statusFlags;
+    } finally {
+      this.release();
+    }
+  }
+  async query(sql, params = [], options = {}) {
+    this.claim();
+    const stop = new AbortController;
+    const work = this.run(sql, params, options, stop.signal);
+    const timeoutMs = options.timeoutMs ?? 0;
+    if (timeoutMs <= 0) {
+      try {
+        return await work;
+      } finally {
+        this.release();
+      }
+    }
+    return this.withQueryTimeout(work, timeoutMs, stop, options.canceller);
+  }
+  async run(sql, params, options, signal) {
+    const context = options.limits === undefined ? this.context : { ...this.context, limits: options.limits };
+    const response = params.length === 0 ? await runText(context, sql) : await this.statements.run(context, sql, params, signal);
+    this.remember(response);
+    return toQueryResult(sql, response, options.columns === true);
+  }
+  remember(response) {
+    const end = response.kind === "ok" ? response.ok : response.end;
+    this.status = end.statusFlags;
+    this.resultBytes = response.kind === "ok" ? 0 : response.bytes;
+  }
+  async withQueryTimeout(work, timeoutMs, stop, canceller) {
+    const settled = work.then(() => true, () => true);
+    const expiry = delay(timeoutMs, false);
+    const inTime = await Promise.race([settled, expiry.promise]);
+    expiry.cancel();
+    if (inTime) {
+      this.release();
+      return work;
+    }
+    const error = queryTimeoutError(timeoutMs);
+    stop.abort(error);
+    this.current = "cancelling";
+    this.cancel(settled, canceller);
+    throw error;
+  }
+  async cancel(settled, canceller) {
+    const killing = this.threadId === null ? null : canceller?.cancel(this.threadId) ?? null;
+    if (killing === null) {
+      this.markClosed();
+      return;
+    }
+    const finished = Promise.all([settled, killing.catch(() => {
+      return;
+    })]).then(() => true);
+    const grace = delay(this.cancelGraceMs, false);
+    const stopped = await Promise.race([finished, grace.promise]);
+    grace.cancel();
+    if (stopped)
+      this.release();
+    else
+      this.markClosed();
+  }
+  close() {
+    this.current = "closed";
+    this.statements.clear();
+    this.channel.resetSequence();
+    this.channel.write(Buffer.from([COMMAND.QUIT])).catch(() => {
+      return;
+    });
+    this.socket.end();
+    this.settle(false);
+  }
+  destroy() {
+    this.markClosed();
+  }
+}
+function asConnectError(error) {
+  if (!(error instanceof DriverError))
+    return new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE3);
+  if (error.code !== "CONNECTION_LOST")
+    return error;
+  return new DriverError("CONNECT_FAILED", "the database server closed the connection while it was opening", {
+    retryable: true
+  });
+}
+function timeoutError(timeoutMs) {
+  return new DriverError("CONNECT_TIMEOUT", `the database connection did not open within ${timeoutMs} ms`, {
+    retryable: true
+  });
+}
+function socketGroup() {
+  const sockets = [];
+  let closed = false;
+  return {
+    track(socket) {
+      if (closed)
+        socket.destroy();
+      else
+        sockets.push(socket);
+      return socket;
+    },
+    destroyAll() {
+      closed = true;
+      for (const socket of sockets)
+        socket.destroy();
+    }
+  };
+}
+async function open2(params, track) {
+  const established = await establish(params, track);
+  const connection = new MysqlConnection(established, params.commandTimeoutMs ?? params.connectTimeoutMs, params);
+  if (connection.flavor === "mariadb")
+    await connection.readThreadId();
+  return connection;
+}
+function abortError(signal) {
+  return signal.reason instanceof DriverError ? signal.reason : new DriverError("POOL_CLOSED", "the orvexorm driver is stopping");
+}
+async function connectMysql(params, signal) {
+  if (signal?.aborted)
+    throw abortError(signal);
+  const group = socketGroup();
+  let timer;
+  let onAbort;
+  const deadline = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => {
+      group.destroyAll();
+      reject(timeoutError(params.connectTimeoutMs));
+    }, params.connectTimeoutMs);
+    onAbort = () => {
+      group.destroyAll();
+      reject(abortError(signal));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    const connection = await Promise.race([open2(params, group.track), deadline]);
+    if (signal?.aborted)
+      connection.destroy();
+    return connection;
+  } catch (error) {
+    group.destroyAll();
+    throw asConnectError(error);
+  } finally {
+    clearTimeout(timer);
+    if (onAbort !== undefined)
+      signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+// src/mysql/params.ts
+function mysqlConnectParams(config, ca) {
+  const { connection } = config;
+  if (connection.dialect !== "mysql") {
+    throw new DriverError("INTERNAL_ERROR", "MySQL connection parameters asked for another dialect");
+  }
+  return {
+    endpoint: connection.endpoint,
+    user: connection.user,
+    password: connection.password,
+    database: connection.database,
+    tls: config.tls,
+    ca,
+    connectTimeoutMs: config.options.connectTimeoutMs,
+    results: {
+      timezone: config.options.timezone,
+      maxRows: config.options.maxRows,
+      maxResultBytes: config.options.maxResultBytes
+    }
+  };
+}
+
+// src/mysql/pool-connector.ts
+var ISOLATION_SQL = {
+  "READ UNCOMMITTED": "SET SESSION TRANSACTION ISOLATION LEVEL READ UNCOMMITTED",
+  "READ COMMITTED": "SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED",
+  "REPEATABLE READ": "SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+  SERIALIZABLE: "SET SESSION TRANSACTION ISOLATION LEVEL SERIALIZABLE"
+};
+function mysqlOpeners(config, resourceDir) {
+  let ca = null;
+  const rootCert = config.tls.mode === "none" ? null : config.tls.rootCert;
+  const plain = async (signal) => {
+    ca ??= loadRootCert(resourceDir, rootCert).catch((error) => {
+      ca = null;
+      throw error;
+    });
+    return connectMysql(mysqlConnectParams(config, await ca), signal);
+  };
+  const pooled = async (signal) => {
+    const connection = await plain(signal);
+    const stop = () => connection.destroy();
+    signal?.addEventListener("abort", stop, { once: true });
+    try {
+      await connection.query(ISOLATION_SQL[config.settings.isolationLevel]);
+    } catch (error) {
+      connection.destroy();
+      throw error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", "unexpected error while preparing a connection");
+    } finally {
+      signal?.removeEventListener("abort", stop);
+    }
+    return connection;
+  };
+  return { pooled, plain };
+}
+
+// src/observe.ts
+class Observer {
+  counts = { queries: 0, batches: 0, pings: 0, failures: 0 };
+  errors = new Map;
+  resources = new Map;
+  async track(kind, owner, run) {
+    this.counts = { ...this.counts, [kind]: this.counts[kind] + 1 };
+    if (owner !== null)
+      this.resources.set(owner, (this.resources.get(owner) ?? 0) + 1);
+    try {
+      return await run();
+    } catch (error) {
+      const code = error instanceof DriverError ? error.code : "INTERNAL_ERROR";
+      this.counts = { ...this.counts, failures: this.counts.failures + 1 };
+      this.errors.set(code, (this.errors.get(code) ?? 0) + 1);
+      throw error;
+    }
+  }
+  counters() {
+    return { ...this.counts };
+  }
+  errorsByCode() {
+    return Object.fromEntries(this.errors);
+  }
+  callsByResource() {
+    return Object.fromEntries(this.resources);
+  }
+}
+
+// src/pool/breaker.ts
+var DEFAULT_BREAKER_SETTINGS = {
+  threshold: 3,
+  baseDelayMs: 1000,
+  maxDelayMs: 30000,
+  longDelayMs: 300000
+};
+var MS_PER_SECOND = 1000;
+var PERMANENT_CODES = new Set([
+  "CONFIG_MISSING",
+  "CONFIG_INVALID",
+  "AUTH_FAILED",
+  "AUTH_UNSUPPORTED",
+  "TLS_REQUIRED",
+  "TLS_UNAVAILABLE",
+  "TLS_CERT_INVALID",
+  "RUNTIME_UNSUPPORTED"
+]);
+function isPermanentFailure(error) {
+  return PERMANENT_CODES.has(error.code);
+}
+function seconds(ms) {
+  return Math.max(0, Math.ceil(ms / MS_PER_SECOND));
+}
+
+class Breaker {
+  settings;
+  logger;
+  current = "closed";
+  count = 0;
+  retryAt = 0;
+  last = null;
+  random;
+  constructor(settings, logger) {
+    this.settings = settings;
+    this.logger = logger;
+    this.random = settings.random ?? Math.random;
+  }
+  get state() {
+    return this.current;
+  }
+  get failures() {
+    return this.count;
+  }
+  get permanent() {
+    return this.last !== null && isPermanentFailure(this.last);
+  }
+  get lastError() {
+    return this.last;
+  }
+  get nextAttemptAt() {
+    return this.retryAt;
+  }
+  recordFailure(error, now) {
+    this.count += 1;
+    this.last = error;
+    const delay2 = this.delayFor(error);
+    this.retryAt = now + delay2;
+    if (this.current === "closed" && (this.count >= this.settings.threshold || isPermanentFailure(error))) {
+      this.current = "open";
+      this.logger.warn(`database connection failed (${error.code}: ${error.message}); next attempt in ${seconds(delay2)} s`);
+    }
+    return delay2;
+  }
+  recordSuccess() {
+    const wasOpen = this.current === "open";
+    this.current = "closed";
+    this.count = 0;
+    this.last = null;
+    this.retryAt = 0;
+    if (wasOpen)
+      this.logger.warn("database connection restored");
+  }
+  blocked(now) {
+    return this.current === "open" && now < this.retryAt;
+  }
+  error(now) {
+    const wait = `next attempt in ${seconds(this.retryAt - now)} s`;
+    if (this.last !== null && isPermanentFailure(this.last)) {
+      const { code, message } = this.last;
+      return new DriverError(code, `${message} (${wait})`, { retryable: false });
+    }
+    const lastCode = this.last?.code ?? "CONNECT_FAILED";
+    return new DriverError("CONNECT_FAILED", `the database is unreachable after ${this.count} failed attempt(s) (last: ${lastCode}); ${wait}`, { retryable: true });
+  }
+  delayFor(error) {
+    const { baseDelayMs, maxDelayMs, longDelayMs } = this.settings;
+    if (isPermanentFailure(error))
+      return longDelayMs;
+    const full = Math.min(maxDelayMs, baseDelayMs * 2 ** (this.count - 1));
+    return Math.round(full * (0.5 + this.random() * 0.5));
+  }
+}
+
+// src/pool/health.ts
+async function isHealthy(entry, now, idleCheckMs) {
+  const { connection } = entry;
+  if (connection.state !== "idle" || !connection.isOpen) {
+    connection.destroy();
+    return false;
+  }
+  if (now - entry.since < idleCheckMs)
+    return true;
+  try {
+    await connection.ping();
+    return connection.state === "idle" && connection.isOpen;
+  } catch {
+    connection.destroy();
+    return false;
+  }
+}
+function partitionExpired(entries, now, idleTimeoutMs) {
+  const keep = [];
+  const expired = [];
+  for (const entry of entries)
+    (now - entry.since >= idleTimeoutMs ? expired : keep).push(entry);
+  return { keep, expired };
+}
+
+// src/pool/waiters.ts
+class WaiterQueue {
+  queue = [];
+  get length() {
+    return this.queue.length;
+  }
+  add(timeoutMs, onTimeout) {
+    return new Promise((resolve, reject) => {
+      const waiter = { resolve, reject, timer: undefined };
+      waiter.timer = setTimeout(() => {
+        this.queue = this.queue.filter((other) => other !== waiter);
+        reject(onTimeout());
+      }, timeoutMs);
+      this.queue.push(waiter);
+    });
+  }
+  serve(connection) {
+    const waiter = this.queue.shift();
+    if (waiter === undefined)
+      return false;
+    clearTimeout(waiter.timer);
+    waiter.resolve(connection);
+    return true;
+  }
+  rejectAll(error) {
+    const waiting = this.queue;
+    this.queue = [];
+    for (const waiter of waiting) {
+      clearTimeout(waiter.timer);
+      waiter.reject(error);
+    }
+  }
+}
+
+// src/pool/pool.ts
+var POOL_TIMINGS = { idleCheckMs: 30000, idleTimeoutMs: 600000, sweepIntervalMs: 30000 };
+var MS_PER_SECOND2 = 1000;
+var UNEXPECTED_OPEN = "unexpected error while opening a pooled connection";
+function toDriverError(error) {
+  return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_OPEN);
+}
+function unref(timer) {
+  timer.unref?.();
+  return timer;
+}
+function poolClosed() {
+  return new DriverError("POOL_CLOSED", "the orvexorm driver is stopping");
+}
+
+class Pool {
+  open;
+  settings;
+  breaker;
+  logger;
+  now;
+  idleList = [];
+  busy = new Set;
+  waiters = new WaiterQueue;
+  opening = false;
+  booted = false;
+  closed = false;
+  bootLogged = false;
+  bootDeadline;
+  retryTimer;
+  openAbort;
+  sweepTimer;
+  constructor(open3, settings, breaker, logger, now = Date.now) {
+    this.open = open3;
+    this.settings = settings;
+    this.breaker = breaker;
+    this.logger = logger;
+    this.now = now;
+    this.bootDeadline = now() + settings.bootWaitMs;
+  }
+  start() {
+    if (this.closed || this.sweepTimer !== undefined)
+      return;
+    this.sweepTimer = setInterval(() => this.sweep(), this.settings.sweepIntervalMs);
+    this.sweepTimer.unref?.();
+    this.openNext(true);
+  }
+  get isBooted() {
+    return this.booted;
+  }
+  async acquire() {
+    const startedAt = this.now();
+    if (this.closed)
+      throw poolClosed();
+    let ready = null;
+    while (ready === null && this.idleList.length > 0)
+      ready = await this.takeIdle();
+    if (ready !== null)
+      return { connection: ready, waitMs: this.now() - startedAt };
+    this.assertUsable(this.now());
+    if (this.waiters.length >= this.settings.maxWaiting) {
+      throw new DriverError("POOL_BUSY", `too many requests are waiting for a database connection (${this.waiters.length} queued)`, { retryable: true });
+    }
+    const pending = this.waiters.add(this.waitTimeout(startedAt), () => this.timeoutError());
+    this.openNext(false);
+    const connection = await pending;
+    return { connection, waitMs: this.now() - startedAt };
+  }
+  release(connection) {
+    if (this.closed || !this.busy.has(connection)) {
+      this.busy.delete(connection);
+      if (this.closed)
+        connection.destroy();
+      return;
+    }
+    if (connection.state === "cancelling") {
+      connection.idle().then(() => this.release(connection));
+      return;
+    }
+    this.busy.delete(connection);
+    if (connection.state !== "idle" || !connection.isOpen || connection.holdsTransaction) {
+      connection.destroy();
+      this.openNext(false);
+      return;
+    }
+    this.handOff(connection);
+  }
+  stats() {
+    return {
+      size: this.settings.size,
+      open: this.idleList.length + this.busy.size,
+      idle: this.idleList.length,
+      busy: this.busy.size,
+      opening: this.opening ? 1 : 0,
+      waiting: this.waiters.length,
+      booted: this.booted,
+      closed: this.closed,
+      breaker: this.breaker.state,
+      consecutiveFailures: this.breaker.failures
+    };
+  }
+  close() {
+    if (this.closed)
+      return;
+    this.closed = true;
+    clearTimeout(this.retryTimer);
+    clearInterval(this.sweepTimer);
+    this.retryTimer = undefined;
+    this.sweepTimer = undefined;
+    this.openAbort?.abort(poolClosed());
+    this.openAbort = undefined;
+    this.waiters.rejectAll(poolClosed());
+    const connections = [...this.idleList.map((entry) => entry.connection), ...this.busy];
+    this.idleList = [];
+    this.busy.clear();
+    for (const connection of connections) {
+      connection.close();
+      connection.destroy();
+    }
+  }
+  live() {
+    return this.idleList.length + this.busy.size;
+  }
+  assertUsable(now) {
+    if (this.closed)
+      throw poolClosed();
+    if (this.live() > 0)
+      return;
+    const failFast = this.booted || this.breaker.permanent || now >= this.bootDeadline;
+    if (failFast && this.breaker.blocked(now))
+      throw this.breaker.error(now);
+  }
+  async takeIdle() {
+    for (let entry = this.idleList.pop();entry !== undefined; entry = this.idleList.pop()) {
+      this.busy.add(entry.connection);
+      if (await isHealthy(entry, this.now(), this.settings.idleCheckMs))
+        return entry.connection;
+      this.busy.delete(entry.connection);
+    }
+    return null;
+  }
+  waitTimeout(startedAt) {
+    const bootLeft = this.bootDeadline - startedAt;
+    return !this.booted && bootLeft > 0 ? bootLeft : this.settings.acquireTimeoutMs;
+  }
+  timeoutError() {
+    if (!this.booted) {
+      return this.breaker.lastError ?? new DriverError("CONNECT_TIMEOUT", `the database did not answer within the boot wait (${this.settings.bootWaitMs} ms)`, { retryable: true });
+    }
+    return new DriverError("POOL_TIMEOUT", `no database connection became free within ${this.settings.acquireTimeoutMs} ms ` + `(pool size ${this.settings.size}, ${this.waiters.length} still waiting)`, { retryable: true });
+  }
+  handOff(connection) {
+    this.busy.add(connection);
+    if (this.waiters.serve(connection))
+      return;
+    this.busy.delete(connection);
+    this.idleList.push({ connection, since: this.now() });
+  }
+  total() {
+    return this.live() + (this.opening ? 1 : 0);
+  }
+  inBootWait() {
+    return !this.booted && this.now() < this.bootDeadline;
+  }
+  openNext(warm) {
+    if (this.closed || this.opening || this.total() >= this.settings.size)
+      return;
+    if (!warm && this.waiters.length === 0)
+      return;
+    const now = this.now();
+    if (this.breaker.blocked(now)) {
+      if (this.live() === 0 && !this.inBootWait())
+        this.waiters.rejectAll(this.breaker.error(now));
+      else
+        this.scheduleRetry();
+      return;
+    }
+    this.opening = true;
+    const abort2 = new AbortController;
+    this.openAbort = abort2;
+    this.open(abort2.signal).then((connection) => this.onOpened(connection), (error) => this.onOpenFailed(toDriverError(error)));
+  }
+  onOpened(connection) {
+    this.opening = false;
+    this.openAbort = undefined;
+    if (this.closed) {
+      connection.destroy();
+      return;
+    }
+    this.booted = true;
+    this.breaker.recordSuccess();
+    this.handOff(connection);
+    this.openNext(false);
+  }
+  onOpenFailed(error) {
+    this.opening = false;
+    this.openAbort = undefined;
+    if (this.closed)
+      return;
+    const now = this.now();
+    this.breaker.recordFailure(error, now);
+    const permanent = this.breaker.permanent;
+    if (!this.booted && !permanent)
+      this.logBootWait(error);
+    if (this.live() === 0 && (permanent || !this.inBootWait()))
+      this.waiters.rejectAll(error);
+    if (!permanent && (this.inBootWait() || this.waiters.length > 0))
+      this.scheduleRetry();
+  }
+  scheduleRetry() {
+    if (this.retryTimer !== undefined || this.closed)
+      return;
+    const delay2 = Math.max(0, this.breaker.nextAttemptAt - this.now());
+    this.retryTimer = unref(setTimeout(() => {
+      this.retryTimer = undefined;
+      this.openNext(this.inBootWait());
+    }, delay2));
+  }
+  logBootWait(error) {
+    if (this.bootLogged)
+      return;
+    this.bootLogged = true;
+    const seconds2 = Math.ceil(Math.max(0, this.bootDeadline - this.now()) / MS_PER_SECOND2);
+    this.logger.warn(`waiting for the database (${error.code}: ${error.message}); requests wait up to ${seconds2} s`);
+  }
+  sweep() {
+    const { keep, expired } = partitionExpired(this.idleList, this.now(), this.settings.idleTimeoutMs);
+    this.idleList = keep;
+    for (const entry of expired) {
+      entry.connection.close();
+      entry.connection.destroy();
+    }
+  }
+}
+
+// src/request.ts
+var MAX_TIMEOUT_MS = 86400000;
+var MAX_BATCH_SIZE = 1000;
+var OPTION_KEYS2 = new Set(["columns", "insertIdColumn", "timeoutMs"]);
+function invalid4(message, index) {
+  return new DriverError("PARAMS_INVALID", message, index === undefined ? {} : { index });
+}
+function isEmptyTable(raw) {
+  return Array.isArray(raw) && raw.length === 0;
+}
+function asRecord(raw, what) {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    throw invalid4(`${what} must be a table`);
+  return raw;
+}
+function readSql(raw) {
+  if (typeof raw !== "string" || raw.trim() === "")
+    throw invalid4("sql must be a non-empty string");
+  return raw;
+}
+function readTimeout(raw, convarMs) {
+  if (raw === undefined)
+    return convarMs;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw <= 0) {
+    throw invalid4("option timeoutMs must be a positive integer (ms); 0 is only allowed through the convar");
+  }
+  return Math.min(raw, convarMs > 0 ? convarMs : MAX_TIMEOUT_MS);
+}
+function readInsertIdColumn(raw) {
+  if (raw === undefined)
+    return null;
+  if (typeof raw !== "string" || raw === "")
+    throw invalid4("option insertIdColumn must be a column name");
+  return raw;
+}
+function readQueryOptions(raw, queryTimeoutMs) {
+  if (raw === undefined || raw === null || isEmptyTable(raw)) {
+    return { columns: false, insertIdColumn: null, timeoutMs: queryTimeoutMs };
+  }
+  const options = asRecord(raw, "query options");
+  for (const key of Object.keys(options)) {
+    if (!OPTION_KEYS2.has(key))
+      throw invalid4("unknown query option (expected columns, insertIdColumn, timeoutMs)");
+  }
+  const { columns } = options;
+  if (columns !== undefined && typeof columns !== "boolean")
+    throw invalid4("option columns must be a boolean");
+  return {
+    columns: columns === true,
+    insertIdColumn: readInsertIdColumn(options.insertIdColumn),
+    timeoutMs: readTimeout(options.timeoutMs, queryTimeoutMs)
+  };
+}
+function readBatchQuery(raw, index) {
+  try {
+    const query = asRecord(raw, "batch query");
+    const count = query.n ?? 0;
+    const sql = readSql(query.sql);
+    assertPoolSafe(sql);
+    return {
+      sql,
+      params: readParams(query.params, typeof count === "number" ? count : Number.NaN),
+      insertIdColumn: readInsertIdColumn(query.insertIdColumn)
+    };
+  } catch (error) {
+    if (!(error instanceof DriverError))
+      throw invalid4(`batch query ${index}: invalid query`, index);
+    throw new DriverError(error.code, `batch query ${index}: ${error.message}`, { index });
+  }
+}
+function readBatch(raw) {
+  if (raw === undefined || raw === null || !Array.isArray(raw))
+    throw invalid4("batch queries must be a list");
+  if (raw.length > MAX_BATCH_SIZE)
+    throw invalid4(`a batch holds at most ${MAX_BATCH_SIZE} queries`);
+  return raw.map((query, position) => readBatchQuery(query, position + 1));
+}
+
+// src/version.ts
+var DRIVER_VERSION = "2.0.0-dev";
+
+// src/driver.ts
+var POSTGRES_PENDING = "postgres:// connection strings need the PostgreSQL driver, which this build does not include yet";
+var LARGE_RESULT_ROWS = 1e4;
+function unsupported(config) {
+  return config.connection.dialect === "postgres" ? new DriverError("CONFIG_INVALID", POSTGRES_PENDING) : null;
+}
+
+class Driver {
+  config;
+  deps;
+  pool = null;
+  canceller = null;
+  failure = null;
+  observer = new Observer;
+  warnedOwners = new Set;
+  server = null;
+  stopped = false;
+  constructor(config, deps) {
+    this.config = config;
+    this.deps = deps;
+    if (!config.ok) {
+      this.failure = config.error;
+      return;
+    }
+    this.failure = unsupported(config.config);
+    if (this.failure !== null)
+      return;
+    const openers = deps.connector === undefined ? mysqlOpeners(config.config, deps.resourceDir ?? ".") : null;
+    const open3 = deps.connector ?? openers?.pooled;
+    this.canceller = deps.canceller ?? (openers === null ? null : new KillSwitch(openers.plain));
+    this.pool = this.createPool(config.config, open3);
+  }
+  createPool(config, open3) {
+    const { options, settings } = config;
+    const remember = async (signal) => {
+      const connection = await open3(signal);
+      this.server = { flavor: connection.flavor, serverVersion: connection.serverVersion, tls: connection.tls };
+      return connection;
+    };
+    return new Pool(remember, {
+      size: options.poolSize,
+      acquireTimeoutMs: options.acquireTimeoutMs,
+      maxWaiting: options.maxWaiting,
+      bootWaitMs: settings.bootWaitMs,
+      ...POOL_TIMINGS
+    }, new Breaker(DEFAULT_BREAKER_SETTINGS, this.deps.logger), this.deps.logger);
+  }
+  start() {
+    this.pool?.start();
+  }
+  query(owner, rawSql, rawParams, rawCount, rawOptions) {
+    return this.observer.track("queries", owner, async () => {
+      const pool = this.requirePool();
+      const sql = readSql(rawSql);
+      assertPoolSafe(sql);
+      const params = readParams(rawParams, typeof rawCount === "number" ? rawCount : Number.NaN);
+      const options = readQueryOptions(rawOptions, this.queryTimeoutMs());
+      return this.withConnection(pool, async (connection, waitMs) => {
+        const startedAt = performance.now();
+        const result = await connection.query(sql, params, {
+          timeoutMs: options.timeoutMs,
+          columns: options.columns,
+          canceller: this.canceller ?? undefined
+        });
+        this.warnLargeResult(owner, result.rows.length);
+        return queryResult(result, performance.now() - startedAt, waitMs);
+      }, altersSession(sql));
+    });
+  }
+  batch(owner, rawQueries, rawOptions) {
+    return this.observer.track("batches", owner, async () => {
+      const pool = this.requirePool();
+      const queries = readBatch(rawQueries);
+      const options = readQueryOptions(rawOptions, this.queryTimeoutMs());
+      if (queries.length === 0)
+        return { results: [] };
+      const discard = queries.some((query) => altersSession(query.sql));
+      return this.withConnection(pool, async (connection, waitMs) => {
+        const results = await runBatch(connection, queries, batchOptions(options, this.canceller, this.resultLimits()));
+        this.warnLargeResult(owner, results.reduce((total, result) => total + result.rows.length, 0));
+        return { results: results.map((result) => queryResult(result, result.durationMs, waitMs)) };
+      }, discard);
+    });
+  }
+  ping() {
+    return this.observer.track("pings", null, async () => {
+      const pool = this.requirePool();
+      return this.withConnection(pool, async (connection) => {
+        const startedAt = performance.now();
+        await connection.ping();
+        return { latencyMs: performance.now() - startedAt };
+      });
+    });
+  }
+  info() {
+    const dialect = this.config.ok ? this.config.config.connection.dialect : null;
+    const server = this.server;
+    return {
+      version: DRIVER_VERSION,
+      dialect,
+      flavor: server?.flavor ?? null,
+      serverVersion: server?.serverVersion ?? null,
+      ready: !this.stopped && this.pool?.isBooted === true,
+      tls: server?.tls ?? null,
+      limits: this.config.ok ? { acquireTimeoutMs: this.config.config.options.acquireTimeoutMs, queryTimeoutMs: this.queryTimeoutMs() } : null
+    };
+  }
+  stats() {
+    return {
+      pool: this.pool?.stats() ?? null,
+      sessions: { open: 0, byResource: {} },
+      counters: this.observer.counters(),
+      errors: this.observer.errorsByCode(),
+      resources: this.observer.callsByResource()
+    };
+  }
+  shutdown() {
+    this.stopped = true;
+    this.pool?.close();
+    this.canceller?.close();
+  }
+  requirePool() {
+    if (this.failure !== null)
+      throw this.failure;
+    if (this.pool === null)
+      throw new DriverError("INTERNAL_ERROR", "the driver has no connection pool");
+    return this.pool;
+  }
+  queryTimeoutMs() {
+    return this.config.ok ? this.config.config.settings.queryTimeoutMs : 0;
+  }
+  resultLimits() {
+    if (!this.config.ok)
+      return;
+    const { maxRows, maxResultBytes } = this.config.config.options;
+    return { maxRows, maxResultBytes };
+  }
+  async withConnection(pool, work, discard = false) {
+    const lease = await pool.acquire();
+    try {
+      return await work(lease.connection, lease.waitMs);
+    } finally {
+      if (discard)
+        lease.connection.destroy();
+      pool.release(lease.connection);
+    }
+  }
+  warnLargeResult(owner, rows) {
+    if (rows <= LARGE_RESULT_ROWS || this.warnedOwners.has(owner))
+      return;
+    this.warnedOwners.add(owner);
+    this.deps.logger.warn(`resource ${owner} received ${rows} rows from one query or batch; paginate large reads (warned once per resource)`);
+  }
+}
+
 // src/fivem/bridge.ts
-var UNEXPECTED_MESSAGE2 = "unexpected driver error";
+var UNEXPECTED_MESSAGE4 = "unexpected driver error";
 function currentOwner() {
   return GetInvokingResource() || GetCurrentResourceName();
 }
 function toFailure(error) {
   if (error instanceof DriverError)
     return error.toEnvelope();
-  return fail("INTERNAL_ERROR", UNEXPECTED_MESSAGE2);
+  return fail("INTERNAL_ERROR", UNEXPECTED_MESSAGE4);
 }
 function isPromiseLike(value) {
   return typeof value?.then === "function";
@@ -894,26 +4155,19 @@ function wrap(handler) {
   };
 }
 
-// src/version.ts
-var DRIVER_VERSION = "2.0.0-dev";
-
 // src/exports.ts
-var EXPORT_NAMES = ["ping", "info"];
-function ping() {
-  return { latencyMs: 0 };
-}
-function info(config) {
-  const dialect = config.ok ? config.config.connection.dialect : null;
-  return { version: DRIVER_VERSION, dialect, flavor: null, serverVersion: null, ready: false, tls: null };
-}
-function buildHandlers(config) {
+var EXPORT_NAMES = ["query", "batch", "info", "stats", "ping"];
+function buildHandlers(driver) {
   return {
-    ping: wrap(ping),
-    info: wrap(() => info(config))
+    query: wrap((context, sql, params, count, options) => driver.query(context.owner, sql, params, count, options)),
+    batch: wrap((context, queries, options) => driver.batch(context.owner, queries, options)),
+    info: wrap(() => driver.info()),
+    stats: wrap(() => driver.stats()),
+    ping: wrap(() => driver.ping())
   };
 }
-function registerExports(register, config) {
-  const handlers = buildHandlers(config);
+function registerExports(register, driver) {
+  const handlers = buildHandlers(driver);
   for (const name of EXPORT_NAMES) {
     register(name, handlers[name]);
   }
@@ -937,7 +4191,14 @@ var consoleLogger = {
 
 // src/index.ts
 var fivemExports = globalThis.exports;
+var resourceName = GetCurrentResourceName();
 var config = loadDriverConfig(readConvar);
-registerExports(fivemExports, config);
+var driver = new Driver(config, { logger: consoleLogger, resourceDir: GetResourcePath(resourceName) });
+registerExports(fivemExports, driver);
 reportConfig(config, consoleLogger);
+driver.start();
+on("onResourceStop", (resource) => {
+  if (resource === resourceName)
+    driver.shutdown();
+});
 })();

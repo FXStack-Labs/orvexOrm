@@ -109,6 +109,8 @@ const requireBuiltin = (id: string): unknown => {
 };
 
 /** Runs the bundle with the FiveM natives the driver calls, as FXServer's Node runtime would. */
+const events: string[] = [];
+
 function runRealBundle(code: string, nodeVersion: string, convars: Record<string, string> = {}): Registered {
   const registered: Registered = new Map();
   const sandbox = {
@@ -119,7 +121,9 @@ function runRealBundle(code: string, nodeVersion: string, convars: Record<string
     GetConvar: (name: string, fallback: string) => convars[name] ?? fallback,
     GetCurrentResourceName: () => "orvexorm",
     GetInvokingResource: () => "consumer",
+    GetResourcePath: () => "/resources/orvexorm",
     ScheduleResourceTick: () => undefined,
+    on: (event: string) => events.push(event),
   };
   runInNewContext(code, sandbox);
   return registered;
@@ -156,13 +160,24 @@ describe("buildBundle", () => {
     BUILD_TIMEOUT_MS,
   );
 
-  test("on Node 22, registers ping and info, which answer success envelopes", async () => {
+  test("on Node 22, registers every export; without a convar they answer envelopes, never a throw", async () => {
     const registered = runRealBundle(built, "22.12.0");
 
-    expect([...registered.keys()]).toEqual([...EXPORT_NAMES]);
-    expect(await registered.get("ping")?.()).toEqual({ ok: true, value: { latencyMs: 0 } });
+    expect([...registered.keys()]).toEqual(["query", "batch", "info", "stats", "ping"]);
+    expect(await registered.get("ping")?.()).toMatchObject({ ok: false, error: { code: "CONFIG_MISSING" } });
+    expect(await registered.get("query")?.("SELECT 1", [], 0)).toMatchObject({
+      ok: false,
+      error: { code: "CONFIG_MISSING" },
+    });
     const info = (await registered.get("info")?.()) as Envelope;
     expect(info).toMatchObject({ ok: true, value: { version, ready: false } });
+    expect(await registered.get("stats")?.()).toMatchObject({ ok: true, value: { pool: null } });
+  });
+
+  test("on Node 22, listens to onResourceStop for the synchronous shutdown", () => {
+    events.length = 0;
+    runRealBundle(built, "22.12.0");
+    expect(events).toContain("onResourceStop");
   });
 
   test("on Node 22, reads the connection string convar at load", async () => {

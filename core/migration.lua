@@ -5,7 +5,7 @@
 
 local Logger   = OrvexLogger or require("utils.logger")
 local Helpers  = OrvexHelpers or require("utils.helpers")
-local Driver   = OrvexMySQLDriver or require("database.mysql")
+local Driver   = OrvexDriver or require("database.driver")
 local Schema   = OrvexMigrationSchema or require("core.migration.schema_builder")
 local Tracking = OrvexMigrationTracking or require("core.migration.tracking")
 local ensure   = Helpers.ensure

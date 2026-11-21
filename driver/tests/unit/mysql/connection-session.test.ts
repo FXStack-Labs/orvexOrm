@@ -141,3 +141,24 @@ describe("MysqlConnection: idle connection", () => {
     await connection.ping();
   });
 });
+
+describe("MysqlConnection.isOpen (pool health)", () => {
+  test("turns false once the server closes an idle connection", async () => {
+    const fake = await serve(async (client) => {
+      await authenticateFast(client);
+      await Bun.sleep(10);
+      client.close();
+    });
+    connection = await connectMysql(tcpParams(fake.port));
+    expect(connection.isOpen).toBe(true);
+    await Bun.sleep(60);
+    expect(connection.isOpen).toBe(false);
+  });
+
+  test("is false after destroy", async () => {
+    const fake = await serve(authenticateFast);
+    connection = await connectMysql(tcpParams(fake.port));
+    connection.destroy();
+    expect(connection.isOpen).toBe(false);
+  });
+});

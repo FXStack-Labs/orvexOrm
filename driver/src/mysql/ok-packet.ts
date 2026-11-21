@@ -3,6 +3,7 @@
 // flags, warnings and the info text. With DEPRECATE_EOF a result set ends with the same
 // packet under the 0xfe header.
 
+import { leadingKeyword } from "../statement-guard";
 import { PacketReader, protocolError } from "../transport/packet-reader";
 import { PACKET } from "./constants";
 import { integerValue } from "./values";
@@ -53,40 +54,8 @@ export function parseEofPacket(payload: Buffer): OkPacket {
 // ─── Changed rows ───
 
 const INTEGER = /\d+/g;
-const WORD_CHAR = /[A-Za-z0-9_$]/;
 /** Statements whose OK info text carries "Rows matched: m  Changed: c" (a CTE may lead UPDATE). */
 const MATCHED_CHANGED_KEYWORDS: ReadonlySet<string> = new Set(["update", "with"]);
-
-function skipLineComment(sql: string, from: number): number {
-  const end = sql.indexOf("\n", from);
-  return end === -1 ? sql.length : end + 1;
-}
-
-function skipBlockComment(sql: string, from: number): number {
-  const end = sql.indexOf("*/", from + 2);
-  return end === -1 ? sql.length : end + 2;
-}
-
-/** Index of the first character after leading spaces and comments; only ever moves forward. */
-function firstTokenIndex(sql: string): number {
-  let index = 0;
-  while (index < sql.length) {
-    const char = sql[index] as string;
-    if (char.trim() === "") index += 1;
-    else if (char === "#" || sql.startsWith("--", index)) index = skipLineComment(sql, index);
-    else if (sql.startsWith("/*", index)) index = skipBlockComment(sql, index);
-    else return index;
-  }
-  return index;
-}
-
-/** The first keyword of the statement, lowercased ("" when there is none). */
-function leadingKeyword(sql: string): string {
-  const start = firstTokenIndex(sql);
-  let end = start;
-  while (end < sql.length && WORD_CHAR.test(sql[end] as string)) end += 1;
-  return sql.slice(start, end).toLowerCase();
-}
 
 /**
  * Rows whose value really changed. The server only tells it for UPDATE (also behind a WITH

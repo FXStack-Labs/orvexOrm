@@ -10,6 +10,39 @@ version mineure avec des changements cassants, fait exception.
 
 ### Ajouts
 
+- **Travaux 2.0 en cours : pool de connexions et exports du pilote.** La ressource `orvexorm`
+  expose `query`, `batch`, `info`, `stats` et `ping`. Chaque export répond par une enveloppe
+  `{ ok, value }` ou `{ ok = false, error }`, jamais par une erreur levée. Le pool garde jusqu'à
+  10 connexions (`poolSize`), les ouvre une par une et à la demande, vérifie par un ping celles
+  restées inactives plus de 30 s et ferme celles inutilisées depuis 10 min. Au-delà de
+  `acquireTimeoutMs`, une requête échoue en `POOL_TIMEOUT` ; au-delà de `maxWaiting` requêtes en
+  attente, en `POOL_BUSY`. Tant que la base n'a jamais répondu, les requêtes attendent jusqu'à
+  `orvex_boot_wait_ms` (60 s). Ensuite, après trois échecs de connexion d'affilée, le pool n'ouvre
+  plus de connexion jusqu'à la tentative suivante : les requêtes continuent d'utiliser les
+  connexions déjà ouvertes et n'échouent tout de suite (`CONNECT_FAILED`) que s'il n'en reste
+  aucune. Un mot de passe refusé ou un problème TLS espace les tentatives de 5 min, n'est
+  journalisé qu'une fois et garde son code (`AUTH_FAILED`, `TLS_…`). `batch` est atomique : en cas
+  d'échec, rien n'est écrit et `error.index` donne la requête fautive. Ses requêtes se partagent
+  deux fois `orvex_query_timeout`, et `maxRows` et `maxResultBytes` s'appliquent à l'ensemble de
+  ses résultats. Une requête qui valide la transaction d'elle-même (DDL, par exemple) arrête le
+  lot avec `COMMIT_UNKNOWN`. `opts.timeoutMs` peut seulement abaisser `orvex_query_timeout`.
+  Les connexions sont partagées entre ressources : `query` refuse `START TRANSACTION`, `BEGIN`,
+  `COMMIT`, `ROLLBACK`, `SAVEPOINT` et `LOCK TABLES` (`STATEMENT_UNSUPPORTED`, passez par
+  `batch`). Après un `SET`, un `USE`, une table temporaire ou un `GET_LOCK`, la connexion est
+  fermée au lieu de revenir au pool. Avec `orvex_query_timeout` à 0, une connexion à moitié
+  ouverte (serveur disparu) est détectée par le keepalive TCP en 40 s environ
+  (`CONNECTION_LOST`). À l'arrêt d'`orvexorm`, toutes les connexions sont fermées sur-le-champ,
+  y compris celle en cours d'ouverture.
+- **Côté Lua : `OrvexDriver`, `ORM.ready()` et `ORM.dialect()`.** `database/driver.lua` appelle ces
+  exports et lève des erreurs typées : `tostring(err)` donne `[OrvexORM] CODE: message`, et
+  `err.code` reste lisible. Les entiers au-delà de 2^53 (identifiants Steam ou Discord) partent en
+  chaîne, les BLOB reviennent en chaîne Lua binaire et `ORM.binary(s)` sert à en écrire. Un thread
+  dont l'appel n'aboutit pas est libéré par `DRIVER_UNRESPONSIVE`, tout de suite si `orvexorm`
+  s'arrête. `ORM.ready(timeoutMs)` attend que la base réponde et vérifie le dialecte ;
+  `ORM.dialect()` le lit dans la chaîne de connexion. L'ORM utilise encore oxmysql ou mysql-async
+  par défaut : `ORM.setAdapter(OrvexAdapter.new(OrvexDriver.new()))` permet d'essayer le nouveau
+  pilote avant la bascule. `ORM.binary(s)` ne fonctionne qu'avec ce nouveau pilote : avec oxmysql
+  ou mysql-async, l'écriture est refusée avec une erreur qui le dit.
 - **Travaux 2.0 en cours : configuration du pilote.** Le pilote lit sa chaîne de connexion dans
   la convar `orvex_connection_string`, ou à défaut dans `mysql_connection_string`. Il accepte les
   URL `mysql://`, `mariadb://`, `postgres://` et `postgresql://` (identifiants en encodage pourcent,

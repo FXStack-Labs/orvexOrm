@@ -1,0 +1,125 @@
+-- tests/support/driver_mock.lua
+-- Double of the orvexorm driver exports (plan §2.4), answering envelopes like the real
+-- bundle. It shares its state with tests/support/fivem_mock.lua:
+--   state.log[n]      = { sql, params, n, opts }    every query export call, in order
+--   state.results[n]  = rows | number | envelope | function(sql, params) -> one of them
+--   state.txLog[n]    = queries of the n-th batch export call ({ sql, params, n })
+--   state.batchResult = envelope answered by the next batch calls (success by default)
+--   state.serverInfo  = value of the info export
+--   state.driverLoaded = false makes every export fail like FiveM's "No such export"
+--   state.hang[name]  = true makes that export never answer (it yields forever)
+--   state.calls       = every export call, as { name, ... }
+
+local DriverMock = {}
+
+local RESOURCE = "orvexorm"
+
+--- What a fresh FXServer with a MariaDB behind it would report.
+function DriverMock.defaultServerInfo()
+    return {
+        version = "2.0.0-dev", dialect = "mysql", flavor = "mariadb",
+        serverVersion = "11.4.4-MariaDB", ready = true, tls = false,
+    }
+end
+
+---@param value table
+---@return table
+function DriverMock.ok(value)
+    return { ok = true, value = value }
+end
+
+---@param code string
+---@param message string
+---@param extra? table more WireError fields (dbMessage, sqlState, index...)
+---@return table
+function DriverMock.failure(code, message, extra)
+    local error = { code = code, message = message, retryable = false }
+    for key, value in pairs(extra or {}) do error[key] = value end
+    return { ok = false, error = error }
+end
+
+---@param rows table[]
+---@return table
+local function rowsResult(rows)
+    return { rows = rows, affectedRows = 0, changedRows = 0, warnings = 0, durationMs = 0, waitMs = 0 }
+end
+
+---@param count integer
+---@param sql string
+---@return table
+local function writeResult(count, sql)
+    local isInsert = sql:match("^%s*[Ii][Nn][Ss][Ee][Rr][Tt]") ~= nil
+    return {
+        rows = {}, affectedRows = count, changedRows = count, warnings = 0,
+        insertId = isInsert and count or nil, durationMs = 0, waitMs = 0,
+    }
+end
+
+--- Turns a queued result into the envelope the export answers.
+---@param result any
+---@param sql string
+---@return table
+local function toEnvelope(result, sql)
+    if type(result) == "table" and result.ok ~= nil then return result end
+    if type(result) == "table" then return DriverMock.ok(rowsResult(result)) end
+    if type(result) == "number" then return DriverMock.ok(writeResult(result, sql)) end
+    if sql:match("^%s*[Ss][Ee][Ll][Ee][Cc][Tt]") then return DriverMock.ok(rowsResult({})) end
+    return DriverMock.ok(writeResult(1, sql))
+end
+
+---@param state table
+---@param name string
+local function enter(state, name, ...)
+    state.calls[#state.calls + 1] = { name, ... }
+    if state.driverLoaded == false then
+        error(("No such export %s in resource %s"):format(name, RESOURCE), 0)
+    end
+    if state.hang[name] then
+        coroutine.yield()
+        error("the driver answered after the watchdog", 0)
+    end
+end
+
+--- Export table of the orvexorm resource, called as exports.orvexorm:name(...).
+---@param state table
+---@return table
+function DriverMock.exports(state)
+    state.calls = state.calls or {}
+    state.hang = state.hang or {}
+    local driver = {}
+    function driver.query(_, sql, params, n, opts)
+        enter(state, "query", sql, params, n, opts)
+        state.log[#state.log + 1] = { sql = sql, params = params, n = n, opts = opts }
+        local result = state.results[#state.log]
+        if type(result) == "function" then result = result(sql, params) end
+        return toEnvelope(result, sql)
+    end
+    function driver.batch(_, queries, opts)
+        enter(state, "batch", queries, opts)
+        state.txLog[#state.txLog + 1] = queries
+        if state.batchResult then return state.batchResult end
+        local results = {}
+        for i, q in ipairs(queries) do results[i] = writeResult(1, q.sql) end
+        return DriverMock.ok({ results = results })
+    end
+    function driver.info()
+        enter(state, "info")
+        return DriverMock.ok(state.serverInfo or DriverMock.defaultServerInfo())
+    end
+    function driver.ping()
+        enter(state, "ping")
+        if state.pingResult then
+            local result = state.pingResult
+            if type(result) == "function" then result = result() end
+            return result
+        end
+        return DriverMock.ok({ latencyMs = 0.1 })
+    end
+    function driver.stats()
+        enter(state, "stats")
+        return DriverMock.ok({ counters = { queries = #state.log } })
+    end
+    return driver
+end
+
+return DriverMock

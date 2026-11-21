@@ -1,0 +1,46 @@
+// driver/src/observe.ts
+// Counters behind the stats export: calls, failures by code, calls by resource.
+// Never any SQL text, param or server message.
+
+import { DriverError, type ErrorCode } from "./protocol/envelope";
+
+export type Counters = {
+  readonly queries: number;
+  readonly batches: number;
+  readonly pings: number;
+  readonly failures: number;
+};
+
+export type CallKind = "queries" | "batches" | "pings";
+
+export class Observer {
+  private counts = { queries: 0, batches: 0, pings: 0, failures: 0 };
+  private readonly errors = new Map<ErrorCode, number>();
+  private readonly resources = new Map<string, number>();
+
+  /** Counts one call and, when it fails, its error code. */
+  async track<T>(kind: CallKind, owner: string | null, run: () => Promise<T>): Promise<T> {
+    this.counts = { ...this.counts, [kind]: this.counts[kind] + 1 };
+    if (owner !== null) this.resources.set(owner, (this.resources.get(owner) ?? 0) + 1);
+    try {
+      return await run();
+    } catch (error) {
+      const code: ErrorCode = error instanceof DriverError ? error.code : "INTERNAL_ERROR";
+      this.counts = { ...this.counts, failures: this.counts.failures + 1 };
+      this.errors.set(code, (this.errors.get(code) ?? 0) + 1);
+      throw error;
+    }
+  }
+
+  counters(): Counters {
+    return { ...this.counts };
+  }
+
+  errorsByCode(): Record<string, number> {
+    return Object.fromEntries(this.errors);
+  }
+
+  callsByResource(): Record<string, number> {
+    return Object.fromEntries(this.resources);
+  }
+}

@@ -6,6 +6,10 @@ export type RegisteredExport = (...args: unknown[]) => unknown;
 export type FiveMShim = {
   readonly registered: Map<string, RegisteredExport>;
   readonly scheduledTicks: string[];
+  /** Handlers registered with on(event, handler). */
+  readonly eventHandlers: Map<string, Array<(...args: unknown[]) => void>>;
+  /** Calls every handler of an event, as FXServer would. */
+  emit(event: string, ...args: unknown[]): void;
   setInvokingResource(resource: string | null): void;
   /** Makes every later ScheduleResourceTick call throw this error. */
   failResourceTick(error: Error): void;
@@ -21,7 +25,9 @@ const SHIMMED_GLOBALS = [
   "GetConvar",
   "GetCurrentResourceName",
   "GetInvokingResource",
+  "GetResourcePath",
   "ScheduleResourceTick",
+  "on",
 ] as const;
 
 type GlobalBag = Record<string, unknown>;
@@ -34,6 +40,7 @@ export function installFiveMShim(): FiveMShim {
   let invokingResource: string | null = null;
   let tickError: Error | null = null;
   const convars = new Map<string, string>();
+  const eventHandlers = new Map<string, Array<(...args: unknown[]) => void>>();
 
   bag.exports = (name: string, handler: RegisteredExport) => {
     registered.set(name, handler);
@@ -41,6 +48,10 @@ export function installFiveMShim(): FiveMShim {
   bag.GetConvar = (name: string, fallback: string) => convars.get(name) ?? fallback;
   bag.GetCurrentResourceName = () => CURRENT_RESOURCE;
   bag.GetInvokingResource = () => invokingResource;
+  bag.GetResourcePath = () => "/resources/orvexorm";
+  bag.on = (event: string, handler: (...args: unknown[]) => void) => {
+    eventHandlers.set(event, [...(eventHandlers.get(event) ?? []), handler]);
+  };
   bag.ScheduleResourceTick = (resource: string) => {
     if (tickError !== null) throw tickError;
     scheduledTicks.push(resource);
@@ -49,6 +60,10 @@ export function installFiveMShim(): FiveMShim {
   return {
     registered,
     scheduledTicks,
+    eventHandlers,
+    emit(event, ...args) {
+      for (const handler of eventHandlers.get(event) ?? []) handler(...args);
+    },
     setInvokingResource(resource) {
       invokingResource = resource;
     },

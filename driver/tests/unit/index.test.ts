@@ -22,13 +22,17 @@ function callExport(name: string): unknown {
 }
 
 describe("index", () => {
-  test("registers exactly the J0 exports, synchronously at load", () => {
-    expect([...shim.registered.keys()].sort()).toEqual(["info", "ping"]);
-    expect([...EXPORT_NAMES].sort()).toEqual(["info", "ping"]);
+  test("registers exactly the J4 exports, synchronously at load", () => {
+    expect([...shim.registered.keys()].sort()).toEqual(["batch", "info", "ping", "query", "stats"]);
+    expect([...EXPORT_NAMES].sort()).toEqual(["batch", "info", "ping", "query", "stats"]);
   });
 
-  test("ping answers with a zero latency", () => {
-    expect(callExport("ping")).toEqual({ ok: true, value: { latencyMs: 0 } });
+  test("without a connection string, ping answers CONFIG_MISSING (ADR 0004: on every call)", async () => {
+    expect(await callExport("ping")).toMatchObject({ ok: false, error: { code: "CONFIG_MISSING" } });
+  });
+
+  test("registers an onResourceStop handler", () => {
+    expect(shim.eventHandlers.has("onResourceStop")).toBe(true);
   });
 
   test("info reports the version and a driver that is not connected yet (no convar set)", () => {
@@ -43,6 +47,7 @@ describe("index", () => {
       serverVersion: null,
       ready: false,
       tls: null,
+      limits: null,
     });
   });
 });

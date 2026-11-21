@@ -2,12 +2,15 @@
 // Same connection code under Node 22 (the FXServer runtime): bundled by node22-smoke.sh,
 // run in a node:22 container on the host network. Prints one line per check.
 
+import { loadDriverConfig } from "../../src/config/load";
+import { Driver } from "../../src/driver";
 import { KillSwitch } from "../../src/mysql/kill-switch";
 import { changedRows, parseOkPacket } from "../../src/mysql/ok-packet";
 import {
   CA,
   connectAndPing,
   connectUrl,
+  DOCKER_DIR,
   defaultUser,
   hostUrl,
   localUrl,
@@ -130,11 +133,43 @@ async function killedSleep(server: Server): Promise<string> {
   }
 }
 
+const QUIET = { warn: () => undefined, error: () => undefined };
+
+/** The pool and batch path of the exports: 4 workers x 50 queries, a batch, a clean shutdown. */
+async function pooledDriver(server: Server): Promise<string> {
+  const url = localUrl(server, defaultUser(server));
+  const driver = new Driver(
+    loadDriverConfig((name) => (name === "orvex_connection_string" ? url : "")),
+    { logger: QUIET, resourceDir: DOCKER_DIR },
+  );
+  driver.start();
+  try {
+    const worker = async () => {
+      for (let i = 0; i < 50; i += 1) await driver.query("smoke", "SELECT ? AS v", [i], 1, undefined);
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    const batch = await driver.batch(
+      "smoke",
+      [
+        { sql: "SELECT 1", n: 0 },
+        { sql: "SELECT ?", params: [2], n: 1 },
+      ],
+      undefined,
+    );
+    const pool = driver.stats().pool;
+    if (pool?.busy !== 0 || batch.results.length !== 2) throw new Error(`pool ${JSON.stringify(pool)}`);
+    return `${driver.stats().counters.queries} queries, pool at rest (${pool.open} open)`;
+  } finally {
+    driver.shutdown();
+  }
+}
+
 function queryChecks(server: Server): Check[] {
   const url = localUrl(server, defaultUser(server), "timezone=utc");
   return [
     { name: `${server.service} typed query`, run: () => typedQuery(url) },
     { name: `${server.service} query timeout + KILL`, run: () => killedSleep(server) },
+    { name: `${server.service} pooled driver`, run: () => pooledDriver(server) },
   ];
 }
 

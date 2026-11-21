@@ -1,0 +1,274 @@
+// driver/src/driver.ts
+// What the exports call (plan §2.4): query, batch, ping, info, stats, and the synchronous
+// shutdown. Validates the bridge input first, then borrows a pooled connection, runs the
+// work, gives the connection back and adds the timings. A configuration error is answered
+// by every call that needs the database (ADR 0004).
+
+import { type BatchConnection, runBatch } from "./batch";
+import type { ConfigResult, DriverConfig } from "./config/load";
+import { batchOptions, type QueryResult, queryResult } from "./driver-results";
+import type { Logger } from "./fivem/log";
+import { readParams } from "./fivem/params";
+import type { QueryCanceller } from "./mysql/connection";
+import { KillSwitch } from "./mysql/kill-switch";
+import { mysqlOpeners } from "./mysql/pool-connector";
+import type { ResultLimits } from "./mysql/result-set";
+import { type Counters, Observer } from "./observe";
+import { Breaker, DEFAULT_BREAKER_SETTINGS } from "./pool/breaker";
+import { POOL_TIMINGS, Pool } from "./pool/pool";
+import type { Connector, Lease, PoolConnection, PoolStats } from "./pool/types";
+import { DriverError } from "./protocol/envelope";
+import { readBatch, readQueryOptions, readSql } from "./request";
+import { altersSession, assertPoolSafe } from "./statement-guard";
+import { DRIVER_VERSION } from "./version";
+
+export type { QueryResult } from "./driver-results";
+
+export type DriverConnection = PoolConnection &
+  BatchConnection & {
+    readonly flavor: "mysql" | "mariadb";
+    readonly serverVersion: string;
+    readonly tls: boolean;
+  };
+
+export type Canceller = QueryCanceller & { close(): void };
+
+export type DriverDeps = {
+  readonly logger: Logger;
+  /** Opens one pooled connection; the MySQL connector of the configuration by default. */
+  readonly connector?: Connector<DriverConnection>;
+  readonly canceller?: Canceller;
+  /** Folder sslrootcert is relative to: the orvexorm resource. */
+  readonly resourceDir?: string;
+};
+
+export type PingResult = { latencyMs: number };
+
+/** Effective bounds, so the Lua watchdog waits as long as the driver may take. */
+export type DriverLimits = { acquireTimeoutMs: number; queryTimeoutMs: number };
+
+export type DriverInfo = {
+  version: string;
+  dialect: "mysql" | "postgres" | null;
+  flavor: "mysql" | "mariadb" | "postgres" | null;
+  serverVersion: string | null;
+  ready: boolean;
+  tls: boolean | null;
+  limits: DriverLimits | null;
+};
+
+export type DriverStats = {
+  pool: PoolStats | null;
+  /** Interactive sessions arrive with J10. */
+  sessions: { open: number; byResource: Record<string, number> };
+  counters: Counters;
+  errors: Record<string, number>;
+  resources: Record<string, number>;
+};
+
+type ServerFacts = Pick<DriverConnection, "flavor" | "serverVersion" | "tls">;
+
+const POSTGRES_PENDING =
+  "postgres:// connection strings need the PostgreSQL driver, which this build does not include yet";
+/** Plan §3.7: a warning above this many rows in one result (or in one batch, all results together). */
+const LARGE_RESULT_ROWS = 10_000;
+
+function unsupported(config: DriverConfig): DriverError | null {
+  return config.connection.dialect === "postgres" ? new DriverError("CONFIG_INVALID", POSTGRES_PENDING) : null;
+}
+
+export class Driver {
+  private readonly pool: Pool<DriverConnection> | null = null;
+  private readonly canceller: Canceller | null = null;
+  private readonly failure: DriverError | null = null;
+  private readonly observer = new Observer();
+  private readonly warnedOwners = new Set<string>();
+  private server: ServerFacts | null = null;
+  private stopped = false;
+
+  constructor(
+    private readonly config: ConfigResult,
+    private readonly deps: DriverDeps,
+  ) {
+    if (!config.ok) {
+      this.failure = config.error;
+      return;
+    }
+    this.failure = unsupported(config.config);
+    if (this.failure !== null) return;
+    const openers = deps.connector === undefined ? mysqlOpeners(config.config, deps.resourceDir ?? ".") : null;
+    const open = deps.connector ?? (openers?.pooled as Connector<DriverConnection>);
+    this.canceller = deps.canceller ?? (openers === null ? null : new KillSwitch(openers.plain));
+    this.pool = this.createPool(config.config, open);
+  }
+
+  private createPool(config: DriverConfig, open: Connector<DriverConnection>): Pool<DriverConnection> {
+    const { options, settings } = config;
+    const remember = async (signal: AbortSignal): Promise<DriverConnection> => {
+      const connection = await open(signal);
+      this.server = { flavor: connection.flavor, serverVersion: connection.serverVersion, tls: connection.tls };
+      return connection;
+    };
+    return new Pool(
+      remember,
+      {
+        size: options.poolSize,
+        acquireTimeoutMs: options.acquireTimeoutMs,
+        maxWaiting: options.maxWaiting,
+        bootWaitMs: settings.bootWaitMs,
+        ...POOL_TIMINGS,
+      },
+      new Breaker(DEFAULT_BREAKER_SETTINGS, this.deps.logger),
+      this.deps.logger,
+    );
+  }
+
+  /** Warm-up connection; requests made before it succeeds wait (boot wait). */
+  start(): void {
+    this.pool?.start();
+  }
+
+  // ─── Exports ───
+
+  query(
+    owner: string,
+    rawSql: unknown,
+    rawParams: unknown,
+    rawCount: unknown,
+    rawOptions: unknown,
+  ): Promise<QueryResult> {
+    return this.observer.track("queries", owner, async () => {
+      const pool = this.requirePool();
+      const sql = readSql(rawSql);
+      assertPoolSafe(sql);
+      const params = readParams(rawParams, typeof rawCount === "number" ? rawCount : Number.NaN);
+      const options = readQueryOptions(rawOptions, this.queryTimeoutMs());
+      return this.withConnection(
+        pool,
+        async (connection, waitMs) => {
+          const startedAt = performance.now();
+          const result = await connection.query(sql, params, {
+            timeoutMs: options.timeoutMs,
+            columns: options.columns,
+            canceller: this.canceller ?? undefined,
+          });
+          this.warnLargeResult(owner, result.rows.length);
+          return queryResult(result, performance.now() - startedAt, waitMs);
+        },
+        altersSession(sql),
+      );
+    });
+  }
+
+  batch(owner: string, rawQueries: unknown, rawOptions: unknown): Promise<{ results: QueryResult[] }> {
+    return this.observer.track("batches", owner, async () => {
+      const pool = this.requirePool();
+      const queries = readBatch(rawQueries);
+      const options = readQueryOptions(rawOptions, this.queryTimeoutMs());
+      if (queries.length === 0) return { results: [] };
+      const discard = queries.some((query) => altersSession(query.sql));
+      return this.withConnection(
+        pool,
+        async (connection, waitMs) => {
+          const results = await runBatch(
+            connection,
+            queries,
+            batchOptions(options, this.canceller, this.resultLimits()),
+          );
+          this.warnLargeResult(
+            owner,
+            results.reduce((total, result) => total + result.rows.length, 0),
+          );
+          return { results: results.map((result) => queryResult(result, result.durationMs, waitMs)) };
+        },
+        discard,
+      );
+    });
+  }
+
+  ping(): Promise<PingResult> {
+    return this.observer.track("pings", null, async () => {
+      const pool = this.requirePool();
+      return this.withConnection(pool, async (connection) => {
+        const startedAt = performance.now();
+        await connection.ping();
+        return { latencyMs: performance.now() - startedAt };
+      });
+    });
+  }
+
+  /** The dialect comes from the scheme; nothing about the host or the credentials. */
+  info(): DriverInfo {
+    const dialect = this.config.ok ? this.config.config.connection.dialect : null;
+    const server = this.server;
+    return {
+      version: DRIVER_VERSION,
+      dialect,
+      flavor: server?.flavor ?? null,
+      serverVersion: server?.serverVersion ?? null,
+      ready: !this.stopped && this.pool?.isBooted === true,
+      tls: server?.tls ?? null,
+      limits: this.config.ok
+        ? { acquireTimeoutMs: this.config.config.options.acquireTimeoutMs, queryTimeoutMs: this.queryTimeoutMs() }
+        : null,
+    };
+  }
+
+  stats(): DriverStats {
+    return {
+      pool: this.pool?.stats() ?? null,
+      sessions: { open: 0, byResource: {} },
+      counters: this.observer.counters(),
+      errors: this.observer.errorsByCode(),
+      resources: this.observer.callsByResource(),
+    };
+  }
+
+  /** Resource stop: synchronous (an async onResourceStop never completes, spike S1). */
+  shutdown(): void {
+    this.stopped = true;
+    this.pool?.close();
+    this.canceller?.close();
+  }
+
+  // ─── Helpers ───
+
+  private requirePool(): Pool<DriverConnection> {
+    if (this.failure !== null) throw this.failure;
+    if (this.pool === null) throw new DriverError("INTERNAL_ERROR", "the driver has no connection pool");
+    return this.pool;
+  }
+
+  private queryTimeoutMs(): number {
+    return this.config.ok ? this.config.config.settings.queryTimeoutMs : 0;
+  }
+
+  private resultLimits(): ResultLimits | undefined {
+    if (!this.config.ok) return undefined;
+    const { maxRows, maxResultBytes } = this.config.config.options;
+    return { maxRows, maxResultBytes };
+  }
+
+  /** `discard`: the work changed the session, so the connection is destroyed instead of reused. */
+  private async withConnection<T>(
+    pool: Pool<DriverConnection>,
+    work: (connection: DriverConnection, waitMs: number) => Promise<T>,
+    discard = false,
+  ): Promise<T> {
+    const lease: Lease<DriverConnection> = await pool.acquire();
+    try {
+      return await work(lease.connection, lease.waitMs);
+    } finally {
+      if (discard) lease.connection.destroy();
+      pool.release(lease.connection);
+    }
+  }
+
+  private warnLargeResult(owner: string, rows: number): void {
+    if (rows <= LARGE_RESULT_ROWS || this.warnedOwners.has(owner)) return;
+    this.warnedOwners.add(owner);
+    this.deps.logger.warn(
+      `resource ${owner} received ${rows} rows from one query or batch; paginate large reads (warned once per resource)`,
+    );
+  }
+}
