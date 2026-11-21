@@ -7,7 +7,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectMysql, type MysqlConnection } from "../../../src/mysql/connection";
-import { CAPABILITIES as C } from "../../../src/mysql/constants";
+import { CAPABILITIES as C, COLUMN_FLAG, COLUMN_TYPE } from "../../../src/mysql/constants";
 import { PacketReader } from "../../../src/transport/packet-reader";
 import {
   type FakeClient,
@@ -28,6 +28,7 @@ import {
   okPacket,
   sha2Matches,
 } from "../../support/mysql-packets";
+import { textResult } from "../../support/mysql-results";
 
 type HandshakeResponse = {
   caps: number;
@@ -77,6 +78,50 @@ async function answerPing(client: FakeClient): Promise<void> {
   await client.reply(okPacket());
 }
 
+/** MariaDB only: the 64-bit thread id, read once after authentication. */
+async function answerConnectionId(client: FakeClient, id: string): Promise<void> {
+  const query = await client.read();
+  expect(query.payload.subarray(1).toString()).toBe("SELECT CONNECTION_ID()");
+  const column = { name: "CONNECTION_ID()", type: COLUMN_TYPE.LONGLONG, flags: COLUMN_FLAG.UNSIGNED };
+  for (const packet of textResult([column], [[id]])) await client.reply(packet);
+}
+
+describe("connectMysql: MariaDB connection id", () => {
+  test("read with CONNECTION_ID(): the 32-bit greeting field may be truncated", async () => {
+    const fake = await serve(async (client) => {
+      await handshake(client, "mysql_native_password", "5.5.5-11.4.8-MariaDB");
+      await client.reply(okPacket());
+      await answerConnectionId(client, "4294967338");
+      await answerPing(client);
+    });
+    connection = await connectMysql(tcpParams(fake.port));
+    expect(connection.connectionId).toBe(4294967338);
+    await connection.ping();
+  });
+
+  test("an id beyond 2^53 cannot be bound exactly: timed-out queries close the connection", async () => {
+    const fake = await serve(async (client) => {
+      await handshake(client, "mysql_native_password", "5.5.5-11.4.8-MariaDB");
+      await client.reply(okPacket());
+      await answerConnectionId(client, "18446744073709551615");
+      await client.read();
+    });
+    connection = await connectMysql(tcpParams(fake.port));
+    let asked = false;
+    const canceller = {
+      cancel: () => {
+        asked = true;
+        return Promise.resolve();
+      },
+    };
+    await expect(connection.query("DO SLEEP(1)", [], { timeoutMs: 30, canceller })).rejects.toMatchObject({
+      code: "QUERY_TIMEOUT",
+    });
+    expect(await connection.idle()).toBe(false);
+    expect(asked).toBe(false);
+  });
+});
+
 describe("connectMysql: authentication", () => {
   test("mysql_native_password on MariaDB, then COM_PING works", async () => {
     const seen: HandshakeResponse[] = [];
@@ -85,6 +130,7 @@ describe("connectMysql: authentication", () => {
       seen.push(response);
       expect(nativeMatches(response.auth, PASSWORD, NONCE)).toBe(true);
       await client.reply(okPacket());
+      await answerConnectionId(client, "42");
       await answerPing(client);
     });
     connection = await connectMysql(tcpParams(fake.port));

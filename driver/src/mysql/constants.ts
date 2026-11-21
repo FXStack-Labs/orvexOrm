@@ -44,8 +44,62 @@ export const PACKET = {
 
 export const COMMAND = {
   QUIT: 0x01,
+  QUERY: 0x03,
   PING: 0x0e,
+  STMT_PREPARE: 0x16,
+  STMT_EXECUTE: 0x17,
+  STMT_CLOSE: 0x19,
 } as const;
+
+/** Column (and bind) types of the result set metadata. */
+export const COLUMN_TYPE = {
+  DECIMAL: 0,
+  TINY: 1,
+  SHORT: 2,
+  LONG: 3,
+  FLOAT: 4,
+  DOUBLE: 5,
+  NULL: 6,
+  TIMESTAMP: 7,
+  LONGLONG: 8,
+  INT24: 9,
+  DATE: 10,
+  TIME: 11,
+  DATETIME: 12,
+  YEAR: 13,
+  NEWDATE: 14,
+  VARCHAR: 15,
+  BIT: 16,
+  JSON: 245,
+  NEWDECIMAL: 246,
+  ENUM: 247,
+  SET: 248,
+  TINY_BLOB: 249,
+  MEDIUM_BLOB: 250,
+  LONG_BLOB: 251,
+  BLOB: 252,
+  VAR_STRING: 253,
+  STRING: 254,
+  GEOMETRY: 255,
+} as const;
+
+export const COLUMN_FLAG = {
+  NOT_NULL: 1,
+  PRIMARY_KEY: 2,
+  UNSIGNED: 32,
+  BINARY: 128,
+  ENUM: 256,
+} as const;
+
+/** Server status flags of OK packets. */
+export const SERVER_STATUS = {
+  IN_TRANSACTION: 0x0001,
+  AUTOCOMMIT: 0x0002,
+  MORE_RESULTS_EXISTS: 0x0008,
+} as const;
+
+/** Collation id of binary data (BLOB, VARBINARY, and every non-text column). */
+export const BINARY_CHARSET = 63;
 
 export const PROTOCOL_VERSION = 10;
 

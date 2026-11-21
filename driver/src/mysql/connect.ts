@@ -25,6 +25,8 @@ import {
   parseGreeting,
   type ServerGreeting,
 } from "./handshake";
+import type { ResultLimits } from "./result-set";
+import type { DecodeSettings } from "./values";
 
 export type MysqlConnectParams = {
   readonly endpoint: Endpoint;
@@ -41,7 +43,15 @@ export type MysqlConnectParams = {
   readonly maxPacketBytes?: number | undefined;
   /** Base resolver for the local host name (tests). */
   readonly lookup?: AllLookup | undefined;
+  /** Time zone and size limits of query results; the configuration defaults otherwise. */
+  readonly results?: ResultSettings | undefined;
+  /** Prepared statements kept per connection (64 by default). */
+  readonly statementCacheSize?: number | undefined;
+  /** How long a timed-out query may take to stop after KILL QUERY before the socket is destroyed. */
+  readonly cancelGraceMs?: number | undefined;
 };
+
+export type ResultSettings = DecodeSettings & ResultLimits;
 
 export type Established = {
   readonly socket: Socket;

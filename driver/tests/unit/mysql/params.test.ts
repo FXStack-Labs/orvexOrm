@@ -23,6 +23,11 @@ describe("mysqlConnectParams", () => {
     expect(params.ca).toBeUndefined();
   });
 
+  test("maps the result settings (time zone and size limits)", () => {
+    const params = mysqlConnectParams(config("mysql://u:p@127.0.0.1/db?timezone=utc&maxRows=10"), undefined);
+    expect(params.results).toEqual({ timezone: "utc", maxRows: 10, maxResultBytes: 128 * 1024 * 1024 });
+  });
+
   test("passes the CA content through", () => {
     const ca = Buffer.from("CA");
     const params = mysqlConnectParams(config("mysql://u:p@127.0.0.1/db?sslmode=verify-ca&sslrootcert=ca.pem"), ca);

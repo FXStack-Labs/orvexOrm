@@ -83,6 +83,11 @@ export class PacketChannel {
     waiter?.reject(this.failure);
   }
 
+  /** No socket or framing error so far. */
+  get isOpen(): boolean {
+    return this.failure === null;
+  }
+
   /** Fails the channel and closes the socket. */
   abort(error: DriverError): void {
     this.fail(error);

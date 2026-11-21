@@ -2,8 +2,9 @@
 
 import { describe, expect, test } from "bun:test";
 import { connectError, parseErrPacket } from "../../../src/mysql/err-packet";
-import { parseOkPacket } from "../../../src/mysql/ok-packet";
+import { changedRows, parseEofPacket, parseOkPacket } from "../../../src/mysql/ok-packet";
 import { errPacket } from "../../support/mysql-packets";
+import { eof, ok } from "../../support/mysql-results";
 
 describe("parseErrPacket", () => {
   test("reads errno, SQL state and message", () => {
@@ -50,10 +51,62 @@ describe("connectError", () => {
 describe("parseOkPacket", () => {
   test("reads affected rows, insert id, status and warnings", () => {
     const payload = Buffer.from([0x00, 0xfc, 0x2c, 0x01, 0x07, 0x02, 0x00, 0x03, 0x00]);
-    expect(parseOkPacket(payload)).toEqual({ affectedRows: 300, insertId: 7, statusFlags: 2, warnings: 3 });
+    expect(parseOkPacket(payload)).toEqual({ affectedRows: 300, insertId: 7, statusFlags: 2, warnings: 3, info: "" });
   });
 
   test("refuses a packet that is not OK", () => {
     expect(() => parseOkPacket(Buffer.from([0x01]))).toThrow(expect.objectContaining({ code: "PROTOCOL_ERROR" }));
+  });
+
+  test("a 64-bit insert id above 2^53 - 1 is a string", () => {
+    expect(parseOkPacket(ok({ insertId: 2n ** 60n })).insertId).toBe("1152921504606846976");
+    expect(parseOkPacket(ok({ insertId: 2n ** 53n - 1n })).insertId).toBe(9007199254740991);
+  });
+
+  test("keeps the info text", () => {
+    expect(parseOkPacket(ok({ info: "Rows matched: 3  Changed: 1  Warnings: 0" })).info).toBe(
+      "Rows matched: 3  Changed: 1  Warnings: 0",
+    );
+  });
+
+  test("the end of a result set (0xfe header) only through parseEofPacket", () => {
+    expect(parseEofPacket(eof({ warnings: 2 })).warnings).toBe(2);
+    expect(() => parseOkPacket(eof())).toThrow(expect.objectContaining({ code: "PROTOCOL_ERROR" }));
+    expect(() => parseEofPacket(ok())).toThrow(expect.objectContaining({ code: "PROTOCOL_ERROR" }));
+  });
+});
+
+describe("changedRows", () => {
+  const info = "Rows matched: 3  Changed: 1  Warnings: 0";
+
+  test.each([
+    ["UPDATE users SET a = ?", info, 3, 1],
+    ["  /* tag */ update users SET a = 1", info, 3, 1],
+    ["-- note\nUPDATE users SET a = 1", info, 3, 1],
+    ["UPDATE users SET a = 1", "Lignes trouvées : 3  Changées : 2  Avertissements : 0", 3, 2],
+    ["DELETE FROM users", "", 4, 4],
+    ["INSERT INTO t VALUES (1),(2)", "Records: 2  Duplicates: 0  Warnings: 0", 2, 2],
+    ["UPDATE users SET a = 1", "", 5, 5],
+    ["WITH c AS (SELECT 1 AS id) UPDATE users JOIN c USING (id) SET a = 1", info, 3, 1],
+    ["# note\n with c AS (SELECT 1) DELETE FROM users", "", 2, 2],
+    ["/* unterminated update", info, 3, 3],
+    ["updated_at_reset()", info, 3, 3],
+    ["", "", 0, 0],
+  ])("%s", (sql, text, affectedRows, expected) => {
+    const packet = parseOkPacket(ok({ affectedRows, info: text }));
+    expect(changedRows(sql, packet)).toBe(expected);
+  });
+
+  // The statement text comes from the caller: reading its first keyword must stay linear.
+  test.each([
+    ["spaces before an INSERT", `\n${" ".repeat(10_000)}INSERT INTO t VALUES (?)`],
+    ["an unterminated comment", `/*${" ".repeat(10_000)}`],
+    ["many empty comments", `${"/**/ ".repeat(10_000)}INSERT INTO t VALUES (1)`],
+    ["many line comments", `${"--\n".repeat(10_000)}INSERT INTO t VALUES (1)`],
+  ])("linear time on %s", (_name, sql) => {
+    const packet = parseOkPacket(ok({ affectedRows: 1 }));
+    const started = performance.now();
+    expect(changedRows(sql, packet)).toBe(1);
+    expect(performance.now() - started).toBeLessThan(20);
   });
 });

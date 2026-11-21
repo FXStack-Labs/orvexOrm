@@ -1,17 +1,24 @@
 // driver/src/mysql/connection.ts
-// One authenticated MySQL / MariaDB connection. J2 covers opening, ping and closing;
-// queries arrive in J3, the pool in J4.
+// One authenticated MySQL / MariaDB connection: ping, queries (text or prepared), query
+// timeout with server-side cancellation, closing. One command at a time; the pool (J4)
+// hands a connection to one caller at a time.
 
 import type { Socket } from "node:net";
+import { DEFAULT_OPTIONS } from "../config/options";
+import type { BindValue } from "../fivem/params";
 import { DriverError } from "../protocol/envelope";
 import type { PacketChannel } from "./channel";
-import { type Established, establish, type MysqlConnectParams } from "./connect";
+import { type CommandContext, runText } from "./commands";
+import { type Established, establish, type MysqlConnectParams, type ResultSettings } from "./connect";
 import { COMMAND, PACKET } from "./constants";
 import { parseErrPacket } from "./err-packet";
 import type { Flavor } from "./handshake";
 import { parseOkPacket } from "./ok-packet";
+import { type MysqlQueryResult, toQueryResult } from "./query-result";
+import { StatementCache } from "./statements";
 
-export type { MysqlConnectParams } from "./connect";
+export type { MysqlConnectParams, ResultSettings } from "./connect";
+export type { MysqlQueryResult } from "./query-result";
 
 const UNEXPECTED_MESSAGE = "unexpected error while opening the database connection";
 
@@ -21,26 +28,131 @@ function commandTimeoutError(timeoutMs: number): DriverError {
   });
 }
 
+export type ConnectionState = "idle" | "busy" | "cancelling" | "closed";
+
+/** Asks the server to stop the running query of a connection (KILL QUERY); null when it cannot. */
+export type QueryCanceller = { cancel(connectionId: number): Promise<void> | null };
+
+export type QueryOptions = {
+  /** 0 or absent: no limit. */
+  readonly timeoutMs?: number | undefined;
+  /** Also return the column names in order. */
+  readonly columns?: boolean | undefined;
+  /** Without one, a timed-out query closes the connection. */
+  readonly canceller?: QueryCanceller | undefined;
+};
+
+const DEFAULT_CANCEL_GRACE_MS = 5000;
+const CONNECTION_ID_SQL = "SELECT CONNECTION_ID()";
+const CONNECTION_ID_COLUMN = "CONNECTION_ID()";
+const BUSY_MESSAGE = "the connection is already running a command";
+
+function defaultResults(): ResultSettings {
+  const { timezone, maxRows, maxResultBytes } = DEFAULT_OPTIONS;
+  return { timezone, maxRows, maxResultBytes };
+}
+
+function queryTimeoutError(timeoutMs: number): DriverError {
+  return new DriverError("QUERY_TIMEOUT", `query timed out after ${timeoutMs} ms`, { retryable: true });
+}
+
+function delay<T>(ms: number, value: T): { promise: Promise<T>; cancel: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const promise = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(value), ms);
+  });
+  return { promise, cancel: () => clearTimeout(timer) };
+}
+
 export class MysqlConnection {
   private readonly socket: Socket;
   private readonly channel: PacketChannel;
+  private readonly context: CommandContext;
+  private readonly statements: StatementCache;
+  private readonly cancelGraceMs: number;
+  private current: ConnectionState = "idle";
+  private idleWaiters: Array<(reusable: boolean) => void> = [];
   readonly serverVersion: string;
   readonly flavor: Flavor;
-  readonly connectionId: number;
+  /** Server thread id, the target of KILL QUERY; null when it cannot be bound exactly. */
+  private threadId: number | null;
   readonly tls: boolean;
   readonly authMethod: string;
 
   constructor(
     established: Established,
     private readonly commandTimeoutMs: number,
+    options: Pick<MysqlConnectParams, "results" | "statementCacheSize" | "cancelGraceMs"> = {},
   ) {
     this.socket = established.socket;
     this.channel = established.channel;
     this.serverVersion = established.greeting.serverVersion;
     this.flavor = established.greeting.flavor;
-    this.connectionId = established.greeting.connectionId;
+    this.threadId = established.greeting.connectionId;
     this.tls = established.tls;
     this.authMethod = established.authMethod;
+    const results = options.results ?? defaultResults();
+    this.context = { channel: this.channel, settings: { timezone: results.timezone }, limits: results };
+    this.statements = new StatementCache(options.statementCacheSize);
+    this.cancelGraceMs = options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS;
+  }
+
+  get state(): ConnectionState {
+    return this.current;
+  }
+
+  /** The thread id (0 when it is unknown: such a connection is closed on timeout, never killed). */
+  get connectionId(): number {
+    return this.threadId ?? 0;
+  }
+
+  /**
+   * MariaDB thread ids are 64-bit while the greeting carries 32: KILL QUERY with a truncated
+   * id could stop another client's query, so the real id is read once after connecting.
+   */
+  async readThreadId(): Promise<void> {
+    const { rows } = await this.query(CONNECTION_ID_SQL);
+    const id = rows[0]?.[CONNECTION_ID_COLUMN];
+    this.threadId = typeof id === "number" ? id : null;
+  }
+
+  /** Resolves once no command runs: true if the connection can be used again, false if closed. */
+  idle(): Promise<boolean> {
+    if (this.current === "idle") return Promise.resolve(true);
+    if (this.current === "closed") return Promise.resolve(false);
+    return new Promise((resolve) => this.idleWaiters.push(resolve));
+  }
+
+  private settle(reusable: boolean): void {
+    const waiters = this.idleWaiters;
+    this.idleWaiters = [];
+    for (const resolve of waiters) resolve(reusable);
+  }
+
+  private claim(): void {
+    if (this.current === "closed") {
+      throw new DriverError("CONNECTION_LOST", "the database connection is closed", { retryable: true });
+    }
+    if (this.current !== "idle") throw new DriverError("INTERNAL_ERROR", BUSY_MESSAGE);
+    this.current = "busy";
+  }
+
+  /** End of a command: idle again unless the channel failed meanwhile. */
+  private release(): void {
+    if (this.current === "closed") return;
+    if (!this.channel.isOpen) {
+      this.markClosed();
+      return;
+    }
+    this.current = "idle";
+    this.settle(true);
+  }
+
+  private markClosed(): void {
+    this.current = "closed";
+    this.statements.clear();
+    this.socket.destroy();
+    this.settle(false);
   }
 
   /**
@@ -70,29 +182,112 @@ export class MysqlConnection {
 
   /** COM_PING: resolves once the server answers OK, within the command timeout. */
   async ping(): Promise<void> {
-    this.channel.beginCommand();
-    const reply = await this.withDeadline(this.exchange(Buffer.from([COMMAND.PING])));
-    this.channel.endCommand();
-    if (reply[0] === PACKET.ERR) {
-      const error = parseErrPacket(reply);
-      throw new DriverError("DB_ERROR", `ping failed (server error ${error.errno})`, {
-        dbCode: error.errno,
-        dbMessage: error.message,
-      });
+    this.claim();
+    try {
+      this.channel.beginCommand();
+      const reply = await this.withDeadline(this.exchange(Buffer.from([COMMAND.PING])));
+      this.channel.endCommand();
+      if (reply[0] === PACKET.ERR) {
+        const error = parseErrPacket(reply);
+        throw new DriverError("DB_ERROR", `ping failed (server error ${error.errno})`, {
+          dbCode: error.errno,
+          dbMessage: error.message,
+        });
+      }
+      parseOkPacket(reply);
+    } finally {
+      this.release();
     }
-    parseOkPacket(reply);
+  }
+
+  /**
+   * Runs one statement: the text protocol without params, a cached prepared statement
+   * otherwise. Values are always bound, never written into the SQL.
+   */
+  async query(sql: string, params: readonly BindValue[] = [], options: QueryOptions = {}): Promise<MysqlQueryResult> {
+    this.claim();
+    const stop = new AbortController();
+    const work = this.run(sql, params, options.columns === true, stop.signal);
+    const timeoutMs = options.timeoutMs ?? 0;
+    if (timeoutMs <= 0) {
+      try {
+        return await work;
+      } finally {
+        this.release();
+      }
+    }
+    return this.withQueryTimeout(work, timeoutMs, stop, options.canceller);
+  }
+
+  private async run(
+    sql: string,
+    params: readonly BindValue[],
+    withColumns: boolean,
+    signal: AbortSignal,
+  ): Promise<MysqlQueryResult> {
+    const response =
+      params.length === 0
+        ? await runText(this.context, sql)
+        : await this.statements.run(this.context, sql, params, signal);
+    return toQueryResult(sql, response, withColumns);
+  }
+
+  /** On expiry the signal stops the remaining commands of the query (no EXECUTE after a late PREPARE). */
+  private async withQueryTimeout(
+    work: Promise<MysqlQueryResult>,
+    timeoutMs: number,
+    stop: AbortController,
+    canceller: QueryCanceller | undefined,
+  ): Promise<MysqlQueryResult> {
+    const settled = work.then(
+      () => true,
+      () => true,
+    );
+    const expiry = delay(timeoutMs, false);
+    const inTime = await Promise.race([settled, expiry.promise]);
+    expiry.cancel();
+    if (inTime) {
+      this.release();
+      return work;
+    }
+    const error = queryTimeoutError(timeoutMs);
+    stop.abort(error);
+    this.current = "cancelling";
+    void this.cancel(settled, canceller);
+    throw error;
+  }
+
+  /**
+   * After a timeout the connection stays out of use until the interrupted command has ended
+   * and the KILL has run (a late KILL would hit the next query), for cancelGraceMs at most.
+   */
+  private async cancel(settled: Promise<boolean>, canceller: QueryCanceller | undefined): Promise<void> {
+    const killing = this.threadId === null ? null : (canceller?.cancel(this.threadId) ?? null);
+    if (killing === null) {
+      this.markClosed();
+      return;
+    }
+    const finished = Promise.all([settled, killing.catch(() => undefined)]).then(() => true);
+    const grace = delay(this.cancelGraceMs, false);
+    const stopped = await Promise.race([finished, grace.promise]);
+    grace.cancel();
+    if (stopped) this.release();
+    else this.markClosed();
   }
 
   /** COM_QUIT without waiting for the server, then the socket is ended. */
   close(): void {
+    this.current = "closed";
+    this.statements.clear();
     this.channel.resetSequence();
     this.channel.write(Buffer.from([COMMAND.QUIT])).catch(() => undefined);
     this.socket.end();
+    this.settle(false);
   }
 
   /** Immediate, synchronous teardown (resource stop). */
   destroy(): void {
-    this.socket.destroy();
+    this.markClosed();
   }
 }
 
@@ -130,6 +325,13 @@ function socketGroup(): { track: <T extends Socket>(socket: T) => T; destroyAll:
   };
 }
 
+async function open(params: MysqlConnectParams, track: <T extends Socket>(socket: T) => T): Promise<MysqlConnection> {
+  const established = await establish(params, track);
+  const connection = new MysqlConnection(established, params.commandTimeoutMs ?? params.connectTimeoutMs, params);
+  if (connection.flavor === "mariadb") await connection.readThreadId();
+  return connection;
+}
+
 /** Opens and authenticates a connection, bounded by connectTimeoutMs as a whole. */
 export async function connectMysql(params: MysqlConnectParams): Promise<MysqlConnection> {
   const group = socketGroup();
@@ -141,8 +343,7 @@ export async function connectMysql(params: MysqlConnectParams): Promise<MysqlCon
     }, params.connectTimeoutMs);
   });
   try {
-    const done = await Promise.race([establish(params, group.track), deadline]);
-    return new MysqlConnection(done, params.commandTimeoutMs ?? params.connectTimeoutMs);
+    return await Promise.race([open(params, group.track), deadline]);
   } catch (error) {
     group.destroyAll();
     throw asConnectError(error);

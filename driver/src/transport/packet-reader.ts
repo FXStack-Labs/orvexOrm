@@ -51,6 +51,47 @@ export class PacketReader {
     return this.payload.readUInt32LE(this.take(4));
   }
 
+  /** Next byte without consuming it. */
+  peekU8(): number {
+    if (this.remaining < 1) throw protocolError("truncated packet");
+    return this.payload.readUInt8(this.offset);
+  }
+
+  i8(): number {
+    return this.payload.readInt8(this.take(1));
+  }
+
+  i16(): number {
+    return this.payload.readInt16LE(this.take(2));
+  }
+
+  i32(): number {
+    return this.payload.readInt32LE(this.take(4));
+  }
+
+  u64(): bigint {
+    return this.payload.readBigUInt64LE(this.take(8));
+  }
+
+  i64(): bigint {
+    return this.payload.readBigInt64LE(this.take(8));
+  }
+
+  f32(): number {
+    return this.payload.readFloatLE(this.take(4));
+  }
+
+  f64(): number {
+    return this.payload.readDoubleLE(this.take(8));
+  }
+
+  /** Length-encoded integer over the whole 64-bit range (insert ids). */
+  lenencBigInt(): bigint {
+    if (this.peekU8() !== LENENC_8_BYTES) return BigInt(this.lenencInt());
+    this.u8();
+    return this.u64();
+  }
+
   bytes(count: number): Buffer {
     const start = this.take(count);
     return this.payload.subarray(start, start + count);

@@ -116,7 +116,7 @@ jobs:
           fi
 
   integration-mysql:
-    name: MySQL / MariaDB integration (Docker, TLS)
+    name: MySQL / MariaDB integration and conformance (Docker, TLS)
     if: inputs.called || github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -145,6 +145,11 @@ jobs:
 
       - name: Integration tests (Bun)
         run: bun run test:integration
+
+      # Same query scenarios on the four servers, compared by meaning with mysql2 (a
+      # devDependency used as a test oracle only; the bundle check below keeps it out).
+      - name: Conformance suite (MySQL / MariaDB queries, types, errors, timeouts)
+        run: bun run test:conformance
 
       # FXServer runs the driver on Node 22: the same connection code, bundled, under node:22.
       - name: Node 22 smoke test

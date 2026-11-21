@@ -18,5 +18,10 @@ export function mysqlConnectParams(config: DriverConfig, ca: Buffer | undefined)
     tls: config.tls,
     ca,
     connectTimeoutMs: config.options.connectTimeoutMs,
+    results: {
+      timezone: config.options.timezone,
+      maxRows: config.options.maxRows,
+      maxResultBytes: config.options.maxResultBytes,
+    },
   };
 }
