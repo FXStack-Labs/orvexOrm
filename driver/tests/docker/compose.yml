@@ -24,6 +24,33 @@ x-healthcheck-mysql: &healthcheck-mysql
   retries: 60
   start_period: 10s
 
+x-postgres-env: &postgres-env
+  POSTGRES_PASSWORD: orvex-root
+  POSTGRES_DB: orvex_test
+
+x-postgres-entrypoint: &postgres-entrypoint
+  - sh
+  - -c
+  - >-
+    install -m 600 -o postgres -g postgres /etc/orvex-certs/server-key.pem /var/lib/postgresql/orvex-server.key &&
+    exec docker-entrypoint.sh postgres
+    -c ssl=on
+    -c ssl_cert_file=/etc/orvex-certs/server-cert.pem
+    -c ssl_key_file=/var/lib/postgresql/orvex-server.key
+    -c hba_file=/etc/orvex/pg_hba.conf
+
+x-postgres-volumes: &postgres-volumes
+  - ./certs:/etc/orvex-certs:ro
+  - ./conf/pg_hba.conf:/etc/orvex/pg_hba.conf:ro
+  - ./init/postgres.sql:/docker-entrypoint-initdb.d/10-users.sql:ro
+
+x-healthcheck-postgres: &healthcheck-postgres
+  test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "orvex_test"]
+  interval: 2s
+  timeout: 5s
+  retries: 60
+  start_period: 10s
+
 networks:
   orvex-it:
     ipam:
@@ -123,3 +150,31 @@ services:
     volumes:
       - ./init/mariadb.sql:/docker-entrypoint-initdb.d/10-users.sql:ro
     healthcheck: *healthcheck-mariadb
+
+  # PostgreSQL 14 and 17 with TLS (plan J5). The server key must belong to the postgres user
+  # with mode 600, which a read-only bind mount cannot give: it is copied first.
+  # pg_hba.conf: SCRAM-SHA-256 or md5 depending on how each password is stored, a cleartext
+  # user, a TLS-only user.
+  postgres14:
+    image: postgres:14
+    entrypoint: *postgres-entrypoint
+    environment: *postgres-env
+    ports:
+      - "127.0.0.1:35414:5432"
+    networks:
+      orvex-it:
+        ipv4_address: 10.213.84.140
+    volumes: *postgres-volumes
+    healthcheck: *healthcheck-postgres
+
+  postgres17:
+    image: postgres:17
+    entrypoint: *postgres-entrypoint
+    environment: *postgres-env
+    ports:
+      - "127.0.0.1:35417:5432"
+    networks:
+      orvex-it:
+        ipv4_address: 10.213.84.170
+    volumes: *postgres-volumes
+    healthcheck: *healthcheck-postgres

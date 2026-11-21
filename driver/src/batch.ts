@@ -10,9 +10,10 @@
 // their own query timeout each).
 
 import type { BindValue } from "./fivem/params";
-import type { ConnectionState, MysqlQueryResult, QueryOptions } from "./mysql/connection";
+import type { ConnectionState, QueryOptions } from "./mysql/connection";
 import type { ResultLimits } from "./mysql/result-set";
 import { DriverError } from "./protocol/envelope";
+import type { DbQueryResult } from "./protocol/query-result";
 import type { BatchQuery } from "./request";
 
 export type BatchConnection = {
@@ -21,11 +22,11 @@ export type BatchConnection = {
   readonly holdsTransaction: boolean;
   /** Size of the last result read, counted against the batch's maxResultBytes. */
   readonly lastResultBytes: number;
-  query(sql: string, params?: readonly BindValue[], options?: QueryOptions): Promise<MysqlQueryResult>;
+  query(sql: string, params?: readonly BindValue[], options?: QueryOptions): Promise<DbQueryResult>;
   destroy(): void;
 };
 
-export type TimedResult = MysqlQueryResult & { durationMs: number };
+export type TimedResult = DbQueryResult & { durationMs: number };
 
 /** The queries of a batch share this many times the query timeout. */
 export const BATCH_TIMEOUT_FACTOR = 2;
@@ -71,6 +72,12 @@ function batchTimeout(timeoutMs: number, index: number): DriverError {
   );
 }
 
+/** The server answered (MySQL errno or PostgreSQL SQLSTATE), as opposed to a lost connection. */
+function isServerAnswer(error: DriverError): boolean {
+  if (error.code === "CONNECTION_LOST") return false;
+  return error.details.dbCode !== undefined || error.details.sqlState !== undefined;
+}
+
 /** ROLLBACK on an idle connection; anything else is destroyed (the server then rolls back). */
 async function abort(connection: BatchConnection, options: QueryOptions): Promise<void> {
   if (connection.state !== "idle") {
@@ -99,7 +106,7 @@ async function commit(connection: BatchConnection, options: QueryOptions): Promi
   } catch (error) {
     const failure = typed(error);
     // A server error answers the COMMIT: the transaction was not written.
-    if (failure.details.dbCode !== undefined) {
+    if (isServerAnswer(failure)) {
       await abort(connection, options);
       throw failure;
     }
@@ -140,7 +147,8 @@ async function runQueries(
     const index = position + 1;
     const startedAt = performance.now();
     try {
-      const result = await connection.query(query.sql, query.params, queryOptions(options, deadline, used, index));
+      const queryOptionsAt = { ...queryOptions(options, deadline, used, index), insertIdColumn: query.insertIdColumn };
+      const result = await connection.query(query.sql, query.params, queryOptionsAt);
       results.push({ ...result, durationMs: performance.now() - startedAt });
       used = { rows: used.rows + result.rows.length, bytes: used.bytes + connection.lastResultBytes };
     } catch (error) {

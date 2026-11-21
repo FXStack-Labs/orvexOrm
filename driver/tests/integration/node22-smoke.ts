@@ -1,11 +1,12 @@
 // driver/tests/integration/node22-smoke.ts
-// Same connection code under Node 22 (the FXServer runtime): bundled by node22-smoke.sh,
+// Same connection code (MySQL / MariaDB, then PostgreSQL) under Node 22 (the FXServer runtime): bundled by node22-smoke.sh,
 // run in a node:22 container on the host network. Prints one line per check.
 
 import { loadDriverConfig } from "../../src/config/load";
 import { Driver } from "../../src/driver";
 import { KillSwitch } from "../../src/mysql/kill-switch";
 import { changedRows, parseOkPacket } from "../../src/mysql/ok-packet";
+import { postgresChecks } from "./node22-smoke-postgres";
 import {
   CA,
   connectAndPing,
@@ -223,6 +224,7 @@ function checksFor(): Check[] {
     ...TLS_SERVERS.flatMap(matrixChecks),
     ...TLS_SERVERS.flatMap(queryChecks),
     ...otherChecks(),
+    ...postgresChecks(),
   ];
 }
 

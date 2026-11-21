@@ -116,7 +116,7 @@ jobs:
           fi
 
   integration-mysql:
-    name: MySQL / MariaDB integration and conformance (Docker, TLS)
+    name: MySQL / MariaDB / PostgreSQL integration and conformance (Docker, TLS)
     if: inputs.called || github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -137,8 +137,8 @@ jobs:
       - name: Install dependencies
         run: bun ci
 
-      # MySQL 8.0 and 8.4, MariaDB 10.4 and 11.4 with a test CA generated in the job, plus
-      # MariaDB 11.4 without TLS. "Remote" tests target the containers' bridge addresses;
+      # MySQL 8.0 and 8.4, MariaDB 10.4 and 11.4, PostgreSQL 14 and 17 with a test CA
+      # generated in the job, plus MariaDB 11.4 without TLS. "Remote" tests target the containers' bridge addresses;
       # a second mysql84 address, absent from the certificate, checks the verify-full host name.
       - name: Start the test databases
         run: sh tests/docker/up.sh
@@ -146,9 +146,9 @@ jobs:
       - name: Integration tests (Bun)
         run: bun run test:integration
 
-      # Same query scenarios on the four servers, compared by meaning with mysql2 (a
-      # devDependency used as a test oracle only; the bundle check below keeps it out).
-      - name: Conformance suite (MySQL / MariaDB queries, types, errors, timeouts)
+      # Same query scenarios on every server, compared by meaning with mysql2 and pg
+      # (devDependencies used as test oracles only; the bundle check keeps them out).
+      - name: Conformance suite (MySQL / MariaDB / PostgreSQL queries, types, errors, timeouts)
         run: bun run test:conformance
 
       # FXServer runs the driver on Node 22: the same connection code, bundled, under node:22.

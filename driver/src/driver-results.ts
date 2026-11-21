@@ -1,12 +1,13 @@
 // driver/src/driver-results.ts
 // Shape of a query result on the bridge (plan §2.4) and the options a batch runs with.
 
-import type { QueryOptions as ConnectionQueryOptions, MysqlQueryResult, QueryCanceller } from "./mysql/connection";
+import type { QueryOptions as ConnectionQueryOptions, QueryCanceller } from "./mysql/connection";
 import type { ResultLimits } from "./mysql/result-set";
+import type { DbQueryResult } from "./protocol/query-result";
 import type { QueryOptions } from "./request";
 
 export type QueryResult = {
-  rows: MysqlQueryResult["rows"];
+  rows: DbQueryResult["rows"];
   columns?: string[];
   /** Rows found, on every database. */
   affectedRows: number;
@@ -18,7 +19,7 @@ export type QueryResult = {
   waitMs: number;
 };
 
-export function queryResult(result: MysqlQueryResult, durationMs: number, waitMs: number): QueryResult {
+export function queryResult(result: DbQueryResult, durationMs: number, waitMs: number): QueryResult {
   const shaped: QueryResult = {
     rows: result.rows,
     affectedRows: result.affectedRows,

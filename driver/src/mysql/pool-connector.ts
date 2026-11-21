@@ -5,7 +5,7 @@
 import type { DriverConfig } from "../config/load";
 import type { IsolationLevel } from "../config/settings";
 import { DriverError } from "../protocol/envelope";
-import { loadRootCert } from "../transport/root-cert";
+import { lazyRootCert } from "../transport/root-cert";
 import { connectMysql, type MysqlConnection } from "./connection";
 import { mysqlConnectParams } from "./params";
 
@@ -25,17 +25,10 @@ export type MysqlOpeners = {
 };
 
 export function mysqlOpeners(config: DriverConfig, resourceDir: string): MysqlOpeners {
-  let ca: Promise<Buffer | undefined> | null = null;
-  const rootCert = config.tls.mode === "none" ? null : config.tls.rootCert;
+  const ca = lazyRootCert(resourceDir, config.tls);
 
-  const plain = async (signal?: AbortSignal): Promise<MysqlConnection> => {
-    // A failed read is retried on the next attempt (the file may be fixed meanwhile).
-    ca ??= loadRootCert(resourceDir, rootCert).catch((error: unknown) => {
-      ca = null;
-      throw error;
-    });
-    return connectMysql(mysqlConnectParams(config, await ca), signal);
-  };
+  const plain = async (signal?: AbortSignal): Promise<MysqlConnection> =>
+    connectMysql(mysqlConnectParams(config, await ca()), signal);
 
   const pooled = async (signal?: AbortSignal): Promise<MysqlConnection> => {
     const connection = await plain(signal);

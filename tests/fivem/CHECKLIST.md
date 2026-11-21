@@ -8,6 +8,7 @@ Ce dossier sert aux vérifications manuelles sur un vrai FXServer (plan 2.0, jal
 | `spike-probe/` | `orvex-spike-probe` | Sonde Lua, commande console `orvexspike` |
 | `j0-consumer/` | `orvex-j0-consumer` | Consommateur via `@orvexorm/lib/import.lua`, commande console `orvexj0` |
 | `j4-consumer/` | `orvex-j4-consumer` | Critères J4 avec une vraie base, commande console `orvexj4` (section 8) |
+| `j5-consumer/` | `orvex-j5-consumer` | Critères J5 sur PostgreSQL, commande console `orvexj5` (section 9) |
 | `spec/` | — | Tests des fonctions pures de la sonde et du pont (hors serveur) |
 
 ## 1. Prérequis
@@ -183,3 +184,17 @@ Ce qui reste ouvert, donc J4 n'est pas clos :
 
 - le critère « lag p99 < 5 ms » n'est pas atteint tel quel : la mesure sous FXServer inclut le tick du serveur et le travail Lua des dix threads, et l'écart au p99 est de 8 à 10 ms. Le max (+37 ms) reste sous 50 ms. Il faut décider si le critère porte sur cet écart ou sur la seule boucle de Node, qui ne se mesure pas séparément sous FXServer ;
 - le banc local est à la limite (1,094 et 1,106 selon le passage) : les temps d'orvexorm varient d'un tour à l'autre (3,2 à 4,0 s pour un même travail), ceux d'oxmysql non (3,4 à 3,5 s). La cause n'est pas identifiée ; les mêmes écarts existaient avant les corrections de la revue (3,3 à 4,2 s pour 10 000 requêtes).
+
+## 9. Jalon J5 : PostgreSQL
+
+Bases de test : `driver/tests/docker/up.sh` démarre aussi `postgres14` (port local 35414) et `postgres17` (port local 35417). Dans `server.cfg` :
+
+```cfg
+set orvex_connection_string "postgres://orvex_scram:scram-secret@127.0.0.1:35417/orvex_test"
+ensure orvexorm
+ensure orvex-j5-consumer
+```
+
+Tapez `orvexj5` dans la console. Les six lignes doivent finir en `OK` : `ORM.ready()` avec le dialecte `postgres`, 10 threads × 200 requêtes avec le pool au repos, le lot qui échoue à sa 3e requête (`index=3`, aucune ligne écrite), l'erreur typée, `QUERY_TIMEOUT` sur `pg_sleep(3)` suivi d'une requête qui passe, et les types (`bigint`, `bytea`, opérateur `??`, `bool`, `timestamptz`, `NULL`, `RETURNING`). Après `restart orvexorm`, `ensure orvex-j5-consumer` puis `orvexj5` donnent le même résultat. Une fois le serveur arrêté, `SELECT count(*) FROM pg_stat_activity WHERE application_name = 'orvexorm'` doit renvoyer 0.
+
+Le modèle (`ORM.model`) écrit encore du SQL MySQL jusqu'au jalon J7 : il n'est pas testé ici.

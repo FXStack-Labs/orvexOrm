@@ -17,6 +17,7 @@ import { type Counters, Observer } from "./observe";
 import { Breaker, DEFAULT_BREAKER_SETTINGS } from "./pool/breaker";
 import { POOL_TIMINGS, Pool } from "./pool/pool";
 import type { Connector, Lease, PoolConnection, PoolStats } from "./pool/types";
+import { postgresOpener } from "./postgres/pool-connector";
 import { DriverError } from "./protocol/envelope";
 import { readBatch, readQueryOptions, readSql } from "./request";
 import { altersSession, assertPoolSafe } from "./statement-guard";
@@ -26,7 +27,7 @@ export type { QueryResult } from "./driver-results";
 
 export type DriverConnection = PoolConnection &
   BatchConnection & {
-    readonly flavor: "mysql" | "mariadb";
+    readonly flavor: "mysql" | "mariadb" | "postgres";
     readonly serverVersion: string;
     readonly tls: boolean;
   };
@@ -35,7 +36,7 @@ export type Canceller = QueryCanceller & { close(): void };
 
 export type DriverDeps = {
   readonly logger: Logger;
-  /** Opens one pooled connection; the MySQL connector of the configuration by default. */
+  /** Opens one pooled connection; the connector of the configured dialect by default. */
   readonly connector?: Connector<DriverConnection>;
   readonly canceller?: Canceller;
   /** Folder sslrootcert is relative to: the orvexorm resource. */
@@ -68,13 +69,21 @@ export type DriverStats = {
 
 type ServerFacts = Pick<DriverConnection, "flavor" | "serverVersion" | "tls">;
 
-const POSTGRES_PENDING =
-  "postgres:// connection strings need the PostgreSQL driver, which this build does not include yet";
 /** Plan §3.7: a warning above this many rows in one result (or in one batch, all results together). */
 const LARGE_RESULT_ROWS = 10_000;
 
-function unsupported(config: DriverConfig): DriverError | null {
-  return config.connection.dialect === "postgres" ? new DriverError("CONFIG_INVALID", POSTGRES_PENDING) : null;
+type Openers = { readonly open: Connector<DriverConnection>; readonly canceller: Canceller | null };
+
+/**
+ * MySQL cancels a timed-out query through KILL QUERY on a side connection; PostgreSQL
+ * connections send their own CancelRequest, so they need no canceller.
+ */
+function openersFor(config: DriverConfig, resourceDir: string): Openers {
+  if (config.connection.dialect === "postgres") {
+    return { open: postgresOpener(config, resourceDir) as Connector<DriverConnection>, canceller: null };
+  }
+  const mysql = mysqlOpeners(config, resourceDir);
+  return { open: mysql.pooled as Connector<DriverConnection>, canceller: new KillSwitch(mysql.plain) };
 }
 
 export class Driver {
@@ -94,11 +103,9 @@ export class Driver {
       this.failure = config.error;
       return;
     }
-    this.failure = unsupported(config.config);
-    if (this.failure !== null) return;
-    const openers = deps.connector === undefined ? mysqlOpeners(config.config, deps.resourceDir ?? ".") : null;
-    const open = deps.connector ?? (openers?.pooled as Connector<DriverConnection>);
-    this.canceller = deps.canceller ?? (openers === null ? null : new KillSwitch(openers.plain));
+    const openers = deps.connector === undefined ? openersFor(config.config, deps.resourceDir ?? ".") : null;
+    const open = deps.connector ?? (openers?.open as Connector<DriverConnection>);
+    this.canceller = deps.canceller ?? openers?.canceller ?? null;
     this.pool = this.createPool(config.config, open);
   }
 
@@ -150,6 +157,7 @@ export class Driver {
           const result = await connection.query(sql, params, {
             timeoutMs: options.timeoutMs,
             columns: options.columns,
+            insertIdColumn: options.insertIdColumn,
             canceller: this.canceller ?? undefined,
           });
           this.warnLargeResult(owner, result.rows.length);

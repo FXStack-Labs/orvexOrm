@@ -7,7 +7,7 @@
 import { constants } from "node:fs";
 import { type FileHandle, open, realpath } from "node:fs/promises";
 import { sep } from "node:path";
-import { type RootCert, rootCertFile } from "../config/tls-policy";
+import { type RootCert, rootCertFile, type TlsPolicy } from "../config/tls-policy";
 import { DriverError } from "../protocol/envelope";
 
 /** A PEM bundle of CA certificates is a few KiB; the public store is about 200 KiB. */
@@ -68,4 +68,20 @@ export async function loadRootCert(resourceDir: string, rootCert: RootCert | nul
   } finally {
     await handle.close();
   }
+}
+
+/**
+ * The CA of a TLS policy, read on first need and kept; a failed read is retried on the next
+ * call (the file may be fixed meanwhile).
+ */
+export function lazyRootCert(resourceDir: string, policy: TlsPolicy): () => Promise<Buffer | undefined> {
+  const rootCert = policy.mode === "none" ? null : policy.rootCert;
+  let pending: Promise<Buffer | undefined> | null = null;
+  return () => {
+    pending ??= loadRootCert(resourceDir, rootCert).catch((error: unknown) => {
+      pending = null;
+      throw error;
+    });
+    return pending;
+  };
 }

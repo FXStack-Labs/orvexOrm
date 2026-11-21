@@ -1,0 +1,59 @@
+// driver/src/postgres/cancel.ts
+// Server-side cancellation of a timed-out query (plan §3.6): a CancelRequest with the
+// backend's process id and secret key, on a connection of its own, under the same TLS
+// policy and peer check as the main one (the key is never sent in clear to a remote host).
+// The server answers nothing and closes the socket once it has handled the request.
+// Never rejects: the caller's grace period decides what happens to the connection.
+
+import type { Socket } from "node:net";
+import { assertLoopbackPeer } from "../config/local-host";
+import { openSocket } from "../transport/socket";
+import { cancelRequest } from "./messages";
+import { negotiateTls } from "./ssl";
+import { type PgConnectParams, socketEndpoint } from "./startup";
+
+const CANCEL_TIMEOUT_MS = 5000;
+
+export type CancelTarget = { readonly processId: number; readonly secretKey: Buffer };
+
+/** Resolves when the server closed the cancel connection, or after CANCEL_TIMEOUT_MS. */
+function closed(socket: Socket): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => socket.destroy(), CANCEL_TIMEOUT_MS);
+    socket.once("close", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    socket.resume();
+  });
+}
+
+async function send(params: PgConnectParams, target: CancelTarget, sockets: Socket[]): Promise<void> {
+  const track = <T extends Socket>(socket: T): T => {
+    sockets.push(socket);
+    return socket;
+  };
+  const endpoint = socketEndpoint(params.endpoint);
+  const loopback = params.tls.peerCheck === "loopback";
+  let socket: Socket = await openSocket({ endpoint, loopbackOnly: loopback, lookup: params.lookup, track });
+  if (loopback) assertLoopbackPeer(socket.remoteAddress);
+  if (params.tls.mode !== "none") socket = await negotiateTls(socket, endpoint, params.tls, params.ca, track);
+  const done = closed(socket);
+  socket.write(cancelRequest(target.processId, target.secretKey));
+  await done;
+}
+
+export async function sendCancel(params: PgConnectParams, target: CancelTarget): Promise<void> {
+  const sockets: Socket[] = [];
+  const timer = setTimeout(() => {
+    for (const socket of sockets) socket.destroy();
+  }, CANCEL_TIMEOUT_MS);
+  try {
+    await send(params, target, sockets);
+  } catch {
+    // Unreachable server or TLS refused: the grace period ends the original connection.
+  } finally {
+    clearTimeout(timer);
+    for (const socket of sockets) socket.destroy();
+  }
+}

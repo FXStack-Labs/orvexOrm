@@ -2,8 +2,9 @@
 // Pooled connections are shared by every resource (ADR 0006): a statement must not leave
 // a transaction or a table lock open for the next caller. Transaction control is refused
 // (a batch is the transaction; interactive sessions come with J10). Statements that change
-// the session (variables, current database, temporary tables, named locks) are allowed, but
-// the connection is dropped after use instead of going back to the pool.
+// the session (variables, current database, temporary tables, named or advisory locks,
+// LISTEN, cursors WITH HOLD) are allowed, but the connection is dropped after use instead of
+// going back to the pool. The lists cover MySQL / MariaDB and PostgreSQL spellings.
 
 import { DriverError } from "./protocol/envelope";
 
@@ -20,12 +21,28 @@ const TRANSACTION_CONTROL: ReadonlySet<string> = new Set([
   "xa",
   "lock",
   "unlock",
+  // PostgreSQL spellings of COMMIT and ROLLBACK.
+  "end",
+  "abort",
 ]);
 
 /** Statements whose effect outlives them on the connection. */
-const SESSION_STATEMENTS: ReadonlySet<string> = new Set(["set", "use", "prepare", "handler"]);
-const TEMPORARY_TABLE = /^create\s+(?:or\s+replace\s+)?temporary\b/i;
-const NAMED_LOCK = /\bget_lock\s*\(/i;
+const SESSION_STATEMENTS: ReadonlySet<string> = new Set([
+  "set",
+  "use",
+  "prepare",
+  "handler",
+  // PostgreSQL: session settings, LISTEN, cursors that outlive their transaction.
+  "reset",
+  "discard",
+  "listen",
+  "declare",
+]);
+const TEMPORARY_TABLE = /^create\s+(?:or\s+replace\s+)?(?:(?:global|local)\s+)?temp(?:orary)?\b/i;
+/** Session-level locks and settings set through a function (MySQL and PostgreSQL). */
+const NAMED_LOCK = /\b(?:get_lock|pg_(?:try_)?advisory_lock(?:_shared)?|set_config)\s*\(/i;
+/** PREPARE TRANSACTION (two-phase commit) hands the transaction to the server. */
+const PREPARE_TRANSACTION = /^prepare\s+transaction\b/i;
 
 const POOL_UNSAFE =
   "transaction control and table locks (START TRANSACTION, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, LOCK TABLES) " +
@@ -64,7 +81,9 @@ export function leadingKeyword(sql: string): string {
 
 /** Refuses a statement that would leave a transaction or a lock on a pooled connection. */
 export function assertPoolSafe(sql: string): void {
-  if (TRANSACTION_CONTROL.has(leadingKeyword(sql))) throw new DriverError("STATEMENT_UNSUPPORTED", POOL_UNSAFE);
+  const unsafe =
+    TRANSACTION_CONTROL.has(leadingKeyword(sql)) || PREPARE_TRANSACTION.test(sql.slice(firstTokenIndex(sql)));
+  if (unsafe) throw new DriverError("STATEMENT_UNSUPPORTED", POOL_UNSAFE);
 }
 
 /** True when the statement leaves state on the session: the connection must not be reused. */

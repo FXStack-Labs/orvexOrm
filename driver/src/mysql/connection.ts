@@ -7,6 +7,8 @@ import type { Socket } from "node:net";
 import { DEFAULT_OPTIONS } from "../config/options";
 import type { BindValue } from "../fivem/params";
 import { DriverError } from "../protocol/envelope";
+import { attemptConnection } from "../transport/connect-attempt";
+import type { SocketTracker } from "../transport/socket";
 import type { PacketChannel } from "./channel";
 import { type CommandContext, runText } from "./commands";
 import { type Established, establish, type MysqlConnectParams, type ResultSettings } from "./connect";
@@ -20,8 +22,6 @@ import { StatementCache } from "./statements";
 
 export type { MysqlConnectParams, ResultSettings } from "./connect";
 export type { MysqlQueryResult } from "./query-result";
-
-const UNEXPECTED_MESSAGE = "unexpected error while opening the database connection";
 
 function commandTimeoutError(timeoutMs: number): DriverError {
   return new DriverError("CONNECTION_LOST", `the database server did not answer within ${timeoutMs} ms`, {
@@ -43,6 +43,8 @@ export type QueryOptions = {
   readonly canceller?: QueryCanceller | undefined;
   /** Result limits of this call instead of the configured ones (the remaining budget of a batch). */
   readonly limits?: ResultLimits | undefined;
+  /** PostgreSQL: column read back as insertId (RETURNING); ignored by MySQL. */
+  readonly insertIdColumn?: string | null | undefined;
 };
 
 const DEFAULT_CANCEL_GRACE_MS = 5000;
@@ -319,82 +321,17 @@ export class MysqlConnection {
   }
 }
 
-function asConnectError(error: unknown): DriverError {
-  if (!(error instanceof DriverError)) return new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE);
-  if (error.code !== "CONNECTION_LOST") return error;
-  return new DriverError("CONNECT_FAILED", "the database server closed the connection while it was opening", {
-    retryable: true,
-  });
-}
-
-function timeoutError(timeoutMs: number): DriverError {
-  return new DriverError("CONNECT_TIMEOUT", `the database connection did not open within ${timeoutMs} ms`, {
-    retryable: true,
-  });
-}
-
-/**
- * Sockets of one opening attempt. Once the attempt is over (timeout or error), a socket
- * created later (a slow DNS answer) is destroyed at once, before it can authenticate.
- */
-function socketGroup(): { track: <T extends Socket>(socket: T) => T; destroyAll: () => void } {
-  const sockets: Socket[] = [];
-  let closed = false;
-  return {
-    track(socket) {
-      if (closed) socket.destroy();
-      else sockets.push(socket);
-      return socket;
-    },
-    destroyAll() {
-      closed = true;
-      for (const socket of sockets) socket.destroy();
-    },
-  };
-}
-
-async function open(params: MysqlConnectParams, track: <T extends Socket>(socket: T) => T): Promise<MysqlConnection> {
+async function open(params: MysqlConnectParams, track: SocketTracker): Promise<MysqlConnection> {
   const established = await establish(params, track);
   const connection = new MysqlConnection(established, params.commandTimeoutMs ?? params.connectTimeoutMs, params);
   if (connection.flavor === "mariadb") await connection.readThreadId();
   return connection;
 }
 
-function abortError(signal: AbortSignal): DriverError {
-  return signal.reason instanceof DriverError
-    ? signal.reason
-    : new DriverError("POOL_CLOSED", "the orvexorm driver is stopping");
-}
-
 /**
  * Opens and authenticates a connection, bounded by connectTimeoutMs as a whole. Aborting
  * the signal (resource stop) destroys every socket of the attempt synchronously.
  */
-export async function connectMysql(params: MysqlConnectParams, signal?: AbortSignal): Promise<MysqlConnection> {
-  if (signal?.aborted) throw abortError(signal);
-  const group = socketGroup();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onAbort: (() => void) | undefined;
-  const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      group.destroyAll();
-      reject(timeoutError(params.connectTimeoutMs));
-    }, params.connectTimeoutMs);
-    onAbort = () => {
-      group.destroyAll();
-      reject(abortError(signal as AbortSignal));
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-  try {
-    const connection = await Promise.race([open(params, group.track), deadline]);
-    if (signal?.aborted) connection.destroy();
-    return connection;
-  } catch (error) {
-    group.destroyAll();
-    throw asConnectError(error);
-  } finally {
-    clearTimeout(timer);
-    if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
-  }
+export function connectMysql(params: MysqlConnectParams, signal?: AbortSignal): Promise<MysqlConnection> {
+  return attemptConnection((track) => open(params, track), params.connectTimeoutMs, signal);
 }

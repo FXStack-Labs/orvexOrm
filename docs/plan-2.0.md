@@ -215,6 +215,7 @@ Paramètres nommés `@name` : refusés avec une erreur qui renvoie au guide [PRO
 - Requêtes : instruction sans nom, paramètres en texte (OID 0) sauf `bytea` en binaire, résultats en texte. `NoticeResponse`, `ParameterStatus`, `NotificationResponse` absorbés dans tout état. `CopyIn/OutResponse` inattendu → `CopyFail` puis erreur. Pas de protocole simple avec du SQL utilisateur.
 - `affectedRows` depuis le CommandTag ; `insertId` via `RETURNING` ajouté par le dialecte et `opts.insertIdColumn`.
 - `txStatus` lu à chaque `ReadyForQuery` ; annulation par `CancelRequest` (avec SSLRequest si TLS).
+- Constats de J5 [VÉRIFIÉ sur PostgreSQL 14 et 17] : un paramètre de démarrage l'emporte sur un `ALTER ROLE … SET standard_conforming_strings = off` (la connexion reste en `on`) ; le refus ne joue donc que si le serveur annonce autre chose, au démarrage ou après un `set_config` (connexion fermée). `SELECT ?` sans type ne donne pas `42P18` : le paramètre est lu comme du texte (un nombre revient en chaîne) ; `? IS NULL` donne bien `42P18`, et `COALESCE(?, col)` prend le type de la colonne. `statement_timeout` et `lock_timeout` valent `orvex_query_timeout` + 5 s (0 si désactivé), `idle_in_transaction_session_timeout` vaut `orvex_transaction_timeout` + 5 s ; le niveau d'isolation passe par `-c default_transaction_isolation`. En copy-in, le `Sync` envoyé avec la requête est ignoré par le serveur : `CopyFail` est suivi d'un second `Sync`.
 
 ### 3.4 Types renvoyés
 

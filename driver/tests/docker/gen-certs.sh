@@ -9,9 +9,11 @@ OUT="$DIR/certs"
 DAYS=30
 # Keep in sync with the static addresses of compose.yml and tests/integration/servers.ts.
 # 10.213.85.84 (second bridge of mysql84) is left out on purpose: verify-full must refuse it.
-SAN="DNS:localhost,IP:127.0.0.1,IP:10.213.84.80,IP:10.213.84.84,IP:10.213.84.104,IP:10.213.84.114,IP:10.213.84.115"
+SAN="DNS:localhost,IP:127.0.0.1,IP:10.213.84.80,IP:10.213.84.84,IP:10.213.84.104,IP:10.213.84.114,IP:10.213.84.115,IP:10.213.84.140,IP:10.213.84.170"
 
-if [ -f "$OUT/ca.pem" ] && [ -f "$OUT/server-cert.pem" ] && [ "${1:-}" != "--force" ]; then
+# Certificates made before the PostgreSQL servers were added lack their addresses: regenerate them.
+if [ -f "$OUT/ca.pem" ] && [ -f "$OUT/server-cert.pem" ] && [ "${1:-}" != "--force" ] &&
+  openssl x509 -in "$OUT/server-cert.pem" -noout -text | grep -q "10.213.84.170"; then
   echo "certs already exist in $OUT (use --force to regenerate)"
   exit 0
 fi

@@ -110,6 +110,7 @@ const requireBuiltin = (id: string): unknown => {
 
 /** Runs the bundle with the FiveM natives the driver calls, as FXServer's Node runtime would. */
 const events: string[] = [];
+const stopHandlers: Array<(resource: string) => void> = [];
 
 function runRealBundle(code: string, nodeVersion: string, convars: Record<string, string> = {}): Registered {
   const registered: Registered = new Map();
@@ -123,7 +124,22 @@ function runRealBundle(code: string, nodeVersion: string, convars: Record<string
     GetInvokingResource: () => "consumer",
     GetResourcePath: () => "/resources/orvexorm",
     ScheduleResourceTick: () => undefined,
-    on: (event: string) => events.push(event),
+    on: (event: string, handler: (resource: string) => void) => {
+      events.push(event);
+      if (event === "onResourceStop") stopHandlers.push(handler);
+    },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    setImmediate,
+    performance,
+    Buffer,
+    Intl,
+    AbortController,
+    AbortSignal,
+    TextDecoder,
+    TextEncoder,
   };
   runInNewContext(code, sandbox);
   return registered;
@@ -181,8 +197,10 @@ describe("buildBundle", () => {
   });
 
   test("on Node 22, reads the connection string convar at load", async () => {
-    const registered = runRealBundle(built, "22.12.0", { orvex_connection_string: "postgres://app@localhost/game" });
+    // Port 1: the warm-up connection is refused at once, nothing listens there.
+    const registered = runRealBundle(built, "22.12.0", { orvex_connection_string: "postgres://app@localhost:1/game" });
     expect(await registered.get("info")?.()).toMatchObject({ ok: true, value: { dialect: "postgres" } });
+    for (const stop of stopHandlers.splice(0)) stop("orvexorm");
   });
 
   test("on Node 20, every export answers RUNTIME_UNSUPPORTED", async () => {

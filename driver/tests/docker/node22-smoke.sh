@@ -1,6 +1,6 @@
 #!/bin/sh
 # driver/tests/docker/node22-smoke.sh
-# Runs the MySQL connection code under Node 22 (FXServer's runtime) against the test
+# Runs the MySQL and PostgreSQL connection code under Node 22 (FXServer's runtime) against the test
 # databases: Bun bundles tests/integration/node22-smoke.ts, node:22 only executes it.
 set -eu
 # Exact version: a floating tag would change the runtime under the test without notice.

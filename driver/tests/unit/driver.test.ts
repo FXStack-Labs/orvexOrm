@@ -188,12 +188,37 @@ describe("Driver: configuration failures", () => {
     expect((await failureOf(driver.batch("res", [], undefined))).code).toBe("CONFIG_MISSING");
   });
 
-  test("a postgres connection string is refused until the PostgreSQL milestone", async () => {
+  test("a postgres connection string runs its queries on the pool", async () => {
     const connector = fakeDriverConnector();
+    connector.handler = () => ({ ...OK_RESULT, rows: [{ v: 1 }] });
     makeDriver(connector, silentLogger, "postgres://app:pw@localhost/game");
-    const error = await failureOf((driver as Driver).query("res", "SELECT 1", [], 0, undefined));
-    expect(error.code).toBe("CONFIG_INVALID");
-    expect(connector.created).toHaveLength(0);
+    const result = await (driver as Driver).query("res", "SELECT 1", [], 0, undefined);
+    expect(result.rows).toEqual([{ v: 1 }]);
+    expect(connector.created).toHaveLength(1);
+  });
+});
+
+describe("Driver: insertIdColumn", () => {
+  test("query passes insertIdColumn to the connection", async () => {
+    const connector = fakeDriverConnector();
+    const subject = makeDriver(connector);
+    await subject.query("res", "INSERT INTO t (a) VALUES (?) RETURNING id", [1], 1, { insertIdColumn: "id" });
+    expect(connector.created[0]?.options.at(-1)?.insertIdColumn).toBe("id");
+  });
+
+  test("batch passes each query's insertIdColumn to the connection", async () => {
+    const connector = fakeDriverConnector();
+    const subject = makeDriver(connector);
+    await subject.batch(
+      "res",
+      [
+        { sql: "INSERT INTO t (a) VALUES (?) RETURNING id", params: [1], n: 1, insertIdColumn: "id" },
+        { sql: "UPDATE t SET a = 2", params: [], n: 0 },
+      ],
+      undefined,
+    );
+    const columns = connector.created[0]?.options.map((options) => options.insertIdColumn ?? null);
+    expect(columns).toEqual([null, "id", null, null]);
   });
 });
 

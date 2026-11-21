@@ -40,6 +40,10 @@ describe("assertPoolSafe", () => {
     "LOCK TABLES t WRITE",
     "UNLOCK TABLES",
     "/* hidden */ START TRANSACTION",
+    "END",
+    "ABORT",
+    "LOCK TABLE t IN ACCESS EXCLUSIVE MODE",
+    "PREPARE TRANSACTION 'x'",
   ])("refuses %p with STATEMENT_UNSUPPORTED", (sql) => {
     expect(codeOf(() => assertPoolSafe(sql))).toBe("STATEMENT_UNSUPPORTED");
   });
@@ -72,14 +76,27 @@ describe("altersSession", () => {
     "PREPARE s FROM 'SELECT 1'",
     "SELECT GET_LOCK('job', 10)",
     "DO get_lock ( 'job' , 0 )",
+    "CREATE TEMP TABLE tmp (id int)",
+    "CREATE GLOBAL TEMPORARY TABLE tmp (id int)",
+    "CREATE LOCAL TEMP TABLE tmp (id int)",
+    "SELECT pg_advisory_lock(1)",
+    "SELECT pg_try_advisory_lock_shared(1)",
+    "SELECT set_config('search_path', 'x', false)",
+    "RESET search_path",
+    "DISCARD ALL",
+    "LISTEN chan",
+    "DECLARE c CURSOR WITH HOLD FOR SELECT 1",
   ])("%p changes the session", (sql) => {
     expect(altersSession(sql)).toBe(true);
   });
 
-  test.each(["SELECT 1", "INSERT INTO t (a) VALUES (?)", "CREATE TABLE t (id INT)", "UPDATE t SET target = 1"])(
-    "%p does not",
-    (sql) => {
-      expect(altersSession(sql)).toBe(false);
-    },
-  );
+  test.each([
+    "SELECT 1",
+    "INSERT INTO t (a) VALUES (?)",
+    "CREATE TABLE t (id INT)",
+    "UPDATE t SET target = 1",
+    "SELECT pg_advisory_xact_lock(1)",
+  ])("%p does not", (sql) => {
+    expect(altersSession(sql)).toBe(false);
+  });
 });

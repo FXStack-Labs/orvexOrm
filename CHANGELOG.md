@@ -10,6 +10,32 @@ version mineure avec des changements cassants, fait exception.
 
 ### Ajouts
 
+- **Travaux 2.0 en cours : pilote PostgreSQL.** Une chaîne `postgres://` (ou `postgresql://`)
+  passe désormais par le même pool et les mêmes exports (`query`, `batch`, `ping`, `info`,
+  `stats`) que MySQL. Testé sur PostgreSQL 14 et 17 ; les versions antérieures à la 14 sont
+  refusées à la connexion. L'authentification gère SCRAM-SHA-256 et md5. Le mot de passe en
+  clair n'est envoyé qu'avec `allowCleartextPassword=true` sur une connexion TLS vérifiée ;
+  Kerberos, GSS, SSPI et SCRAM-PLUS donnent `AUTH_UNSUPPORTED`. La politique TLS est la même que
+  pour MySQL. La connexion impose `standard_conforming_strings=on` et l'encodage UTF8, et se
+  ferme si une requête les change. `statement_timeout` et `lock_timeout` suivent
+  `orvex_query_timeout` (avec 5 s de marge : le pilote annule d'abord, le serveur ne fait que
+  borner une requête dont le client a disparu), `idle_in_transaction_session_timeout` suit
+  `orvex_transaction_timeout`, et `TimeZone` suit l'option `timezone`. Le pilote numérote
+  lui-même les `?` en `$1…$n`, sans toucher à ceux des chaînes, des identifiants entre
+  guillemets, des blocs `$tag$…$tag$` ni des commentaires. `??` donne un `?` littéral, utile pour
+  les opérateurs `jsonb` (`??`, `??|`, `??&`). Le SQL déjà écrit en `$n` passe tel quel ; mêler
+  les deux formes, ou donner un nombre de paramètres différent de `n`, donne `PARAMS_INVALID`.
+  Les valeurs reviennent sous la même forme qu'avec MySQL : dates en millisecondes, `int8` en
+  chaîne au-delà de 2^53, `numeric`, `json` et `jsonb` en chaîne, `bool` en booléen, `bytea` en
+  chaîne Lua binaire. `affectedRows` compte les lignes trouvées, `changedRows` vaut `nil`, et
+  `insertId` se lit avec l'option `insertIdColumn` sur une requête `RETURNING`. Les SQLSTATE
+  prennent les mêmes codes stables que MySQL, `25P02` devient `TX_ABORTED`. Une requête trop
+  longue est annulée côté serveur par une CancelRequest, en TLS si la connexion l'est. `COPY` et
+  plusieurs instructions dans une requête sont refusés. Sur le pool, `END` et `ABORT` sont
+  refusés comme `COMMIT` et `ROLLBACK`. Après un `RESET`, un `LISTEN`, un `DISCARD`, une table
+  `TEMP`, un `pg_advisory_lock` ou un `set_config`, la connexion est fermée au lieu de revenir au
+  pool.
+
 - **Travaux 2.0 en cours : pool de connexions et exports du pilote.** La ressource `orvexorm`
   expose `query`, `batch`, `info`, `stats` et `ping`. Chaque export répond par une enveloppe
   `{ ok, value }` ou `{ ok = false, error }`, jamais par une erreur levée. Le pool garde jusqu'à
