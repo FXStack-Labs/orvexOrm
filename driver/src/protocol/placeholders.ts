@@ -2,8 +2,9 @@
 // "?" → "$1…$n" for PostgreSQL, in the driver only (ADR 0009). The lexer skips what the
 // server never reads as a placeholder: '…' (standard_conforming_strings=on, forced at
 // connection), E'…' with backslash escapes, "…", $tag$…$tag$, -- comments and nested
-// /* */ comments. "??" is a literal "?" (jsonb operators). SQL already numbered with $n and
-// without "?" is left as it is. Mixing both, or a count other than n, is PARAMS_INVALID.
+// /* */ comments. "??" is a literal "?" (jsonb operators), in SQL numbered with $n too.
+// SQL already numbered with $n and without "?" is otherwise left as it is. Mixing both, or
+// a count other than n, is PARAMS_INVALID.
 
 import { DriverError } from "./envelope";
 import { LruCache } from "./lru";
@@ -17,6 +18,9 @@ type Scan = {
 };
 
 const DEFAULT_CAPACITY = 256;
+/** Longer SQL texts (generated ones, as a rule) are scanned on every call, never cached. */
+const MAX_CACHED_SQL_CHARS = 8192;
+const LINE_END = /[\r\n]/g;
 const IDENTIFIER_CHAR = /[A-Za-z0-9_$\u0080-\uffff]/;
 const TAG_START = /[A-Za-z_\u0080-\uffff]/;
 const TAG_CHAR = /[A-Za-z0-9_\u0080-\uffff]/;
@@ -52,7 +56,8 @@ function dollarTag(sql: string, start: number): string | null {
   return sql[index] === "$" ? sql.slice(start, index + 1) : null;
 }
 
-function blockCommentEnd(sql: string, start: number): number {
+/** End (exclusive) of a block comment at `start`, nested ones included (PostgreSQL). */
+export function blockCommentEnd(sql: string, start: number): number {
   let depth = 0;
   let index = start;
   while (index < sql.length) {
@@ -68,9 +73,11 @@ function blockCommentEnd(sql: string, start: number): number {
   return sql.length;
 }
 
+/** A -- comment ends at \r or \n, as in the PostgreSQL scanner. */
 function lineCommentEnd(sql: string, start: number): number {
-  const end = sql.indexOf("\n", start);
-  return end === -1 ? sql.length : end + 1;
+  LINE_END.lastIndex = start;
+  const found = LINE_END.exec(sql);
+  return found === null ? sql.length : found.index + 1;
 }
 
 /** E'…' or e'…' not glued to a longer identifier (name'x' is not an escape string). */
@@ -168,7 +175,7 @@ export class PlaceholderRewriter {
     let result = this.cache.get(sql);
     if (result === undefined) {
       result = scan(sql);
-      this.cache.set(sql, result);
+      if (sql.length <= MAX_CACHED_SQL_CHARS) this.cache.set(sql, result);
     }
     return checked(result, count);
   }

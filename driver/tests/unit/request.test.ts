@@ -19,6 +19,15 @@ describe("readSql", () => {
     expect(readSql("SELECT 1")).toBe("SELECT 1");
   });
 
+  test("refuses a NUL character without repeating the SQL", () => {
+    expect(codeOf(() => readSql("SELECT 1\0; DROP TABLE t"))).toBe("PARAMS_INVALID");
+    try {
+      readSql("SELECT 'secret'\0");
+    } catch (error) {
+      expect((error as DriverError).message).not.toContain("secret");
+    }
+  });
+
   test.each([undefined, null, "", "   ", 42, {}])("refuses %p with PARAMS_INVALID", (raw) => {
     expect(codeOf(() => readSql(raw))).toBe("PARAMS_INVALID");
   });

@@ -549,3 +549,24 @@ describe("parseConnectionString: invalid strings", () => {
     }
   });
 });
+
+describe("parseConnectionString: control characters", () => {
+  test.each([
+    ["postgres://ad%00replication=database@localhost/game", "user"],
+    ["postgres://app%0a@localhost/game", "user"],
+    ["postgres://app@localhost/ga%00me", "database"],
+    ["user=ro\u0001ot;host=localhost", "user"],
+    ["user=root;host=localhost;database=g\u0000x", "database"],
+    [`postgres://app:${SENTINEL}%00options@localhost/game`, "password"],
+  ])("%p is CONFIG_INVALID naming the %s, never the value", (raw, field) => {
+    const error = catchError(raw);
+    expect(error.code).toBe("CONFIG_INVALID");
+    expect(error.message).toContain(field);
+    expect(error.message).not.toContain(SENTINEL);
+    expect(error.message).not.toContain("replication");
+  });
+
+  test("a password may hold other control characters, only NUL is refused", () => {
+    expect(parseConnectionString("postgres://app:a%09b@localhost/game").password()).toBe("a\tb");
+  });
+});

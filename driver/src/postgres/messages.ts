@@ -19,6 +19,13 @@ function int16(value: number): Buffer {
   return buffer;
 }
 
+/** Counts in Parse and Bind are unsigned: PostgreSQL accepts up to 65535 parameters. */
+function uint16(value: number): Buffer {
+  const buffer = Buffer.alloc(2);
+  buffer.writeUInt16BE(value);
+  return buffer;
+}
+
 function int32(value: number): Buffer {
   const buffer = Buffer.alloc(4);
   buffer.writeInt32BE(value);
@@ -68,7 +75,7 @@ export function saslResponse(data: Buffer): Buffer {
 
 /** Unnamed statement; an OID of 0 lets the server infer the parameter type. */
 export function parse(sql: string, parameterTypes: readonly number[]): Buffer {
-  return message("P", cstring(""), cstring(sql), int16(parameterTypes.length), ...parameterTypes.map(int32));
+  return message("P", cstring(""), cstring(sql), uint16(parameterTypes.length), ...parameterTypes.map(int32));
 }
 
 /** Unnamed portal of the unnamed statement; every result column in text format. */
@@ -78,9 +85,9 @@ export function bind(values: ReadonlyArray<Buffer | null>, formats: readonly num
     "B",
     cstring(""),
     cstring(""),
-    int16(formats.length),
+    uint16(formats.length),
     ...formats.map(int16),
-    int16(values.length),
+    uint16(values.length),
     ...encoded,
     int16(1),
     int16(TEXT_FORMAT),

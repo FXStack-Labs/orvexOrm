@@ -15,7 +15,7 @@ const OFFSET_PATTERN = /^[+-]([01][0-9]):([0-5][0-9])$/;
 const MAX_OFFSET_HOURS = 14;
 const DRIVE_LETTER = /^[A-Za-z]:/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses.
-const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
+export const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
 const SYSTEM_STORE = "system";
 
 const SSL_MODES: ReadonlyMap<string, SslMode> = new Map([

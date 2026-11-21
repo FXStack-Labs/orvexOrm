@@ -3,8 +3,9 @@
 // upgrade, StartupMessage with the session parameters, authentication, then the server
 // parameters until ReadyForQuery. Nothing that carries a credential is sent before the peer
 // check and the TLS upgrade (ADR 0003). The session must keep standard_conforming_strings
-// on and UTF8 (the placeholder lexer depends on it, ADR 0009): a server parameter saying
-// otherwise, at startup or later, makes the session unusable.
+// on, UTF8 and DateStyle ISO (the placeholder lexer and the date decoder depend on them,
+// ADR 0009), and the TimeZone it opened with: a server parameter saying otherwise, at
+// startup or later (a function body can change them), makes the session unusable.
 
 import type { Socket } from "node:net";
 import { join } from "node:path";
@@ -66,6 +67,8 @@ export type SessionState = {
   broken: DriverError | null;
   /** WARNING notices received during the current command. */
   warnings: number;
+  /** TimeZone as reported when the session opened (null until then). */
+  timeZone: string | null;
 };
 
 export type PgEstablished = {
@@ -133,23 +136,61 @@ export function startupParameters(params: PgConnectParams): Array<[string, strin
 
 // ─── Server parameters ───
 
-const REQUIRED_PARAMETERS: ReadonlyMap<string, string> = new Map([
-  ["standard_conforming_strings", "on"],
-  ["client_encoding", "UTF8"],
+/** Reported at startup and kept for the whole session: the lexer and the decoder rely on them. */
+const REQUIRED_PARAMETERS: ReadonlyMap<
+  string,
+  { readonly expected: string; readonly accepts: (value: string) => boolean }
+> = new Map([
+  ["standard_conforming_strings", { expected: "on", accepts: (value: string) => value.toLowerCase() === "on" }],
+  ["client_encoding", { expected: "UTF8", accepts: (value: string) => value.toUpperCase() === "UTF8" }],
+  // "ISO, MDY" or "ISO, DMY": the field order does not matter to ISO output.
+  ["DateStyle", { expected: "ISO", accepts: (value: string) => /^iso\b/i.test(value.trim()) }],
 ]);
+
+/** Parameters the driver reads; any other ParameterStatus is dropped (a server cannot grow the map). */
+const KEPT_PARAMETERS: ReadonlySet<string> = new Set([
+  ...REQUIRED_PARAMETERS.keys(),
+  "server_version",
+  "server_encoding",
+  "TimeZone",
+  "integer_datetimes",
+  "IntervalStyle",
+  "application_name",
+  "is_superuser",
+  "session_authorization",
+  "in_hot_standby",
+  "default_transaction_read_only",
+]);
+const MAX_PARAMETER_CHARS = 256;
+
+function unsupportedSetting(name: string, expected: string): DriverError {
+  return new DriverError(
+    "STATEMENT_UNSUPPORTED",
+    `the session parameter ${name} must stay ${expected}: the driver reads placeholders, text and dates with it`,
+  );
+}
 
 /** The error a server parameter value causes, or null when the driver can live with it. */
 export function parameterError(name: string, value: string): DriverError | null {
   const required = REQUIRED_PARAMETERS.get(name);
-  if (required === undefined || value.toUpperCase() === required.toUpperCase()) return null;
-  return new DriverError(
-    "STATEMENT_UNSUPPORTED",
-    `the session parameter ${name} must stay ${required}: the driver reads placeholders and text with it`,
-  );
+  if (required === undefined || required.accepts(value)) return null;
+  return unsupportedSetting(name, required.expected);
+}
+
+/**
+ * Records a ParameterStatus. After startup, TimeZone must keep the value the server
+ * reported then: dates and timestamps are read in the zone the driver chose (ADR 0007).
+ */
+export function recordParameter(state: SessionState, name: string, value: string): void {
+  state.broken ??= parameterError(name, value);
+  if (name === "TimeZone" && state.timeZone !== null && value !== state.timeZone) {
+    state.broken ??= unsupportedSetting(name, state.timeZone);
+  }
+  if (KEPT_PARAMETERS.has(name)) state.parameters.set(name, value.slice(0, MAX_PARAMETER_CHARS));
 }
 
 function newSessionState(): SessionState {
-  return { parameters: new Map(), broken: null, warnings: 0 };
+  return { parameters: new Map(), broken: null, warnings: 0, timeZone: null };
 }
 
 function serverMajor(version: string): number {
@@ -215,8 +256,7 @@ export async function establishPostgres(params: PgConnectParams, track: SocketTr
   const framer = new PgFramer(STARTUP_MAX_MESSAGE_BYTES);
   const channel = new PgChannel(framer, {
     onParameter(name, value) {
-      state.parameters.set(name, value);
-      state.broken ??= parameterError(name, value);
+      recordParameter(state, name, value);
     },
     onNotice(notice) {
       if (notice.severity === "WARNING") state.warnings += 1;
@@ -232,6 +272,7 @@ export async function establishPostgres(params: PgConnectParams, track: SocketTr
   });
   const ready = await readUntilReady(channel);
   const serverVersion = checkServer(state);
+  state.timeZone = state.parameters.get("TimeZone") ?? null;
   channel.setMaxMessageBytes(params.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES);
   channel.endCommand();
   return { socket, channel, state, tls: params.tls.mode !== "none", authMethod, serverVersion, ...ready };

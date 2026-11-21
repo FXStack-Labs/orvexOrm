@@ -16,25 +16,34 @@ version mineure avec des changements cassants, fait exception.
   refusées à la connexion. L'authentification gère SCRAM-SHA-256 et md5. Le mot de passe en
   clair n'est envoyé qu'avec `allowCleartextPassword=true` sur une connexion TLS vérifiée ;
   Kerberos, GSS, SSPI et SCRAM-PLUS donnent `AUTH_UNSUPPORTED`. La politique TLS est la même que
-  pour MySQL. La connexion impose `standard_conforming_strings=on` et l'encodage UTF8, et se
-  ferme si une requête les change. `statement_timeout` et `lock_timeout` suivent
+  pour MySQL. La connexion impose `standard_conforming_strings=on`, l'encodage UTF8 et `DateStyle=ISO`,
+  garde le `TimeZone` choisi à l'ouverture, et se ferme si une requête ou le corps d'une
+  fonction les change. `statement_timeout` et `lock_timeout` suivent
   `orvex_query_timeout` (avec 5 s de marge : le pilote annule d'abord, le serveur ne fait que
   borner une requête dont le client a disparu), `idle_in_transaction_session_timeout` suit
   `orvex_transaction_timeout`, et `TimeZone` suit l'option `timezone`. Le pilote numérote
   lui-même les `?` en `$1…$n`, sans toucher à ceux des chaînes, des identifiants entre
   guillemets, des blocs `$tag$…$tag$` ni des commentaires. `??` donne un `?` littéral, utile pour
-  les opérateurs `jsonb` (`??`, `??|`, `??&`). Le SQL déjà écrit en `$n` passe tel quel ; mêler
-  les deux formes, ou donner un nombre de paramètres différent de `n`, donne `PARAMS_INVALID`.
-  Les valeurs reviennent sous la même forme qu'avec MySQL : dates en millisecondes, `int8` en
+  les opérateurs `jsonb` (`??`, `??|`, `??&`). Le SQL déjà écrit en `$n` passe tel quel, à part
+  `??` qui y donne aussi `?` ; mêler les deux formes, ou donner un nombre de paramètres
+  différent de `n`, donne `PARAMS_INVALID`. Une requête accepte jusqu'à 65 535 paramètres.
+  Les valeurs reviennent sous la même forme qu'avec MySQL : dates en millisecondes (une date au-delà de l'an 275760, hors de portée de
+  JavaScript, revient en chaîne, comme `infinity`), `int8` en
   chaîne au-delà de 2^53, `numeric`, `json` et `jsonb` en chaîne, `bool` en booléen, `bytea` en
   chaîne Lua binaire. `affectedRows` compte les lignes trouvées, `changedRows` vaut `nil`, et
   `insertId` se lit avec l'option `insertIdColumn` sur une requête `RETURNING`. Les SQLSTATE
   prennent les mêmes codes stables que MySQL, `25P02` devient `TX_ABORTED`. Une requête trop
   longue est annulée côté serveur par une CancelRequest, en TLS si la connexion l'est. `COPY` et
-  plusieurs instructions dans une requête sont refusés. Sur le pool, `END` et `ABORT` sont
+  plusieurs instructions dans une requête sont refusés. Une réponse que le pilote ne sait pas
+  lire (valeur mal formée, message inattendu) ferme la connexion : la requête suivante ne peut
+  plus recevoir la fin de la réponse précédente. Sur le pool, `END` et `ABORT` sont
   refusés comme `COMMIT` et `ROLLBACK`. Après un `RESET`, un `LISTEN`, un `DISCARD`, une table
-  `TEMP`, un `pg_advisory_lock` ou un `set_config`, la connexion est fermée au lieu de revenir au
-  pool.
+  `TEMP` (y compris par `SELECT … INTO TEMP`), un bloc `DO`, un `CALL`, un `pg_advisory_lock` ou un
+  `set_config`, la connexion est fermée au lieu de revenir au pool. Le contrôle lit les
+  commentaires de tête comme MySQL (commentaires exécutables `/*! … */` compris) et comme
+  PostgreSQL (commentaires imbriqués) : `/* /* */ */ BEGIN` est refusé. Le SQL ne peut pas
+  contenir de caractère NUL, ni l'utilisateur et la base de la chaîne de connexion de caractère
+  de contrôle.
 
 - **Travaux 2.0 en cours : pool de connexions et exports du pilote.** La ressource `orvexorm`
   expose `query`, `batch`, `info`, `stats` et `ping`. Chaque export répond par une enveloppe

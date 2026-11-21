@@ -9,6 +9,7 @@ import type { ConnectionParts, Dialect, Endpoint, RawOption, Scheme } from "./fi
 import { invalid } from "./fields";
 import { parseKeyValue } from "./keyvalue-format";
 import { isLocalHost, normalizeHost } from "./local-host";
+import { CONTROL_CHARACTER } from "./option-values";
 import { looksLikeUrl, parseUrl } from "./url-format";
 
 export type { Dialect, Endpoint, RawOption, Scheme } from "./fields";
@@ -52,7 +53,20 @@ function partsWarnings(parts: ConnectionParts): string[] {
   return ignoresRemoteHost ? [IGNORED_HOST_WARNING] : [];
 }
 
+/**
+ * The StartupMessage and the handshake end each text at a NUL: a NUL (or, for the names, any
+ * control character) would smuggle extra startup parameters or cut the password short.
+ */
+function checkCredentials(parts: ConnectionParts): void {
+  if (CONTROL_CHARACTER.test(parts.user)) throw invalid("user must not contain control characters");
+  if (parts.database !== null && CONTROL_CHARACTER.test(parts.database)) {
+    throw invalid("database must not contain control characters");
+  }
+  if (parts.password.includes("\0")) throw invalid("password must not contain a NUL character");
+}
+
 function toConnection(parts: ConnectionParts): ParsedConnection {
+  checkCredentials(parts);
   const dialect = DIALECTS[parts.scheme];
   const secret = parts.password;
   return {

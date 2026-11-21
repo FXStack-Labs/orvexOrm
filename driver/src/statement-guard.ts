@@ -5,8 +5,12 @@
 // the session (variables, current database, temporary tables, named or advisory locks,
 // LISTEN, cursors WITH HOLD) are allowed, but the connection is dropped after use instead of
 // going back to the pool. The lists cover MySQL / MariaDB and PostgreSQL spellings.
+// The guard does not know the dialect, so it reads the leading comments both ways and acts
+// on either reading: MySQL (flat /* */, # comments, /*! */ executable comments, -- ends at
+// \n) and PostgreSQL (nested /* */, -- ends at \r or \n).
 
 import { DriverError } from "./protocol/envelope";
+import { blockCommentEnd } from "./protocol/placeholders";
 
 const WORD_CHAR = /[A-Za-z0-9_$]/;
 
@@ -37,10 +41,17 @@ const SESSION_STATEMENTS: ReadonlySet<string> = new Set([
   "discard",
   "listen",
   "declare",
+  // Procedural code can change anything (EXECUTE 'SET …', SET inside a procedure).
+  "do",
+  "call",
 ]);
 const TEMPORARY_TABLE = /^create\s+(?:or\s+replace\s+)?(?:(?:global|local)\s+)?temp(?:orary)?\b/i;
 /** Session-level locks and settings set through a function (MySQL and PostgreSQL). */
 const NAMED_LOCK = /\b(?:get_lock|pg_(?:try_)?advisory_lock(?:_shared)?|set_config)\s*\(/i;
+/** SELECT … INTO TEMP t creates a session temporary table (PostgreSQL). */
+const SELECT_INTO_TEMPORARY = /\binto\s+(?:(?:local|global)\s+)?temp(?:orary)?\b/i;
+/** /*! or /*M! with an optional version: MySQL and MariaDB run the content. */
+const EXECUTABLE_COMMENT = /^\/\*M?!\d*/;
 /** PREPARE TRANSACTION (two-phase commit) hands the transaction to the server. */
 const PREPARE_TRANSACTION = /^prepare\s+transaction\b/i;
 
@@ -48,48 +59,78 @@ const POOL_UNSAFE =
   "transaction control and table locks (START TRANSACTION, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, LOCK TABLES) " +
   "are not supported on the shared pool: send the statements together through batch, which runs them in one transaction";
 
-function skipLineComment(sql: string, from: number): number {
-  const end = sql.indexOf("\n", from);
-  return end === -1 ? sql.length : end + 1;
+type Reading = "mysql" | "postgres";
+const READINGS: readonly Reading[] = ["mysql", "postgres"];
+
+function lineCommentEnd(sql: string, from: number, reading: Reading): number {
+  const terminator = reading === "postgres" ? /[\r\n]/g : /\n/g;
+  terminator.lastIndex = from;
+  const found = terminator.exec(sql);
+  return found === null ? sql.length : found.index + 1;
 }
 
-function skipBlockComment(sql: string, from: number): number {
+function flatCommentEnd(sql: string, from: number): number {
   const end = sql.indexOf("*/", from + 2);
   return end === -1 ? sql.length : end + 2;
 }
 
+/** Index after the comment at `index`, or -1 when no comment starts there. */
+function commentEnd(sql: string, index: number, reading: Reading): number {
+  if (sql.startsWith("--", index) || (reading === "mysql" && sql[index] === "#")) {
+    return lineCommentEnd(sql, index, reading);
+  }
+  if (!sql.startsWith("/*", index)) return -1;
+  if (reading === "postgres") return blockCommentEnd(sql, index);
+  const executable = EXECUTABLE_COMMENT.exec(sql.slice(index, index + 16));
+  return executable === null ? flatCommentEnd(sql, index) : index + executable[0].length;
+}
+
 /** Index of the first character after leading spaces and comments; only ever moves forward. */
-function firstTokenIndex(sql: string): number {
+function firstTokenIndex(sql: string, reading: Reading): number {
   let index = 0;
   while (index < sql.length) {
-    const char = sql[index] as string;
-    if (char.trim() === "") index += 1;
-    else if (char === "#" || sql.startsWith("--", index)) index = skipLineComment(sql, index);
-    else if (sql.startsWith("/*", index)) index = skipBlockComment(sql, index);
-    else return index;
+    if ((sql[index] as string).trim() === "") {
+      index += 1;
+      continue;
+    }
+    const end = commentEnd(sql, index, reading);
+    if (end === -1) return index;
+    index = end;
   }
   return index;
 }
 
-/** The first keyword of the statement, lowercased ("" when there is none). */
-export function leadingKeyword(sql: string): string {
-  const start = firstTokenIndex(sql);
+function keywordAt(sql: string, start: number): string {
   let end = start;
   while (end < sql.length && WORD_CHAR.test(sql[end] as string)) end += 1;
   return sql.slice(start, end).toLowerCase();
 }
 
+/** The first keyword of the statement as MySQL reads it, lowercased ("" when there is none). */
+export function leadingKeyword(sql: string): string {
+  return keywordAt(sql, firstTokenIndex(sql, "mysql"));
+}
+
+/** The statement from its first keyword, once per reading. */
+function statementStarts(sql: string): string[] {
+  return READINGS.map((reading) => sql.slice(firstTokenIndex(sql, reading)));
+}
+
 /** Refuses a statement that would leave a transaction or a lock on a pooled connection. */
 export function assertPoolSafe(sql: string): void {
-  const unsafe =
-    TRANSACTION_CONTROL.has(leadingKeyword(sql)) || PREPARE_TRANSACTION.test(sql.slice(firstTokenIndex(sql)));
+  const unsafe = statementStarts(sql).some(
+    (statement) => TRANSACTION_CONTROL.has(keywordAt(statement, 0)) || PREPARE_TRANSACTION.test(statement),
+  );
   if (unsafe) throw new DriverError("STATEMENT_UNSUPPORTED", POOL_UNSAFE);
+}
+
+function startsSessionStatement(statement: string): boolean {
+  const keyword = keywordAt(statement, 0);
+  return SESSION_STATEMENTS.has(keyword) || (keyword === "create" && TEMPORARY_TABLE.test(statement));
 }
 
 /** True when the statement leaves state on the session: the connection must not be reused. */
 export function altersSession(sql: string): boolean {
-  const keyword = leadingKeyword(sql);
-  if (SESSION_STATEMENTS.has(keyword)) return true;
-  if (keyword === "create" && TEMPORARY_TABLE.test(sql.slice(firstTokenIndex(sql)))) return true;
-  return NAMED_LOCK.test(sql);
+  if (statementStarts(sql).some(startsSessionStatement)) return true;
+  return NAMED_LOCK.test(sql) || SELECT_INTO_TEMPORARY.test(sql);
 }

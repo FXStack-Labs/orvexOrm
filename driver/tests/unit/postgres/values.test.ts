@@ -103,6 +103,24 @@ describe("temporal", () => {
     expect(timestamptzToMs("-infinity")).toBe("-infinity");
   });
 
+  test("the last instant JavaScript can hold is still milliseconds", () => {
+    expect(dateToMs("275760-09-13", "utc")).toBe(8.64e15);
+  });
+
+  test.each([
+    ["date", () => dateToMs("275761-01-01", "utc"), "275761-01-01"],
+    ["date (local)", () => dateToMs("5874897-12-31", "local"), "5874897-12-31"],
+    ["timestamp", () => timestampToMs("294276-12-31 23:59:59.999999", "+02:00"), "294276-12-31 23:59:59.999999"],
+    ["timestamptz", () => timestamptzToMs("294276-12-31 23:59:59+00"), "294276-12-31 23:59:59+00"],
+    [
+      "timestamptz pushed past the end by its offset",
+      () => timestamptzToMs("275760-09-13 00:00:00-01"),
+      "275760-09-13 00:00:00-01",
+    ],
+  ])("beyond the JavaScript date range, %s stays the server text (like infinity)", (_name, run, text) => {
+    expect(run()).toBe(text);
+  });
+
   test("a malformed value is a PROTOCOL_ERROR", () => {
     expect(() => timestampToMs("yesterday", "utc")).toThrow("date");
   });

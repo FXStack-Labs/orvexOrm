@@ -335,6 +335,109 @@ function createLoopbackLookup(base) {
   };
 }
 
+// src/config/option-values.ts
+var import_node_path = require("node:path");
+var INTEGER_PATTERN = /^[0-9]+$/;
+var OFFSET_PATTERN = /^[+-]([01][0-9]):([0-5][0-9])$/;
+var MAX_OFFSET_HOURS = 14;
+var DRIVE_LETTER = /^[A-Za-z]:/;
+var CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
+var SYSTEM_STORE = "system";
+var SSL_MODES = new Map([
+  ["disable", "disable"],
+  ["disabled", "disable"],
+  ["allow", "allow"],
+  ["prefer", "prefer"],
+  ["preferred", "prefer"],
+  ["require", "require"],
+  ["required", "require"],
+  ["verify-ca", "verify-ca"],
+  ["verify-full", "verify-full"],
+  ["verify-identity", "verify-full"]
+]);
+var SSL_FLAGS = new Map([
+  ["true", "verify-full"],
+  ["1", "verify-full"],
+  ["false", "disable"],
+  ["0", "disable"]
+]);
+var BOOLEANS = new Map([
+  ["true", true],
+  ["1", true],
+  ["false", false],
+  ["0", false]
+]);
+function badValue(option, expectation) {
+  return invalid(`option "${option.key}" at position ${option.position} must be ${expectation}`);
+}
+function parseInteger(option, spec, scale) {
+  const value = INTEGER_PATTERN.test(option.value) ? Number(option.value) * scale : Number.NaN;
+  if (!(value >= spec.min && value <= spec.max)) {
+    throw badValue(option, `an integer in ${spec.min / scale}..${spec.max / scale}`);
+  }
+  return value;
+}
+function parseBoolean(option) {
+  const value = BOOLEANS.get(option.value.toLowerCase());
+  if (value === undefined)
+    throw badValue(option, "true, false, 1 or 0");
+  return value;
+}
+function parseTimezone(option) {
+  const value = option.value.toLowerCase();
+  if (value === "local")
+    return "local";
+  if (value === "utc" || value === "z")
+    return "utc";
+  const offset = OFFSET_PATTERN.exec(option.value);
+  if (offset === null || Number(offset[1]) > MAX_OFFSET_HOURS) {
+    throw badValue(option, "local, utc or an offset like +02:00");
+  }
+  return option.value;
+}
+function parseSslObject(option) {
+  let parsed;
+  try {
+    parsed = JSON.parse(option.value);
+  } catch {
+    parsed = null;
+  }
+  const isObject = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
+  const keys = isObject ? Object.keys(parsed) : [];
+  const reject = isObject ? parsed.rejectUnauthorized : undefined;
+  const valid = isObject && keys.every((key) => key === "rejectUnauthorized") && (reject === undefined || typeof reject === "boolean");
+  if (!valid)
+    throw badValue(option, 'true, false or {"rejectUnauthorized": false}');
+  return reject === false ? "require" : "verify-full";
+}
+function parseSslMode(option) {
+  if (option.key.toLowerCase() === "ssl") {
+    const flag = SSL_FLAGS.get(option.value.toLowerCase());
+    if (flag !== undefined)
+      return flag;
+    if (option.value.trim().startsWith("{"))
+      return parseSslObject(option);
+    throw badValue(option, 'true, false or {"rejectUnauthorized": false}');
+  }
+  const mode = SSL_MODES.get(option.value.toLowerCase().replace(/_/g, "-"));
+  if (mode === undefined)
+    throw badValue(option, "one of disable, allow, prefer, require, verify-ca, verify-full");
+  return mode;
+}
+function parseRootCert(option) {
+  if (option.value === SYSTEM_STORE)
+    return { kind: "system" };
+  const path = option.value.replace(/\\/g, "/");
+  const escapes = path.split("/").includes("..");
+  const lastSegment = path.split("/").at(-1);
+  if (path === "" || path.startsWith("/") || DRIVE_LETTER.test(path) || escapes || CONTROL_CHARACTER.test(path)) {
+    throw badValue(option, 'a path relative to the orvexorm resource, without "..", or "system"');
+  }
+  if (lastSegment === "" || lastSegment === ".")
+    throw badValue(option, "a file path, not a folder");
+  return { kind: "file", path: import_node_path.posix.normalize(path) };
+}
+
 // src/config/url-format.ts
 var SCHEME_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//;
 var URL_SCHEMES = new Set(["mysql", "mariadb", "postgres", "postgresql"]);
@@ -482,7 +585,17 @@ function partsWarnings(parts) {
   const ignoresRemoteHost = parts.socketPath !== null && parts.host !== null && !isLocalHost(parts.host);
   return ignoresRemoteHost ? [IGNORED_HOST_WARNING] : [];
 }
+function checkCredentials(parts) {
+  if (CONTROL_CHARACTER.test(parts.user))
+    throw invalid("user must not contain control characters");
+  if (parts.database !== null && CONTROL_CHARACTER.test(parts.database)) {
+    throw invalid("database must not contain control characters");
+  }
+  if (parts.password.includes("\x00"))
+    throw invalid("password must not contain a NUL character");
+}
 function toConnection(parts) {
+  checkCredentials(parts);
   const dialect = DIALECTS[parts.scheme];
   const secret = parts.password;
   return {
@@ -506,109 +619,6 @@ function parseConnectionString(raw) {
   if (text.includes("="))
     return toConnection(parseKeyValue(text, base));
   throw invalid("expected a URL (mysql://, mariadb://, postgres://) or key=value pairs separated by ';'");
-}
-
-// src/config/option-values.ts
-var import_node_path = require("node:path");
-var INTEGER_PATTERN = /^[0-9]+$/;
-var OFFSET_PATTERN = /^[+-]([01][0-9]):([0-5][0-9])$/;
-var MAX_OFFSET_HOURS = 14;
-var DRIVE_LETTER = /^[A-Za-z]:/;
-var CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
-var SYSTEM_STORE = "system";
-var SSL_MODES = new Map([
-  ["disable", "disable"],
-  ["disabled", "disable"],
-  ["allow", "allow"],
-  ["prefer", "prefer"],
-  ["preferred", "prefer"],
-  ["require", "require"],
-  ["required", "require"],
-  ["verify-ca", "verify-ca"],
-  ["verify-full", "verify-full"],
-  ["verify-identity", "verify-full"]
-]);
-var SSL_FLAGS = new Map([
-  ["true", "verify-full"],
-  ["1", "verify-full"],
-  ["false", "disable"],
-  ["0", "disable"]
-]);
-var BOOLEANS = new Map([
-  ["true", true],
-  ["1", true],
-  ["false", false],
-  ["0", false]
-]);
-function badValue(option, expectation) {
-  return invalid(`option "${option.key}" at position ${option.position} must be ${expectation}`);
-}
-function parseInteger(option, spec, scale) {
-  const value = INTEGER_PATTERN.test(option.value) ? Number(option.value) * scale : Number.NaN;
-  if (!(value >= spec.min && value <= spec.max)) {
-    throw badValue(option, `an integer in ${spec.min / scale}..${spec.max / scale}`);
-  }
-  return value;
-}
-function parseBoolean(option) {
-  const value = BOOLEANS.get(option.value.toLowerCase());
-  if (value === undefined)
-    throw badValue(option, "true, false, 1 or 0");
-  return value;
-}
-function parseTimezone(option) {
-  const value = option.value.toLowerCase();
-  if (value === "local")
-    return "local";
-  if (value === "utc" || value === "z")
-    return "utc";
-  const offset = OFFSET_PATTERN.exec(option.value);
-  if (offset === null || Number(offset[1]) > MAX_OFFSET_HOURS) {
-    throw badValue(option, "local, utc or an offset like +02:00");
-  }
-  return option.value;
-}
-function parseSslObject(option) {
-  let parsed;
-  try {
-    parsed = JSON.parse(option.value);
-  } catch {
-    parsed = null;
-  }
-  const isObject = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
-  const keys = isObject ? Object.keys(parsed) : [];
-  const reject = isObject ? parsed.rejectUnauthorized : undefined;
-  const valid = isObject && keys.every((key) => key === "rejectUnauthorized") && (reject === undefined || typeof reject === "boolean");
-  if (!valid)
-    throw badValue(option, 'true, false or {"rejectUnauthorized": false}');
-  return reject === false ? "require" : "verify-full";
-}
-function parseSslMode(option) {
-  if (option.key.toLowerCase() === "ssl") {
-    const flag = SSL_FLAGS.get(option.value.toLowerCase());
-    if (flag !== undefined)
-      return flag;
-    if (option.value.trim().startsWith("{"))
-      return parseSslObject(option);
-    throw badValue(option, 'true, false or {"rejectUnauthorized": false}');
-  }
-  const mode = SSL_MODES.get(option.value.toLowerCase().replace(/_/g, "-"));
-  if (mode === undefined)
-    throw badValue(option, "one of disable, allow, prefer, require, verify-ca, verify-full");
-  return mode;
-}
-function parseRootCert(option) {
-  if (option.value === SYSTEM_STORE)
-    return { kind: "system" };
-  const path = option.value.replace(/\\/g, "/");
-  const escapes = path.split("/").includes("..");
-  const lastSegment = path.split("/").at(-1);
-  if (path === "" || path.startsWith("/") || DRIVE_LETTER.test(path) || escapes || CONTROL_CHARACTER.test(path)) {
-    throw badValue(option, 'a path relative to the orvexorm resource, without "..", or "system"');
-  }
-  if (lastSegment === "" || lastSegment === ".")
-    throw badValue(option, "a file path, not a folder");
-  return { kind: "file", path: import_node_path.posix.normalize(path) };
 }
 
 // src/config/options.ts
@@ -765,7 +775,7 @@ var MIN_TLS_VERSION = "TLSv1.2";
 var CLEAR_MODES = new Set(["disable", "allow", "prefer"]);
 var LOOPBACK_CLEAR = { mode: "none", local: true, verified: false, peerCheck: "loopback" };
 var SOCKET_CLEAR = { mode: "none", local: true, verified: false, peerCheck: "unix-socket" };
-var NO_VERIFY_WARNING = "sslmode=require encrypts without verifying the server certificate; prefer sslmode=verify-ca with sslrootcert";
+var NO_VERIFY_WARNING = "sslmode=require encrypts without verifying the server certificate: a server in the middle could also " + "downgrade authentication (md5, or none on PostgreSQL); prefer sslmode=verify-ca with sslrootcert";
 var SOCKET_WARNING = "TLS settings are ignored on a local socket, which is never encrypted";
 var UNUSED_ROOT_CERT_WARNING = "sslrootcert is ignored because the connection is not encrypted; add sslmode=verify-ca or verify-full to use it";
 function clearTextRefused(sslmode) {
@@ -2084,6 +2094,210 @@ function parseColumn(payload) {
   return { name, type, flags, charset, length, decimals };
 }
 
+// src/protocol/lru.ts
+class LruCache {
+  capacity;
+  onEvict;
+  entries = new Map;
+  constructor(capacity, onEvict) {
+    this.capacity = capacity;
+    this.onEvict = onEvict;
+    if (!Number.isInteger(capacity) || capacity < 1)
+      throw new RangeError("LRU capacity must be a positive integer");
+  }
+  get size() {
+    return this.entries.size;
+  }
+  get(key) {
+    const value = this.entries.get(key);
+    if (value === undefined)
+      return;
+    this.entries.delete(key);
+    this.entries.set(key, value);
+    return value;
+  }
+  set(key, value) {
+    const previous = this.entries.get(key);
+    this.entries.delete(key);
+    if (previous !== undefined)
+      this.onEvict(previous, key);
+    this.entries.set(key, value);
+    while (this.entries.size > this.capacity)
+      this.evictOldest();
+  }
+  delete(key) {
+    return this.entries.delete(key);
+  }
+  clear() {
+    this.entries.clear();
+  }
+  evictOldest() {
+    const oldest = this.entries.keys().next();
+    if (oldest.done)
+      return;
+    const value = this.entries.get(oldest.value);
+    this.entries.delete(oldest.value);
+    this.onEvict(value, oldest.value);
+  }
+}
+
+// src/protocol/placeholders.ts
+var DEFAULT_CAPACITY = 256;
+var MAX_CACHED_SQL_CHARS = 8192;
+var LINE_END = /[\r\n]/g;
+var IDENTIFIER_CHAR = /[A-Za-z0-9_$\u0080-\uffff]/;
+var TAG_START = /[A-Za-z_\u0080-\uffff]/;
+var TAG_CHAR = /[A-Za-z0-9_\u0080-\uffff]/;
+var DIGIT = /[0-9]/;
+function invalid4(message) {
+  return new DriverError("PARAMS_INVALID", message);
+}
+function isIdentifierChar(char) {
+  return char !== undefined && IDENTIFIER_CHAR.test(char);
+}
+function quotedEnd(sql, start, quote, backslashEscapes) {
+  let index = start + 1;
+  while (index < sql.length) {
+    const char = sql[index];
+    if (backslashEscapes && char === "\\")
+      index += 2;
+    else if (char !== quote)
+      index += 1;
+    else if (sql[index + 1] === quote)
+      index += 2;
+    else
+      return index + 1;
+  }
+  return sql.length;
+}
+function dollarTag(sql, start) {
+  let index = start + 1;
+  if (sql[index] === "$")
+    return "$$";
+  if (!TAG_START.test(sql[index] ?? ""))
+    return null;
+  while (index < sql.length && TAG_CHAR.test(sql[index]))
+    index += 1;
+  return sql[index] === "$" ? sql.slice(start, index + 1) : null;
+}
+function blockCommentEnd(sql, start) {
+  let depth = 0;
+  let index = start;
+  while (index < sql.length) {
+    if (sql.startsWith("/*", index)) {
+      depth += 1;
+      index += 2;
+    } else if (sql.startsWith("*/", index)) {
+      depth -= 1;
+      index += 2;
+      if (depth === 0)
+        return index;
+    } else
+      index += 1;
+  }
+  return sql.length;
+}
+function lineCommentEnd(sql, start) {
+  LINE_END.lastIndex = start;
+  const found = LINE_END.exec(sql);
+  return found === null ? sql.length : found.index + 1;
+}
+function isEscapeString(sql, index) {
+  const char = sql[index];
+  return (char === "E" || char === "e") && sql[index + 1] === "'" && !isIdentifierChar(sql[index - 1]);
+}
+function skippedEnd(sql, index) {
+  const char = sql[index];
+  if (isEscapeString(sql, index))
+    return quotedEnd(sql, index + 1, "'", true);
+  if (char === "'" || char === '"')
+    return quotedEnd(sql, index, char, false);
+  if (sql.startsWith("--", index))
+    return lineCommentEnd(sql, index);
+  if (sql.startsWith("/*", index))
+    return blockCommentEnd(sql, index);
+  if (char !== "$" || isIdentifierChar(sql[index - 1]))
+    return -1;
+  const tag = dollarTag(sql, index);
+  if (tag === null)
+    return -1;
+  const close = sql.indexOf(tag, index + tag.length);
+  return close === -1 ? sql.length : close + tag.length;
+}
+function numbered(sql, index) {
+  if (sql[index] !== "$" || isIdentifierChar(sql[index - 1]) || !DIGIT.test(sql[index + 1] ?? ""))
+    return null;
+  let end = index + 1;
+  while (end < sql.length && DIGIT.test(sql[end]))
+    end += 1;
+  return { value: Number(sql.slice(index + 1, end)), end };
+}
+function scan(sql) {
+  const parts = [];
+  let questionMarks = 0;
+  let highestNumbered = 0;
+  let copied = 0;
+  let index = 0;
+  while (index < sql.length) {
+    const skipped = skippedEnd(sql, index);
+    if (skipped !== -1) {
+      index = skipped;
+      continue;
+    }
+    const dollar = numbered(sql, index);
+    if (dollar !== null) {
+      highestNumbered = Math.max(highestNumbered, dollar.value);
+      index = dollar.end;
+      continue;
+    }
+    if (sql[index] !== "?") {
+      index += 1;
+      continue;
+    }
+    parts.push(sql.slice(copied, index));
+    if (sql[index + 1] === "?") {
+      parts.push("?");
+      index += 2;
+    } else {
+      questionMarks += 1;
+      parts.push(`$${questionMarks}`);
+      index += 1;
+    }
+    copied = index;
+  }
+  parts.push(sql.slice(copied));
+  return { text: parts.join(""), questionMarks, highestNumbered };
+}
+function checked(result, count) {
+  if (result.questionMarks > 0 && result.highestNumbered > 0) {
+    throw invalid4("the SQL mixes ? and $n placeholders; use ? only");
+  }
+  const found = result.questionMarks > 0 ? result.questionMarks : result.highestNumbered;
+  if (found !== count)
+    throw invalid4(`the SQL has ${found} placeholders but n is ${count}`);
+  return result.text;
+}
+class PlaceholderRewriter {
+  cache;
+  constructor(capacity = DEFAULT_CAPACITY) {
+    this.cache = new LruCache(capacity, () => {
+      return;
+    });
+  }
+  get size() {
+    return this.cache.size;
+  }
+  rewrite(sql, count) {
+    let result = this.cache.get(sql);
+    if (result === undefined) {
+      result = scan(sql);
+      if (sql.length <= MAX_CACHED_SQL_CHARS)
+        this.cache.set(sql, result);
+    }
+    return checked(result, count);
+  }
+}
+
 // src/statement-guard.ts
 var WORD_CHAR = /[A-Za-z0-9_$]/;
 var TRANSACTION_CONTROL = new Set([
@@ -2107,55 +2321,77 @@ var SESSION_STATEMENTS = new Set([
   "reset",
   "discard",
   "listen",
-  "declare"
+  "declare",
+  "do",
+  "call"
 ]);
 var TEMPORARY_TABLE = /^create\s+(?:or\s+replace\s+)?(?:(?:global|local)\s+)?temp(?:orary)?\b/i;
 var NAMED_LOCK = /\b(?:get_lock|pg_(?:try_)?advisory_lock(?:_shared)?|set_config)\s*\(/i;
+var SELECT_INTO_TEMPORARY = /\binto\s+(?:(?:local|global)\s+)?temp(?:orary)?\b/i;
+var EXECUTABLE_COMMENT = /^\/\*M?!\d*/;
 var PREPARE_TRANSACTION = /^prepare\s+transaction\b/i;
 var POOL_UNSAFE = "transaction control and table locks (START TRANSACTION, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, LOCK TABLES) " + "are not supported on the shared pool: send the statements together through batch, which runs them in one transaction";
-function skipLineComment(sql, from) {
-  const end = sql.indexOf(`
-`, from);
-  return end === -1 ? sql.length : end + 1;
+var READINGS = ["mysql", "postgres"];
+function lineCommentEnd2(sql, from, reading) {
+  const terminator = reading === "postgres" ? /[\r\n]/g : /\n/g;
+  terminator.lastIndex = from;
+  const found = terminator.exec(sql);
+  return found === null ? sql.length : found.index + 1;
 }
-function skipBlockComment(sql, from) {
+function flatCommentEnd(sql, from) {
   const end = sql.indexOf("*/", from + 2);
   return end === -1 ? sql.length : end + 2;
 }
-function firstTokenIndex(sql) {
+function commentEnd(sql, index, reading) {
+  if (sql.startsWith("--", index) || reading === "mysql" && sql[index] === "#") {
+    return lineCommentEnd2(sql, index, reading);
+  }
+  if (!sql.startsWith("/*", index))
+    return -1;
+  if (reading === "postgres")
+    return blockCommentEnd(sql, index);
+  const executable = EXECUTABLE_COMMENT.exec(sql.slice(index, index + 16));
+  return executable === null ? flatCommentEnd(sql, index) : index + executable[0].length;
+}
+function firstTokenIndex(sql, reading) {
   let index = 0;
   while (index < sql.length) {
-    const char = sql[index];
-    if (char.trim() === "")
+    if (sql[index].trim() === "") {
       index += 1;
-    else if (char === "#" || sql.startsWith("--", index))
-      index = skipLineComment(sql, index);
-    else if (sql.startsWith("/*", index))
-      index = skipBlockComment(sql, index);
-    else
+      continue;
+    }
+    const end = commentEnd(sql, index, reading);
+    if (end === -1)
       return index;
+    index = end;
   }
   return index;
 }
-function leadingKeyword(sql) {
-  const start = firstTokenIndex(sql);
+function keywordAt(sql, start) {
   let end = start;
   while (end < sql.length && WORD_CHAR.test(sql[end]))
     end += 1;
   return sql.slice(start, end).toLowerCase();
 }
+function leadingKeyword(sql) {
+  return keywordAt(sql, firstTokenIndex(sql, "mysql"));
+}
+function statementStarts(sql) {
+  return READINGS.map((reading) => sql.slice(firstTokenIndex(sql, reading)));
+}
 function assertPoolSafe(sql) {
-  const unsafe = TRANSACTION_CONTROL.has(leadingKeyword(sql)) || PREPARE_TRANSACTION.test(sql.slice(firstTokenIndex(sql)));
+  const unsafe = statementStarts(sql).some((statement) => TRANSACTION_CONTROL.has(keywordAt(statement, 0)) || PREPARE_TRANSACTION.test(statement));
   if (unsafe)
     throw new DriverError("STATEMENT_UNSUPPORTED", POOL_UNSAFE);
 }
+function startsSessionStatement(statement) {
+  const keyword = keywordAt(statement, 0);
+  return SESSION_STATEMENTS.has(keyword) || keyword === "create" && TEMPORARY_TABLE.test(statement);
+}
 function altersSession(sql) {
-  const keyword = leadingKeyword(sql);
-  if (SESSION_STATEMENTS.has(keyword))
+  if (statementStarts(sql).some(startsSessionStatement))
     return true;
-  if (keyword === "create" && TEMPORARY_TABLE.test(sql.slice(firstTokenIndex(sql))))
-    return true;
-  return NAMED_LOCK.test(sql);
+  return NAMED_LOCK.test(sql) || SELECT_INTO_TEMPORARY.test(sql);
 }
 
 // src/mysql/ok-packet.ts
@@ -3097,53 +3333,6 @@ function toQueryResult(sql, response, withColumns) {
   return result;
 }
 
-// src/protocol/lru.ts
-class LruCache {
-  capacity;
-  onEvict;
-  entries = new Map;
-  constructor(capacity, onEvict) {
-    this.capacity = capacity;
-    this.onEvict = onEvict;
-    if (!Number.isInteger(capacity) || capacity < 1)
-      throw new RangeError("LRU capacity must be a positive integer");
-  }
-  get size() {
-    return this.entries.size;
-  }
-  get(key) {
-    const value = this.entries.get(key);
-    if (value === undefined)
-      return;
-    this.entries.delete(key);
-    this.entries.set(key, value);
-    return value;
-  }
-  set(key, value) {
-    const previous = this.entries.get(key);
-    this.entries.delete(key);
-    if (previous !== undefined)
-      this.onEvict(previous, key);
-    this.entries.set(key, value);
-    while (this.entries.size > this.capacity)
-      this.evictOldest();
-  }
-  delete(key) {
-    return this.entries.delete(key);
-  }
-  clear() {
-    this.entries.clear();
-  }
-  evictOldest() {
-    const oldest = this.entries.keys().next();
-    if (oldest.done)
-      return;
-    const value = this.entries.get(oldest.value);
-    this.entries.delete(oldest.value);
-    this.onEvict(value, oldest.value);
-  }
-}
-
 // src/mysql/statements.ts
 var DEFAULT_STATEMENT_CACHE_SIZE = 64;
 var NEED_REPREPARE = 1615;
@@ -3908,160 +4097,6 @@ class Pool {
   }
 }
 
-// src/protocol/placeholders.ts
-var DEFAULT_CAPACITY = 256;
-var IDENTIFIER_CHAR = /[A-Za-z0-9_$\u0080-\uffff]/;
-var TAG_START = /[A-Za-z_\u0080-\uffff]/;
-var TAG_CHAR = /[A-Za-z0-9_\u0080-\uffff]/;
-var DIGIT = /[0-9]/;
-function invalid4(message) {
-  return new DriverError("PARAMS_INVALID", message);
-}
-function isIdentifierChar(char) {
-  return char !== undefined && IDENTIFIER_CHAR.test(char);
-}
-function quotedEnd(sql, start, quote, backslashEscapes) {
-  let index = start + 1;
-  while (index < sql.length) {
-    const char = sql[index];
-    if (backslashEscapes && char === "\\")
-      index += 2;
-    else if (char !== quote)
-      index += 1;
-    else if (sql[index + 1] === quote)
-      index += 2;
-    else
-      return index + 1;
-  }
-  return sql.length;
-}
-function dollarTag(sql, start) {
-  let index = start + 1;
-  if (sql[index] === "$")
-    return "$$";
-  if (!TAG_START.test(sql[index] ?? ""))
-    return null;
-  while (index < sql.length && TAG_CHAR.test(sql[index]))
-    index += 1;
-  return sql[index] === "$" ? sql.slice(start, index + 1) : null;
-}
-function blockCommentEnd(sql, start) {
-  let depth = 0;
-  let index = start;
-  while (index < sql.length) {
-    if (sql.startsWith("/*", index)) {
-      depth += 1;
-      index += 2;
-    } else if (sql.startsWith("*/", index)) {
-      depth -= 1;
-      index += 2;
-      if (depth === 0)
-        return index;
-    } else
-      index += 1;
-  }
-  return sql.length;
-}
-function lineCommentEnd(sql, start) {
-  const end = sql.indexOf(`
-`, start);
-  return end === -1 ? sql.length : end + 1;
-}
-function isEscapeString(sql, index) {
-  const char = sql[index];
-  return (char === "E" || char === "e") && sql[index + 1] === "'" && !isIdentifierChar(sql[index - 1]);
-}
-function skippedEnd(sql, index) {
-  const char = sql[index];
-  if (isEscapeString(sql, index))
-    return quotedEnd(sql, index + 1, "'", true);
-  if (char === "'" || char === '"')
-    return quotedEnd(sql, index, char, false);
-  if (sql.startsWith("--", index))
-    return lineCommentEnd(sql, index);
-  if (sql.startsWith("/*", index))
-    return blockCommentEnd(sql, index);
-  if (char !== "$" || isIdentifierChar(sql[index - 1]))
-    return -1;
-  const tag = dollarTag(sql, index);
-  if (tag === null)
-    return -1;
-  const close = sql.indexOf(tag, index + tag.length);
-  return close === -1 ? sql.length : close + tag.length;
-}
-function numbered(sql, index) {
-  if (sql[index] !== "$" || isIdentifierChar(sql[index - 1]) || !DIGIT.test(sql[index + 1] ?? ""))
-    return null;
-  let end = index + 1;
-  while (end < sql.length && DIGIT.test(sql[end]))
-    end += 1;
-  return { value: Number(sql.slice(index + 1, end)), end };
-}
-function scan(sql) {
-  const parts = [];
-  let questionMarks = 0;
-  let highestNumbered = 0;
-  let copied = 0;
-  let index = 0;
-  while (index < sql.length) {
-    const skipped = skippedEnd(sql, index);
-    if (skipped !== -1) {
-      index = skipped;
-      continue;
-    }
-    const dollar = numbered(sql, index);
-    if (dollar !== null) {
-      highestNumbered = Math.max(highestNumbered, dollar.value);
-      index = dollar.end;
-      continue;
-    }
-    if (sql[index] !== "?") {
-      index += 1;
-      continue;
-    }
-    parts.push(sql.slice(copied, index));
-    if (sql[index + 1] === "?") {
-      parts.push("?");
-      index += 2;
-    } else {
-      questionMarks += 1;
-      parts.push(`$${questionMarks}`);
-      index += 1;
-    }
-    copied = index;
-  }
-  parts.push(sql.slice(copied));
-  return { text: parts.join(""), questionMarks, highestNumbered };
-}
-function checked(result, count) {
-  if (result.questionMarks > 0 && result.highestNumbered > 0) {
-    throw invalid4("the SQL mixes ? and $n placeholders; use ? only");
-  }
-  const found = result.questionMarks > 0 ? result.questionMarks : result.highestNumbered;
-  if (found !== count)
-    throw invalid4(`the SQL has ${found} placeholders but n is ${count}`);
-  return result.text;
-}
-class PlaceholderRewriter {
-  cache;
-  constructor(capacity = DEFAULT_CAPACITY) {
-    this.cache = new LruCache(capacity, () => {
-      return;
-    });
-  }
-  get size() {
-    return this.cache.size;
-  }
-  rewrite(sql, count) {
-    let result = this.cache.get(sql);
-    if (result === undefined) {
-      result = scan(sql);
-      this.cache.set(sql, result);
-    }
-    return checked(result, count);
-  }
-}
-
 // src/postgres/messages.ts
 var PROTOCOL_3_0 = 196608;
 var SSL_REQUEST_CODE = 80877103;
@@ -4074,6 +4109,11 @@ function cstring(text) {
 function int16(value) {
   const buffer = Buffer.alloc(2);
   buffer.writeInt16BE(value);
+  return buffer;
+}
+function uint16(value) {
+  const buffer = Buffer.alloc(2);
+  buffer.writeUInt16BE(value);
   return buffer;
 }
 function int32(value) {
@@ -4112,11 +4152,11 @@ function saslResponse(data) {
   return message("p", data);
 }
 function parse(sql, parameterTypes) {
-  return message("P", cstring(""), cstring(sql), int16(parameterTypes.length), ...parameterTypes.map(int32));
+  return message("P", cstring(""), cstring(sql), uint16(parameterTypes.length), ...parameterTypes.map(int32));
 }
 function bind(values, formats) {
   const encoded = values.flatMap((value) => value === null ? [int32(NULL_LENGTH)] : [int32(value.length), value]);
-  return message("B", cstring(""), cstring(""), int16(formats.length), ...formats.map(int16), int16(values.length), ...encoded, int16(1), int16(TEXT_FORMAT));
+  return message("B", cstring(""), cstring(""), uint16(formats.length), ...formats.map(int16), uint16(values.length), ...encoded, int16(1), int16(TEXT_FORMAT));
 }
 function describePortal() {
   return message("D", Buffer.from("P", "latin1"), cstring(""));
@@ -4352,6 +4392,20 @@ function md5Response(user, password, salt) {
 
 // src/postgres/auth/scram-sha-256.ts
 var import_node_crypto5 = require("node:crypto");
+
+// src/postgres/auth/one-at-a-time.ts
+class OneAtATime {
+  tail = Promise.resolve();
+  run(task) {
+    const result = this.tail.then(task, task);
+    this.tail = result.catch(() => {
+      return;
+    });
+    return result;
+  }
+}
+
+// src/postgres/auth/scram-sha-256.ts
 var SCRAM_SHA_256 = "SCRAM-SHA-256";
 var MIN_ITERATIONS = 4096;
 var MAX_ITERATIONS = 1e6;
@@ -4407,10 +4461,11 @@ function hmac(key, data) {
 function xor(left, right) {
   return Buffer.from(left.map((byte, index) => byte ^ right[index]));
 }
+var DERIVATIONS = new OneAtATime;
 function saltPassword(password, salt, iterations) {
-  return new Promise((resolve, reject) => {
+  return DERIVATIONS.run(() => new Promise((resolve, reject) => {
     import_node_crypto5.pbkdf2(password, salt, iterations, KEY_BYTES, "sha256", (error, key) => error ? reject(error) : resolve(key));
-  });
+  }));
 }
 function attributes(message2) {
   const map = new Map;
@@ -4819,17 +4874,43 @@ function startupParameters(params) {
   return list;
 }
 var REQUIRED_PARAMETERS = new Map([
-  ["standard_conforming_strings", "on"],
-  ["client_encoding", "UTF8"]
+  ["standard_conforming_strings", { expected: "on", accepts: (value) => value.toLowerCase() === "on" }],
+  ["client_encoding", { expected: "UTF8", accepts: (value) => value.toUpperCase() === "UTF8" }],
+  ["DateStyle", { expected: "ISO", accepts: (value) => /^iso\b/i.test(value.trim()) }]
 ]);
+var KEPT_PARAMETERS = new Set([
+  ...REQUIRED_PARAMETERS.keys(),
+  "server_version",
+  "server_encoding",
+  "TimeZone",
+  "integer_datetimes",
+  "IntervalStyle",
+  "application_name",
+  "is_superuser",
+  "session_authorization",
+  "in_hot_standby",
+  "default_transaction_read_only"
+]);
+var MAX_PARAMETER_CHARS = 256;
+function unsupportedSetting(name, expected) {
+  return new DriverError("STATEMENT_UNSUPPORTED", `the session parameter ${name} must stay ${expected}: the driver reads placeholders, text and dates with it`);
+}
 function parameterError(name, value) {
   const required = REQUIRED_PARAMETERS.get(name);
-  if (required === undefined || value.toUpperCase() === required.toUpperCase())
+  if (required === undefined || required.accepts(value))
     return null;
-  return new DriverError("STATEMENT_UNSUPPORTED", `the session parameter ${name} must stay ${required}: the driver reads placeholders and text with it`);
+  return unsupportedSetting(name, required.expected);
+}
+function recordParameter(state, name, value) {
+  state.broken ??= parameterError(name, value);
+  if (name === "TimeZone" && state.timeZone !== null && value !== state.timeZone) {
+    state.broken ??= unsupportedSetting(name, state.timeZone);
+  }
+  if (KEPT_PARAMETERS.has(name))
+    state.parameters.set(name, value.slice(0, MAX_PARAMETER_CHARS));
 }
 function newSessionState() {
-  return { parameters: new Map, broken: null, warnings: 0 };
+  return { parameters: new Map, broken: null, warnings: 0, timeZone: null };
 }
 function serverMajor(version) {
   const major = Number.parseInt(version, 10);
@@ -4889,8 +4970,7 @@ async function establishPostgres(params, track) {
   const framer = new PgFramer(STARTUP_MAX_MESSAGE_BYTES);
   const channel = new PgChannel(framer, {
     onParameter(name, value) {
-      state.parameters.set(name, value);
-      state.broken ??= parameterError(name, value);
+      recordParameter(state, name, value);
     },
     onNotice(notice) {
       if (notice.severity === "WARNING")
@@ -4907,6 +4987,7 @@ async function establishPostgres(params, track) {
   });
   const ready = await readUntilReady(channel);
   const serverVersion = checkServer(state);
+  state.timeZone = state.parameters.get("TimeZone") ?? null;
   channel.setMaxMessageBytes(params.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES);
   channel.endCommand();
   return { socket, channel, state, tls: params.tls.mode !== "none", authMethod, serverVersion, ...ready };
@@ -4960,6 +5041,7 @@ var DATE_TIME = /^(\d{4,})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,
 var INFINITY = new Set(["infinity", "-infinity"]);
 var MICRO_DIGITS2 = 6;
 var SECOND_MS2 = 1000;
+var MAX_DATE_MS = 8640000000000000;
 function parse2(text, timezone) {
   const match = DATE_TIME.exec(text);
   if (match === null)
@@ -4977,28 +5059,35 @@ function parse2(text, timezone) {
   }, timezone);
   if (ms === null)
     throw protocolError("malformed date value");
+  if (Number.isNaN(ms))
+    return { ms: Number.NaN, offsetSeconds: null };
   if (match[8] === undefined)
     return { ms, offsetSeconds: null };
   const seconds2 = Number(match[9]) * 3600 + Number(match[10] ?? 0) * 60 + Number(match[11] ?? 0);
   return { ms, offsetSeconds: match[8] === "-" ? -seconds2 : seconds2 };
 }
+function inRange(ms, text) {
+  return Number.isFinite(ms) && Math.abs(ms) <= MAX_DATE_MS ? ms : text;
+}
 function dateToMs(text, timezone) {
   if (INFINITY.has(text))
     return text;
-  return parse2(text, timezone).ms;
+  return inRange(parse2(text, timezone).ms, text);
 }
 function timestampToMs(text, timezone) {
   if (INFINITY.has(text))
     return text;
-  return parse2(text, timezone).ms;
+  return inRange(parse2(text, timezone).ms, text);
 }
 function timestamptzToMs(text) {
   if (INFINITY.has(text))
     return text;
   const { ms, offsetSeconds } = parse2(text, "utc");
+  if (Number.isNaN(ms))
+    return text;
   if (offsetSeconds === null)
     throw protocolError("malformed date value");
-  return ms - offsetSeconds * SECOND_MS2;
+  return inRange(ms - offsetSeconds * SECOND_MS2, text);
 }
 
 // src/postgres/decode.ts
@@ -5067,11 +5156,16 @@ function decodeValue(oid, bytes, settings) {
 
 // src/postgres/extended-query.ts
 var NULL_LENGTH2 = -1;
+var MAX_PARAMS2 = 65535;
+var UNEXPECTED2 = "unexpected error while reading a query answer";
 var COPY_REFUSED = "COPY through the driver is not supported";
 function invalidParam(position) {
   return new DriverError("PARAMS_INVALID", `params[${position}] is not a finite number`, { index: position });
 }
 function encodeParams(params) {
+  if (params.length > MAX_PARAMS2) {
+    throw new DriverError("PARAMS_INVALID", `${params.length} params given; PostgreSQL accepts at most ${MAX_PARAMS2}`);
+  }
   const types = [];
   const values = [];
   const formats = [];
@@ -5193,34 +5287,50 @@ async function readResponse2(channel, collector) {
     }
   }
 }
+async function inCommand2(channel, request, read) {
+  channel.beginCommand();
+  try {
+    await channel.write(request);
+    const result = await read();
+    channel.endCommand();
+    return result;
+  } catch (error) {
+    const typed2 = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED2);
+    channel.abort(typed2);
+    throw typed2;
+  }
+}
 async function runExtended(channel, sql, params, limits, settings) {
   const encoded = encodeParams(params);
-  channel.beginCommand();
-  await channel.write(Buffer.concat([
+  const request = Buffer.concat([
     parse(sql, encoded.types),
     bind(encoded.values, encoded.formats),
     describePortal(),
     execute2(),
     sync()
-  ]));
+  ]);
   const collector = new Collector(limits, settings);
-  const txStatus = await readResponse2(channel, collector);
-  channel.endCommand();
+  const txStatus = await inCommand2(channel, request, () => readResponse2(channel, collector));
   return { outcome: collector.outcome(), txStatus };
 }
-async function runSync(channel) {
-  channel.beginCommand();
-  await channel.write(sync());
+async function readSyncAnswer(channel) {
+  let error = null;
   for (;; ) {
     const message2 = await channel.read();
     if (message2.type === "Z") {
-      channel.endCommand();
-      return readTxStatus(message2.payload);
+      const status = readTxStatus(message2.payload);
+      return error === null ? success(status) : failure(error);
     }
-    if (message2.type === "E")
-      throw serverError(parseNotice(message2.payload));
-    throw protocolError("unexpected message in a ping answer");
+    if (message2.type !== "E")
+      throw protocolError("unexpected message in a ping answer");
+    error ??= serverError(parseNotice(message2.payload));
   }
+}
+async function runSync(channel) {
+  const outcome = await inCommand2(channel, sync(), () => readSyncAnswer(channel));
+  if (!outcome.ok)
+    throw outcome.error;
+  return outcome.value;
 }
 
 // src/postgres/command-tag.ts
@@ -5404,7 +5514,13 @@ class PostgresConnection {
     this.session.warnings = 0;
     const limits = options.limits ?? this.limits;
     const settings = { timezone: this.params.results?.timezone ?? DEFAULT_OPTIONS.timezone };
-    const { outcome, txStatus } = await runExtended(this.channel, sql, params, limits, settings);
+    let answer;
+    try {
+      answer = await runExtended(this.channel, sql, params, limits, settings);
+    } catch (error) {
+      throw this.session.broken ?? error;
+    }
+    const { outcome, txStatus } = answer;
     this.status = txStatus;
     this.resultBytes = outcome.ok ? outcome.value.bytes : 0;
     if (this.session.broken !== null)
@@ -5512,6 +5628,8 @@ function asRecord(raw, what) {
 function readSql(raw) {
   if (typeof raw !== "string" || raw.trim() === "")
     throw invalid5("sql must be a non-empty string");
+  if (raw.includes("\x00"))
+    throw invalid5("sql must not contain a NUL character");
   return raw;
 }
 function readTimeout(raw, convarMs) {

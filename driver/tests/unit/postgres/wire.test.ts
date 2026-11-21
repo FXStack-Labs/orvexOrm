@@ -100,6 +100,20 @@ describe("frontend messages", () => {
     expect(reader.atEnd()).toBe(true);
   });
 
+  test("Parse and Bind carry 40000 params as unsigned 16-bit counts", () => {
+    const count = 40_000;
+    const parsed = new MessageReader(parse("SELECT 1", new Array(count).fill(0)).subarray(5));
+    parsed.cstring();
+    parsed.cstring();
+    expect(parsed.bytes(2).readUInt16BE()).toBe(count);
+    const bound = new MessageReader(bind(new Array(count).fill(null), new Array(count).fill(0)).subarray(5));
+    bound.cstring();
+    bound.cstring();
+    expect(bound.bytes(2).readUInt16BE()).toBe(count);
+    bound.bytes(2 * count);
+    expect(bound.bytes(2).readUInt16BE()).toBe(count);
+  });
+
   test("Describe portal, Execute without row limit, Sync, Terminate, CopyFail", () => {
     expect([...describePortal()]).toEqual([0x44, 0, 0, 0, 6, 0x50, 0]);
     expect([...execute()]).toEqual([0x45, 0, 0, 0, 9, 0, 0, 0, 0, 0]);

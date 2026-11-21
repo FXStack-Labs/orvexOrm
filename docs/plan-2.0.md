@@ -210,9 +210,9 @@ Paramètres nommés `@name` : refusés avec une erreur qui renvoie au guide [PRO
 
 ### 3.3 PostgreSQL
 
-- StartupMessage : `user`, `database`, `client_encoding=UTF8`, `DateStyle=ISO`, `TimeZone`, `application_name=orvexorm`, `extra_float_digits=3`, `standard_conforming_strings=on`, et via `options=-c` : `statement_timeout`, `idle_in_transaction_session_timeout`, `lock_timeout`. Si un `ParameterStatus` contredit `standard_conforming_strings` ou l'encodage → connexion refusée.
-- Auth : SCRAM-SHA-256 avec `crypto.pbkdf2` **asynchrone**, itérations bornées (4 096 à 1 000 000), nonce serveur préfixé par le nonce client, signature comparée par `timingSafeEqual`, `SaltedPassword` mis en cache ; md5 ; cleartext refusé sauf `allowCleartextPassword=true` sur TLS vérifié (`verify-ca` ou `verify-full`, contrôlé au chargement). Pas de `-PLUS`, GSS, SSPI.
-- Requêtes : instruction sans nom, paramètres en texte (OID 0) sauf `bytea` en binaire, résultats en texte. `NoticeResponse`, `ParameterStatus`, `NotificationResponse` absorbés dans tout état. `CopyIn/OutResponse` inattendu → `CopyFail` puis erreur. Pas de protocole simple avec du SQL utilisateur.
+- StartupMessage : `user`, `database`, `client_encoding=UTF8`, `DateStyle=ISO`, `TimeZone`, `application_name=orvexorm`, `extra_float_digits=3`, `standard_conforming_strings=on`, et via `options=-c` : `statement_timeout`, `idle_in_transaction_session_timeout`, `lock_timeout`. Si un `ParameterStatus` contredit `standard_conforming_strings`, l'encodage ou `DateStyle` (qui doit commencer par `ISO`), ou change `TimeZone` après l'ouverture, la connexion est refusée ou fermée (revue J5 : une fonction peut changer ces réglages dans son corps, hors de portée du garde d'instructions). Seuls les paramètres lus par le pilote sont gardés, valeurs coupées à 256 caractères.
+- Auth : SCRAM-SHA-256 avec `crypto.pbkdf2` **asynchrone**, itérations bornées (4 096 à 1 000 000), nonce serveur préfixé par le nonce client, signature comparée par `timingSafeEqual`, `SaltedPassword` mis en cache, une seule dérivation à la fois par pilote (un serveur hostile ne peut pas occuper tout le pool de threads libuv) ; md5 et `trust` acceptés (en `sslmode=require`, un serveur intercalé peut donc rétrograder l'authentification : l'avertissement de `require` le dit ; une option du type `require_auth` de libpq reste possible en J12) ; cleartext refusé sauf `allowCleartextPassword=true` sur TLS vérifié (`verify-ca` ou `verify-full`, contrôlé au chargement). Pas de `-PLUS`, GSS, SSPI.
+- Requêtes : instruction sans nom, paramètres en texte (OID 0) sauf `bytea` en binaire, résultats en texte ; jusqu'à 65 535 paramètres (comptes non signés dans Parse et Bind), `PARAMS_INVALID` au-delà. Une erreur levée au milieu d'une réponse (valeur indécodable, message inattendu) ferme la connexion : le reste de la réponse ne doit jamais être lu par la commande suivante. Un `NUL` dans le SQL est refusé (`PARAMS_INVALID`), comme les caractères de contrôle dans l'utilisateur et la base de la chaîne de connexion. `NoticeResponse`, `ParameterStatus`, `NotificationResponse` absorbés dans tout état. `CopyIn/OutResponse` inattendu → `CopyFail` puis erreur. Pas de protocole simple avec du SQL utilisateur.
 - `affectedRows` depuis le CommandTag ; `insertId` via `RETURNING` ajouté par le dialecte et `opts.insertIdColumn`.
 - `txStatus` lu à chaque `ReadyForQuery` ; annulation par `CancelRequest` (avec SSLRequest si TLS).
 - Constats de J5 [VÉRIFIÉ sur PostgreSQL 14 et 17] : un paramètre de démarrage l'emporte sur un `ALTER ROLE … SET standard_conforming_strings = off` (la connexion reste en `on`) ; le refus ne joue donc que si le serveur annonce autre chose, au démarrage ou après un `set_config` (connexion fermée). `SELECT ?` sans type ne donne pas `42P18` : le paramètre est lu comme du texte (un nombre revient en chaîne) ; `? IS NULL` donne bien `42P18`, et `COALESCE(?, col)` prend le type de la colonne. `statement_timeout` et `lock_timeout` valent `orvex_query_timeout` + 5 s (0 si désactivé), `idle_in_transaction_session_timeout` vaut `orvex_transaction_timeout` + 5 s ; le niveau d'isolation passe par `-c default_transaction_isolation`. En copy-in, le `Sync` envoyé avec la requête est ignoré par le serveur : `CopyFail` est suivi d'un second `Sync`.
@@ -233,7 +233,7 @@ Paramètres nommés `@name` : refusés avec une erreur qui renvoie au guide [PRO
 | TINYINT(1), BIT(1) | bool | booléen |
 | FLOAT/DOUBLE | float4/float8 | nombre |
 | DECIMAL | numeric | chaîne [VÉRIFIÉ J3 : mysql2 renvoie aussi une chaîne par défaut] |
-| DATETIME/TIMESTAMP/DATE | timestamp/timestamptz/date | ms (ADR 0007), fuseau `timezone` (défaut `local`) |
+| DATETIME/TIMESTAMP/DATE | timestamp/timestamptz/date | ms (ADR 0007), fuseau `timezone` (défaut `local`) ; sur PG, `±infinity` et les dates au-delà de l'an 275760 (hors de portée d'une `Date` JavaScript) restent la chaîne du serveur |
 | TIME | time | chaîne |
 | JSON / LONGTEXT | json/jsonb | chaîne (le Lua décode) |
 | texte, ENUM, SET | text/varchar/uuid | chaîne |
@@ -336,8 +336,8 @@ Chemin critique : J0 → J1 → J2 → J3 → J4 → J9 → J10 → J12 → J14.
 ### J5 : PostgreSQL (9–13 j)
 
 - `startup.ts`, SCRAM (vecteurs RFC 7677), md5, protocole étendu sans nom, `placeholders.ts`, décodage par OID, CommandTag, `CancelRequest`, mapping SQLSTATE, paramètres de session de sécurité.
-- Lexer `?` → `$n` : ignore `'…'`, `E'…'`, `"…"`, `$tag$…$tag$`, `--`, `/* */` imbriqués ; `??` → `?` littéral ; SQL déjà en `$n` sans `?` → inchangé ; mélange → `PARAMS_INVALID` ; nombre de `?` ≠ `n` → `PARAMS_INVALID`.
-- ✅ Critères : conformance verte sur postgres:14 et :17, local et TLS ; ≥ 30 cas de lexer plus fuzz à graine fixe ; signature SCRAM falsifiée → `AUTH_FAILED` ; `i = 2^31` → `AUTH_FAILED` sans bloquer la loop ; octets injectés après `S` → `PROTOCOL_ERROR` ; `42P18` couvert (`SELECT ?`, `? IS NULL`, `COALESCE(?, col)`) ; `standard_conforming_strings=off` côté rôle → connexion refusée.
+- Lexer `?` → `$n` : ignore `'…'`, `E'…'`, `"…"`, `$tag$…$tag$`, `--` (jusqu'à `\r` ou `\n`), `/* */` imbriqués ; `??` → `?` littéral, partout ; SQL déjà en `$n` sans `?` → inchangé (hormis `??`) ; mélange → `PARAMS_INVALID` ; nombre de `?` ≠ `n` → `PARAMS_INVALID`.
+- ✅ Critères : conformance verte sur postgres:14 et :17, local et TLS ; ≥ 30 cas de lexer plus fuzz à graine fixe ; signature SCRAM falsifiée → `AUTH_FAILED` ; `i = 2^31` → `AUTH_FAILED` sans bloquer la loop ; octets injectés après `S` → `PROTOCOL_ERROR` ; `42P18` couvert (`? IS NULL` → `42P18` ; `COALESCE(?, col)` prend le type de la colonne ; `SELECT ?` ne donne pas `42P18` mais lit le paramètre en texte, cas repris par `castParam` en J7) ; `standard_conforming_strings=off` annoncé par le serveur (au démarrage ou par `set_config`) → connexion refusée ou fermée, un `ALTER ROLE … SET standard_conforming_strings = off` étant sans effet face au paramètre de démarrage (constat de §3.3). *Critères révisés après la revue J5 (deux réinterprétations ci-dessus) : à valider par le mainteneur.*
 
 ### J6 : filet Lua, lexer, Dialect, Result (5–8 j)
 
@@ -350,6 +350,8 @@ Chemin critique : J0 → J1 → J2 → J3 → J4 → J9 → J10 → J12 → J14.
 ### J7 : dialectes dans le cœur (12–14 j)
 
 Ordre : `quoteId` partout (Query via `Query.with(d)`, Builder via `self._dialect`, Model via `ctx.Q`, Transaction, Relations) ; `writtenTables` et cache par dialecte ; `limitOffset`, `orderNulls` ; booléens ; `RETURNING`/`insertId` ; upsert et `conflict` ; `ILIKE` et égalité insensible à la casse ; `castParam` ; `Logger.query` déplacé dans `Adapter:run` (SQL canonique, params via `sanitize`, durée).
+
+Reprises de la revue J5 : `castParam` doit aussi couvrir `SELECT ?` (sans type, PG lit le paramètre en texte : un nombre revient en chaîne) ; un booléen Lua lié à une colonne entière (style `TINYINT(1)` de MySQL) part en `'true'`/`'false'` et échoue en `INVALID_VALUE` sur PG : le dialecte convertit selon le type déclaré (pendant de `normalizeBoolParam`). Les nombres très grands ou très petits partent en notation exponentielle (`1e+21`, `1e-7`), acceptée par `float8` et `numeric` (cas épinglés dans `driver/tests/conformance/pg-review.test.ts`).
 
 - ✅ Critères : diff de capture MySQL vide à chaque commit (sauf changement voulu, noté dans le commit) ; goldens JSON `tests/golden/*.json` `{mysql, postgres, params}` pour `test_query`, `test_builder_sql`, `test_dialect` sous les deux dialectes ; test d'invalidation du cache avec `"ident"` et `schema.table` ; `tx:upsert` sans modèle sur PG sans `conflict` → erreur claire.
 
@@ -365,6 +367,7 @@ Ordre : `quoteId` partout (Query via `Query.with(d)`, Builder via `self._dialect
 
 ### J10 : transactions interactives (6–8 j)
 
+- Avant les sessions (revue J5) : extraire le cycle de vie d'une commande commun à `mysql/connection.ts` et `postgres/connection.ts` (`claim`, `release`, `withDeadline`, délai de requête et délai de grâce d'annulation) dans un petit module partagé, pour ne pas corriger deux copies.
 - Pilote : `sessions.ts` (ADR 0006) ; Lua : API `ORM.interactive(fn, opts)` [PROPOSÉ, nom à valider] et `tx:query`, `tx:model(M)`, invalidation du cache après commit (`recordWrite`/`invalidateTouched`).
 - Spike S5 dans un vrai FXServer.
 - ✅ Critères (3 bases) : lire-décider-écrire puis commit visible ; rollback n'écrit rien ; expiration à 30 s → ROLLBACK serveur, `commit` → `SESSION_EXPIRED`, `rollback` → `alreadyClosed=true` ; autre ressource → `SESSION_FOREIGN` ; appel concurrent → `SESSION_BUSY` ; erreur → `TX_ABORTED` identique sur MySQL et PG ; `stop` d'une ressource consommatrice qui tient un verrou → verrou libéré en < 1 s ; quota par ressource atteint → `POOL_TIMEOUT` avec un message qui liste les sessions ouvertes et leurs ressources ; 10 000 scénarios aléatoires (commit, rollback, expiration, erreur, arrêt) → `pinned == 0`, `active == 0` ; deux sessions `SELECT … FOR UPDATE` se sérialisent.

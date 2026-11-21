@@ -44,6 +44,8 @@ function asRecord(raw: unknown, what: string): Readonly<Record<string, unknown>>
 
 export function readSql(raw: unknown): string {
   if (typeof raw !== "string" || raw.trim() === "") throw invalid("sql must be a non-empty string");
+  // PostgreSQL reads the SQL of a Parse message up to its first NUL.
+  if (raw.includes("\0")) throw invalid("sql must not contain a NUL character");
   return raw;
 }
 

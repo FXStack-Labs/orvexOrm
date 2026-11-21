@@ -55,7 +55,8 @@ const LOOPBACK_CLEAR: ClearPolicy = { mode: "none", local: true, verified: false
 const SOCKET_CLEAR: ClearPolicy = { mode: "none", local: true, verified: false, peerCheck: "unix-socket" };
 
 const NO_VERIFY_WARNING =
-  "sslmode=require encrypts without verifying the server certificate; prefer sslmode=verify-ca with sslrootcert";
+  "sslmode=require encrypts without verifying the server certificate: a server in the middle could also " +
+  "downgrade authentication (md5, or none on PostgreSQL); prefer sslmode=verify-ca with sslrootcert";
 const SOCKET_WARNING = "TLS settings are ignored on a local socket, which is never encrypted";
 const UNUSED_ROOT_CERT_WARNING =
   "sslrootcert is ignored because the connection is not encrypted; add sslmode=verify-ca or verify-full to use it";

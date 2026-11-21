@@ -7,6 +7,7 @@
 
 import { createHash, createHmac, pbkdf2, randomBytes, timingSafeEqual } from "node:crypto";
 import { DriverError } from "../../protocol/envelope";
+import { OneAtATime } from "./one-at-a-time";
 
 export const SCRAM_SHA_256 = "SCRAM-SHA-256";
 export const MIN_ITERATIONS = 4096;
@@ -62,10 +63,16 @@ function xor(left: Buffer, right: Buffer): Buffer {
   return Buffer.from(left.map((byte, index) => byte ^ (right[index] as number)));
 }
 
+/** One derivation at a time for the whole driver: at most one threadpool thread hashing. */
+const DERIVATIONS = new OneAtATime();
+
 function saltPassword(password: string, salt: Buffer, iterations: number): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    pbkdf2(password, salt, iterations, KEY_BYTES, "sha256", (error, key) => (error ? reject(error) : resolve(key)));
-  });
+  return DERIVATIONS.run(
+    () =>
+      new Promise((resolve, reject) => {
+        pbkdf2(password, salt, iterations, KEY_BYTES, "sha256", (error, key) => (error ? reject(error) : resolve(key)));
+      }),
+  );
 }
 
 type ServerFirst = {

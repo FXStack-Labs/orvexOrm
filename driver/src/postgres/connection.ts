@@ -16,7 +16,7 @@ import type { SocketTracker } from "../transport/socket";
 import { type CancelTarget, sendCancel } from "./cancel";
 import type { PgChannel } from "./channel";
 import type { TxStatus } from "./constants";
-import { runExtended, runSync } from "./extended-query";
+import { type PgOutcome, runExtended, runSync } from "./extended-query";
 import { terminate } from "./messages";
 import { toPgQueryResult } from "./query-result";
 import { establishPostgres, type PgConnectParams, type PgEstablished, type SessionState } from "./startup";
@@ -199,7 +199,14 @@ export class PostgresConnection {
     this.session.warnings = 0;
     const limits = options.limits ?? this.limits;
     const settings = { timezone: this.params.results?.timezone ?? DEFAULT_OPTIONS.timezone };
-    const { outcome, txStatus } = await runExtended(this.channel, sql, params, limits, settings);
+    let answer: PgOutcome;
+    try {
+      answer = await runExtended(this.channel, sql, params, limits, settings);
+    } catch (error) {
+      // A session parameter changed mid-answer explains a value that no longer decodes.
+      throw this.session.broken ?? error;
+    }
+    const { outcome, txStatus } = answer;
     this.status = txStatus;
     this.resultBytes = outcome.ok ? outcome.value.bytes : 0;
     if (this.session.broken !== null) throw this.session.broken;

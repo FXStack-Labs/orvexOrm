@@ -100,3 +100,52 @@ describe("altersSession", () => {
     expect(altersSession(sql)).toBe(false);
   });
 });
+
+describe("comments read the way each server reads them", () => {
+  test.each([
+    // PostgreSQL nests block comments: the statement starts after the outer "*/".
+    "/* /* */ */ BEGIN",
+    "/* /* */ */ COMMIT",
+    "/* a /* b /* c */ */ */ ROLLBACK",
+    // MySQL does not: the comment ends at the first "*/".
+    "/* /* */ BEGIN /* */",
+    // MySQL executable comments run their content.
+    "/*! BEGIN */",
+    "/*!40101 START TRANSACTION */",
+    "/*M!100000 LOCK TABLES t WRITE */",
+    // PostgreSQL ends a -- comment at a carriage return too.
+    "-- note\rBEGIN",
+  ])("refuses %p", (sql) => {
+    expect(codeOf(() => assertPoolSafe(sql))).toBe("STATEMENT_UNSUPPORTED");
+  });
+
+  test.each([
+    "/* /* */ */ SET ROLE admin",
+    "/* /* */ */ SET search_path = evil",
+    "/*!40101 SET NAMES utf8 */",
+    "-- x\rSET search_path = evil",
+  ])("%p changes the session", (sql) => {
+    expect(altersSession(sql)).toBe(true);
+  });
+
+  test("an ordinary comment before a SELECT changes nothing", () => {
+    expect(altersSession("/* a */ /* b /* c */ */ SELECT 1")).toBe(false);
+    expect(() => assertPoolSafe("/* a */ -- b\r\nSELECT 1")).not.toThrow();
+  });
+});
+
+describe("PostgreSQL session state outside SET", () => {
+  test.each([
+    "SELECT * INTO TEMP t FROM x",
+    "SELECT a INTO TEMPORARY TABLE t FROM x",
+    "select 1 into local temp t",
+    "DO $$ BEGIN EXECUTE 'SET search_path = x'; END $$",
+    "CALL refresh_all()",
+  ])("%p changes the session", (sql) => {
+    expect(altersSession(sql)).toBe(true);
+  });
+
+  test("SELECT INTO a regular table does not", () => {
+    expect(altersSession("SELECT * INTO archive FROM x")).toBe(false);
+  });
+});

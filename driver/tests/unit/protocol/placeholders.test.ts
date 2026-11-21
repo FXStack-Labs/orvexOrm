@@ -42,6 +42,13 @@ const CASES: ReadonlyArray<readonly [string, string, number, string]> = [
   ["dollar inside an identifier", "SELECT a$b$c FROM t WHERE x = ?", 1, "SELECT a$b$c FROM t WHERE x = $1"],
   ["line comment", "SELECT 1 -- what?\n, ?", 1, "SELECT 1 -- what?\n, $1"],
   ["line comment at the end", "SELECT ? -- ok?", 1, "SELECT $1 -- ok?"],
+  ["line comment ended by a carriage return", "SELECT 1 -- what?\r, ?", 1, "SELECT 1 -- what?\r, $1"],
+  [
+    "?? in SQL already numbered is the ? operator too",
+    "SELECT data ?? 'k' FROM t WHERE id = $1",
+    1,
+    "SELECT data ? 'k' FROM t WHERE id = $1",
+  ],
   ["block comment", "SELECT /* ? */ ?", 1, "SELECT /* ? */ $1"],
   ["nested block comments", "SELECT /* a /* ? */ still ? */ ?", 1, "SELECT /* a /* ? */ still ? */ $1"],
   ["?? is a literal ?", "SELECT data ?? 'key' FROM t WHERE id = ?", 1, "SELECT data ? 'key' FROM t WHERE id = $1"],
@@ -194,5 +201,16 @@ describe("rewritePlaceholders fuzz (seed 20261121)", () => {
         expect((error as DriverError).code).toBe("PARAMS_INVALID");
       }
     }
+  });
+});
+
+describe("PlaceholderRewriter cache", () => {
+  test("a SQL text over 8 KiB is rewritten but not cached", () => {
+    const rewriter = new PlaceholderRewriter();
+    const long = `SELECT ? ${"-".repeat(9000)}`;
+    expect(rewriter.rewrite(long, 1).startsWith("SELECT $1 ")).toBe(true);
+    expect(rewriter.size).toBe(0);
+    rewriter.rewrite("SELECT ?", 1);
+    expect(rewriter.size).toBe(1);
   });
 });

@@ -4,7 +4,9 @@
 // ReadyForQuery. Parameters are text with OID 0 (the server infers the type), except
 // Buffers: bytea in binary. Results are text, decoded by type OID. A server error, a COPY
 // or a result over the limits ends the command cleanly (ReadyForQuery read): it comes back
-// as a failed Outcome. Anything that leaves the stream in an unknown state is thrown.
+// as a failed Outcome. Anything that leaves the stream in an unknown state (a value that
+// does not decode, an unexpected message) aborts the channel before it is thrown: the rest
+// of the answer must never be read as the answer of the next command.
 
 import type { BindValue } from "../fivem/params";
 import type { Outcome, ResultLimits } from "../mysql/result-set";
@@ -33,6 +35,9 @@ export type PgOutcome = { readonly outcome: Outcome<PgResponse>; readonly txStat
 type Field = { readonly name: string; readonly typeOid: number };
 
 const NULL_LENGTH = -1;
+/** Parse and Bind carry the parameter count as an unsigned 16-bit integer. */
+export const MAX_PARAMS = 65535;
+const UNEXPECTED = "unexpected error while reading a query answer";
 const COPY_REFUSED = "COPY through the driver is not supported";
 
 function invalidParam(position: number): DriverError {
@@ -43,6 +48,9 @@ type Encoded = { readonly types: number[]; readonly values: Array<Buffer | null>
 
 /** Text for everything but binary data; NaN and Infinity are refused, as on MySQL. */
 export function encodeParams(params: readonly BindValue[]): Encoded {
+  if (params.length > MAX_PARAMS) {
+    throw new DriverError("PARAMS_INVALID", `${params.length} params given; PostgreSQL accepts at most ${MAX_PARAMS}`);
+  }
   const types: number[] = [];
   const values: Array<Buffer | null> = [];
   const formats: number[] = [];
@@ -173,6 +181,21 @@ async function readResponse(channel: PgChannel, collector: Collector): Promise<T
   }
 }
 
+/** Runs the reads of one command; a throw leaves the stream unknown, so the channel is aborted. */
+async function inCommand<T>(channel: PgChannel, request: Buffer, read: () => Promise<T>): Promise<T> {
+  channel.beginCommand();
+  try {
+    await channel.write(request);
+    const result = await read();
+    channel.endCommand();
+    return result;
+  } catch (error) {
+    const typed = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED);
+    channel.abort(typed);
+    throw typed;
+  }
+}
+
 /** Sends the statement; the SQL is already numbered ($n) and checked against params. */
 export async function runExtended(
   channel: PgChannel,
@@ -182,33 +205,34 @@ export async function runExtended(
   settings: DecodeSettings,
 ): Promise<PgOutcome> {
   const encoded = encodeParams(params);
-  channel.beginCommand();
-  await channel.write(
-    Buffer.concat([
-      parse(sql, encoded.types),
-      bind(encoded.values, encoded.formats),
-      describePortal(),
-      execute(),
-      sync(),
-    ]),
-  );
+  const request = Buffer.concat([
+    parse(sql, encoded.types),
+    bind(encoded.values, encoded.formats),
+    describePortal(),
+    execute(),
+    sync(),
+  ]);
   const collector = new Collector(limits, settings);
-  const txStatus = await readResponse(channel, collector);
-  channel.endCommand();
+  const txStatus = await inCommand(channel, request, () => readResponse(channel, collector));
   return { outcome: collector.outcome(), txStatus };
+}
+
+async function readSyncAnswer(channel: PgChannel): Promise<Outcome<TxStatus>> {
+  let error: DriverError | null = null;
+  for (;;) {
+    const message = await channel.read();
+    if (message.type === "Z") {
+      const status = readTxStatus(message.payload);
+      return error === null ? success(status) : failure(error);
+    }
+    if (message.type !== "E") throw protocolError("unexpected message in a ping answer");
+    error ??= serverError(parseNotice(message.payload));
+  }
 }
 
 /** Sync alone: the server answers ReadyForQuery (a round trip to the backend). */
 export async function runSync(channel: PgChannel): Promise<TxStatus> {
-  channel.beginCommand();
-  await channel.write(sync());
-  for (;;) {
-    const message = await channel.read();
-    if (message.type === "Z") {
-      channel.endCommand();
-      return readTxStatus(message.payload);
-    }
-    if (message.type === "E") throw serverError(parseNotice(message.payload));
-    throw protocolError("unexpected message in a ping answer");
-  }
+  const outcome = await inCommand(channel, sync(), () => readSyncAnswer(channel));
+  if (!outcome.ok) throw outcome.error;
+  return outcome.value;
 }
