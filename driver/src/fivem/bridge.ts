@@ -23,7 +23,7 @@ function currentOwner(): string {
 /** Typed errors keep their code; anything else is hidden so no value leaks through the message. */
 function toFailure(error: unknown): Failure {
   if (error instanceof DriverError) return error.toEnvelope();
-  return fail("DB_ERROR", UNEXPECTED_MESSAGE);
+  return fail("INTERNAL_ERROR", UNEXPECTED_MESSAGE);
 }
 
 function isPromiseLike<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {

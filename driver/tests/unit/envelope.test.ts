@@ -43,8 +43,8 @@ describe("fail", () => {
 describe("ERROR_CODES", () => {
   test("lists every stable code of the bridge contract exactly once", () => {
     expect(new Set(ERROR_CODES).size).toBe(ERROR_CODES.length);
-    expect(ERROR_CODES.length).toBe(41);
-    for (const code of ["RUNTIME_UNSUPPORTED", "PARAMS_INVALID", "COMMIT_UNKNOWN", "DB_ERROR"]) {
+    expect(ERROR_CODES.length).toBe(42);
+    for (const code of ["RUNTIME_UNSUPPORTED", "PARAMS_INVALID", "COMMIT_UNKNOWN", "DB_ERROR", "INTERNAL_ERROR"]) {
       expect<readonly string[]>(ERROR_CODES).toContain(code);
     }
   });

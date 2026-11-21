@@ -71,4 +71,63 @@ checkLine(not contains(line, "hunter2"), "sensitive keys are redacted", line)
 checkLine(contains(line, '"password":"[REDACTED]"'), "redaction marker is kept", line)
 checkLine(contains(line, "Bearer [REDACTED]"), "bearer tokens inside strings are redacted", line)
 
+T.section("logger: connection strings are masked (2.0 J1)")
+
+local function sanitized(text)
+    return Logger.sanitize(text)
+end
+
+local SECRET = "S3ntinel-Pa55"
+local masked = {
+    "mysql://root:" .. SECRET .. "@localhost/es",
+    "mariadb://root:" .. SECRET .. "@db.lan:3307/qb",
+    "postgres://app:" .. SECRET .. "@pg.example.com/game",
+    "postgresql://app:" .. SECRET .. "@pg.example.com/game?sslmode=verify-full",
+    "MySQL://root:" .. SECRET .. "@localhost/es",
+    "mysql://root:p@" .. SECRET .. "@localhost/es",
+    "user=root;password=" .. SECRET .. ";host=localhost",
+    "user=root;pwd=" .. SECRET .. ";host=localhost",
+    "user=root;Pass=" .. SECRET .. ";host=localhost",
+    "user=root; PWD = " .. SECRET .. " ;host=localhost",
+    "mysql://root@localhost/es?password=" .. SECRET .. "&ssl=true",
+    "connect failed for mysql://root:" .. SECRET .. "@10.0.0.5/es (timeout)",
+    -- Any spelling of the key: the driver and oxmysql both read keys without regard to case.
+    "user=root;PASSWORD=" .. SECRET .. ";host=h",
+    "Server=h;Uid=root;PassWord=" .. SECRET,
+    "user=root;PWD=" .. SECRET .. ";host=h",
+    "user=root;PASS=" .. SECRET .. ";host=h",
+    -- Passwords holding spaces or quotes, and a URL with an empty user.
+    'user=root;password="' .. SECRET .. ' 7";host=h',
+    "user=root;password='" .. SECRET .. " 7';host=h",
+    "mysql://:" .. SECRET .. "@h/db",
+}
+for _, text in ipairs(masked) do
+    local clean = sanitized(text)
+    T.check(not contains(clean, SECRET), "masks the password in " .. clean)
+    T.check(contains(clean, "[REDACTED]"), "leaves a redaction marker in " .. clean)
+end
+
+-- The whole password is masked, not only its first word.
+local SPACED = "my S3cret-Tail"
+local spacedCases = {
+    "mysql://root:" .. SPACED .. "@host/db",
+    "password = " .. SPACED .. ";host=h",
+    "user=root;pwd=" .. SPACED .. ";host=h",
+    'password="' .. SPACED .. '";host=h',
+    "mysql://root@h/db?password=" .. SPACED .. "&ssl=true",
+}
+for _, text in ipairs(spacedCases) do
+    local clean = sanitized(text)
+    T.check(not contains(clean, "S3cret-Tail"), "masks every word of a spaced password in " .. clean)
+end
+T.check(contains(sanitized('password="a;b";host=h'), ";host=h"), "a quoted password ends at its closing quote")
+T.check(not contains(sanitized('password="a;S3cret";host=h'), "S3cret"), "a ';' inside quotes stays masked")
+
+T.check(sanitized("mysql://root@localhost/es") == "mysql://root@localhost/es", "a URL without password is kept")
+T.check(contains(sanitized("postgres://app:x@h/db"), "postgres://app:[REDACTED]@h/db"), "user and host stay readable")
+T.check(sanitized("bypass=1;compass=north") == "bypass=1;compass=north", "words ending in pass are not masked")
+T.check(contains(sanitized("user=root;pwd=x;host=h"), ";host=h"), "the key after the password is kept")
+T.check(contains(sanitized("user=root;PASSWORD=x;host=h"), ";host=h"), "the key after an upper-case password is kept")
+T.check(contains(sanitized("mysql://root:x@h/db?ssl=true&pwd=y&a=b"), "&a=b"), "the query after pwd= is kept")
+
 T.finish()

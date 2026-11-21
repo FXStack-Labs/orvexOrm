@@ -2,6 +2,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -101,13 +102,21 @@ const BUILD_TIMEOUT_MS = 30_000;
 
 type Envelope = { ok: boolean; value?: unknown; error?: { code: string } };
 
+/** Node built-ins only: the bundle must not require any package (no mysql2, no pg). */
+const requireBuiltin = (id: string): unknown => {
+  if (!id.startsWith("node:")) throw new Error(`bundle requires a non built-in module: ${id}`);
+  return createRequire(__filename)(id);
+};
+
 /** Runs the bundle with the FiveM natives the driver calls, as FXServer's Node runtime would. */
-function runRealBundle(code: string, nodeVersion: string): Registered {
+function runRealBundle(code: string, nodeVersion: string, convars: Record<string, string> = {}): Registered {
   const registered: Registered = new Map();
   const sandbox = {
     process: { versions: { node: nodeVersion } },
-    console: { error: () => undefined },
+    require: requireBuiltin,
+    console: { error: () => undefined, warn: () => undefined },
     exports: (name: string, handler: (...args: unknown[]) => unknown) => registered.set(name, handler),
+    GetConvar: (name: string, fallback: string) => convars[name] ?? fallback,
     GetCurrentResourceName: () => "orvexorm",
     GetInvokingResource: () => "consumer",
     ScheduleResourceTick: () => undefined,
@@ -154,6 +163,11 @@ describe("buildBundle", () => {
     expect(await registered.get("ping")?.()).toEqual({ ok: true, value: { latencyMs: 0 } });
     const info = (await registered.get("info")?.()) as Envelope;
     expect(info).toMatchObject({ ok: true, value: { version, ready: false } });
+  });
+
+  test("on Node 22, reads the connection string convar at load", async () => {
+    const registered = runRealBundle(built, "22.12.0", { orvex_connection_string: "postgres://app@localhost/game" });
+    expect(await registered.get("info")?.()).toMatchObject({ ok: true, value: { dialect: "postgres" } });
   });
 
   test("on Node 20, every export answers RUNTIME_UNSUPPORTED", async () => {

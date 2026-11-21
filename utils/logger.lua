@@ -9,16 +9,70 @@ local sensitiveKeys = {
     apikey = true, cardnumber = true, cvv = true, connectionstring = true,
 }
 
+local REDACTED = "[REDACTED]"
+
+--- "pwd" → "[Pp][Ww][Dd]": a Lua pattern that matches the word in any case.
+---@param word string
+---@return string
+local function caseless(word)
+    return (word:gsub("%a", function(char) return "[" .. char:upper() .. char:lower() .. "]" end))
+end
+
+-- Password keys of connection strings and logs, whatever their case (oxmysql and the
+-- driver read keys without regard to case). pwd and pass only as whole words.
+local PASSWORD_KEYS = {
+    caseless("password") .. "%s*[=:]%s*",
+    "%f[%w]" .. caseless("pwd") .. "%s*=%s*",
+    "%f[%w]" .. caseless("pass") .. "%s*=%s*",
+}
+
+--- Index of the last character of the value starting at `start`: through the closing
+--- quote of a quoted value, else up to the next ';', '&' or line break.
+---@param text string
+---@param start integer
+---@return integer
+local function valueEnd(text, start)
+    local quote = text:sub(start, start)
+    if quote == '"' or quote == "'" then
+        local close = text:find(quote, start + 1, true)
+        return close or #text
+    end
+    local stop = text:find("[;&\r\n]", start)
+    return stop and stop - 1 or #text
+end
+
+---@param text string
+---@param keyPattern string
+---@return string
+local function maskValues(text, keyPattern)
+    local parts, from = {}, 1
+    while true do
+        local _, keyEnd = text:find(keyPattern, from)
+        if not keyEnd then break end
+        parts[#parts + 1] = text:sub(from, keyEnd) .. REDACTED
+        from = valueEnd(text, keyEnd + 1) + 1
+    end
+    parts[#parts + 1] = text:sub(from)
+    return table.concat(parts)
+end
+
+---@param value string
+---@return string
+local function sanitizeString(value)
+    local clean = value:gsub("([?&][Tt][Oo][Kk][Ee][Nn]=)[^&%s]+", "%1" .. REDACTED)
+    clean = clean:gsub("([Bb]earer%s+)[%w%._%-]+", "%1" .. REDACTED)
+    -- Any scheme://user:password@ (mysql, mariadb, postgres...), the user possibly empty.
+    -- The greedy match runs to the last '@' of the line, so a password holding '@' or
+    -- spaces is masked whole.
+    clean = clean:gsub("(%a[%w+.-]*://[^:%s/@]*:)[^\r\n]*(@)", "%1" .. REDACTED .. "%2")
+    for _, keyPattern in ipairs(PASSWORD_KEYS) do clean = maskValues(clean, keyPattern) end
+    return clean
+end
+
 local function sanitize(value, key, seen)
     local normalized = key and tostring(key):lower():gsub("[^%w]", "")
-    if normalized and sensitiveKeys[normalized] then return "[REDACTED]" end
-    if type(value) == "string" then
-        local clean = value:gsub("([?&][Tt][Oo][Kk][Ee][Nn]=)[^&%s]+", "%1[REDACTED]")
-        clean = clean:gsub("([Bb]earer%s+)[%w%._%-]+", "%1[REDACTED]")
-        clean = clean:gsub("(mysql://[^:%s/]+:)[^@%s]+(@)", "%1[REDACTED]%2")
-        clean = clean:gsub("([Pp]assword%s*[=:]%s*)[^,%s;]+", "%1[REDACTED]")
-        return clean
-    end
+    if normalized and sensitiveKeys[normalized] then return REDACTED end
+    if type(value) == "string" then return sanitizeString(value) end
     if type(value) ~= "table" then return value end
     seen = seen or {}
     if seen[value] then return "[CIRCULAR]" end

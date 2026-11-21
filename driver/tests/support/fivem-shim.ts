@@ -9,12 +9,20 @@ export type FiveMShim = {
   setInvokingResource(resource: string | null): void;
   /** Makes every later ScheduleResourceTick call throw this error. */
   failResourceTick(error: Error): void;
+  /** Sets the value GetConvar returns for a convar (unset convars return the default). */
+  setConvar(name: string, value: string): void;
   uninstall(): void;
 };
 
 export const CURRENT_RESOURCE = "orvexorm";
 
-const SHIMMED_GLOBALS = ["exports", "GetCurrentResourceName", "GetInvokingResource", "ScheduleResourceTick"] as const;
+const SHIMMED_GLOBALS = [
+  "exports",
+  "GetConvar",
+  "GetCurrentResourceName",
+  "GetInvokingResource",
+  "ScheduleResourceTick",
+] as const;
 
 type GlobalBag = Record<string, unknown>;
 
@@ -25,10 +33,12 @@ export function installFiveMShim(): FiveMShim {
   const scheduledTicks: string[] = [];
   let invokingResource: string | null = null;
   let tickError: Error | null = null;
+  const convars = new Map<string, string>();
 
   bag.exports = (name: string, handler: RegisteredExport) => {
     registered.set(name, handler);
   };
+  bag.GetConvar = (name: string, fallback: string) => convars.get(name) ?? fallback;
   bag.GetCurrentResourceName = () => CURRENT_RESOURCE;
   bag.GetInvokingResource = () => invokingResource;
   bag.ScheduleResourceTick = (resource: string) => {
@@ -44,6 +54,9 @@ export function installFiveMShim(): FiveMShim {
     },
     failResourceTick(error) {
       tickError = error;
+    },
+    setConvar(name, value) {
+      convars.set(name, value);
     },
     uninstall() {
       for (const [name, value] of previous) {

@@ -43,7 +43,7 @@ describe("wrap: synchronous handlers", () => {
     });
 
     const envelope = exported();
-    expect(envelope).toMatchObject({ ok: false, error: { code: "DB_ERROR", retryable: false } });
+    expect(envelope).toMatchObject({ ok: false, error: { code: "INTERNAL_ERROR", retryable: false } });
     expect(JSON.stringify(envelope)).not.toContain("secret-value");
   });
 
@@ -51,7 +51,7 @@ describe("wrap: synchronous handlers", () => {
     const exported = wrap(() => {
       throw "plain string";
     });
-    expect(exported()).toMatchObject({ ok: false, error: { code: "DB_ERROR" } });
+    expect(exported()).toMatchObject({ ok: false, error: { code: "INTERNAL_ERROR" } });
   });
 });
 
@@ -72,11 +72,11 @@ describe("wrap: asynchronous handlers", () => {
     });
   });
 
-  test("never rejects: an unexpected rejection becomes DB_ERROR", async () => {
+  test("never rejects: an unexpected rejection becomes INTERNAL_ERROR", async () => {
     const exported = wrap(() => Promise.reject(new Error("socket secret-value")));
 
     const envelope = await exported();
-    expect(envelope).toMatchObject({ ok: false, error: { code: "DB_ERROR" } });
+    expect(envelope).toMatchObject({ ok: false, error: { code: "INTERNAL_ERROR" } });
     expect(JSON.stringify(envelope)).not.toContain("secret-value");
   });
 

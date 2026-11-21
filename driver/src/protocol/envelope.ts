@@ -45,6 +45,8 @@ export const ERROR_CODES = [
   "DUPLICATE_OBJECT",
   "PERMISSION_DENIED",
   "DB_ERROR",
+  // Unexpected failure inside the driver (a bug, not a database error); the message is generic.
+  "INTERNAL_ERROR",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

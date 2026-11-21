@@ -31,7 +31,7 @@ describe("index", () => {
     expect(callExport("ping")).toEqual({ ok: true, value: { latencyMs: 0 } });
   });
 
-  test("info reports the version and a driver that is not connected yet", () => {
+  test("info reports the version and a driver that is not connected yet (no convar set)", () => {
     const envelope = callExport("info") as { ok: true; value: Record<string, unknown> };
 
     expect(envelope.ok).toBe(true);

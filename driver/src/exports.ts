@@ -1,6 +1,7 @@
 // driver/src/exports.ts
-// Bridge exports of the orvexorm resource (plan §2.4). J0 ships ping and info only.
+// Bridge exports of the orvexorm resource (plan §2.4). J0/J1 ship ping and info only.
 
+import type { ConfigResult } from "./config/load";
 import { type BridgeExport, wrap } from "./fivem/bridge";
 import type { ExportHandler, FiveMExports } from "./fivem/natives";
 import { DRIVER_VERSION } from "./version";
@@ -23,23 +24,29 @@ export type DriverInfo = {
 
 // ─── Handlers ───
 
+/** Bridge liveness only until the pool exists (J4); it does not touch the database yet. */
 function ping(): PingResult {
   return { latencyMs: 0 };
 }
 
-function info(): DriverInfo {
-  return { version: DRIVER_VERSION, dialect: null, flavor: null, serverVersion: null, ready: false, tls: null };
+/** The dialect comes from the connection string scheme; nothing about the host or the credentials. */
+function info(config: ConfigResult): DriverInfo {
+  const dialect = config.ok ? config.config.connection.dialect : null;
+  return { version: DRIVER_VERSION, dialect, flavor: null, serverVersion: null, ready: false, tls: null };
 }
 
-const HANDLERS: Readonly<Record<ExportName, BridgeExport<[], unknown>>> = {
-  ping: wrap(ping),
-  info: wrap(info),
-};
+function buildHandlers(config: ConfigResult): Readonly<Record<ExportName, BridgeExport<[], unknown>>> {
+  return {
+    ping: wrap(ping),
+    info: wrap(() => info(config)),
+  };
+}
 
 // ─── Registration ───
 
-export function registerExports(register: FiveMExports): void {
+export function registerExports(register: FiveMExports, config: ConfigResult): void {
+  const handlers = buildHandlers(config);
   for (const name of EXPORT_NAMES) {
-    register(name, HANDLERS[name] as ExportHandler);
+    register(name, handlers[name] as ExportHandler);
   }
 }

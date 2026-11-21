@@ -60,7 +60,8 @@ var ERROR_CODES = [
   "UNDEFINED_COLUMN",
   "DUPLICATE_OBJECT",
   "PERMISSION_DENIED",
-  "DB_ERROR"
+  "DB_ERROR",
+  "INTERNAL_ERROR"
 ];
 var ERROR_CODE_SET = new Set(ERROR_CODES);
 function ok(value) {
@@ -84,15 +85,785 @@ class DriverError extends Error {
   }
 }
 
+// src/config/fields.ts
+var import_node_net = require("node:net");
+
+// src/config/option-keys.ts
+var OPTION_ALIASES = {
+  poolSize: ["poolsize", "connectionlimit"],
+  connectTimeoutMs: ["connecttimeout", "connect_timeout"],
+  acquireTimeoutMs: ["acquiretimeout"],
+  maxWaiting: ["maxwaiting"],
+  maxRows: ["maxrows"],
+  maxResultBytes: ["maxresultbytes"],
+  timezone: ["timezone"],
+  allowCleartextPassword: ["allowcleartextpassword"],
+  sslmode: ["sslmode", "ssl-mode", "ssl_mode", "ssl"],
+  rootCert: ["sslrootcert"]
+};
+var IGNORED_KEYS = new Set([
+  "multiplestatements",
+  "charset",
+  "namedplaceholders",
+  "supportbignumbers",
+  "bignumberstrings",
+  "datestrings",
+  "flags",
+  "debug",
+  "trace",
+  "compress",
+  "localinfile",
+  "insecureauth",
+  "typecast",
+  "waitforconnections",
+  "queuelimit",
+  "idletimeout",
+  "maxidle",
+  "enablekeepalive",
+  "keepaliveinitialdelay",
+  "application_name"
+]);
+var CONNECTION_FIELD_ALIASES = new Map([
+  ["host", "host"],
+  ["hostname", "host"],
+  ["ip", "host"],
+  ["server", "host"],
+  ["data source", "host"],
+  ["datasource", "host"],
+  ["addr", "host"],
+  ["address", "host"],
+  ["port", "port"],
+  ["user", "user"],
+  ["userid", "user"],
+  ["user id", "user"],
+  ["uid", "user"],
+  ["username", "user"],
+  ["user name", "user"],
+  ["password", "password"],
+  ["pwd", "password"],
+  ["pass", "password"],
+  ["database", "database"],
+  ["db", "database"],
+  ["dbname", "database"],
+  ["initial catalog", "database"],
+  ["socketpath", "socketPath"],
+  ["socket", "socketPath"]
+]);
+var CONNECTION_KEYS = new Set(CONNECTION_FIELD_ALIASES.keys());
+var OPTION_KEYS = new Set(Object.values(OPTION_ALIASES).flat());
+function isOptionKey(lowerKey) {
+  return OPTION_KEYS.has(lowerKey);
+}
+function isKnownKey(lowerKey) {
+  return OPTION_KEYS.has(lowerKey) || IGNORED_KEYS.has(lowerKey) || CONNECTION_KEYS.has(lowerKey);
+}
+function describeKey(key) {
+  return isKnownKey(key.toLowerCase().replace(/\s+/g, " ")) ? `key "${key}"` : "key";
+}
+
+// src/config/fields.ts
+var MAX_PORT = 65535;
+var PORT_PATTERN = /^[0-9]{1,5}$/;
+var HOSTNAME_PATTERN = /^[A-Za-z0-9._-]+$/;
+function invalid(detail) {
+  return new DriverError("CONFIG_INVALID", `invalid connection string: ${detail}`);
+}
+function parsePort(text, position) {
+  const port = PORT_PATTERN.test(text) ? Number(text) : Number.NaN;
+  if (!(port >= 1 && port <= MAX_PORT)) {
+    throw invalid(`port at position ${position} must be an integer in 1..${MAX_PORT}`);
+  }
+  return port;
+}
+function checkHost(host, position, allowBareIPv6) {
+  if (host.includes(","))
+    throw invalid(`host at position ${position} lists several hosts, which is not supported`);
+  if (host.startsWith("[")) {
+    const inner = host.endsWith("]") ? host.slice(1, -1) : "";
+    if (!import_node_net.isIPv6(inner) || inner.includes("%")) {
+      throw invalid(`host at position ${position} is not a valid IPv6 address in brackets`);
+    }
+    return host;
+  }
+  if (allowBareIPv6 && import_node_net.isIPv6(host) && !host.includes("%"))
+    return host;
+  if (!HOSTNAME_PATTERN.test(host))
+    throw invalid(`host at position ${position} has invalid characters`);
+  return host;
+}
+function checkSocketPath(path, keyName, position) {
+  if (!path.startsWith("/")) {
+    throw invalid(`key "${keyName}" at position ${position} must be an absolute path to a local socket`);
+  }
+  return path;
+}
+function requireUser(user, hint) {
+  if (user.length === 0)
+    throw invalid(`user is missing (${hint})`);
+  return user;
+}
+function decodePercent(text, field, position) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    throw invalid(`${field} at position ${position} has invalid percent-encoding`);
+  }
+}
+function addOption(options, option) {
+  const lowerKey = option.key.toLowerCase();
+  if (options.has(lowerKey)) {
+    throw invalid(`duplicate ${describeKey(option.key)} at position ${option.position}`);
+  }
+  options.set(lowerKey, option);
+}
+
+// src/config/keyvalue-format.ts
+var USER_HINT = "user=...";
+function readEntry(segment, position) {
+  if (segment.trim() === "")
+    return null;
+  const equals = segment.indexOf("=");
+  if (equals < 0)
+    throw invalid(`segment at position ${position} has no '='`);
+  const rawKey = segment.slice(0, equals);
+  const key = rawKey.trim();
+  if (key === "")
+    throw invalid(`empty key at position ${position}`);
+  const keyPosition = position + rawKey.indexOf(key);
+  const rawValue = segment.slice(equals + 1);
+  return { key, value: rawValue.trim(), rawValue, position: keyPosition };
+}
+function readEntries(text, base) {
+  const entries = [];
+  let offset = 0;
+  for (const segment of text.split(";")) {
+    const entry = readEntry(segment, base + offset + 1);
+    offset += segment.length + 1;
+    if (entry !== null)
+      entries.push(entry);
+  }
+  return entries;
+}
+function aliasOf(key) {
+  return CONNECTION_FIELD_ALIASES.get(key.toLowerCase().replace(/\s+/g, " "));
+}
+function toParts(fields, options) {
+  const host = fields.get("host");
+  const port = fields.get("port");
+  const socket = fields.get("socketPath");
+  const hostIsSocket = host?.value.startsWith("/") === true;
+  const socketEntry = socket ?? (hostIsSocket ? host : undefined);
+  return {
+    scheme: "keyvalue",
+    host: host === undefined || hostIsSocket || host.value === "" ? null : checkHost(host.value, host.position, true),
+    port: port === undefined ? null : parsePort(port.value, port.position),
+    socketPath: socketEntry === undefined ? null : checkSocketPath(socketEntry.value, "socketPath", socketEntry.position),
+    user: requireUser(fields.get("user")?.value ?? "", USER_HINT),
+    password: fields.get("password")?.rawValue ?? "",
+    database: fields.get("database")?.value || null,
+    options
+  };
+}
+function parseKeyValue(text, base) {
+  const fields = new Map;
+  const options = new Map;
+  for (const entry of readEntries(text, base)) {
+    const field = aliasOf(entry.key);
+    if (field === undefined) {
+      addOption(options, { key: entry.key, value: entry.value, position: entry.position });
+      continue;
+    }
+    if (fields.has(field))
+      throw invalid(`duplicate ${describeKey(entry.key)} at position ${entry.position}`);
+    fields.set(field, entry);
+  }
+  return toParts(fields, options);
+}
+
+// src/config/local-host.ts
+var import_node_net2 = require("node:net");
+var LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
+function stripBrackets(host) {
+  return host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+}
+function canonicalIPv6(host) {
+  if (!import_node_net2.isIPv6(host) || host.includes("%"))
+    return host;
+  try {
+    return stripBrackets(new URL(`http://[${host}]`).hostname);
+  } catch {
+    return host;
+  }
+}
+function normalizeHost(host) {
+  return canonicalIPv6(stripBrackets(host.trim().toLowerCase()));
+}
+function isLocalHost(host) {
+  return LOCAL_HOSTS.has(normalizeHost(host));
+}
+
+// src/config/url-format.ts
+var SCHEME_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//;
+var URL_SCHEMES = new Set(["mysql", "mariadb", "postgres", "postgresql"]);
+var AUTHORITY_ONLY_KEYS = new Set(["user", "password"]);
+var USER_HINT2 = "scheme://user:password@host/database";
+function looksLikeUrl(text) {
+  return SCHEME_PATTERN.test(text);
+}
+function readScheme(text) {
+  const match = SCHEME_PATTERN.exec(text);
+  const scheme = match?.[1]?.toLowerCase() ?? "";
+  if (match === null || !URL_SCHEMES.has(scheme)) {
+    throw invalid("unsupported scheme at position 1 (expected mysql://, mariadb://, postgres:// or postgresql://)");
+  }
+  return { scheme, restIndex: match[0].length };
+}
+function readUserInfo(info) {
+  if (info.text.includes("@") && info.text.includes("/")) {
+    throw invalid(`user info at position ${info.position} is ambiguous: percent-encode '@' (%40) and '/' (%2F) in the password`);
+  }
+  const colon = info.text.indexOf(":");
+  const userText = colon < 0 ? info.text : info.text.slice(0, colon);
+  const passwordText = colon < 0 ? "" : info.text.slice(colon + 1);
+  return {
+    user: decodePercent(userText, "user", info.position),
+    password: decodePercent(passwordText, "password", info.position + colon + 1)
+  };
+}
+function splitHostPort(hostPort) {
+  const { text, position } = hostPort;
+  if (text.startsWith("[")) {
+    const close = text.indexOf("]");
+    const after = close < 0 ? "" : text.slice(close + 1);
+    if (close < 0 || after !== "" && !after.startsWith(":")) {
+      throw invalid(`host at position ${position} is not a valid IPv6 address in brackets`);
+    }
+    return {
+      host: text.slice(0, close + 1),
+      portText: after === "" ? null : after.slice(1),
+      portPosition: position + close + 2
+    };
+  }
+  const colon = text.indexOf(":");
+  if (colon < 0)
+    return { host: text, portText: null, portPosition: position };
+  if (text.indexOf(":", colon + 1) >= 0) {
+    throw invalid(`host at position ${position} must put an IPv6 address in brackets`);
+  }
+  return { host: text.slice(0, colon), portText: text.slice(colon + 1), portPosition: position + colon + 1 };
+}
+function readHostPort(hostPort) {
+  const { host, portText, portPosition } = splitHostPort(hostPort);
+  const port = portText === null ? null : parsePort(portText, portPosition);
+  return { host: host === "" ? null : checkHost(host, hostPort.position, false), port };
+}
+function readAuthority(authority) {
+  const at = authority.text.lastIndexOf("@");
+  const credentials = at < 0 ? { user: "", password: "" } : readUserInfo({ text: authority.text.slice(0, at), position: authority.position });
+  const hostPort = readHostPort({ text: authority.text.slice(at + 1), position: authority.position + at + 1 });
+  return { ...credentials, ...hostPort };
+}
+function readDatabase(path) {
+  if (path.text.includes("/"))
+    throw invalid(`database at position ${path.position} must not contain '/'`);
+  return path.text === "" ? null : decodePercent(path.text, "database", path.position);
+}
+function readQueryPair(pair) {
+  const equals = pair.text.indexOf("=");
+  if (equals < 0)
+    throw invalid(`option ${describeKey(pair.text)} at position ${pair.position} has no '='`);
+  return {
+    key: decodePercent(pair.text.slice(0, equals), "option key", pair.position),
+    value: decodePercent(pair.text.slice(equals + 1), "option value", pair.position)
+  };
+}
+function readQuery(query) {
+  const options = new Map;
+  let socketPath = null;
+  let offset = 0;
+  for (const piece of query.text.split("&")) {
+    const position = query.position + offset;
+    offset += piece.length + 1;
+    if (piece === "")
+      continue;
+    const { key, value } = readQueryPair({ text: piece, position });
+    const lowerKey = key.toLowerCase();
+    if (AUTHORITY_ONLY_KEYS.has(lowerKey)) {
+      throw invalid(`key "${lowerKey}" at position ${position} belongs in the URL authority (${USER_HINT2})`);
+    }
+    if (lowerKey === "host" && !value.startsWith("/")) {
+      throw invalid(`key "host" at position ${position} must be an absolute socket path; put the host name before the path`);
+    }
+    if (lowerKey === "host" || lowerKey === "socketpath") {
+      if (socketPath !== null)
+        throw invalid(`duplicate key "socketPath" at position ${position}`);
+      socketPath = checkSocketPath(value, "socketPath", position);
+      continue;
+    }
+    addOption(options, { key, value, position });
+  }
+  return { options, socketPath };
+}
+function parseUrl(text, base) {
+  const { scheme, restIndex } = readScheme(text);
+  const rest = text.slice(restIndex);
+  const queryIndex = rest.indexOf("?");
+  const beforeQuery = queryIndex < 0 ? rest : rest.slice(0, queryIndex);
+  const at = beforeQuery.lastIndexOf("@");
+  const slash = beforeQuery.indexOf("/", at + 1);
+  const authorityEnd = slash < 0 ? beforeQuery.length : slash;
+  const position = (index) => base + restIndex + index + 1;
+  const authority = readAuthority({ text: beforeQuery.slice(0, authorityEnd), position: position(0) });
+  const database = slash < 0 ? null : readDatabase({ text: beforeQuery.slice(slash + 1), position: position(slash + 1) });
+  const query = queryIndex < 0 ? { options: new Map, socketPath: null } : readQuery({ text: rest.slice(queryIndex + 1), position: position(queryIndex + 1) });
+  return {
+    scheme,
+    host: authority.host,
+    port: authority.port,
+    socketPath: query.socketPath,
+    user: requireUser(authority.user, USER_HINT2),
+    password: authority.password,
+    database,
+    options: query.options
+  };
+}
+
+// src/config/connection-string.ts
+var DEFAULT_HOST = "localhost";
+var DEFAULT_PORTS = { mysql: 3306, postgres: 5432 };
+var DIALECTS = {
+  mysql: "mysql",
+  mariadb: "mysql",
+  keyvalue: "mysql",
+  postgres: "postgres",
+  postgresql: "postgres"
+};
+function toEndpoint(parts, dialect) {
+  const port = parts.port ?? DEFAULT_PORTS[dialect];
+  if (parts.socketPath !== null)
+    return { kind: "socket", path: parts.socketPath, port };
+  return { kind: "tcp", host: normalizeHost(parts.host ?? DEFAULT_HOST), port };
+}
+var IGNORED_HOST_WARNING = "the host is ignored because socketPath is also given; remove one of them to make the target explicit";
+function partsWarnings(parts) {
+  const ignoresRemoteHost = parts.socketPath !== null && parts.host !== null && !isLocalHost(parts.host);
+  return ignoresRemoteHost ? [IGNORED_HOST_WARNING] : [];
+}
+function toConnection(parts) {
+  const dialect = DIALECTS[parts.scheme];
+  const secret = parts.password;
+  return {
+    dialect,
+    scheme: parts.scheme,
+    endpoint: toEndpoint(parts, dialect),
+    user: parts.user,
+    database: parts.database,
+    password: () => secret,
+    options: parts.options,
+    warnings: partsWarnings(parts)
+  };
+}
+function parseConnectionString(raw) {
+  const text = raw.trim();
+  if (text === "")
+    throw new DriverError("CONFIG_MISSING", "connection string is empty");
+  const base = raw.length - raw.trimStart().length;
+  if (looksLikeUrl(text))
+    return toConnection(parseUrl(text, base));
+  if (text.includes("="))
+    return toConnection(parseKeyValue(text, base));
+  throw invalid("expected a URL (mysql://, mariadb://, postgres://) or key=value pairs separated by ';'");
+}
+
+// src/config/option-values.ts
+var import_node_path = require("node:path");
+var INTEGER_PATTERN = /^[0-9]+$/;
+var OFFSET_PATTERN = /^[+-]([01][0-9]):([0-5][0-9])$/;
+var MAX_OFFSET_HOURS = 14;
+var DRIVE_LETTER = /^[A-Za-z]:/;
+var CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
+var SYSTEM_STORE = "system";
+var SSL_MODES = new Map([
+  ["disable", "disable"],
+  ["disabled", "disable"],
+  ["allow", "allow"],
+  ["prefer", "prefer"],
+  ["preferred", "prefer"],
+  ["require", "require"],
+  ["required", "require"],
+  ["verify-ca", "verify-ca"],
+  ["verify-full", "verify-full"],
+  ["verify-identity", "verify-full"]
+]);
+var SSL_FLAGS = new Map([
+  ["true", "verify-full"],
+  ["1", "verify-full"],
+  ["false", "disable"],
+  ["0", "disable"]
+]);
+var BOOLEANS = new Map([
+  ["true", true],
+  ["1", true],
+  ["false", false],
+  ["0", false]
+]);
+function badValue(option, expectation) {
+  return invalid(`option "${option.key}" at position ${option.position} must be ${expectation}`);
+}
+function parseInteger(option, spec, scale) {
+  const value = INTEGER_PATTERN.test(option.value) ? Number(option.value) * scale : Number.NaN;
+  if (!(value >= spec.min && value <= spec.max)) {
+    throw badValue(option, `an integer in ${spec.min / scale}..${spec.max / scale}`);
+  }
+  return value;
+}
+function parseBoolean(option) {
+  const value = BOOLEANS.get(option.value.toLowerCase());
+  if (value === undefined)
+    throw badValue(option, "true, false, 1 or 0");
+  return value;
+}
+function parseTimezone(option) {
+  const value = option.value.toLowerCase();
+  if (value === "local")
+    return "local";
+  if (value === "utc" || value === "z")
+    return "utc";
+  const offset = OFFSET_PATTERN.exec(option.value);
+  if (offset === null || Number(offset[1]) > MAX_OFFSET_HOURS) {
+    throw badValue(option, "local, utc or an offset like +02:00");
+  }
+  return option.value;
+}
+function parseSslObject(option) {
+  let parsed;
+  try {
+    parsed = JSON.parse(option.value);
+  } catch {
+    parsed = null;
+  }
+  const isObject = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
+  const keys = isObject ? Object.keys(parsed) : [];
+  const reject = isObject ? parsed.rejectUnauthorized : undefined;
+  const valid = isObject && keys.every((key) => key === "rejectUnauthorized") && (reject === undefined || typeof reject === "boolean");
+  if (!valid)
+    throw badValue(option, 'true, false or {"rejectUnauthorized": false}');
+  return reject === false ? "require" : "verify-full";
+}
+function parseSslMode(option) {
+  if (option.key.toLowerCase() === "ssl") {
+    const flag = SSL_FLAGS.get(option.value.toLowerCase());
+    if (flag !== undefined)
+      return flag;
+    if (option.value.trim().startsWith("{"))
+      return parseSslObject(option);
+    throw badValue(option, 'true, false or {"rejectUnauthorized": false}');
+  }
+  const mode = SSL_MODES.get(option.value.toLowerCase().replace(/_/g, "-"));
+  if (mode === undefined)
+    throw badValue(option, "one of disable, allow, prefer, require, verify-ca, verify-full");
+  return mode;
+}
+function parseRootCert(option) {
+  if (option.value === SYSTEM_STORE)
+    return { kind: "system" };
+  const path = option.value.replace(/\\/g, "/");
+  const escapes = path.split("/").includes("..");
+  const lastSegment = path.split("/").at(-1);
+  if (path === "" || path.startsWith("/") || DRIVE_LETTER.test(path) || escapes || CONTROL_CHARACTER.test(path)) {
+    throw badValue(option, 'a path relative to the orvexorm resource, without "..", or "system"');
+  }
+  if (lastSegment === "" || lastSegment === ".")
+    throw badValue(option, "a file path, not a folder");
+  return { kind: "file", path: import_node_path.posix.normalize(path) };
+}
+
+// src/config/options.ts
+var MIB = 1024 * 1024;
+var SECOND_MS = 1000;
+var DEFAULT_OPTIONS = {
+  poolSize: 10,
+  connectTimeoutMs: 1e4,
+  acquireTimeoutMs: 1e4,
+  maxWaiting: 1000,
+  maxRows: 50000,
+  maxResultBytes: 128 * MIB,
+  timezone: "local",
+  allowCleartextPassword: false,
+  sslmode: undefined,
+  rootCert: null
+};
+var INTEGER_SPECS = {
+  poolSize: { min: 1, max: 100 },
+  connectTimeoutMs: { min: 1000, max: 300000 },
+  acquireTimeoutMs: { min: 100, max: 300000 },
+  maxWaiting: { min: 0, max: 1e5 },
+  maxRows: { min: 1, max: 1e7 },
+  maxResultBytes: { min: MIB, max: 1024 * MIB }
+};
+var SECOND_KEYS = new Set(["connect_timeout"]);
+function pick(raw, field) {
+  const found = OPTION_ALIASES[field].map((alias) => raw.get(alias)).filter((option) => option !== undefined).sort((left, right) => left.position - right.position);
+  const [first, second] = found;
+  if (first !== undefined && second !== undefined) {
+    throw invalid(`duplicate option "${second.key}" at position ${second.position} (same setting as "${first.key}")`);
+  }
+  return first;
+}
+function integer(raw, field) {
+  const option = pick(raw, field);
+  if (option === undefined)
+    return DEFAULT_OPTIONS[field];
+  const scale = SECOND_KEYS.has(option.key.toLowerCase()) ? SECOND_MS : 1;
+  return parseInteger(option, INTEGER_SPECS[field], scale);
+}
+function optional(option, parse, fallback) {
+  return option === undefined ? fallback : parse(option);
+}
+function warningsFor(raw) {
+  const warnings = [];
+  for (const [lowerKey, option] of raw) {
+    if (isOptionKey(lowerKey))
+      continue;
+    warnings.push(isKnownKey(lowerKey) ? `ignored option "${option.key}": it has no effect in OrvexORM 2.0` : `ignored unknown option at position ${option.position}`);
+  }
+  return warnings;
+}
+function resolveOptions(raw) {
+  const options = {
+    poolSize: integer(raw, "poolSize"),
+    connectTimeoutMs: integer(raw, "connectTimeoutMs"),
+    acquireTimeoutMs: integer(raw, "acquireTimeoutMs"),
+    maxWaiting: integer(raw, "maxWaiting"),
+    maxRows: integer(raw, "maxRows"),
+    maxResultBytes: integer(raw, "maxResultBytes"),
+    timezone: optional(pick(raw, "timezone"), parseTimezone, DEFAULT_OPTIONS.timezone),
+    allowCleartextPassword: optional(pick(raw, "allowCleartextPassword"), parseBoolean, false),
+    sslmode: optional(pick(raw, "sslmode"), parseSslMode, undefined),
+    rootCert: optional(pick(raw, "rootCert"), parseRootCert, null)
+  };
+  return { options, warnings: warningsFor(raw) };
+}
+
+// src/config/settings.ts
+var DEFAULT_SETTINGS = {
+  queryTimeoutMs: 60000,
+  bootWaitMs: 60000,
+  transactionTimeoutMs: 30000,
+  isolationLevel: "READ COMMITTED",
+  sessionsPerResource: 2
+};
+var DAY_MS = 86400000;
+var SIGNED_INTEGER = /^-?[0-9]+$/;
+var ISOLATION_NAMES = new Set([
+  "READ UNCOMMITTED",
+  "READ COMMITTED",
+  "REPEATABLE READ",
+  "SERIALIZABLE"
+]);
+var ISOLATION_NUMBERS = new Map([
+  ["1", "REPEATABLE READ"],
+  ["2", "READ COMMITTED"],
+  ["3", "READ UNCOMMITTED"],
+  ["4", "SERIALIZABLE"]
+]);
+function invalidConvar(name, expectation) {
+  return new DriverError("CONFIG_INVALID", `convar ${name} must be ${expectation}`);
+}
+function readInteger(readConvar, name, fallback, min, max) {
+  const text = readConvar(name).trim();
+  if (text === "")
+    return fallback;
+  const value = SIGNED_INTEGER.test(text) ? Number(text) : Number.NaN;
+  if (!(value >= min && value <= max))
+    throw invalidConvar(name, `an integer in ${min}..${max}`);
+  return value;
+}
+var ORVEX_ISOLATION = "orvex_transaction_isolation_level";
+var LEGACY_ISOLATION = "mysql_transaction_isolation_level";
+var QUERY_TIMEOUT_OFF_WARNING = "orvex_query_timeout is 0 or less: queries have no time limit, so a stuck query holds its connection forever";
+var LEGACY_ISOLATION_WARNING = `${LEGACY_ISOLATION} is not 1..4 or a level name; using READ COMMITTED, as oxmysql does`;
+function readQueryTimeout(readConvar) {
+  const name = "orvex_query_timeout";
+  const value = readInteger(readConvar, name, DEFAULT_SETTINGS.queryTimeoutMs, Number.MIN_SAFE_INTEGER, DAY_MS);
+  return value > 0 ? { value, warnings: [] } : { value: 0, warnings: [QUERY_TIMEOUT_OFF_WARNING] };
+}
+function parseIsolation(text) {
+  const numbered = ISOLATION_NUMBERS.get(text);
+  if (numbered !== undefined)
+    return numbered;
+  const level = text.toUpperCase().replace(/[-_\s]+/g, " ");
+  return ISOLATION_NAMES.has(level) ? level : undefined;
+}
+function readIsolation(readConvar) {
+  const orvexText = readConvar(ORVEX_ISOLATION).trim();
+  if (orvexText !== "") {
+    const level2 = parseIsolation(orvexText);
+    if (level2 === undefined) {
+      throw invalidConvar(ORVEX_ISOLATION, "READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ, SERIALIZABLE or 1..4");
+    }
+    return { value: level2, warnings: [] };
+  }
+  const legacyText = readConvar(LEGACY_ISOLATION).trim();
+  if (legacyText === "")
+    return { value: DEFAULT_SETTINGS.isolationLevel, warnings: [] };
+  const level = parseIsolation(legacyText);
+  if (level === undefined)
+    return { value: DEFAULT_SETTINGS.isolationLevel, warnings: [LEGACY_ISOLATION_WARNING] };
+  return { value: level, warnings: [] };
+}
+function readSettings(readConvar) {
+  const queryTimeout = readQueryTimeout(readConvar);
+  const isolation = readIsolation(readConvar);
+  const settings = {
+    queryTimeoutMs: queryTimeout.value,
+    bootWaitMs: readInteger(readConvar, "orvex_boot_wait_ms", DEFAULT_SETTINGS.bootWaitMs, 0, 600000),
+    transactionTimeoutMs: readInteger(readConvar, "orvex_transaction_timeout", DEFAULT_SETTINGS.transactionTimeoutMs, 1000, 600000),
+    isolationLevel: isolation.value,
+    sessionsPerResource: DEFAULT_SETTINGS.sessionsPerResource
+  };
+  return { settings, warnings: [...queryTimeout.warnings, ...isolation.warnings] };
+}
+
+// src/config/tls-policy.ts
+var CLEAR_MODES = new Set(["disable", "allow", "prefer"]);
+var LOOPBACK_CLEAR = { mode: "none", local: true, verified: false, peerCheck: "loopback" };
+var SOCKET_CLEAR = { mode: "none", local: true, verified: false, peerCheck: "unix-socket" };
+var NO_VERIFY_WARNING = "sslmode=require encrypts without verifying the server certificate; prefer sslmode=verify-ca with sslrootcert";
+var SOCKET_WARNING = "TLS settings are ignored on a local socket, which is never encrypted";
+var UNUSED_ROOT_CERT_WARNING = "sslrootcert is ignored because the connection is not encrypted; add sslmode=verify-ca or verify-full to use it";
+function clearTextRefused(sslmode) {
+  return new DriverError("TLS_REQUIRED", `TLS is required for a remote database host, but sslmode=${sslmode} allows clear text; ` + "enable TLS on the server, or use sslmode=verify-ca with sslrootcert for a self-signed certificate");
+}
+function encryptedMode(sslmode, rootCert) {
+  if (sslmode === undefined || CLEAR_MODES.has(sslmode))
+    return "verify-full";
+  if (sslmode === "require" && rootCert?.kind === "file")
+    return "verify-ca";
+  return sslmode;
+}
+function checkRootCert(mode, rootCert) {
+  if (mode === "verify-ca" && rootCert?.kind !== "file") {
+    throw invalid("sslmode=verify-ca needs sslrootcert=<a CA file relative to the orvexorm resource>");
+  }
+  if (rootCert?.kind === "system" && mode !== "verify-full") {
+    throw invalid("sslrootcert=system is only allowed with sslmode=verify-full");
+  }
+}
+function encrypted(local, input) {
+  const mode = encryptedMode(input.sslmode, input.rootCert);
+  checkRootCert(mode, input.rootCert);
+  const policy = {
+    mode,
+    local,
+    verified: mode !== "require",
+    peerCheck: local ? "loopback" : "none",
+    rootCert: input.rootCert
+  };
+  return { policy, warnings: mode === "require" ? [NO_VERIFY_WARNING] : [] };
+}
+function clear(policy, input, asksTls) {
+  if (policy.peerCheck === "unix-socket" && asksTls)
+    return { policy, warnings: [SOCKET_WARNING] };
+  return { policy, warnings: input.rootCert === null ? [] : [UNUSED_ROOT_CERT_WARNING] };
+}
+function resolveTlsPolicy(input) {
+  const { endpoint, sslmode } = input;
+  const asksTls = sslmode !== undefined && !CLEAR_MODES.has(sslmode);
+  if (endpoint.kind === "socket")
+    return clear(SOCKET_CLEAR, input, asksTls);
+  if (isLocalHost(endpoint.host))
+    return asksTls ? encrypted(true, input) : clear(LOOPBACK_CLEAR, input, false);
+  if (sslmode !== undefined && CLEAR_MODES.has(sslmode))
+    throw clearTextRefused(sslmode);
+  return encrypted(false, input);
+}
+
+// src/config/load.ts
+var CONNECTION_CONVARS = ["orvex_connection_string", "mysql_connection_string"];
+var UNEXPECTED_MESSAGE = "unexpected error while reading the configuration";
+function findConnectionString(readConvar) {
+  for (const source of CONNECTION_CONVARS) {
+    const raw = readConvar(source);
+    if (raw.trim() !== "")
+      return { source, raw };
+  }
+  throw new DriverError("CONFIG_MISSING", `no connection string: set orvex_connection_string (or mysql_connection_string) with "set" in server.cfg`);
+}
+function inConvar(source, error) {
+  if (!(error instanceof DriverError) || !error.code.startsWith("CONFIG_"))
+    return error;
+  return new DriverError(error.code, `${source}: ${error.message}`, error.details);
+}
+function parseSource(source, raw) {
+  try {
+    return parseConnectionString(raw);
+  } catch (error) {
+    throw inConvar(source, error);
+  }
+}
+var CLEARTEXT_REFUSED = "option allowCleartextPassword needs verified TLS (sslmode=verify-full, or verify-ca with sslrootcert): " + "without it the password would reach whoever answers the connection";
+function checkCleartext(source, options, tls) {
+  if (options.allowCleartextPassword && !tls.verified) {
+    throw new DriverError("CONFIG_INVALID", `${source}: ${CLEARTEXT_REFUSED}`);
+  }
+}
+function build(readConvar, warnings) {
+  const { source, raw } = findConnectionString(readConvar);
+  const { options: rawOptions, warnings: parseWarnings, ...connection } = parseSource(source, raw);
+  warnings.push(...parseWarnings);
+  const resolved = resolveOptionsIn(source, rawOptions);
+  warnings.push(...resolved.warnings);
+  const tls = resolveTlsIn(source, {
+    endpoint: connection.endpoint,
+    sslmode: resolved.options.sslmode,
+    rootCert: resolved.options.rootCert
+  });
+  warnings.push(...tls.warnings);
+  checkCleartext(source, resolved.options, tls.policy);
+  const settings = readSettings(readConvar);
+  warnings.push(...settings.warnings);
+  return { source, connection, tls: tls.policy, options: resolved.options, settings: settings.settings };
+}
+function resolveTlsIn(source, input) {
+  try {
+    return resolveTlsPolicy(input);
+  } catch (error) {
+    throw inConvar(source, error);
+  }
+}
+function resolveOptionsIn(source, rawOptions) {
+  try {
+    return resolveOptions(rawOptions);
+  } catch (error) {
+    throw inConvar(source, error);
+  }
+}
+function loadDriverConfig(readConvar) {
+  const warnings = [];
+  try {
+    return { ok: true, config: build(readConvar, warnings), warnings };
+  } catch (error) {
+    const typed = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE);
+    return { ok: false, error: typed, warnings };
+  }
+}
+function reportConfig(result, logger) {
+  for (const warning of result.warnings)
+    logger.warn(warning);
+  if (!result.ok)
+    logger.error(`${result.error.code}: ${result.error.message}`);
+}
+
 // src/fivem/bridge.ts
-var UNEXPECTED_MESSAGE = "unexpected driver error";
+var UNEXPECTED_MESSAGE2 = "unexpected driver error";
 function currentOwner() {
   return GetInvokingResource() || GetCurrentResourceName();
 }
 function toFailure(error) {
   if (error instanceof DriverError)
     return error.toEnvelope();
-  return fail("DB_ERROR", UNEXPECTED_MESSAGE);
+  return fail("INTERNAL_ERROR", UNEXPECTED_MESSAGE2);
 }
 function isPromiseLike(value) {
   return typeof value?.then === "function";
@@ -131,20 +902,42 @@ var EXPORT_NAMES = ["ping", "info"];
 function ping() {
   return { latencyMs: 0 };
 }
-function info() {
-  return { version: DRIVER_VERSION, dialect: null, flavor: null, serverVersion: null, ready: false, tls: null };
+function info(config) {
+  const dialect = config.ok ? config.config.connection.dialect : null;
+  return { version: DRIVER_VERSION, dialect, flavor: null, serverVersion: null, ready: false, tls: null };
 }
-var HANDLERS = {
-  ping: wrap(ping),
-  info: wrap(info)
-};
-function registerExports(register) {
+function buildHandlers(config) {
+  return {
+    ping: wrap(ping),
+    info: wrap(() => info(config))
+  };
+}
+function registerExports(register, config) {
+  const handlers = buildHandlers(config);
   for (const name of EXPORT_NAMES) {
-    register(name, HANDLERS[name]);
+    register(name, handlers[name]);
   }
 }
 
+// src/fivem/convars.ts
+function readConvar(name) {
+  return GetConvar(name, "");
+}
+
+// src/fivem/log.ts
+var PREFIX = "[OrvexORM]";
+var consoleLogger = {
+  warn(message) {
+    console.warn(`${PREFIX} ${message}`);
+  },
+  error(message) {
+    console.error(`${PREFIX} ${message}`);
+  }
+};
+
 // src/index.ts
 var fivemExports = globalThis.exports;
-registerExports(fivemExports);
+var config = loadDriverConfig(readConvar);
+registerExports(fivemExports, config);
+reportConfig(config, consoleLogger);
 })();

@@ -10,6 +10,8 @@ export type FiveMExports = (name: string, handler: ExportHandler) => void;
 
 declare global {
   function GetCurrentResourceName(): string;
+  /** Value of a server convar, or defaultValue when it is not set. */
+  function GetConvar(name: string, defaultValue: string): string;
   /** Name of the resource that called the current export, or null/"" when there is none. */
   function GetInvokingResource(): string | null;
   /** Asks the runtime to tick the resource so pending promise results reach Lua promptly. */

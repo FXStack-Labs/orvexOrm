@@ -10,6 +10,48 @@ version mineure avec des changements cassants, fait exception.
 
 ### Ajouts
 
+- **Travaux 2.0 en cours : configuration du pilote.** Le pilote lit sa chaîne de connexion dans
+  la convar `orvex_connection_string`, ou à défaut dans `mysql_connection_string`. Il accepte les
+  URL `mysql://`, `mariadb://`, `postgres://` et `postgresql://` (identifiants en encodage pourcent,
+  IPv6 entre crochets, socket par `?socketPath=` ou `?host=/…`) ainsi que la forme clé=valeur
+  d'oxmysql et ses alias (`server`, `ip`, `hostname`, `uid`, `pwd`, `db`…). Le schéma choisit la
+  base, visible dans `exports.orvexorm:info().dialect`. Les options d'oxmysql sans effet
+  (`multipleStatements`, `charset`…) sont ignorées avec un avertissement. Une chaîne absente ou
+  invalide donne `CONFIG_MISSING` ou `CONFIG_INVALID`, avec la position et le nom de la clé, jamais
+  sa valeur. Pas encore de connexion à la base à ce stade.
+- **Migration depuis oxmysql : points d'attention.**
+  - Dans une URL, le mot de passe est désormais décodé (encodage pourcent) : un `%` littéral
+    s'écrit `%25`. Un mot de passe qui contient à la fois `@` et `/` est refusé comme ambigu :
+    écrivez-les `%40` et `%2F`.
+  - Dans la forme clé=valeur, le mot de passe est pris tel quel, espaces compris, comme le fait
+    oxmysql. Les autres valeurs sont débarrassées de leurs espaces.
+  - Si un hôte distant et un `socketPath` sont donnés ensemble, le socket l'emporte et un
+    avertissement le signale.
+  - `mysql_transaction_isolation_level` se comporte comme dans oxmysql : une valeur hors de 1 à 4
+    retombe sur `READ COMMITTED`, avec un avertissement. `orvex_transaction_isolation_level`
+    reste strict.
+  - `orvex_query_timeout` à 0 ou moins coupe la limite de durée des requêtes, ce qui est signalé
+    par un avertissement au démarrage.
+  - Mémoire : `maxResultBytes` (128 Mo par défaut, 1 Go au plus) vaut par résultat. Dans le pire
+    cas, le pilote garde en mémoire `poolSize × maxResultBytes`. Baissez l'une des deux valeurs
+    sur une machine juste en mémoire.
+- **Politique TLS du pilote.** Pas de chiffrement par défaut pour `localhost`, `127.0.0.1` et `::1`.
+  Toute autre adresse (`localhost.`, `127.1`, `0.0.0.0`, IP privée, nom de service Docker) exige TLS,
+  avec vérification complète du certificat par défaut. `sslmode=disable`, `allow` ou `prefer` vers
+  un hôte distant donne `TLS_REQUIRED`. `sslmode=verify-ca` avec `sslrootcert` (chemin relatif à la
+  ressource) accepte un certificat auto-signé ; `sslmode=require` chiffre sans vérifier, avec un
+  avertissement. Comme avec libpq, `verify-ca` sans fichier `sslrootcert` est refusé, et
+  `sslrootcert=system` n'est accepté qu'avec `verify-full`. `allowCleartextPassword=true` exige un
+  TLS vérifié (`verify-ca` ou `verify-full`). Les noms MySQL (`ssl-mode=REQUIRED`,
+  `VERIFY_IDENTITY`…) et l'alias `ssl` sont acceptés.
+- **Code d'erreur `INTERNAL_ERROR`** pour une erreur inattendue du pilote lui-même. Il remplace
+  `DB_ERROR`, qui reste réservé aux erreurs de base sans code plus précis. Le message est générique
+  et ne reprend jamais le texte de l'exception.
+- **Journaux : chaînes de connexion masquées.** `Logger.sanitize` masque désormais le mot de passe
+  de toute URL `schéma://utilisateur:motdepasse@` (plus seulement `mysql://`, utilisateur vide
+  compris), ainsi que `password=`, `pwd=` et `pass=` quelle que soit leur casse. Le masque couvre
+  toute la valeur, jusqu'au `;`, au `&` ou à la fin de la ligne, guillemets et espaces compris.
+
 - **Type de champ `"float"`** pour les nombres décimaux : colonne `DOUBLE` avec `sync()`. Un champ
   `"number"` reste une colonne `INT`, où MySQL arrondit les décimales.
   `ORM.introspect()` et `ORM.fromTable()` déclarent les colonnes `float`, `double` et `decimal` en
