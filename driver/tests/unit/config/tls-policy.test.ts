@@ -127,7 +127,8 @@ describe("resolveTlsPolicy: policy shape for the transport (J2)", () => {
     expect(policy).toMatchObject({ verified, peerCheck });
   });
 
-  test.todo("J2: 'localhost' resolved elsewhere (test lookup) → TLS_REQUIRED before any credential is sent");
+  // 'localhost' resolved outside the loopback (test lookup) → TLS_REQUIRED before any credential:
+  // covered at connection level in tests/unit/mysql/connection-transport.test.ts.
 });
 
 describe("resolveTlsPolicy: root certificate rules (libpq)", () => {

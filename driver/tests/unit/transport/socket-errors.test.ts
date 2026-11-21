@@ -1,0 +1,63 @@
+// driver/tests/unit/transport/socket-errors.test.ts
+
+import { describe, expect, test } from "bun:test";
+import { DriverError } from "../../../src/protocol/envelope";
+import { mapSocketError, mapTlsError } from "../../../src/transport/socket";
+
+function withCode(code: unknown): Error {
+  return Object.assign(new Error("boom 10.0.0.5"), { code });
+}
+
+describe("mapTlsError", () => {
+  test.each([
+    ["DEPTH_ZERO_SELF_SIGNED_CERT", "TLS_CERT_INVALID", false],
+    ["ERR_TLS_CERT_ALTNAME_INVALID", "TLS_CERT_INVALID", false],
+    ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "TLS_CERT_INVALID", false],
+    ["ECONNRESET", "CONNECT_FAILED", true],
+    ["EPIPE", "CONNECT_FAILED", true],
+    ["ERR_SSL_WRONG_VERSION_NUMBER", "TLS_UNAVAILABLE", false],
+  ])("%s becomes %s", (code, expected, retryable) => {
+    const mapped = mapTlsError(withCode(code));
+    expect(mapped.toEnvelope().error).toMatchObject({ code: expected, retryable });
+    expect(mapped.message).not.toContain("10.0.0.5");
+  });
+
+  test("a code that fails the format check is reported as unknown", () => {
+    const mapped = mapTlsError(withCode("bad code; <script>"));
+    expect(mapped.code).toBe("TLS_UNAVAILABLE");
+    expect(mapped.message).toContain("(unknown)");
+    expect(mapped.message).not.toContain("script");
+  });
+
+  test("an error without code is TLS_UNAVAILABLE (unknown)", () => {
+    expect(mapTlsError(new Error("x")).message).toContain("(unknown)");
+  });
+
+  test("a DriverError passes through unchanged", () => {
+    const error = new DriverError("TLS_CERT_INVALID", "already typed");
+    expect(mapTlsError(error)).toBe(error);
+  });
+});
+
+describe("mapSocketError", () => {
+  test.each(["ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EHOSTUNREACH"])(
+    "%s is a retryable CONNECT_FAILED naming the code",
+    (code) => {
+      const mapped = mapSocketError(withCode(code));
+      expect(mapped).toMatchObject({ code: "CONNECT_FAILED", details: { retryable: true } });
+      expect(mapped.message).toContain(code);
+      expect(mapped.message).not.toContain("10.0.0.5");
+    },
+  );
+
+  test("an unknown or malformed code is reported as unknown", () => {
+    expect(mapSocketError(withCode(42)).message).toContain("(unknown)");
+    expect(mapSocketError(withCode("x".repeat(80))).message).toContain("(unknown)");
+    expect(mapSocketError(null).message).toContain("(unknown)");
+  });
+
+  test("a DriverError passes through unchanged", () => {
+    const error = new DriverError("PROTOCOL_ERROR", "typed");
+    expect(mapSocketError(error)).toBe(error);
+  });
+});

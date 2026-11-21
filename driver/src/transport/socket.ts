@@ -1,0 +1,166 @@
+// driver/src/transport/socket.ts
+// Opens the TCP or Unix socket and upgrades it to TLS. Every socket gets its error
+// listener before connecting; errors become typed DriverErrors that name no host or secret.
+
+import { lookup as dnsLookup } from "node:dns";
+import { isIP, Socket } from "node:net";
+import { type ConnectionOptions, checkServerIdentity, type TLSSocket, connect as tlsConnect } from "node:tls";
+import type { Endpoint } from "../config/fields";
+import { type AllLookup, createLoopbackLookup } from "../config/local-host";
+import { DriverError } from "../protocol/envelope";
+
+export type SocketTracker = <T extends Socket>(socket: T) => T;
+
+export type OpenSocketOptions = {
+  readonly endpoint: Endpoint;
+  /** Resolve the host through the loopback-only lookup (local host by name, ADR 0003). */
+  readonly loopbackOnly: boolean;
+  /** Base resolver; dns.lookup by default (tests inject their own). */
+  readonly lookup?: AllLookup | undefined;
+  readonly track: SocketTracker;
+};
+
+const CERTIFICATE_ERRORS: ReadonlySet<string> = new Set([
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "CERT_HAS_EXPIRED",
+  "CERT_NOT_YET_VALID",
+  "CERT_SIGNATURE_FAILURE",
+  "CERT_UNTRUSTED",
+  "CERT_REJECTED",
+  "CERT_REVOKED",
+  "CERT_CHAIN_TOO_LONG",
+  "INVALID_CA",
+  "INVALID_PURPOSE",
+  "HOSTNAME_MISMATCH",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+]);
+
+const NETWORK_LOSS: ReadonlySet<string> = new Set(["ECONNRESET", "EPIPE", "ECONNABORTED"]);
+
+function errorCode(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[A-Z0-9_]{1,64}$/.test(code) ? code : "unknown";
+}
+
+export function mapSocketError(error: unknown): DriverError {
+  if (error instanceof DriverError) return error;
+  return new DriverError("CONNECT_FAILED", `could not reach the database server (${errorCode(error)})`, {
+    retryable: true,
+  });
+}
+
+export function mapTlsError(error: unknown): DriverError {
+  if (error instanceof DriverError) return error;
+  const code = errorCode(error);
+  if (CERTIFICATE_ERRORS.has(code)) {
+    return new DriverError(
+      "TLS_CERT_INVALID",
+      `the database server certificate was rejected (${code}); for a self-signed certificate use ` +
+        "sslmode=verify-ca with sslrootcert=<CA file>",
+    );
+  }
+  if (NETWORK_LOSS.has(code)) return mapSocketError(error);
+  return new DriverError("TLS_UNAVAILABLE", `TLS negotiation with the database server failed (${code})`);
+}
+
+function ignoreError(): void {
+  // Errors are reported by the listener of the current phase; this one only prevents a crash.
+}
+
+type Target = { readonly path: string } | { readonly host: string; readonly port: number };
+
+/** Loopback addresses of the local host name, IPv4 first (servers often listen on 127.0.0.1 only). */
+function resolveLoopback(host: string, base: AllLookup | undefined): Promise<string[]> {
+  const lookup = createLoopbackLookup(base ?? (dnsLookup as unknown as AllLookup));
+  return new Promise((resolve, reject) => {
+    lookup(host, { all: true }, (error, addresses) => {
+      if (error) return reject(error);
+      const list = Array.isArray(addresses) ? addresses : [];
+      const ordered = [...list].sort((left, right) => left.family - right.family);
+      resolve(ordered.map((entry) => entry.address));
+    });
+  });
+}
+
+async function targets(options: OpenSocketOptions): Promise<Target[]> {
+  const { endpoint } = options;
+  if (endpoint.kind === "socket") return [{ path: endpoint.path }];
+  if (!options.loopbackOnly || isIP(endpoint.host) !== 0) return [{ host: endpoint.host, port: endpoint.port }];
+  const addresses = await resolveLoopback(endpoint.host, options.lookup);
+  return addresses.map((host) => ({ host, port: endpoint.port }));
+}
+
+function connectOne(target: Target, track: SocketTracker): Promise<Socket> {
+  const socket = track(new Socket());
+  socket.on("error", ignoreError);
+  // The attempt ended while this target was being resolved: never connect.
+  if (socket.destroyed) return Promise.reject(new DriverError("CONNECT_FAILED", "connection attempt abandoned"));
+  return new Promise((resolve, reject) => {
+    const onError = (error: Error) => reject(mapSocketError(error));
+    socket.once("error", onError);
+    socket.connect(target, () => {
+      socket.off("error", onError);
+      socket.setNoDelay(true);
+      resolve(socket);
+    });
+  });
+}
+
+/** Connects to the first target that accepts; the last error is reported otherwise. */
+export async function openSocket(options: OpenSocketOptions): Promise<Socket> {
+  const list = await targets(options).catch((error: unknown) => {
+    throw mapSocketError(error);
+  });
+  let lastError: DriverError = mapSocketError(new Error("no address"));
+  for (const target of list) {
+    try {
+      return await connectOne(target, options.track);
+    } catch (error) {
+      lastError = mapSocketError(error);
+    }
+  }
+  throw lastError;
+}
+
+/**
+ * Checks the certificate against the host after the handshake. Node already does it, but Bun
+ * skips the check on a socket upgraded from an existing one: verify-full must not depend on
+ * the runtime. Returns the error to report, or null.
+ */
+function identityError(secure: TLSSocket, identityHost: string | null): DriverError | null {
+  if (identityHost === null) return null;
+  const mismatch = checkServerIdentity(identityHost, secure.getPeerCertificate());
+  return mismatch === undefined ? null : mapTlsError(mismatch);
+}
+
+/** `identityHost`: host name or IP the certificate must name (verify-full), or null. */
+export function upgradeToTls(
+  socket: Socket,
+  options: ConnectionOptions,
+  track: SocketTracker,
+  identityHost: string | null,
+): Promise<TLSSocket> {
+  return new Promise((resolve, reject) => {
+    const secure = track(tlsConnect({ ...options, socket }));
+    secure.on("error", ignoreError);
+    const onError = (error: Error) => reject(mapTlsError(error));
+    const onClose = () =>
+      reject(
+        new DriverError("CONNECT_FAILED", "the database server closed the connection during TLS", { retryable: true }),
+      );
+    secure.once("error", onError);
+    secure.once("close", onClose);
+    secure.once("secureConnect", () => {
+      secure.off("error", onError);
+      secure.off("close", onClose);
+      const error = identityError(secure, identityHost);
+      if (error === null) return resolve(secure);
+      secure.destroy();
+      reject(error);
+    });
+  });
+}

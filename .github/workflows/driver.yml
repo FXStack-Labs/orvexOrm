@@ -114,3 +114,42 @@ jobs:
             echo "::error file=dist/orvex-driver.js::The bundle requires or imports mysql2 or pg"
             exit 1
           fi
+
+  integration-mysql:
+    name: MySQL / MariaDB integration (Docker, TLS)
+    if: inputs.called || github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: driver
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: bun ci
+
+      # MySQL 8.0 and 8.4, MariaDB 10.4 and 11.4 with a test CA generated in the job, plus
+      # MariaDB 11.4 without TLS. "Remote" tests target the containers' bridge addresses;
+      # a second mysql84 address, absent from the certificate, checks the verify-full host name.
+      - name: Start the test databases
+        run: sh tests/docker/up.sh
+
+      - name: Integration tests (Bun)
+        run: bun run test:integration
+
+      # FXServer runs the driver on Node 22: the same connection code, bundled, under node:22.
+      - name: Node 22 smoke test
+        run: bun run test:node22
+
+      - name: Stop the test databases
+        if: always()
+        run: sh tests/docker/down.sh

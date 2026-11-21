@@ -1,0 +1,6 @@
+# driver/tests/docker/conf/mariadb-tls.cnf
+[mariadb]
+ssl_ca = /etc/orvex-certs/ca.pem
+ssl_cert = /etc/orvex-certs/server-cert.pem
+ssl_key = /etc/orvex-certs/server-key.pem
+tls_version = TLSv1.2,TLSv1.3

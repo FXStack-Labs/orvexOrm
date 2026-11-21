@@ -1,0 +1,125 @@
+# driver/tests/docker/compose.yml
+# Test databases of the driver integration suite. Start with ./up.sh, stop with ./down.sh.
+# Ports are fixed and non-default, bound to 127.0.0.1 ("local" in the TLS policy);
+# the static bridge addresses (10.213.84.0/24) are the "remote" hosts, covered by the test certificate.
+# MySQL 8.4 also has an address on a second bridge (10.213.85.0/24) that the certificate does
+# not name: verify-full must refuse it, verify-ca must accept it.
+name: orvex-driver-it
+
+x-mariadb-env: &mariadb-env
+  MARIADB_ROOT_PASSWORD: orvex-root
+  MARIADB_DATABASE: orvex_test
+
+x-healthcheck-mariadb: &healthcheck-mariadb
+  test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+  interval: 2s
+  timeout: 5s
+  retries: 60
+  start_period: 10s
+
+x-healthcheck-mysql: &healthcheck-mysql
+  test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-porvex-root", "--silent"]
+  interval: 2s
+  timeout: 5s
+  retries: 60
+  start_period: 10s
+
+networks:
+  orvex-it:
+    ipam:
+      config:
+        - subnet: 10.213.84.0/24
+  orvex-it-nosan:
+    ipam:
+      config:
+        - subnet: 10.213.85.0/24
+
+services:
+  # MySQL 8.0 with its defaults: mysql_native_password still enabled, caching_sha2_password
+  # the default plugin.
+  mysql80:
+    image: mysql:8.0
+    command:
+      - --ssl-ca=/etc/orvex-certs/ca.pem
+      - --ssl-cert=/etc/orvex-certs/server-cert.pem
+      - --ssl-key=/etc/orvex-certs/server-key.pem
+    environment:
+      MYSQL_ROOT_PASSWORD: orvex-root
+      MYSQL_DATABASE: orvex_test
+    ports:
+      - "127.0.0.1:33080:3306"
+    networks:
+      orvex-it:
+        ipv4_address: 10.213.84.80
+    volumes:
+      - ./certs:/etc/orvex-certs:ro
+      - ./init/mysql.sql:/docker-entrypoint-initdb.d/10-users.sql:ro
+    healthcheck: *healthcheck-mysql
+
+  # --mysql-native-password=ON only serves the orvex_native user (AuthSwitch tests); the
+  # TLS matrix runs with the default caching_sha2_password user.
+  mysql84:
+    image: mysql:8.4
+    command:
+      - --mysql-native-password=ON
+      - --ssl-ca=/etc/orvex-certs/ca.pem
+      - --ssl-cert=/etc/orvex-certs/server-cert.pem
+      - --ssl-key=/etc/orvex-certs/server-key.pem
+      - --socket=/var/run/mysqld/mysqld.sock
+    environment:
+      MYSQL_ROOT_PASSWORD: orvex-root
+      MYSQL_DATABASE: orvex_test
+    ports:
+      - "127.0.0.1:33084:3306"
+    networks:
+      orvex-it:
+        ipv4_address: 10.213.84.84
+      orvex-it-nosan:
+        ipv4_address: 10.213.85.84
+    volumes:
+      - ./certs:/etc/orvex-certs:ro
+      - ./init/mysql.sql:/docker-entrypoint-initdb.d/10-users.sql:ro
+      - ./run/mysql84:/var/run/mysqld
+    healthcheck: *healthcheck-mysql
+
+  mariadb104:
+    image: mariadb:10.4
+    environment: *mariadb-env
+    ports:
+      - "127.0.0.1:33104:3306"
+    networks:
+      orvex-it:
+        ipv4_address: 10.213.84.104
+    volumes:
+      - ./certs:/etc/orvex-certs:ro
+      - ./conf/mariadb-tls.cnf:/etc/mysql/conf.d/orvex-tls.cnf:ro
+      - ./init/mariadb.sql:/docker-entrypoint-initdb.d/10-users.sql:ro
+    healthcheck: *healthcheck-mariadb
+
+  mariadb114:
+    image: mariadb:11.4
+    environment: *mariadb-env
+    ports:
+      - "127.0.0.1:33114:3306"
+    networks:
+      orvex-it:
+        ipv4_address: 10.213.84.114
+    volumes:
+      - ./certs:/etc/orvex-certs:ro
+      - ./conf/mariadb-tls.cnf:/etc/mysql/conf.d/orvex-tls.cnf:ro
+      - ./init/mariadb.sql:/docker-entrypoint-initdb.d/10-users.sql:ro
+    healthcheck: *healthcheck-mariadb
+
+  # Without TLS: a remote host must get TLS_UNAVAILABLE, a local one connects in clear text.
+  mariadb114-notls:
+    image: mariadb:11.4
+    command: ["--skip-ssl"]
+    environment: *mariadb-env
+    ports:
+      - "127.0.0.1:33115:3306"
+    networks:
+      orvex-it:
+        ipv4_address: 10.213.84.115
+    volumes:
+      - ./init/mariadb.sql:/docker-entrypoint-initdb.d/10-users.sql:ro
+    healthcheck: *healthcheck-mariadb
