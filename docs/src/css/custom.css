@@ -36,6 +36,7 @@
   --docusaurus-highlighted-code-line-bg: rgba(16, 185, 129, 0.08);
 
   --ifm-transition-fast: 120ms;
+  --orvex-section-y: 6rem;
   --orvex-ease: cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -70,6 +71,10 @@
 html {
   scroll-behavior: smooth;
   -webkit-font-smoothing: antialiased;
+}
+
+@media screen and (max-width: 996px) {
+  :root { --orvex-section-y: 4rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -187,7 +192,7 @@ html {
 /* ─── Code ──────────────────────────────────────────────────────── */
 
 .prism-code {
-  border-radius: 12px !important;
+  border-radius: 0 !important;
   font-size: 0.84rem !important;
   line-height: 1.7 !important;
 }
@@ -210,7 +215,7 @@ div[class*='codeBlockTitle'] {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
-code {
+:not(pre) > code {
   border-radius: 6px;
   padding: 0.14em 0.4em;
   font-size: 0.86em;

@@ -30,6 +30,7 @@
   font-weight: 750;
   letter-spacing: -0.045em;
   line-height: 1.06;
+  text-wrap: balance;
   color: var(--orvex-text);
   margin-bottom: 1.25rem;
 }
@@ -124,139 +125,20 @@
 
 /* ─── Sections ──────────────────────────────────────────────────── */
 
-.features,
-.codeShowcase,
-.quickStart {
-  padding: 5.5rem 0;
-  border-top: 1px solid var(--orvex-hairline);
-}
-
 .sectionTitle {
-  font-size: 1.6rem;
+  font-size: clamp(1.5rem, 2.6vw, 1.9rem);
   font-weight: 700;
-  letter-spacing: -0.03em;
-  margin-bottom: 0.4rem;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+  margin-bottom: 0.5rem;
+  text-wrap: balance;
 }
 
 .sectionSubtitle {
   color: var(--orvex-subtle-text);
   font-size: 0.98rem;
-  margin-bottom: 3rem;
-  max-width: 34rem;
-}
-
-/* ─── Feature cards ─────────────────────────────────────────────── */
-
-.featureCard {
-  background: var(--orvex-surface);
-  border: none;
-  border-radius: 14px;
-  padding: 1.6rem 1.7rem;
-  height: 100%;
-  transition: transform 150ms cubic-bezier(0.2, 0, 0, 1),
-              box-shadow 150ms cubic-bezier(0.2, 0, 0, 1);
-}
-
-.featureCard:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--orvex-shadow-card);
-}
-
-.featureTitle {
-  margin-top: 0;
-  font-size: 0.95rem;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  margin-bottom: 0.4rem;
-}
-
-.featureDesc {
-  color: var(--orvex-subtle-text);
-  font-size: 0.86rem;
-  line-height: 1.65;
   margin: 0;
-}
-
-/* ─── Code showcase ─────────────────────────────────────────────── */
-
-.codeTag {
-  display: inline-block;
-  font-size: 0.68rem;
-  font-weight: 650;
-  letter-spacing: 0.12em;
-  color: var(--ifm-color-primary);
-  margin-bottom: 0.7rem;
-}
-
-.codeShowcaseTitle {
-  font-size: 1.25rem;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  margin-bottom: 0.4rem;
-}
-
-.codeShowcaseSubtitle {
-  color: var(--orvex-subtle-text);
-  font-size: 0.9rem;
-  margin-bottom: 1.5rem;
-  line-height: 1.65;
-}
-
-/* ─── Quick start paths ─────────────────────────────────────────── */
-
-.pathCard {
-  display: flex;
-  flex-direction: column;
-  background: var(--orvex-surface);
-  border: none;
-  border-radius: 14px;
-  padding: 1.6rem 1.7rem;
-  height: 100%;
-  text-decoration: none !important;
-  color: inherit !important;
-  transition: transform 150ms cubic-bezier(0.2, 0, 0, 1),
-              box-shadow 150ms cubic-bezier(0.2, 0, 0, 1);
-}
-
-.pathCard:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--orvex-shadow-card);
-}
-
-.pathCard:hover .pathArrow {
-  transform: translateX(3px);
-}
-
-.pathNumber {
-  font-size: 0.72rem;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  color: var(--ifm-color-primary);
-  margin-bottom: 0.9rem;
-}
-
-.pathTitle {
-  font-size: 0.98rem;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  margin-bottom: 0.35rem;
-}
-
-.pathDesc {
-  color: var(--orvex-subtle-text);
-  font-size: 0.85rem;
-  line-height: 1.6;
-  flex-grow: 1;
-  margin-bottom: 0;
-}
-
-.pathArrow {
-  color: var(--ifm-color-primary);
-  font-weight: 600;
-  font-size: 0.85rem;
-  margin-top: 0.9rem;
-  display: inline-block;
-  transition: transform 150ms cubic-bezier(0.2, 0, 0, 1);
+  max-width: 34rem;
 }
 
 .heroFacts {
@@ -276,15 +158,122 @@
   text-underline-offset: 3px;
 }
 
+/* ─── About: editorial, label left, text right ──────────────────── */
+
 .about {
-  padding: 4.5rem 0;
+  padding: var(--orvex-section-y) 0;
   border-top: 1px solid var(--orvex-hairline);
 }
 
+.aboutInner {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+  gap: 3.5rem;
+}
+
+.aboutTitle {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ifm-color-primary);
+  margin: 0.35rem 0 0;
+}
+
 .aboutText {
-  max-width: 46rem;
   color: var(--orvex-subtle-text);
-  font-size: 1rem;
-  line-height: 1.7;
+  font-size: 1.06rem;
+  line-height: 1.8;
   margin: 0;
+  max-width: 62ch;
+  text-wrap: pretty;
+}
+
+/* ─── Docs index: numbered rows, hairlines only ─────────────────── */
+
+.quickStart {
+  padding: var(--orvex-section-y) 0;
+  border-top: 1px solid var(--orvex-hairline);
+}
+
+.quickStartHeader {
+  margin-bottom: 2.5rem;
+}
+
+.pathList {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 3.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--orvex-hairline);
+}
+
+.pathRow {
+  display: grid;
+  grid-template-columns: 2.25rem minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.75rem;
+  min-height: 44px;
+  padding: 1.35rem 0;
+  border-bottom: 1px solid var(--orvex-hairline);
+  color: inherit !important;
+  text-decoration: none !important;
+}
+
+.pathNumber {
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--orvex-faint-text);
+  transition: color 160ms var(--orvex-ease);
+}
+
+.pathText {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.pathTitle {
+  font-size: 1rem;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+  color: var(--orvex-text);
+}
+
+.pathDesc {
+  font-size: 0.86rem;
+  line-height: 1.6;
+  color: var(--orvex-subtle-text);
+}
+
+.pathArrow {
+  color: var(--orvex-faint-text);
+  transition: transform 160ms var(--orvex-ease), color 160ms var(--orvex-ease);
+}
+
+.pathRow:hover .pathNumber,
+.pathRow:hover .pathArrow {
+  color: var(--ifm-color-primary);
+}
+
+.pathRow:hover .pathArrow {
+  transform: translateX(3px);
+}
+
+@media screen and (max-width: 996px) {
+  .aboutInner {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+
+  .pathList {
+    grid-template-columns: 1fr;
+  }
+
+  .heroFacts {
+    gap: 0.35rem 0.85rem;
+  }
 }
