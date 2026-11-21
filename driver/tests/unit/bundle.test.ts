@@ -1,0 +1,167 @@
+// driver/tests/unit/bundle.test.ts
+
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { runInNewContext } from "node:vm";
+import { EXPORT_NAMES } from "../../src/exports";
+import { buildBundle, composeBundle, readManifestVersion } from "../../tooling/bundle";
+
+type Registered = Map<string, (...args: unknown[]) => unknown>;
+
+function runBundle(code: string, nodeVersion: string): { registered: Registered; bodyRan: boolean; errors: unknown[] } {
+  const registered: Registered = new Map();
+  const errors: unknown[] = [];
+  const sandbox = {
+    process: { versions: { node: nodeVersion } },
+    exports: (name: string, handler: (...args: unknown[]) => unknown) => registered.set(name, handler),
+    console: { error: (...args: unknown[]) => errors.push(args) },
+    bodyRan: false,
+  };
+  runInNewContext(code, sandbox);
+  return { registered, bodyRan: sandbox.bodyRan, errors };
+}
+
+const BODY = "globalThis.bodyRan = true;";
+
+describe("readManifestVersion", () => {
+  test("reads the version line of fxmanifest.lua", () => {
+    const manifest = "fx_version 'cerulean'\nname 'orvexorm'\nversion '2.0.0-dev'\nauthor 'Orvex'\n";
+    expect(readManifestVersion(manifest)).toBe("2.0.0-dev");
+  });
+
+  test("ignores a commented-out version line", () => {
+    const manifest = "-- version '0.0.1'\nversion '1.3.0'\n";
+    expect(readManifestVersion(manifest)).toBe("1.3.0");
+  });
+
+  test("fails when the manifest has no version", () => {
+    expect(() => readManifestVersion("fx_version 'cerulean'\n")).toThrow("version");
+  });
+
+  test("fails on a version with unexpected characters", () => {
+    expect(() => readManifestVersion("version '1.0\"; evil()'\n")).toThrow("version");
+  });
+});
+
+describe("composeBundle", () => {
+  const bundle = composeBundle({ body: BODY, version: "2.0.0-dev", exportNames: ["ping", "info"] });
+
+  test("states the version in the header", () => {
+    expect(bundle.split("\n")[0]).toContain("2.0.0-dev");
+  });
+
+  test("runs the bundle body on Node 22", () => {
+    const run = runBundle(bundle, "22.12.0");
+    expect(run.bodyRan).toBe(true);
+    expect(run.registered.size).toBe(0);
+  });
+
+  test("runs the bundle body on a later Node major", () => {
+    expect(runBundle(bundle, "24.1.0").bodyRan).toBe(true);
+  });
+
+  test("on Node 20, registers every export as RUNTIME_UNSUPPORTED and stops", () => {
+    const run = runBundle(bundle, "20.11.1");
+
+    expect(run.bodyRan).toBe(false);
+    expect([...run.registered.keys()]).toEqual(["ping", "info"]);
+    for (const handler of run.registered.values()) {
+      expect(handler()).toMatchObject({
+        ok: false,
+        error: { code: "RUNTIME_UNSUPPORTED", retryable: false },
+      });
+    }
+    expect(run.errors.length).toBe(1);
+  });
+
+  test("names the required and the found Node versions in the error", () => {
+    const run = runBundle(bundle, "20.11.1");
+    const envelope = run.registered.get("ping")?.() as { error: { message: string } };
+    expect(envelope.error.message).toContain("22");
+    expect(envelope.error.message).toContain("20.11.1");
+  });
+
+  test("treats an unknown runtime version as unsupported", () => {
+    expect(runBundle(bundle, "").bodyRan).toBe(false);
+  });
+
+  test("keeps the guard ES5: no let, const, arrow or template literal", () => {
+    const guard = bundle.slice(0, bundle.indexOf(BODY));
+    expect(guard).not.toMatch(/\b(let|const)\s|=>|`/);
+  });
+});
+
+// ─── The real bundle, built from src/ ───
+
+const DRIVER_DIR = resolve(__dirname, "../..");
+const MANIFEST_FILE = resolve(DRIVER_DIR, "../fxmanifest.lua");
+const BUILD_TIMEOUT_MS = 30_000;
+
+type Envelope = { ok: boolean; value?: unknown; error?: { code: string } };
+
+/** Runs the bundle with the FiveM natives the driver calls, as FXServer's Node runtime would. */
+function runRealBundle(code: string, nodeVersion: string): Registered {
+  const registered: Registered = new Map();
+  const sandbox = {
+    process: { versions: { node: nodeVersion } },
+    console: { error: () => undefined },
+    exports: (name: string, handler: (...args: unknown[]) => unknown) => registered.set(name, handler),
+    GetCurrentResourceName: () => "orvexorm",
+    GetInvokingResource: () => "consumer",
+    ScheduleResourceTick: () => undefined,
+  };
+  runInNewContext(code, sandbox);
+  return registered;
+}
+
+describe("buildBundle", () => {
+  let workDir = "";
+  let built = "";
+  let version = "";
+
+  beforeAll(async () => {
+    workDir = await mkdtemp(join(tmpdir(), "orvex-bundle-"));
+    const outFile = join(workDir, "first.js");
+    version = await buildBundle({
+      driverDir: DRIVER_DIR,
+      outFile,
+      manifestFile: MANIFEST_FILE,
+      exportNames: EXPORT_NAMES,
+    });
+    built = await readFile(outFile, "utf8");
+  }, BUILD_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await rm(workDir, { recursive: true, force: true });
+  });
+
+  test(
+    "builds the same bytes twice",
+    async () => {
+      const outFile = join(workDir, "second.js");
+      await buildBundle({ driverDir: DRIVER_DIR, outFile, manifestFile: MANIFEST_FILE, exportNames: EXPORT_NAMES });
+      expect(await readFile(outFile, "utf8")).toBe(built);
+    },
+    BUILD_TIMEOUT_MS,
+  );
+
+  test("on Node 22, registers ping and info, which answer success envelopes", async () => {
+    const registered = runRealBundle(built, "22.12.0");
+
+    expect([...registered.keys()]).toEqual([...EXPORT_NAMES]);
+    expect(await registered.get("ping")?.()).toEqual({ ok: true, value: { latencyMs: 0 } });
+    const info = (await registered.get("info")?.()) as Envelope;
+    expect(info).toMatchObject({ ok: true, value: { version, ready: false } });
+  });
+
+  test("on Node 20, every export answers RUNTIME_UNSUPPORTED", async () => {
+    const registered = runRealBundle(built, "20.11.1");
+
+    expect([...registered.keys()]).toEqual([...EXPORT_NAMES]);
+    for (const handler of registered.values()) {
+      expect(handler()).toMatchObject({ ok: false, error: { code: "RUNTIME_UNSUPPORTED" } });
+    }
+  });
+});

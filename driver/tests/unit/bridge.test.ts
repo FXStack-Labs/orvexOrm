@@ -1,0 +1,139 @@
+// driver/tests/unit/bridge.test.ts
+
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { wrap } from "../../src/fivem/bridge";
+import { DriverError } from "../../src/protocol/envelope";
+import { CURRENT_RESOURCE, type FiveMShim, installFiveMShim } from "../support/fivem-shim";
+
+let shim: FiveMShim;
+
+beforeEach(() => {
+  shim = installFiveMShim();
+});
+
+afterEach(() => {
+  shim.uninstall();
+});
+
+describe("wrap: synchronous handlers", () => {
+  test("returns a success envelope with the handler value", () => {
+    const exported = wrap(() => ({ answer: 42 }));
+    expect(exported()).toEqual({ ok: true, value: { answer: 42 } });
+  });
+
+  test("passes the bridge arguments through", () => {
+    const exported = wrap((_context, left: unknown, right: unknown) => [left, right]);
+    expect(exported("a", 2)).toEqual({ ok: true, value: ["a", 2] });
+  });
+
+  test("turns a DriverError thrown synchronously into its failure envelope", () => {
+    const exported = wrap(() => {
+      throw new DriverError("PARAMS_INVALID", "params[1] is a nested table", { index: 1 });
+    });
+
+    expect(exported()).toEqual({
+      ok: false,
+      error: { code: "PARAMS_INVALID", message: "params[1] is a nested table", retryable: false, index: 1 },
+    });
+  });
+
+  test("hides the text of an unexpected synchronous throw", () => {
+    const exported = wrap(() => {
+      throw new Error("leaked secret-value");
+    });
+
+    const envelope = exported();
+    expect(envelope).toMatchObject({ ok: false, error: { code: "DB_ERROR", retryable: false } });
+    expect(JSON.stringify(envelope)).not.toContain("secret-value");
+  });
+
+  test("survives a thrown value that is not an Error", () => {
+    const exported = wrap(() => {
+      throw "plain string";
+    });
+    expect(exported()).toMatchObject({ ok: false, error: { code: "DB_ERROR" } });
+  });
+});
+
+describe("wrap: asynchronous handlers", () => {
+  test("resolves to a success envelope", async () => {
+    const exported = wrap(async () => "done");
+    await expect(exported()).resolves.toEqual({ ok: true, value: "done" });
+  });
+
+  test("never rejects: a rejected DriverError becomes its failure envelope", async () => {
+    const exported = wrap(async () => {
+      throw new DriverError("QUERY_TIMEOUT", "query timed out after 5000 ms", { retryable: true });
+    });
+
+    await expect(exported()).resolves.toEqual({
+      ok: false,
+      error: { code: "QUERY_TIMEOUT", message: "query timed out after 5000 ms", retryable: true },
+    });
+  });
+
+  test("never rejects: an unexpected rejection becomes DB_ERROR", async () => {
+    const exported = wrap(() => Promise.reject(new Error("socket secret-value")));
+
+    const envelope = await exported();
+    expect(envelope).toMatchObject({ ok: false, error: { code: "DB_ERROR" } });
+    expect(JSON.stringify(envelope)).not.toContain("secret-value");
+  });
+
+  test("schedules a resource tick once the promise settles", async () => {
+    await wrap(async () => 1)();
+    await wrap(async () => {
+      throw new Error("boom");
+    })();
+
+    expect(shim.scheduledTicks).toEqual([CURRENT_RESOURCE, CURRENT_RESOURCE]);
+  });
+});
+
+describe("wrap: resource tick failure", () => {
+  test("still resolves to the envelope when ScheduleResourceTick throws", async () => {
+    shim.failResourceTick(new Error("native secret-value"));
+
+    const success = await wrap(async () => "done")();
+    const failure = await wrap(async () => {
+      throw new DriverError("QUERY_TIMEOUT", "query timed out after 5000 ms", { retryable: true });
+    })();
+
+    expect(success).toEqual({ ok: true, value: "done" });
+    expect(failure).toMatchObject({ ok: false, error: { code: "QUERY_TIMEOUT" } });
+    expect(JSON.stringify([success, failure])).not.toContain("secret-value");
+  });
+});
+
+describe("wrap: owner", () => {
+  test("is the invoking resource when another resource calls the export", () => {
+    shim.setInvokingResource("es_extended");
+    const exported = wrap((context) => context.owner);
+    expect(exported()).toEqual({ ok: true, value: "es_extended" });
+  });
+
+  test("falls back to the current resource when the call comes from orvexorm itself", () => {
+    shim.setInvokingResource(null);
+    const exported = wrap((context) => context.owner);
+    expect(exported()).toEqual({ ok: true, value: CURRENT_RESOURCE });
+  });
+
+  test("falls back to the current resource when the invoking resource is empty", () => {
+    shim.setInvokingResource("");
+    const exported = wrap((context) => context.owner);
+    expect(exported()).toEqual({ ok: true, value: CURRENT_RESOURCE });
+  });
+
+  test("is captured synchronously, before any await", async () => {
+    shim.setInvokingResource("qb-core");
+    const exported = wrap(async (context) => {
+      await Promise.resolve();
+      return context.owner;
+    });
+
+    const pending = exported();
+    shim.setInvokingResource("someone_else");
+
+    await expect(pending).resolves.toEqual({ ok: true, value: "qb-core" });
+  });
+});

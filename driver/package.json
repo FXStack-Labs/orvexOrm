@@ -1,0 +1,20 @@
+{
+  "name": "orvex-driver",
+  "version": "0.0.0",
+  "private": true,
+  "description": "OrvexORM database driver, bundled into ../dist/orvex-driver.js",
+  "license": "MIT",
+  "packageManager": "bun@1.4.4",
+  "scripts": {
+    "build": "bun run build.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "test": "bun test tests/unit"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.7",
+    "@types/bun": "1.4.4",
+    "@types/node": "22.20.5",
+    "typescript": "7.0.2"
+  }
+}

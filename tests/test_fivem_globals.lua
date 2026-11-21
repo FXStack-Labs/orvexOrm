@@ -118,10 +118,24 @@ local realRequire = require
 rawset(_G, "require", function(name)
     error(("require('%s') called while loading: FiveM has no require, fix the fxmanifest order"):format(name), 2)
 end)
-for _, path in ipairs(manifestServerScripts()) do
-    if not SKIPPED_SCRIPTS[path] then dofile(path) end
+--- The manifest also lists the JS driver bundle, run by FiveM's Node runtime.
+local function isLuaScript(path)
+    return path:sub(-4) == ".lua"
+end
+
+local serverScripts = manifestServerScripts()
+for _, path in ipairs(serverScripts) do
+    if not SKIPPED_SCRIPTS[path] and isLuaScript(path) then dofile(path) end
 end
 rawset(_G, "require", realRequire)
+
+print("\n== Manifest lists the driver bundle ==")
+
+local listsDriverBundle = false
+for _, path in ipairs(serverScripts) do
+    if path == "dist/orvex-driver.js" then listsDriverBundle = true end
+end
+assert_eq(listsDriverBundle, true, "fxmanifest server_scripts lists dist/orvex-driver.js (skipped on purpose)")
 
 -- ─── Test: Globals exist ────────────────────────────────────────────
 

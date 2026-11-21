@@ -28,6 +28,24 @@ updates:
     commit-message:
       prefix: deps
 
+  # Pilote : uniquement des dependances de dev (TypeScript, Biome, types Bun),
+  # le bundle n'embarque aucun paquet tiers. Memes regles que /docs.
+  - package-ecosystem: bun
+    directory: /driver
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Paris
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      bun-minor-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: deps
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

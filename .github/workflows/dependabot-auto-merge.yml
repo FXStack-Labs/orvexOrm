@@ -1,7 +1,7 @@
 name: Dependabot auto-merge
 
 # Le mainteneur pousse directement sur main et ne suit pas les PR : celles de
-# Dependabot se mergent seules si les tests Lua, luacheck et la doc passent,
+# Dependabot se mergent seules si les tests Lua, luacheck, la doc et le pilote passent,
 # et seulement pour une mise a jour mineure ou corrective (liste blanche : un
 # type vide ou inattendu ne se merge pas). Une majeure peut changer les entrees
 # d'une action que test.yml et docs-check.yml n'executent pas (release.yml,
@@ -29,6 +29,14 @@ jobs:
     if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'
     uses: ./.github/workflows/docs-check.yml
 
+  # Bumps of driver/bun.lock (TypeScript, Biome, @types/*) change the toolchain
+  # that builds dist/orvex-driver.js: typecheck, tests and bundle-fresh must pass.
+  driver:
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'
+    uses: ./.github/workflows/driver.yml
+    permissions:
+      contents: read
+
   # Lecture seule : l'action lit les metadonnees de la PR, sans checkout.
   # Pour une PR groupee, update-type est le plus fort changement du groupe.
   metadata:
@@ -49,7 +57,7 @@ jobs:
   # Seul job en ecriture : il n'execute aucun code de la PR, ni checkout ni
   # action tierce.
   merge:
-    needs: [lua, docs, metadata]
+    needs: [lua, docs, driver, metadata]
     if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' && (needs.metadata.outputs.update-type == 'version-update:semver-minor' || needs.metadata.outputs.update-type == 'version-update:semver-patch')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -98,7 +106,7 @@ jobs:
   # Une PR ni mineure ni corrective (majeure, type vide ou inattendu) saute le
   # job merge (resultat skipped) : elle est signalee a part.
   alert:
-    needs: [lua, docs, metadata, merge]
+    needs: [lua, docs, driver, metadata, merge]
     if: ${{ !cancelled() && github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || (needs.metadata.outputs.update-type != 'version-update:semver-minor' && needs.metadata.outputs.update-type != 'version-update:semver-patch')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

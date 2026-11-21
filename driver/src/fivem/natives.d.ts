@@ -1,0 +1,17 @@
+// driver/src/fivem/natives.d.ts
+// FiveM server natives used by the driver. Only what the code calls is declared.
+// `exports` is not declared here: @types/node already types the global as `any`,
+// so src/index.ts reads it through globalThis with the FiveMExports type.
+
+export type ExportHandler = (...args: unknown[]) => unknown;
+
+/** FiveM `exports(name, fn)`: registers a function callable as exports.<resource>:<name>. */
+export type FiveMExports = (name: string, handler: ExportHandler) => void;
+
+declare global {
+  function GetCurrentResourceName(): string;
+  /** Name of the resource that called the current export, or null/"" when there is none. */
+  function GetInvokingResource(): string | null;
+  /** Asks the runtime to tick the resource so pending promise results reach Lua promptly. */
+  function ScheduleResourceTick(resourceName: string): void;
+}

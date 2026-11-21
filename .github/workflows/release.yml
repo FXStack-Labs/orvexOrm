@@ -15,11 +15,17 @@ jobs:
     permissions:
       contents: read
 
+  driver:
+    name: Driver
+    uses: ./.github/workflows/driver.yml
+    permissions:
+      contents: read
+
   release:
     name: Release
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: test
+    needs: [test, driver]
     permissions:
       contents: write
     env:
@@ -82,7 +88,16 @@ jobs:
           shopt -s globstar nullglob
           PACKAGE_DIR=release/orvexorm
           mkdir -p "$PACKAGE_DIR"
+          # dist/ contient le bundle du pilote (ADR 0005) : sans lui, la ressource
+          # ne peut pas se connecter a la base.
+          if [ ! -f dist/orvex-driver.js ]; then
+            echo "::error file=dist/orvex-driver.js::dist/orvex-driver.js is missing: build it in driver/ and commit it before tagging"
+            exit 1
+          fi
           cp -r core/ database/ utils/ lib/ "$PACKAGE_DIR/"
+          # Only the artifact checked by driver.yml (reproducible build, committed copy).
+          mkdir -p "$PACKAGE_DIR/dist"
+          cp dist/orvex-driver.js "$PACKAGE_DIR/dist/"
           cp fxmanifest.lua studio.html README.md LICENSE "$PACKAGE_DIR/"
 
           # Every path or glob quoted in fxmanifest.lua must resolve inside the package.
@@ -94,9 +109,10 @@ jobs:
               echo "::error::fxmanifest.lua references '$entry' but the package does not contain it"
               missing=1
             fi
-          done < <(grep -oE "'[^']+\.(lua|html|json|sql)'" fxmanifest.lua | tr -d "'")
+          done < <(grep -oE "'[^']+\.(lua|html|json|sql|js)'" fxmanifest.lua | tr -d "'")
           test -f "$PACKAGE_DIR/lib/import.lua"
           test -f "$PACKAGE_DIR/studio.html"
+          test -f "$PACKAGE_DIR/dist/orvex-driver.js"
           [ "$missing" -eq 0 ]
 
           (cd release && zip -r "../orvexorm-${VERSION}.zip" orvexorm/)

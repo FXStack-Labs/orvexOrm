@@ -23,16 +23,30 @@ local MANIFEST_KEY = "server_script"
 
 --- lib/* scripts (export, studio) belong to the orvexorm resource itself.
 local HOST_ONLY_PREFIX = "lib/"
+--- Only Lua sources are run here: the manifest also lists the JS driver
+--- bundle (dist/orvex-driver.js), which runs in orvexorm's own Node runtime.
+local LUA_EXTENSION = ".lua"
 
 ---@return boolean
 local function isClientSide()
     return type(IsDuplicityVersion) == "function" and not IsDuplicityVersion()
 end
 
+--- The lib/ prefix check only holds on a canonical relative path: "./lib/x",
+--- "core/../lib/x", "lib\\x" or "@orvexorm/lib/x" would slip a host-only script through.
+---@param path string
+---@return boolean
+local function isCanonicalPath(path)
+    return not (path:find("..", 1, true) or path:find("\\", 1, true) or path:find("@", 1, true)
+        or path:find("//", 1, true) or path:sub(1, 1) == "/" or path:sub(1, 2) == "./")
+end
+
 ---@param path string
 ---@return boolean
 local function isLibraryScript(path)
-    return path:sub(1, #HOST_ONLY_PREFIX) ~= HOST_ONLY_PREFIX
+    local isLua = path:sub(-#LUA_EXTENSION) == LUA_EXTENSION
+    local isHostOnly = path:sub(1, #HOST_ONLY_PREFIX) == HOST_ONLY_PREFIX
+    return isLua and isCanonicalPath(path) and not isHostOnly
 end
 
 --- Library scripts listed in orvexorm's fxmanifest, in load order.

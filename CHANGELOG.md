@@ -38,6 +38,11 @@ version mineure avec des changements cassants, fait exception.
 
 ### Changements cassants
 
+- **Travaux 2.0 en cours : FXServer 12913 ou plus récent et Node 22 requis.** Le manifeste déclare
+  `node_version '22'` et `dependencies { '/server:12913' }`, et charge le bundle de pilote
+  `dist/orvex-driver.js` en premier. Sur un runtime plus ancien, la ressource ne démarre pas ; si
+  le bundle tourne malgré tout sous Node 20, ses exports répondent `RUNTIME_UNSUPPORTED`. La
+  version du manifeste passe à `2.0.0-dev` et sa description ne mentionne plus oxmysql.
 - **Toutes les erreurs de la librairie commencent par `[OrvexORM]`**, y compris celles du query
   builder, des migrations, de l'adaptateur et des drivers (avant : sans préfixe, ou `OrvexORM:`).
   Du code qui compare un message d'erreur en entier doit être adapté.
@@ -146,6 +151,11 @@ version mineure avec des changements cassants, fait exception.
 
 ### Corrections
 
+- **`lib/import.lua` ne charge plus que les scripts `.lua`** du manifeste d'`orvexorm`. Le manifeste
+  liste désormais le bundle du pilote (`dist/orvex-driver.js`), qui tourne dans le runtime Node
+  d'`orvexorm` et ne doit pas passer par `load()`. Un chemin non canonique (`./`, `..`, `\`, `@`,
+  `//` ou `/` en tête) est aussi ignoré, pour qu'aucun script `lib/*` réservé à `orvexorm` ne
+  s'exécute dans une ressource consommatrice.
 - **Migrations concurrentes** : deux `migrate()` lancés en même temps (deux serveurs ou deux
   threads) n'exécutent plus deux fois le même `up` ; le perdant s'arrête avec une erreur (voir
   Changements cassants). Deux `rollback()` concurrents n'exécutent plus deux fois le même `down`.

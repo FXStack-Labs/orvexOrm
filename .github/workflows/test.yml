@@ -82,3 +82,7 @@ jobs:
             printf '::error::Failed suite: %s\n' "${failed[@]}"
             exit 1
           fi
+
+      # Pure helpers of the spike S1 probe (tests/fivem/), outside tests/test_*.lua.
+      - name: Spike S1 probe helpers
+        run: lua tests/fivem/spec/report_spec.lua

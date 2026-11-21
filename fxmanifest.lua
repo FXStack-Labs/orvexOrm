@@ -3,11 +3,13 @@ game 'common'
 server_only 'yes'
 
 name 'orvexorm'
-version '1.3.0'
+version '2.0.0-dev'
 author 'Orvex'
-description 'Lightweight ORM for FiveM built on oxmysql or mysql-async'
+description 'Lightweight ORM for FiveM with its own MySQL, MariaDB and PostgreSQL driver'
 
 server_scripts {
+    'dist/orvex-driver.js',
+
     'utils/helpers.lua',
     'utils/serializer.lua',
     'utils/validator.lua',
@@ -58,5 +60,10 @@ server_scripts {
 }
 
 lua54 'yes'
+node_version '22'
+
+dependencies {
+    '/server:12913',
+}
 
 provide 'orvexorm'

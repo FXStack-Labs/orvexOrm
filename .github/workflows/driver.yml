@@ -1,0 +1,116 @@
+name: Driver
+
+# Pilote TypeScript (driver/) et son bundle commite (dist/orvex-driver.js,
+# ADR 0005). fxmanifest.lua declenche aussi ce workflow : le build y lit la
+# version, donc un changement de version change le bundle.
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'driver/**'
+      - 'dist/**'
+      - 'fxmanifest.lua'
+      - 'tests/fivem/**'
+      - '.github/workflows/driver.yml'
+  pull_request:
+    paths:
+      - 'driver/**'
+      - 'dist/**'
+      - 'fxmanifest.lua'
+      - 'tests/fivem/**'
+      - '.github/workflows/driver.yml'
+  workflow_call:
+    inputs:
+      called:
+        description: Always true through workflow_call (empty on a direct pull_request run).
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  driver:
+    name: Typecheck, lint, tests and bundle
+    # Comme test.yml et docs-check.yml : sur une PR Dependabot, ce workflow
+    # tourne via workflow_call et non en direct.
+    if: inputs.called || github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: driver
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: bun ci
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Lint (Biome)
+        run: bun run lint
+
+      - name: Unit tests
+        run: bun run test
+
+      # Helpers of the spike S1 resources (tests/fivem/), run with the driver toolchain.
+      - name: Spike S1 helpers (tests and Biome)
+        run: |
+          set -euo pipefail
+          bun test ../tests/fivem/spec
+          (cd ../tests/fivem && ../../driver/node_modules/.bin/biome check .)
+
+      # Deux builds successifs doivent donner le meme fichier, puis ce fichier
+      # doit etre celui qui est commite : un dist/ oublie ou modifie a la main
+      # fait echouer le controle.
+      - name: Build bundle and check it is reproducible
+        run: |
+          set -euo pipefail
+          bun run build
+          first=$(sha256sum ../dist/orvex-driver.js)
+          bun run build
+          second=$(sha256sum ../dist/orvex-driver.js)
+          if [ "$first" != "$second" ]; then
+            echo "::error file=dist/orvex-driver.js::Two builds produced different bundles: the build is not reproducible"
+            exit 1
+          fi
+
+      # release.yml ships dist/orvex-driver.js only, and nothing else may sit in dist/
+      # without coming out of the reproducible build.
+      - name: Check the committed bundle is up to date
+        run: |
+          set -euo pipefail
+          tracked=$(git ls-files --full-name -- ../dist/)
+          if [ "$tracked" != "dist/orvex-driver.js" ]; then
+            printf '%s\n' "$tracked"
+            echo "::error::dist/ must hold dist/orvex-driver.js and nothing else"
+            exit 1
+          fi
+          untracked=$(git status --porcelain --untracked-files=all -- ../dist/)
+          if ! git diff --exit-code -- ../dist/ || [ -n "$untracked" ]; then
+            [ -n "$untracked" ] && printf '%s\n' "$untracked"
+            echo "::error file=dist/orvex-driver.js::dist/ does not match the build: run 'bun run build' in driver/ and commit dist/"
+            exit 1
+          fi
+
+      # Le pilote n'embarque aucun pilote tiers (ADR 0001) : le bundle ne doit
+      # ni charger ni importer mysql2 ou pg, sous-chemins compris.
+      - name: Check the bundle loads no third-party database driver
+        run: |
+          set -euo pipefail
+          test -f ../dist/orvex-driver.js
+          pattern='(require\(|import\(|from)[[:space:]]*["'"'"'](mysql2|pg)(/[^"'"'"']*)?["'"'"']'
+          if grep -nE "$pattern" ../dist/orvex-driver.js; then
+            echo "::error file=dist/orvex-driver.js::The bundle requires or imports mysql2 or pg"
+            exit 1
+          fi

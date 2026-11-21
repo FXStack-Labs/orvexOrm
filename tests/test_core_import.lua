@@ -166,10 +166,10 @@ assert_eq(type(ORM and ORM.model), "function", "OrvexORM.model is a native funct
 
 local expectedFiles = {}
 for _, path in ipairs(MANIFEST.server_script) do
-    if path:sub(1, 4) ~= "lib/" then expectedFiles[#expectedFiles + 1] = path end
+    if path:sub(1, 4) ~= "lib/" and path:sub(-4) == ".lua" then expectedFiles[#expectedFiles + 1] = path end
 end
 assert_eq(table.concat(loadedFiles, ","), table.concat(expectedFiles, ","),
-    "loads every library server_script in fxmanifest order, without lib/*")
+    "loads every library .lua server_script in fxmanifest order, without lib/*")
 
 local manifestVersion = MANIFEST.version[1]
 assert_eq(ORM and ORM.version, manifestVersion, "ORM.version is orvexorm's version, not the consumer's")
@@ -248,6 +248,40 @@ local filesBeforeClient = #loadedFiles
 assert_eq(runImport(client), true, "import is harmless on the client")
 assert_eq(client.OrvexORM, nil, "the server-only ORM is not loaded on the client")
 assert_eq(#loadedFiles, filesBeforeClient, "no file is read on the client")
+
+-- ─── Test: only .lua library scripts are run ───────────────────────
+
+print("\n== Only .lua library scripts reach load() ==")
+
+--- A manifest mixing the JS driver bundle, non-Lua paths, host-only lib/* and
+--- non-canonical spellings that could smuggle a lib/* script past the prefix check.
+local MIXED_SCRIPTS = {
+    "dist/orvex-driver.js", "utils/first.lua", "notes.lua.bak", "README",
+    "core/second.LUA", "lib/export.lua", "./lib/studio.lua", "core/../lib/export.lua",
+    "lib\\studio.lua", "@orvexorm/lib/studio.lua", "core/third.lua",
+}
+
+local mixed = newConsumerRuntime("mixed_consumer")
+mixed.GetNumResourceMetadata = function() return #MIXED_SCRIPTS end
+mixed.GetResourceMetadata = function(_, _, index) return MIXED_SCRIPTS[index + 1] end
+local readPaths, loadedChunks = {}, {}
+mixed.LoadResourceFile = function(_, path)
+    readPaths[#readPaths + 1] = path
+    return "-- stub library script"
+end
+mixed.load = function(source, chunkName, ...)
+    loadedChunks[#loadedChunks + 1] = chunkName
+    return load(source, chunkName, ...)
+end
+local okMixed, mixedErr = runImport(mixed)
+assert_eq(okMixed, true, "import runs with a mixed manifest: " .. tostring(mixedErr))
+assert_eq(table.concat(readPaths, ","), "utils/first.lua,core/third.lua",
+    "only .lua paths outside lib/ are read, in manifest order")
+assert_eq(table.concat(loadedChunks, ","), "@@orvexorm/utils/first.lua,@@orvexorm/core/third.lua",
+    "only .lua paths outside lib/ are passed to load()")
+for _, chunkName in ipairs(loadedChunks) do
+    assert_true(not chunkName:find("orvex-driver.js", 1, true), "dist/orvex-driver.js never reaches load()")
+end
 
 -- ─── Test: why the export path is limited ──────────────────────────
 

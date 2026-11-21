@@ -1,0 +1,55 @@
+// driver/tests/support/fivem-shim.ts
+// Minimal stand-in for the FiveM server globals used by the driver.
+
+export type RegisteredExport = (...args: unknown[]) => unknown;
+
+export type FiveMShim = {
+  readonly registered: Map<string, RegisteredExport>;
+  readonly scheduledTicks: string[];
+  setInvokingResource(resource: string | null): void;
+  /** Makes every later ScheduleResourceTick call throw this error. */
+  failResourceTick(error: Error): void;
+  uninstall(): void;
+};
+
+export const CURRENT_RESOURCE = "orvexorm";
+
+const SHIMMED_GLOBALS = ["exports", "GetCurrentResourceName", "GetInvokingResource", "ScheduleResourceTick"] as const;
+
+type GlobalBag = Record<string, unknown>;
+
+export function installFiveMShim(): FiveMShim {
+  const bag = globalThis as unknown as GlobalBag;
+  const previous = new Map(SHIMMED_GLOBALS.map((name) => [name, bag[name]]));
+  const registered = new Map<string, RegisteredExport>();
+  const scheduledTicks: string[] = [];
+  let invokingResource: string | null = null;
+  let tickError: Error | null = null;
+
+  bag.exports = (name: string, handler: RegisteredExport) => {
+    registered.set(name, handler);
+  };
+  bag.GetCurrentResourceName = () => CURRENT_RESOURCE;
+  bag.GetInvokingResource = () => invokingResource;
+  bag.ScheduleResourceTick = (resource: string) => {
+    if (tickError !== null) throw tickError;
+    scheduledTicks.push(resource);
+  };
+
+  return {
+    registered,
+    scheduledTicks,
+    setInvokingResource(resource) {
+      invokingResource = resource;
+    },
+    failResourceTick(error) {
+      tickError = error;
+    },
+    uninstall() {
+      for (const [name, value] of previous) {
+        if (value === undefined) delete bag[name];
+        else bag[name] = value;
+      }
+    },
+  };
+}
