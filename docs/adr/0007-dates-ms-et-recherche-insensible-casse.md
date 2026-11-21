@@ -1,0 +1,27 @@
+# 0007. Dates en millisecondes et recherches insensibles à la casse partout
+
+Statut : accepté (2026-11-21)
+
+## Contexte
+
+Avec oxmysql, `DATETIME`/`TIMESTAMP`/`DATE` arrivent en millisecondes (`new Date(str).getTime()`, donc en heure locale de Node), et `Serializer.decode` en dépend. Les collations MySQL/MariaDB par défaut sont insensibles à la casse (et aux accents) ; PostgreSQL est sensible à la casse. Le Lua écrit les horodatages en UTC (`utils/helpers.lua:51`) mais les relit en heure locale : incohérence déjà présente en 1.x.
+
+## Décision
+
+**Dates**
+- Le pilote renvoie toute date en millisecondes (nombre), sur les trois bases.
+- `DATETIME` et `timestamp` sans fuseau sont interprétés selon l'option `timezone`, `local` par défaut (compatible oxmysql) ; `timezone=utc` corrige l'écart pour qui l'active. `DATE` = minuit dans ce fuseau. `TIME` reste une chaîne.
+- Sur PG, `TimeZone` est envoyé au démarrage pour aligner le serveur.
+
+**Casse**
+- `LIKE`/`NOT LIKE` du builder → `ILIKE … ESCAPE '!'` sur PG ; la recherche texte du Studio passe par `CAST(col AS TEXT) ILIKE ?`.
+- Égalité (`=`, `!=`, `IN`) sur PG : `LOWER(col) = LOWER(?)` pour les colonnes déclarées `string` avec une valeur chaîne. Clés primaires et colonnes non texte restent en `=`.
+- Pour garder l'index et l'unicité au comportement MySQL, une colonne `string` indexée ou `unique` crée sur PG un index `(LOWER(col))` ; l'introspection signale les unicités sans `LOWER`.
+- MySQL/MariaDB : collation utf8mb4 du pilote (255 MySQL 8, 45 MariaDB), comportement inchangé.
+
+## Conséquences
+
+- Les scripts qui lisent les dates ne cassent pas.
+- Les tests vérifient un serveur dont `time_zone` diffère du fuseau de Node.
+- L'insensibilité aux accents reste propre à MySQL/MariaDB : écart documenté.
+- Les identifiants sensibles (licences, jetons) sont comparés sans casse : à documenter.

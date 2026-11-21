@@ -1,0 +1,515 @@
+# OrvexORM 2.0 : plan final
+
+Synthèse des trois plans candidats (« pilote d'abord », « couche Dialect d'abord », « livraison, risques en premier ») et des trois critiques (sécurité, runtime FiveM, faisabilité). Les 13 décisions de `plan-inputs/decisions-et-faits.md` restent telles quelles. Rien n'a été modifié dans le dépôt.
+
+Légende :
+- **[VÉRIFIÉ]** : constaté dans le dépôt ou dans les sources d'oxmysql du scratchpad ;
+- **[HYP]** : hypothèse à lever, avec le jalon qui la lève ;
+- **[PROPOSÉ]** : arbitrage de ce plan, hors des 13 décisions, à confirmer (voir §10).
+
+---
+
+## 1. En bref
+
+### Objectif
+
+OrvexORM 2.0 se connecte lui-même à la base, sans oxmysql ni mysql-async. Un petit pilote écrit en TypeScript, livré déjà construit dans le dépôt, parle directement les protocoles MySQL, MariaDB et PostgreSQL. Côté Lua, une couche « Dialect » produit le bon SQL pour chaque base. Le reste de l'ORM (modèles, builder, relations, migrations, Studio) fonctionne de la même façon sur les trois bases.
+
+### Ce qui change pour les utilisateurs
+
+- **Installation** : `ensure orvexorm` suffit. Plus besoin d'oxmysql pour OrvexORM (les autres ressources peuvent le garder). Il faut FXServer ≥ 12913 et Node 22. Les serveurs plus anciens restent sur la 1.x.
+- **Réglage** : une convar `orvex_connection_string` (repli sur `mysql_connection_string`). Le début de l'URL choisit la base : `mysql://`, `mariadb://`, `postgres://`.
+- **Sécurité** : une base sur une autre machine doit accepter TLS, sinon la connexion est refusée avec un message clair. Le certificat est vérifié par défaut ; un réglage permet d'accepter un certificat auto-signé.
+- **Nouveautés** : PostgreSQL, transactions interactives (lire, décider, écrire sur une même connexion), erreurs typées avec un code stable, durée de chaque requête, upsert avec cible de conflit.
+- **Ce qui ne change pas** : dates en millisecondes, `TINYINT(1)` relu en booléen, `ORM.transaction` et son retour `(success, partiallyCommitted, cause)`, `@orvexorm/lib/import.lua`.
+- **Ce qui casse** (détail au §8) : `update`/`delete` comptent les lignes trouvées, les erreurs sont levées au lieu de renvoyer `nil`, les paramètres nommés `@name` et les requêtes multiples sont refusés, BLOB relu en chaîne, toutes les ruptures déjà notées dans `## [Non publié]` du CHANGELOG.
+
+### Effort
+
+**95 à 135 jours de travail**, pour une personne. À plein temps, environ 5 à 7 mois ; à mi-temps, 9 à 13 mois. S'y ajoutent 2 à 3 semaines calendaires de bêta. Le plan « livraison » annonçait 60 à 88 jours : la CI multi-serveurs avec TLS, les deux décodeurs MySQL, le DDL et la réécriture des assertions de tests y étaient sous-estimés.
+
+---
+
+## 2. Architecture
+
+### 2.1 Schéma
+
+```
+ Ressource consommatrice (état Lua propre, chargé par lib/import.lua)
+ ┌──────────────────────────────────────────────────────────────────┐
+ │ Model / Builder / Relations / Migration / Transaction / Studio  │
+ │        │  SQL canonique en « ? », identifiants via le dialecte  │
+ │        ▼                                                         │
+ │ Dialect (database/dialects/mysql.lua | postgres.lua)             │
+ │   quoteId, limitOffset, upsert, likeClause, DDL, introspection   │
+ │        ▼                                                         │
+ │ Adapter:run(sql, params)  ── Logger.query, durée, cache          │
+ │        ▼                                                         │
+ │ database/driver.lua (OrvexDriver)                                │
+ │   ensureBindableParams (entiers > 2^53 → chaîne), n explicite,   │
+ │   chien de garde Lua (watchAwait), enveloppe → erreur typée      │
+ └────────┬─────────────────────────────────────────────────────────┘
+          │ exports.orvexorm:query(sql, params, n, opts)   [msgpack]
+          ▼
+ Ressource orvexorm, runtime Node 22 (dist/orvex-driver.js, CJS)
+ ┌──────────────────────────────────────────────────────────────────┐
+ │ fivem/bridge : ScheduleResourceTick + setImmediate, owner =      │
+ │   GetInvokingResource() lu à l'entrée, promesse jamais rejetée   │
+ │ driver : query / batch / begin / sessionQuery / commit /         │
+ │   rollback / info / stats / ping                                 │
+ │ protocol/placeholders : « ? » → « $n » (PostgreSQL uniquement)   │
+ │ pool (file bornée, maxWaiting, quotas) + sessions (épinglées)    │
+ │   ├── mysql/ (MySQL 8+, MariaDB 10.4+)                           │
+ │   └── postgres/ (PostgreSQL 14+)                                 │
+ │ transport : net / tls (politique TLS, contrôle remoteAddress)    │
+ └────────┬─────────────────────────────────────────────────────────┘
+          ▼
+   MySQL / MariaDB / PostgreSQL
+```
+
+### 2.2 Partage des rôles (arbitrages)
+
+| Question | Choix | Raison |
+|---|---|---|
+| Où réécrire `?` → `$n` ? | **Dans le pilote, et seulement là** [PROPOSÉ, ADR 0009] | Couvre le SQL du cœur, `ORM.raw`, Studio et les appels directs d'autres ressources. Un seul cache dans `orvexorm` au lieu d'un par ressource. Le lexer Lua reste, mais sert seulement à `writtenTables` et `sqlVerb`. |
+| Qui choisit le dialecte ? | Le Lua lit le schéma de l'URL dans la convar (synchrone), puis **vérifie** `info().dialect` du pilote à `ORM.ready()` | Le SQL se génère sans attendre la base, et une divergence (convar changée sans redémarrage) donne une erreur claire. |
+| MySQL ou MariaDB ? | Même dialecte DML ; la variante (`flavor`) vient du handshake et ne sert qu'au DDL | Un `mysql://` qui pointe sur MariaDB (XAMPP) fonctionne sans réglage. |
+| `affectedRows` | **Lignes trouvées** sur les 3 bases (`CLIENT_FOUND_ROWS`), `changedRows` exposé à part [PROPOSÉ] | Même comportement partout. `claimRecord` de la migration reste juste (il teste `> 0`) [VÉRIFIÉ]. La sonde du Studio disparaît. |
+| Booléens | `TINYINT(1)` et `BIT(1)` → booléen (comme oxmysql) [VÉRIFIÉ] | En Lua `0` est vrai : renvoyer un nombre casserait `if row.flag` en silence. |
+| Erreurs | Enveloppe `{ok, value \| error}`, jamais de rejet ; côté Lua, erreur table avec `__tostring` (ADR 0010) | Le sort d'une promesse rejetée à travers le pont n'est pas garanti ; le code d'erreur doit survivre. |
+| PostgreSQL : requêtes nommées ? | **Non en 2.0** : instruction sans nom envoyée d'un bloc (Parse/Bind/Describe/Execute/Sync) | Un seul aller-retour, et pas d'erreur `0A000 cached plan must not change result type` après une migration. |
+| MySQL : protocole | Requêtes préparées côté serveur pour toute requête avec paramètres (LRU ≤ 64 par connexion) ; texte (`COM_QUERY`) seulement sans paramètre | Jamais d'interpolation (règle CLAUDE.md). Décodage avec les métadonnées renvoyées par `EXECUTE`. Sur erreur 1615, nouvelle préparation, une fois, hors session. |
+
+### 2.3 Arborescence
+
+```
+driver/                          # TypeScript, outillé avec Bun uniquement
+  package.json                   # packageManager bun@1.4.4 ; devDeps : typescript, @types/node@22, @biomejs/biome
+  tsconfig.json, biome.json      # strict ; pas de top-level await (sortie CJS)
+  build.ts                       # Bun.build → ../dist/orvex-driver.js (CJS, non minifié, bannière garde Node 22 + version)
+  src/
+    index.ts                     # enregistre les exports de façon SYNCHRONE au chargement
+    fivem/  natives.d.ts bridge.ts params.ts (paramAt : tableau ou map indexée à 1) log.ts convars.ts
+    config/ connection-string.ts tls-policy.ts options.ts
+    transport/ socket.ts packet-reader.ts packet-writer.ts framing.ts
+    protocol/ types.ts errors.ts placeholders.ts lru.ts
+    mysql/  constants.ts handshake.ts auth/{native-password,caching-sha2,rsa,index}.ts
+            connection.ts binary-protocol.ts text-protocol.ts decode.ts ok-packet.ts
+    postgres/ constants.ts startup.ts auth/{scram-sha-256,md5}.ts connection.ts decode.ts command-tag.ts
+    pool/   pool.ts health.ts breaker.ts
+    session/ sessions.ts
+    driver.ts observe.ts
+  tests/ unit/ fixtures/ conformance/ integration/ support/fivem-shim.ts docker/
+dist/orvex-driver.js             # commité (ADR 0005), linguist-generated
+
+database/driver.lua              # OrvexDriver : pont Lua → exports, remplace database/mysql.lua
+database/result.lua              # forme de résultat normalisée (+ fromLegacy, transitoire)
+database/dialect.lua             # registre, choix par URL, Dialect.validate
+database/dialects/mysql.lua      # MySQL 8+ et MariaDB 10.4+
+database/dialects/postgres.lua   # PostgreSQL 14+
+database/adapter.lua             # porte adapter.dialect, Adapter:run
+utils/sql_lexer.lua              # lexer paramétré par dialecte (writtenTables, sqlVerb, quoteColumnList)
+```
+
+Ordre dans `fxmanifest.lua` : `dist/orvex-driver.js` d'abord, puis `utils/helpers.lua`, `utils/sql_lexer.lua`, … `database/result.lua`, `database/dialects/*.lua`, `database/dialect.lua`, `database/driver.lua`, `database/adapter.lua`, puis `core/`. Nouvelles globales dans `.luacheckrc` : `OrvexSqlLexer`, `OrvexResult`, `OrvexDialect`, `OrvexDialectMySQL`, `OrvexDialectPostgres`, `OrvexDriver` ; retrait de `MySQL` et `OrvexMySQLDriver`.
+
+### 2.4 Contrat du pont (exports de `orvexorm`)
+
+| Export | Arguments | Valeur si `ok` |
+|---|---|---|
+| `query` | `sql, params, n, opts?` (`columns`, `insertIdColumn`, `timeoutMs`) | `QueryResult` |
+| `batch` | `queries[{sql, params, n, insertIdColumn?}], opts?` | `{ results }`, atomique ; `error.index` en cas d'échec |
+| `begin` | `opts?` (`isolation`, `readOnly`, `timeoutMs`) | `{ sessionId }` (`crypto.randomUUID()`) |
+| `sessionQuery` | `sessionId, sql, params, n, opts?` | `QueryResult` |
+| `commit` | `sessionId` | `{}` |
+| `rollback` | `sessionId` | `{ alreadyClosed }` (idempotent) |
+| `info` | — | `{ version, dialect, flavor, serverVersion, ready, tls }` (sans hôte ni identifiants) |
+| `stats` | — | pool, sessions (par ressource), compteurs, erreurs par code (sans SQL ni params) |
+| `ping` | — | `{ latencyMs }` |
+
+```ts
+type QueryResult = {
+  rows: Row[];                 // NULL = clé absente côté Lua
+  columns?: string[];          // si opts.columns (Studio)
+  affectedRows: number;        // lignes trouvées, 3 bases
+  changedRows: number | null;  // MySQL/MariaDB ; null sur PG
+  insertId: number | string | null; // MySQL si > 0 ; PG via rows[0][insertIdColumn]
+  warnings: number;
+  durationMs: number; waitMs: number;
+};
+type Envelope<T> = { ok: true; value: T } | { ok: false; error: WireError };
+type WireError = { code: ErrorCode; message: string; dbMessage?: string; retryable: boolean;
+                   sqlState?: string; dbCode?: number; constraint?: string; index?: number };
+```
+
+- `message` ne contient jamais de valeur (« duplicate value on constraint users_email_key ») ; le texte brut du serveur va dans `dbMessage`, jamais journalisé hors mode debug et jamais renvoyé au navigateur par le Studio. Le champ `D` (detail) de PG n'est pas transmis.
+- `owner = GetInvokingResource() || GetCurrentResourceName()`, lu de façon synchrone à l'entrée de l'export, jamais après un `await`.
+- Paramètres : `readParams(raw, n)` est la seule entrée ; il vérifie toute la table contre `n` (au plus 65535, la limite de placeholders de MySQL) puis lit chaque valeur avec `paramAt(raw, i)`, interne au module. Il accepte un tableau ou une map indexée à partir de 1 ; clé hors de `1..n`, `n` invalide ou table imbriquée → `PARAMS_INVALID`. À revoir avec le tableau de S1 (NaN, Infinity, entiers ≥ 2^53). `BindValue = string | number | bigint | boolean | null | Buffer`.
+- La partie synchrone de chaque export est dans un `try` : aucun `throw` ne traverse le pont.
+
+Codes d'erreur stables : `CONFIG_MISSING`, `CONFIG_INVALID`, `CONNECT_FAILED`, `CONNECT_TIMEOUT`, `TLS_REQUIRED`, `TLS_UNAVAILABLE`, `TLS_CERT_INVALID`, `AUTH_FAILED`, `AUTH_UNSUPPORTED`, `RUNTIME_UNSUPPORTED`, `POOL_TIMEOUT`, `POOL_BUSY`, `POOL_CLOSED`, `CONNECTION_LOST`, `QUERY_TIMEOUT`, `RESULT_TOO_LARGE`, `PROTOCOL_ERROR`, `PARAMS_INVALID`, `STATEMENT_UNSUPPORTED`, `SESSION_NOT_FOUND`, `SESSION_EXPIRED`, `SESSION_BUSY`, `SESSION_FOREIGN`, `TX_ABORTED`, `COMMIT_UNKNOWN`, et les codes SQL `UNIQUE_VIOLATION`, `FOREIGN_KEY_VIOLATION`, `NOT_NULL_VIOLATION`, `CHECK_VIOLATION`, `DATA_TOO_LONG`, `OUT_OF_RANGE`, `INVALID_VALUE`, `DEADLOCK`, `SERIALIZATION_FAILURE`, `LOCK_TIMEOUT`, `SYNTAX_ERROR`, `UNDEFINED_TABLE`, `UNDEFINED_COLUMN`, `DUPLICATE_OBJECT`, `PERMISSION_DENIED`, `DB_ERROR` (table de correspondance errno/SQLSTATE reprise du plan « pilote d'abord » §7.4 ; errnos MariaDB 4025 et MySQL 3572 [HYP], levés en J3). Côté Lua seulement : `DRIVER_UNRESPONSIVE`, `DRIVER_NOT_LOADED`, `THREAD_REQUIRED`.
+
+### 2.5 Côté Lua : `database/driver.lua`
+
+- Garde le contrat `OrvexDriver` (`execute`, `scalar`, `transaction`) pour que `Adapter` change peu, et ajoute `run` (résultat complet) et les fonctions de session.
+- `transaction(queries)` passe par `batch` : toujours atomique, donc `partiallyCommitted = false` ; `cause = "query N failed: CODE: message"`.
+- Chaque appel passe par `runYielding` (message `THREAD_REQUIRED` conservé ; le commentaire est corrigé : un export JS cède **toujours** la main).
+- **Chien de garde conservé** : on reprend `pendingAwaits` / `watchAwait` de `database/mysql.lua:154-216` [VÉRIFIÉ]. Échéance : `queryTimeout + acquireTimeout + 5 s` (ou `transactionTimeout + 5 s` en session) → `DRIVER_UNRESPONSIVE`.
+- « No such export » intercepté → `DRIVER_NOT_LOADED` avec la marche à suivre (Node 22, artefact ≥ 12913, console).
+- `exports.orvexorm` relu à chaque appel, jamais mis en cache dans une locale (FiveM l'invalide au redémarrage).
+- `ensureBindableParams` convertit en chaîne tout entier Lua hors de ±2^53 (identifiants Discord, Steam64).
+- Erreur levée : table `{ code, message, dbMessage?, sqlState?, constraint?, retryable }` avec `__tostring` → `"[OrvexORM] CODE: message"`. `OrvexDriver.isQueryTimeout(err)` et `OrvexDriver.errorCode(err)` restent disponibles ; le texte de timeout reste `"query timed out after N ms: <80 caractères>"` (`core/migration.lua:176,204` en dépend [VÉRIFIÉ]).
+- `COMMIT_UNKNOWN` est levé, pas renvoyé en `false` ; `Transaction:commit` invalide le cache avant de relever.
+- Nouveau : `ORM.ready(timeoutMs)` (attend `info().ready`, vérifie le dialecte, met en cache `serverInfo` pour les migrations) et `ORM.dialect()`.
+
+### 2.6 Couche Dialect (côté Lua)
+
+Un dialecte est une table de fonctions pures. API reprise du plan « Dialect d'abord » §4, avec ces corrections :
+
+- `quoteId`, `quoteColumnList` ; `quoteLiteral` PG en `E'…'` (échappe `\` et `'`, indépendant de `standard_conforming_strings`).
+- `limitOffset`, `orderNulls` (PG : `NULLS FIRST` en ASC, `NULLS LAST` en DESC pour reproduire MySQL).
+- `returningClause(pk)`, `readInsertId(result, pk)` ; `insertId = 0` traité comme `nil` sur les deux moteurs [PROPOSÉ].
+- `upsert(t, keys, valuesSql, updateKeys, conflictKeys)` (ADR 0008).
+- `likeClause` (PG : `ILIKE … ESCAPE '!'`), `stringEquals` (PG : `LOWER(col) = LOWER(?)` sur les colonnes déclarées `string` avec une valeur chaîne ; ADR 0007).
+- `normalizeBoolParam` : `0/1` → booléen avant le bind (PG refuse `boolean = integer`).
+- `castParam(type)` : PG émet `CAST(? AS <type>)` quand le type déclaré est connu et que le serveur ne peut pas l'inférer (`? IS NULL`, `SELECT ?`, `COALESCE(?, …)`), pour éviter `42P18`.
+- `ddl` : rend des **descriptions de colonnes** (`OrvexColumnSpec`) en SQL ; `createTable` renvoie `string[]` (index séparés sur PG). Correspondances du plan « Dialect » §4.8 : `IDENTITY BY DEFAULT`, `BOOLEAN`, `JSONB`, `ENUM` → `VARCHAR + CHECK`, noms d'index `<table>_<cols>_idx` sur PG, colonne `string` `unique` → `CREATE UNIQUE INDEX … (LOWER(col))` sur PG.
+- MariaDB < 10.5.2 : pas d'instruction différée. La migration (déjà dans un thread) lit `information_schema.COLUMNS`, puis passe la définition au dialecte, qui produit `CHANGE COLUMN`.
+- `introspect` : forme normalisée `OrvexColumnInfo` (`name`, `rawType`, `type`, `nullable`, `default`, `primary`, `autoIncrement`, `enumValues`) par `information_schema` avec nom de table **lié** (fin de ``DESCRIBE `t` `` construit par concaténation).
+- `tracking` : table de suivi des migrations par dialecte.
+- `capabilities` : `returning`, `updateDeleteLimit`, `transactionalDDL`, `statementErrorAbortsTransaction`, `upsertConflictTarget`.
+
+`Query.writtenTables` et `utils/cache.lua` : motif d'identifiant élargi à `` [%w_$`"%.]+ ``, `bareTableName` retire `` ` `` et `"`. Test d'invalidation par dialecte obligatoire (sinon le cache sert des données périmées en silence sur PG).
+
+Paramètres nommés `@name` : refusés avec une erreur qui renvoie au guide [PROPOSÉ].
+
+---
+
+## 3. Pilote : choix techniques
+
+### 3.1 Connexion et TLS (ADR 0003, 0004)
+
+- Formats : URL (`mysql`, `mariadb`, `postgres`, `postgresql`, identifiants en encodage pourcent, IPv6 entre crochets, socket via `?socketPath=` ou `host=/…`) et forme clé=valeur d'oxmysql avec ses alias. Options inconnues (`multipleStatements`, `charset`, `namedPlaceholders`) ignorées avec un avertissement.
+- Messages d'erreur de configuration : position et clé, jamais la valeur. Mot de passe gardé dans une closure, jamais attaché à une erreur ni à un objet journalisable.
+- `Logger.sanitize` (`utils/logger.lua:18` ne masque que `mysql://` [VÉRIFIÉ]) étendu à tout `scheme://user:pass@`, `pwd=`, `pass=` ; la chaîne brute ne passe jamais par un journal.
+- Local = `localhost`, `127.0.0.1`, `::1` ou socket, après normalisation (minuscules, point final retiré, littéraux IP canoniques via `net.isIP`). `0.0.0.0`, `127.1`, `::ffff:127.0.0.1` sont distants. Pour `localhost`, `lookup` personnalisé limité à la boucle locale ; après `connect`, `socket.remoteAddress` doit être une adresse de boucle locale **avant tout envoi d'identifiants**, sinon `TLS_REQUIRED`.
+- Table `sslmode` (noms PG et alias MySQL) reprise du plan « pilote d'abord » §3.3 : distant + absent → `verify-full` ; `require` → chiffré sans vérification (auto-signé) ; `disable/allow/prefer` en distant → `TLS_REQUIRED`. `sslrootcert` relatif à la ressource, `..` refusé. On recommande `sslrootcert` + `verify-ca` plutôt que `require` pour l'auto-signé. `minVersion: 'TLSv1.2'` ; pas de `servername` quand l'hôte est une IP.
+- Après la réponse au SSLRequest (PG `S`, MySQL après l'envoi), tout octet déjà présent dans le tampon en clair → `PROTOCOL_ERROR` et destruction.
+- Avertissement journalisé (une fois) pour une connexion en `no-verify`.
+
+### 3.2 MySQL et MariaDB
+
+- Capabilities annoncées : `PROTOCOL_41`, `SECURE_CONNECTION`, `PLUGIN_AUTH`, `PLUGIN_AUTH_LENENC_DATA`, `CONNECT_WITH_DB`, `TRANSACTIONS`, `DEPRECATE_EOF` (exigé), `FOUND_ROWS`, `SSL` selon la politique. **Jamais** : `MULTI_STATEMENTS`, `MULTI_RESULTS`, `LOCAL_FILES`, `COMPRESS`, `ZSTD`, `SESSION_TRACK`, `QUERY_ATTRIBUTES`, `OPTIONAL_RESULTSET_METADATA`, extensions MariaDB. Un test vérifie le masque envoyé.
+- Une demande `0xFB LOCAL INFILE` du serveur → paquet vide puis `PROTOCOL_ERROR`, sans ouvrir de fichier.
+- Collation utf8mb4 (255 sur MySQL 8, 45 sur MariaDB). Isolation `READ COMMITTED` appliquée à l'initialisation de chaque connexion du pool, réglable par `orvex_transaction_isolation_level` (repli `mysql_transaction_isolation_level`, lue par oxmysql [VÉRIFIÉ]).
+- Auth 2.0 : `mysql_native_password`, `caching_sha2_password` (fast ; full en clair sur TLS vérifié ou socket ; full RSA OAEP en local TCP seulement), `AuthSwitchRequest`. Reportés : `sha256_password`, `mysql_clear_password`, `client_ed25519`, `parsec` → `AUTH_UNSUPPORTED` avec l'astuce `ALTER USER … IDENTIFIED VIA mysql_native_password`.
+- Paquets ≥ 16 Mo découpés et réassemblés dans les deux sens ; `maxPacketBytes` 64 Mo ; jamais d'allocation d'après une longueur annoncée avant réception.
+- Commandes : `COM_QUERY`, `COM_STMT_PREPARE/EXECUTE/CLOSE`, `COM_PING`, `COM_QUIT` ; `COM_RESET_CONNECTION` seulement après une session avortée, puis vidage du cache de requêtes préparées.
+- Binds : entier sûr → `LONGLONG`, `bigint` → `LONGLONG` exact, non entier → `DOUBLE`, booléen → `TINY`, chaîne → `VAR_STRING`, Buffer → `BLOB`, `NaN`/`Infinity` → `PARAMS_INVALID`. Avec paramètres et non préparable → `STATEMENT_UNSUPPORTED` (jamais d'échappement côté client).
+- Option d'optimisation en J12 si le banc l'exige : envoi enchaîné PREPARE + EXECUTE (id `0xFFFFFFFF`) sur MariaDB [HYP].
+
+### 3.3 PostgreSQL
+
+- StartupMessage : `user`, `database`, `client_encoding=UTF8`, `DateStyle=ISO`, `TimeZone`, `application_name=orvexorm`, `extra_float_digits=3`, `standard_conforming_strings=on`, et via `options=-c` : `statement_timeout`, `idle_in_transaction_session_timeout`, `lock_timeout`. Si un `ParameterStatus` contredit `standard_conforming_strings` ou l'encodage → connexion refusée.
+- Auth : SCRAM-SHA-256 avec `crypto.pbkdf2` **asynchrone**, itérations bornées (4 096 à 1 000 000), nonce serveur préfixé par le nonce client, signature comparée par `timingSafeEqual`, `SaltedPassword` mis en cache ; md5 ; cleartext refusé sauf `allowCleartextPassword=true` sur TLS. Pas de `-PLUS`, GSS, SSPI.
+- Requêtes : instruction sans nom, paramètres en texte (OID 0) sauf `bytea` en binaire, résultats en texte. `NoticeResponse`, `ParameterStatus`, `NotificationResponse` absorbés dans tout état. `CopyIn/OutResponse` inattendu → `CopyFail` puis erreur. Pas de protocole simple avec du SQL utilisateur.
+- `affectedRows` depuis le CommandTag ; `insertId` via `RETURNING` ajouté par le dialecte et `opts.insertIdColumn`.
+- `txStatus` lu à chaque `ReadyForQuery` ; annulation par `CancelRequest` (avec SSLRequest si TLS).
+
+### 3.4 Types renvoyés
+
+| MySQL / MariaDB | PostgreSQL | Valeur Lua |
+|---|---|---|
+| TINY/SHORT/INT24/LONG/YEAR | int2/int4 | nombre |
+| LONGLONG | int8 | nombre si ≤ 2^53, sinon chaîne |
+| TINYINT(1), BIT(1) | bool | booléen |
+| FLOAT/DOUBLE | float4/float8 | nombre |
+| DECIMAL | numeric | chaîne [HYP : compat mysql2, vérifiée en J3] |
+| DATETIME/TIMESTAMP/DATE | timestamp/timestamptz/date | ms (ADR 0007), fuseau `timezone` (défaut `local`) |
+| TIME | time | chaîne |
+| JSON / LONGTEXT | json/jsonb | chaîne (le Lua décode) |
+| texte, ENUM, SET | text/varchar/uuid | chaîne |
+| BLOB binaire | bytea | chaîne Lua [PROPOSÉ ; oxmysql renvoyait un tableau d'octets] |
+| NULL | NULL | absent |
+
+Décodage directement en valeurs transportables (pas de passe `toWire` sur le chemin chaud ; `toWire` sert d'assertion en test et en debug). Écriture binaire depuis Lua : `ORM.binary(s)` envoie un marqueur que le pilote décode en Buffer [PROPOSÉ, dépend du spike S1 qui confirme que les octets non UTF-8 sont abîmés].
+
+### 3.5 Pool, démarrage, arrêt
+
+- Pool : `poolSize` 10 par défaut [PROPOSÉ], création à la demande et une par une, file FIFO bornée (`maxWaiting`, au-delà `POOL_BUSY`), `acquireTimeoutMs`, ping après 30 s d'inactivité, éviction des inactives, `setNoDelay(true)`, `setKeepAlive(true, 30000)`. Pas de renvoi automatique après `CONNECTION_LOST`.
+- **Démarrage** : enregistrement des exports synchrone ; une connexion de préchauffage ; tant que la première connexion n'a pas réussi, les requêtes attendent jusqu'à `orvex_boot_wait_ms` (60 s). Ensuite, **disjoncteur** : après N échecs consécutifs, échec immédiat `CONNECT_FAILED` jusqu'à la tentative suivante. Recul avec jitter ; sur `AUTH_FAILED` ou `TLS_*`, recul long (≥ 5 min) pour ne pas déclencher `max_connect_errors`. Un seul journal par changement d'état.
+- **Arrêt** (`onResourceStop` de `orvexorm`) : **synchrone**. `clearTimeout`/`clearInterval` de tous les timers, COM_QUIT/Terminate sans attente, `socket.destroy()` partout. Le serveur annule lui-même les transactions des connexions fermées. Arrêt d'une ressource **consommatrice** : ROLLBACK de ses sessions.
+- Erreurs : `socket.on('error')` posé avant `connect` sur toutes les sockets (principale, TLS, annexes) ; chaque handler `data` dans un `try` qui détruit la connexion ; jamais de `process.on('uncaughtException')`.
+- Natives appelées depuis un callback socket ou un timer : toujours via `setImmediate`.
+
+### 3.6 Timeouts et annulation
+
+- `orvex_query_timeout` (60 000 ms, 0 = désactivé, convar seulement). `opts.timeoutMs` plafonné, `0` interdit via `opts`.
+- À l'échéance : `QUERY_TIMEOUT` immédiat ; annulation par `KILL QUERY` sur **une seule** connexion annexe réutilisée (file bornée, au-delà : destruction de la connexion d'origine) ou `CancelRequest` ; état `cancelling` qui interdit le retour au pool et compte la connexion comme occupée ; attente de la fin au plus 5 s, sinon destruction.
+
+### 3.7 Limites mémoire et event loop
+
+- `maxRows` (50 000 par défaut, `RESULT_TOO_LARGE` au-delà) et `maxResultBytes`, avertissement au-delà de 10 000 lignes. Dès J4.
+- Cible : lag de l'event loop p99 < 5 ms et max < 50 ms sous charge, mesuré aussi **pendant la résolution** (encodage msgpack) des gros résultats.
+
+---
+
+## 4. Jalons
+
+Effort en jours de travail concentrés, une personne. Deux pistes : **A** (pilote) et **B** (cœur Lua). B0 à B2 avancent sans pilote ni serveur ; la bascule J9 réunit les deux.
+
+| # | Jalon | Piste | Effort | Dépend de |
+|---|---|---|---|---|
+| J0 | Outillage, garde-fous de chargement, spike du pont S1 | A | 4–6 j | — |
+| J1 | Configuration et politique TLS | A | 3–5 j | J0 |
+| J2 | MySQL/MariaDB : transport, handshake, auth (spike S2) | A | 7–10 j | J1 |
+| J3 | MySQL/MariaDB : requêtes, types, erreurs, timeouts | A | 9–13 j | J2 |
+| J4 | Pool, exports, `database/driver.lua`, démarrage et arrêt | A | 7–10 j | J3 |
+| J5 | PostgreSQL complet (spike S3) | A | 9–13 j | J2 (pool de J4 pour la fin) |
+| J6 | Filet Lua, lexer, Dialect, Result (B0) | B | 5–8 j | — |
+| J7 | Dialectes dans le cœur : requêtes, builder, écritures, upsert, casse (B1) | B | 12–14 j | J6 |
+| J8 | DDL, migrations, introspection (B2) | B | 8–11 j | J7 |
+| J9 | Bascule : suppression d'oxmysql/mysql-async | A+B | 3–5 j | J4, J7 |
+| J10 | Transactions interactives (spike S5) | A+B | 6–8 j | J9 |
+| J11 | Studio multi-dialecte et durcissement Studio | B | 3–5 j | J8, J9 |
+| J12 | Durcissement, observabilité, CI complète, bancs | A | 6–8 j | J5, J10 |
+| J13 | Docs FR/EN, guide de migration, types LuaLS, CHANGELOG | — | 7–10 j | J11 |
+| J14 | RC, bêta, release 2.0.0 | — | 3–4 j + 2–3 semaines de bêta | J12, J13 |
+| — | Infrastructure CI Docker/TLS (répartie sur J2, J5, J12) | A | 3–5 j | — |
+| | **Total** | | **95–135 j** | |
+
+Chemin critique : J0 → J1 → J2 → J3 → J4 → J9 → J10 → J12 → J14. J5 (PostgreSQL) doit être fini avant la fin de J8, sinon les goldens PG ne peuvent pas être rejoués contre un vrai serveur (décision 3 : pas de report de PG).
+
+### J0 : outillage, garde-fous, spike du pont (4–6 j)
+
+- `driver/` avec Bun, tsconfig strict, Biome, `build.ts` → `dist/orvex-driver.js` (CJS, `target node22`, non minifié, version lue dans `fxmanifest.lua:6`). Bannière ES5 : si `process.versions.node < 22`, enregistrement d'exports qui répondent `RUNTIME_UNSUPPORTED`.
+- `fxmanifest.lua` : `node_version '22'`, `dependencies { '/server:12913' }` (syntaxe vérifiée dans le manifeste d'oxmysql), `dist/orvex-driver.js` en tête, version `2.0.0-dev`, description sans oxmysql.
+- **`lib/import.lua` : `isLibraryScript` n'accepte que les `.lua`** (aujourd'hui tout chemin hors `lib/` est exécuté par `load()`, `.js` compris [VÉRIFIÉ]). Test dans `tests/test_core_import.lua`.
+- `release.yml` : copie de `dist/`, motif `(lua|html|json|sql|js)`, `test -f dist/orvex-driver.js`, appel de `driver.yml` en `workflow_call`.
+- `driver.yml` : `bun ci`, `tsc --noEmit`, Biome, `bun test tests/unit`, `bun run build && git diff --exit-code dist/`, contrôle que le bundle ne contient ni `require("mysql2")` ni `require("pg")`.
+- **Spike S1** (FXServer local, ≥ 12913) : ressource JS `echo/delayed/fail/big` et sonde Lua. Matrice : `{}` vide, table à trous (tableau ou map ?), `math.maxinteger` et 2^53+1 (bigint ou nombre arrondi ?), `-0.0`, `NaN`, `inf`, chaîne non UTF-8 et `\0`, `ORM.NULL`, `Date`, `BigInt`, `Buffer`, `undefined`, 50 000 lignes ; promesse rejetée ; `GetInvokingResource()` depuis une autre ressource et depuis `orvexorm` ; `restart orvexorm` pendant un `Citizen.Await` (les dépendantes s'arrêtent-elles ?) ; handler `onResourceStop` qui `await` ; `console.log` depuis un callback socket ; latence comparée à un export `echo` équivalent dans les mêmes conditions.
+- ✅ Critères :
+  - `ensure orvexorm` affiche la version ; un consommateur via `import.lua` appelle `exports.orvexorm:ping()` dans un thread et reçoit `{ok=true}` ;
+  - CI Lua et pilote vertes, bundle reproductible (deux builds identiques) ;
+  - tableau « envoyé / reçu » de S1 rempli, `params.ts` et les conversions écrits à partir des cas observés ;
+  - latence du pont au plus égale à un export `echo` équivalent (critère relatif, pas de seuil absolu).
+
+### J1 : configuration et TLS (3–5 j)
+
+- `connection-string.ts`, `tls-policy.ts`, `options.ts`, `convars.ts` ; extension de `Logger.sanitize`.
+- ✅ Critères : ≥ 40 cas en table (4 schémas, clé=valeur et alias, IPv6, pourcent, sockets, options inconnues) ; toutes les lignes de la table `sslmode` ; formes ambiguës de l'hôte (`localhost.`, `127.1`, `0.0.0.0`, `::ffff:127.0.0.1`) classées distantes ; test sentinelle : le mot de passe n'apparaît dans aucun message ni journal ; couverture ≥ 90 % sur `config/`.
+
+### J2 : MySQL/MariaDB, connexion et auth (7–10 j)
+
+- Framing, lecteur/écrivain de paquets, mise à niveau TLS, rejet des octets en clair après SSLRequest, `native_password`, `caching_sha2` (fast, full TLS, full RSA local), AuthSwitch, refus des plugins reportés, contrôle `remoteAddress`.
+- Faux serveur (`tests/unit/fake-server.ts`) : trame tronquée, séquence fausse, plugin inconnu, serveur muet, coupure TLS, `0xFB LOCAL INFILE`.
+- ✅ Critères : connexion sur mysql:8.0, mysql:8.4, mariadb:10.4, mariadb:11.4, en local en clair et en distant TLS (IP du conteneur sur le bridge) ; serveur sans TLS vu comme distant → `TLS_UNAVAILABLE` ; auto-signé en `verify-full` → `TLS_CERT_INVALID`, accepté en `require` et en `verify-ca` + `sslrootcert` ; mauvais mot de passe → `AUTH_FAILED` ; `localhost` résolu ailleurs (via un `lookup` de test) → `TLS_REQUIRED` avant tout envoi ; découpage des fixtures à chaque octet ; masque de capabilities vérifié.
+
+### J3 : MySQL/MariaDB, requêtes (9–13 j)
+
+- Requêtes préparées et LRU ≤ 64, ré-préparation sur 1615, décodage avec les métadonnées d'`EXECUTE`, repli texte sans paramètre, binds, décodeurs binaire et texte, paquet OK (`affectedRows`, `changedRows`, `insertId` 64 bits), mapping d'erreurs, `KILL QUERY`, `maxRows`/`maxResultBytes`.
+- ✅ Critères : suite `tests/conformance/` verte sur les 4 serveurs MySQL/MariaDB, avec comparaison **sémantique par type** (pas octet pour octet) : valeurs limites (2^53±1, NULL, emoji 4 octets, dates au changement d'heure, BLOB 0x00–0xFF), `TINYINT(1)` = booléen et `if row.flag` faux pour 0, chaque code d'erreur provoqué ; `SELECT SLEEP(5)` avec délai 500 ms annulé côté serveur (`SHOW PROCESSLIST` vide) et connexion réutilisable ; `SELECT 1; SELECT 2` refusé ; `ALTER TABLE` puis `SELECT *` en cache renvoie les nouvelles colonnes ; `time_zone` serveur `+00:00` avec Node en `Europe/Paris` testé.
+
+### J4 : pool, exports et contrat Lua (7–10 j)
+
+- `pool/` (dont `breaker.ts`), `driver.ts`, `fivem/bridge.ts`, exports `query`, `batch`, `info`, `stats`, `ping` ; démarrage (attente de boot, disjoncteur) et arrêt synchrone.
+- `database/driver.lua` (§2.5), chien de garde, `ORM.ready()`, conversion des entiers > 2^53.
+- Nouveau mock `tests/support/driver_mock.lua` (simule `exports.orvexorm` avec enveloppes ; `Mock.log`, `Mock.results[n]`, `Mock.txLog` gardent leur forme ; `Mock.serverInfo` réglable).
+- ✅ Critères :
+  - sur un vrai FXServer : 10 threads × 1 000 requêtes, `stats().pool` revient au repos, lag p99 < 5 ms, max < 50 ms ;
+  - `tests/benchmark.lua` au plus 10 % plus lent qu'oxmysql, en local **et** avec 20 ms de latence simulée (`tc netem`) ;
+  - `batch` : erreur à la 3e requête → `error.index = 3`, rien écrit ;
+  - 20 `restart orvexorm` d'affilée : `SHOW PROCESSLIST` revient au niveau de départ ;
+  - `orvexorm` arrêté pendant un Await : le thread consommateur reçoit `DRIVER_UNRESPONSIVE` au lieu de rester bloqué ;
+  - base démarrée 30 s après `orvexorm` : les migrations du consommateur passent grâce à l'attente de boot.
+
+### J5 : PostgreSQL (9–13 j)
+
+- `startup.ts`, SCRAM (vecteurs RFC 7677), md5, protocole étendu sans nom, `placeholders.ts`, décodage par OID, CommandTag, `CancelRequest`, mapping SQLSTATE, paramètres de session de sécurité.
+- Lexer `?` → `$n` : ignore `'…'`, `E'…'`, `"…"`, `$tag$…$tag$`, `--`, `/* */` imbriqués ; `??` → `?` littéral ; SQL déjà en `$n` sans `?` → inchangé ; mélange → `PARAMS_INVALID` ; nombre de `?` ≠ `n` → `PARAMS_INVALID`.
+- ✅ Critères : conformance verte sur postgres:14 et :17, local et TLS ; ≥ 30 cas de lexer plus fuzz à graine fixe ; signature SCRAM falsifiée → `AUTH_FAILED` ; `i = 2^31` → `AUTH_FAILED` sans bloquer la loop ; octets injectés après `S` → `PROTOCOL_ERROR` ; `42P18` couvert (`SELECT ?`, `? IS NULL`, `COALESCE(?, col)`) ; `standard_conforming_strings=off` côté rôle → connexion refusée.
+
+### J6 : filet Lua, lexer, Dialect, Result (5–8 j)
+
+- Installer Lua 5.4 et luacheck 1.2.0 ; `tests/tools/capture_sql.lua` et référence `sql_baseline.txt` (SQL MySQL émis par toutes les suites).
+- `utils/sql_lexer.lua` (règles MySQL : `\'`, `#`, `/*! */` compté comme du code) ; `Helpers.sqlVerb`, `quoteColumnList`, `isReadStatement` lui délèguent.
+- `database/dialect.lua`, `dialects/mysql.lua` (reproduit l'existant) et `dialects/postgres.lua` (tests écrits d'abord) ; `Dialect.validate`.
+- `database/result.lua`, `Adapter:run`, `adapter.dialect` ; `execute`/`scalar` enveloppent `run` via `Result.fromLegacy` (l'AutoDriver actuel continue de servir).
+- ✅ Critères : toutes les suites et `luacheck .` vertes ; diff de capture MySQL vide (sauf le cas `\'`, corrigé et testé).
+
+### J7 : dialectes dans le cœur (12–14 j)
+
+Ordre : `quoteId` partout (Query via `Query.with(d)`, Builder via `self._dialect`, Model via `ctx.Q`, Transaction, Relations) ; `writtenTables` et cache par dialecte ; `limitOffset`, `orderNulls` ; booléens ; `RETURNING`/`insertId` ; upsert et `conflict` ; `ILIKE` et égalité insensible à la casse ; `castParam` ; `Logger.query` déplacé dans `Adapter:run` (SQL canonique, params via `sanitize`, durée).
+
+- ✅ Critères : diff de capture MySQL vide à chaque commit (sauf changement voulu, noté dans le commit) ; goldens JSON `tests/golden/*.json` `{mysql, postgres, params}` pour `test_query`, `test_builder_sql`, `test_dialect` sous les deux dialectes ; test d'invalidation du cache avec `"ident"` et `schema.table` ; `tx:upsert` sans modèle sur PG sans `conflict` → erreur claire.
+
+### J8 : DDL, migrations, introspection (8–11 j)
+
+- `TableBuilder`/`Columns` produisent des `OrvexColumnSpec` ; `generateCreateSQL` → `string[]` ; `Model.sync` exécute chaque élément ; `CHANGE COLUMN` MariaDB < 10.5.2 ; index d'expression `LOWER` sur PG ; suivi des migrations ; `ORM.introspect` normalisé (`information_schema` lié ; clé composite signalée) ; `schema:raw({ mysql = …, postgres = … })`.
+- ✅ Critères : goldens `ddl`, `introspect`, `tracking` ; migration complète `up` puis `down` sur MariaDB 10.4, MySQL 8.4 et PG 14 via le rejeu du corpus (§6.3).
+
+### J9 : bascule (3–5 j)
+
+- Suppression de `database/mysql.lua`, de la globale `MySQL`, des suites `test_driver_oxmysql*.lua` et `test_driver_mysql_async.lua`, de `Result.fromLegacy`, `Helpers.quoteId`, `Helpers.placeholders` et du filet de capture (remplacé par les goldens). `core/orm.lua` : `Adapter.new(OrvexDriver.new())`. `fivem_mock` branché sur `driver_mock`.
+- ✅ Critères : suites vertes **sans changer une assertion SQL MySQL** hors changements documentés ; critères runtime de J4 rejoués avec l'ORM complet ; CI Lua à deux dialectes.
+
+### J10 : transactions interactives (6–8 j)
+
+- Pilote : `sessions.ts` (ADR 0006) ; Lua : API `ORM.interactive(fn, opts)` [PROPOSÉ, nom à valider] et `tx:query`, `tx:model(M)`, invalidation du cache après commit (`recordWrite`/`invalidateTouched`).
+- Spike S5 dans un vrai FXServer.
+- ✅ Critères (3 bases) : lire-décider-écrire puis commit visible ; rollback n'écrit rien ; expiration à 30 s → ROLLBACK serveur, `commit` → `SESSION_EXPIRED`, `rollback` → `alreadyClosed=true` ; autre ressource → `SESSION_FOREIGN` ; appel concurrent → `SESSION_BUSY` ; erreur → `TX_ABORTED` identique sur MySQL et PG ; `stop` d'une ressource consommatrice qui tient un verrou → verrou libéré en < 1 s ; quota par ressource atteint → `POOL_TIMEOUT` avec un message qui liste les sessions ouvertes et leurs ressources ; 10 000 scénarios aléatoires (commit, rollback, expiration, erreur, arrêt) → `pinned == 0`, `active == 0` ; deux sessions `SELECT … FOR UPDATE` se sérialisent.
+
+### J11 : Studio (3–5 j)
+
+- `lib/studio/api.lua` : `d:quoteId`, `SHOW TABLES`/`DESCRIBE` remplacés par l'introspection normalisée, `studio.html` adapté (sites `Field`/`Key`/`Extra`/`Null`), valeurs d'ENUM lues par le lexer.
+- **Clé primaire vérifiée côté serveur** : les colonnes de `body.pk` doivent correspondre exactement à la clé primaire introspectée, sinon `VALIDATION` (aujourd'hui `primaryKeyMatch`, `api.lua:197-212`, ne vérifie que la forme [VÉRIFIÉ]). Sur PG (pas de `LIMIT` dans `UPDATE`) : écriture dans une transaction, ROLLBACK si `affectedRows > 1`.
+- Erreurs renvoyées au navigateur : `code` et message générique seulement.
+- ✅ Critères : `test_studio.lua` sous les deux dialectes ; `pk` partiel refusé ; aucun `dbMessage` dans une réponse HTTP.
+
+### J12 : durcissement (6–8 j)
+
+- Journal des requêtes lentes (`orvex_slow_query_ms`, extrait de 80 caractères, sans params), `stats()` complet, fuzz du parseur (jamais d'exception non capturée), reprise après redémarrage du conteneur, `pbkdf2` en cache, matrice CI finale, job `node22-smoke` Linux **et Windows**.
+- ✅ Critères : redémarrage de la base sous charge → `CONNECTION_LOST` bornés puis reprise sans redémarrer la ressource ; 50 000 entrées de fuzz en CI, 1 million en nocturne ; recherche de sentinelle (mot de passe, params) négative dans tous les journaux ; couverture `bun test --coverage` ≥ 80 % sur `src/`.
+
+### J13 : documentation (7–10 j)
+
+Voir §7. ✅ Critères : `bun run check:i18n`, `typecheck`, `build` verts dans `docs/` ; `lib/types/orvexorm.d.lua` à jour (dialecte, `conflict`, sessions, `OrvexDbError`).
+
+### J14 : RC et release (3–4 j + bêta)
+
+- `2.0.0-rc.N` (`release.yml` gère déjà les préversions ; `build.ts` accepte la forme `-rc.N`). Soak de 24 h (50 requêtes/s, mélange lecture/écriture/sessions). Checklist manuelle (§6.5) sur MariaDB/XAMPP, MySQL 8 distant TLS, PostgreSQL, Linux et Windows. Testeurs : au moins un serveur par base.
+- Release selon CLAUDE.md : `version '2.0.0'`, rebuild de `dist/`, `## [2.0.0]`, commit `chore(release): 2.0.0` sur `main`, tag `v2.0.0`. Aucun push sans demande explicite.
+
+---
+
+## 5. Risques et parades
+
+| # | Risque | Prob. | Impact | Parade | Jalon |
+|---|---|---|---|---|---|
+| R1 | `lib/import.lua` exécute le `.js` dans chaque consommateur | Certaine sans action | Critique | Filtre `.lua` + test | J0 |
+| R2 | Pont : types perdus (trous, int64, binaire), rejet de promesse illisible | Moyenne | Critique | Spike S1, enveloppe, `paramAt`, entiers > 2^53 en chaîne, `ORM.binary` | J0, J4 |
+| R3 | Fuites au redémarrage ou thread Lua bloqué à vie | Moyenne | Élevé | Arrêt synchrone, chien de garde Lua, test des 20 redémarrages | J4 |
+| R4 | `caching_sha2` full auth sans TLS en local (MySQL 8 juste redémarré) | Moyenne | Critique | Chemin RSA OAEP obligatoire, testé en J2 | J2 |
+| R5 | Event loop partagée bloquée (gros résultats, pbkdf2, handshakes en rafale) | Moyenne | Élevé | `maxRows`/`maxResultBytes`, pbkdf2 async, connexions une par une, mesure loop | J3–J4 |
+| R6 | Dates décalées (fuseau DATETIME différent d'oxmysql ; écriture UTC `helpers.lua:51` vs lecture locale) | Élevée | Élevé | `timezone=local` par défaut, tests `time_zone` serveur ≠ Node, option `utc` documentée | J3 |
+| R7 | Cache mal invalidé sur PG (`writtenTables` et `"ident"`) | Élevée si oublié | Élevé | Motif élargi, tests par dialecte en tête de J7 | J7 |
+| R8 | « Local » contourné (DNS, formes d'adresse) → mot de passe hors TLS | Faible | Critique | Normalisation, `lookup` limité, contrôle `remoteAddress` | J1–J2 |
+| R9 | Débit inférieur à oxmysql (préparation = 2 allers-retours, LRU qui rate sur les `IN`) | Moyenne | Moyen | PG sans nom (1 aller-retour), mesure du taux de succès, paliers d'`IN`, enchaînement MariaDB | J4, J12 |
+| R10 | PG en retard alors que la 2.0 l'exige | Moyenne | Élevé | J5 démarre dès J2, en parallèle de J3/J4 | J5 |
+| R11 | Confusion de comptes sur PG (`LOWER` en lecture, unicité sensible à la casse) | Moyenne | Élevé | `UNIQUE (LOWER(col))` généré, introspection qui signale les unicités sans `LOWER`, doc | J8 |
+| R12 | Studio : mise à jour de masse sur PG sans `LIMIT` | Moyenne | Élevé | PK vérifiée côté serveur, contrôle `affectedRows ≤ 1` | J11 |
+| R13 | Contamination LGPL (code oxmysql recopié) | Faible | Élevé | Écrire depuis la doc officielle des protocoles, ne pas ouvrir oxmysql pendant l'écriture des modules équivalents | tous |
+| R14 | Pas de FXServer en CI | Certaine | Moyen | Shim FiveM sous Node, checklist manuelle, nocturne optionnel protégé | J12 |
+| R15 | Estimation dépassée | Moyenne | Moyen | Surface de protocole réduite (§3), fuzz lourd en nocturne, pas de critère « octet pour octet » | tous |
+
+---
+
+## 6. Tests et CI
+
+### 6.1 Lua (harness, mocks)
+
+- Les nouvelles suites utilisent `require("tests.support.harness")` et `T.finish()`. Ajout de `T.sql(actual, expected)` où `expected` est une chaîne ou `{ mysql = …, postgres = … }`.
+- `tests/support/dialects.lua` (`current()` lit `ORVEX_DIALECT`, `each(fn)`), `tests/support/driver_mock.lua`.
+- Suites de génération SQL pure (`test_query`, `test_builder_sql`, `test_migration_schema`, `test_dialect`) : sous les deux dialectes, comparaison exacte aux goldens. Suites de comportement : MySQL, plus des suites PG ciblées (`test_dialect_postgres.lua`, `test_dialect_mariadb.lua`). On évite de doubler la maintenance de 30 suites.
+- Nouvelles suites : `test_sql_lexer.lua` (corpus piégeux + fuzz à graine fixe), `test_driver_bridge.lua` (enveloppes, chien de garde, `DRIVER_NOT_LOADED`, entiers > 2^53).
+- Commande CI : `for d in mysql postgres; do for f in tests/test_*.lua; do ORVEX_DIALECT=$d lua "$f" || echo "FAIL $d $f"; done; done` (les suites non concernées ignorent `ORVEX_DIALECT`).
+
+### 6.2 Pilote (bun test)
+
+- Unitaires : parseurs, framing (découpage à chaque octet), SCRAM (RFC 7677), scramble native et caching_sha2, `isLocalHost`, `paramAt`, placeholders, décodeurs, sessions avec horloge simulée.
+- Faux serveur pour les trames hostiles.
+- Conformance : mêmes scénarios sur les 6 serveurs, égalité sémantique par type.
+- Intégration lancée sous **Node 22** contre `dist/orvex-driver.js` avec le shim FiveM (`node` sert de runtime, aucun npm).
+
+### 6.3 Rejeu du corpus SQL Lua sur de vrais serveurs
+
+`tests/support/sql_corpus.lua` (activé par `ORVEX_SQL_CORPUS=path`) écrit chaque entrée de `Mock.log` en JSON ligne. `driver/tests/integration/corpus.test.ts` l'exécute dans une transaction annulée sur un schéma de fixtures, pour chaque dialecte, y compris le SQL du Studio. Seul moyen de détecter une erreur de syntaxe PG produite par le cœur Lua.
+
+### 6.4 Workflows
+
+- `test.yml` : inchangé sur le fond, plus la passe `ORVEX_DIALECT=postgres`.
+- `driver.yml` (nouveau, `permissions: contents: read`, Actions épinglées par SHA complet avec version en commentaire) : `unit`, `bundle-fresh`, `node22-smoke` (ubuntu et windows), `integration` en matrice (mysql 8.0, 8.4, mariadb 10.4, 11.4, postgres 14, 17 ; images épinglées par digest dans `driver/tests/docker/images.env`). Les conteneurs sont lancés par `docker run` après génération d'une CA dans `$RUNNER_TEMP` ; les tests « distants » visent l'IP du conteneur sur le bridge. `timeout-minutes: 15`, `fail-fast: false`. `bundle-fresh` est un check obligatoire (l'auto-merge Dependabot en dépend).
+- `dependabot.yml` : écosystème `bun` sur `/driver` (cooldown 7, regroupement comme `/docs`).
+- Nocturne optionnel FXServer avec `CFX_LICENSE_KEY` : uniquement `schedule`/`workflow_dispatch` sur `main`, dans un environment protégé, jamais sur une PR de fork ni `pull_request_target`.
+
+### 6.5 Checklist manuelle FXServer (`tests/fivem/CHECKLIST.md`, à chaque RC)
+
+1. `ensure orvexorm` : version, dialecte, TLS ou non.
+2. Ressource exemple via `import.lua` : CRUD, relations, migrations, sessions.
+3. Base démarrée après `orvexorm`.
+4. Arrêt d'une ressource consommatrice en pleine session ; `restart orvexorm` pendant des Await.
+5. Studio : lecture et édition sur MariaDB et PG.
+6. Distant TLS : auto-signé refusé, accepté avec le réglage.
+7. Windows (txAdmin) : CA système, fuseau.
+
+---
+
+## 7. Documentation et migration 1.x → 2.0
+
+### 7.1 Pages (FR d'abord, puis EN avec la même structure `##`/`###`)
+
+- À réécrire : `installation.md`, `getting-started.md`.
+- Nouvelle : `guides/connexion.md` (URL des trois bases, TLS local/distant, auto-signé avec `verify-ca` + `sslrootcert`, pool, timeouts, socket, XAMPP, `set` uniquement : jamais `setr` ni `sets` pour les convars sensibles, `orvex_studio_token` compris).
+- À compléter : `guides/transactions.md` (interactive, 30 s, rollback à l'arrêt), `guides/migrations.md` (ENUM, RENAME COLUMN MariaDB 10.4, index globaux PG), `guides/query-builder.md` (casse, `conflict`, `??`), `guides/studio.md` (PG), page « Bases de données » (écarts : accents, identifiants sensibles à la casse en SQL brut PG, `ON DUPLICATE KEY` réagit à toute clé unique).
+- Page des codes d'erreur.
+- Frontière de confiance : toute ressource serveur peut appeler `exports.orvexorm:query` (même posture qu'oxmysql, commit cc8a03c) ; isolation garantie entre ressources pour les sessions et les quotas.
+- README revu avec `redaction-humaine-aaa-pro`.
+
+### 7.2 Guide `migration-2.0.md`
+
+Tableau avant / après :
+1. **Prérequis** : FXServer ≥ 12913, Node 22. Sinon rester en 1.x.
+2. **Pilotes** : retirer `ensure oxmysql` si plus rien ne l'utilise. S'il reste (ESX, QBCore, Qbox), deux pools coexistent : vérifier `max_connections`. Une transaction ne peut pas mêler oxmysql et OrvexORM.
+3. **Convars** : `orvex_connection_string` (repli `mysql_connection_string`), `orvex_transaction_isolation_level` (repli `mysql_transaction_isolation_level`). Ignorées : `mysql_slow_query_warning`, `mysql_debug`, `mysql_ui`, `mysql_log_size`, options d'URL `multipleStatements`, `charset`, `namedPlaceholders`.
+4. **TLS** : base dans un autre conteneur, sur le LAN ou en IP privée sans TLS → refusée ; comment activer TLS sur MariaDB/MySQL/PG.
+5. **Types** : booléens inchangés ; BLOB en chaîne (au lieu d'un tableau d'octets) ; BIGINT > 2^53 en chaîne ; DECIMAL en chaîne ; dates en ms, fuseau local.
+6. **Résultats** : `update`/`delete` comptent les lignes trouvées ; `insertId = 0` → `nil` ; erreurs levées (table avec `code`) au lieu de `nil` ; comparer `err.code`, pas le texte.
+7. **SQL brut** : `@name` refusés ; requêtes multiples refusées ; binds typés (ex. `LIMIT ?` avec un flottant refusé) ; sur PG, `?` réécrit en `$n`, `??` pour un `?` littéral, fonctions MySQL non traduites ; entiers > 2^53 convertis en chaîne.
+8. **API** : `Adapter.new(driver)` personnalisé et `allowNonAtomicTransactions` changent ; `ORM.introspect` et le Studio renvoient la forme normalisée ; `orvex_query_timeout` s'applique partout ; tout appel à la base exige un thread.
+9. **Ruptures déjà dans `## [Non publié]`** (préfixe `[OrvexORM]`, `where` vide refusé, dates relues en chaîne…), reprises ici.
+10. **Passer de MySQL à PostgreSQL** : ce que l'ORM couvre, ce que le SQL brut doit adapter, `UNIQUE (LOWER(col))`.
+
+### 7.3 CHANGELOG
+
+`## [Non publié]` devient `## [2.0.0] - AAAA-MM-JJ`, avec en tête « Pilote intégré » et les changements cassants ; réécriture des entrées qui citent oxmysql ou mysql-async comme pilotes ; lien vers le guide.
+
+---
+
+## 8. Décisions prises sur les questions ouvertes (2026-11-21)
+
+Validées par le mainteneur :
+
+1. **BLOB** : relu en chaîne Lua (rupture documentée) ; `ORM.binary(s)` pour écrire du binaire.
+2. **Fuseau par défaut** : `local`, comme oxmysql ; option `utc` documentée.
+3. **`affectedRows`** : lignes trouvées sur les 3 bases ; `changedRows` exposé à part ; changement de sens de `M.update` expliqué dans le guide de migration.
+4. **Oracle de test** : `mysql2` et `pg` en devDependencies uniquement, jamais dans le bundle (contrôle CI).
+5. **Node 22 en CI** : accepté comme runtime du smoke test, sans npm ; Bun reste l'outil pour tout le reste.
+6. **Pas de branche `1.x`** : tout se fait sur `main`. Le tag `v1.3.0` reste la référence des anciens serveurs.
+7. **Paramètres nommés `@name`** : supprimés, erreur claire qui renvoie au guide.
+
+Retenues par défaut (proposition du plan, modifiables avant le jalon indiqué) :
+
+8. **API interactive** : `ORM.interactive(fn, opts)`, retour `(ok, valueOrCause)` (avant J10).
+9. **Égalité insensible à la casse sur PG** : colonnes déclarées `string` uniquement, avec index `LOWER` généré (avant J7).
+10. **Valeurs par défaut** : `poolSize` 10, `maxRows` 50 000, 2 sessions interactives par ressource, `orvex_boot_wait_ms` 60 s (avant J4).
+11. **FXServer en CI** : pas de clé de licence en secret ; checklist manuelle `tests/fivem/CHECKLIST.md` à chaque RC (avant J12).
+
+Hypothèses techniques levées par les spikes (pas des décisions) : forme msgpack des tables à trous et des int64 (S1) ; `GetInvokingResource()` depuis `orvexorm` (S1) ; arrêt des dépendantes au `stop orvexorm` (S1) ; DECIMAL en chaîne chez mysql2 (J3) ; errnos MariaDB 4025 et MySQL 3572 (J3) ; `VALUES()` toujours accepté par MySQL 8.4/9.x dans `ON DUPLICATE KEY UPDATE` (J7) ; enchaînement PREPARE/EXECUTE MariaDB (J12) ; reproductibilité de `bun build` (J0).
+
+---
+
+## 9. ADR et glossaire
+
+- `adr/0001-pilote-typescript-maison.md`
+- `adr/0002-trois-dialectes-couche-dialect.md`
+- `adr/0003-politique-tls.md`
+- `adr/0004-convar-chaine-de-connexion.md`
+- `adr/0005-bundle-pilote-commite.md`
+- `adr/0006-transactions-interactives.md`
+- `adr/0007-dates-ms-et-recherche-insensible-casse.md`
+- `adr/0008-upsert-cible-de-conflit.md`
+- `adr/0009-reecriture-placeholders-dans-le-pilote.md` (arbitrage de ce plan)
+- `adr/0010-enveloppe-du-pont-et-erreurs-typees.md` (arbitrage de ce plan)
+- `CONTEXT.md` : glossaire.
+
+Ces fichiers sont dans `docs/adr/` et `CONTEXT.md` à la racine du dépôt.
