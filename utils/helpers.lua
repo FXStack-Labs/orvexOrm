@@ -1,5 +1,8 @@
 -- utils/helpers.lua
 
+local SqlLexer = OrvexSqlLexer or require("utils.sql_lexer")
+local MYSQL_RULES = SqlLexer.RULES.mysql
+
 local table_sort = table.sort
 local type = type
 local tostring = tostring
@@ -374,73 +377,13 @@ function Helpers.trim(s)
     return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
-local trim = Helpers.trim
-
---- Calls `visit(i, c)` for every character of `text` that is outside
---- quotes and parentheses (the parentheses themselves are not visited).
----@param text string
----@param visit fun(i: integer, c: string)
-local function eachTopLevelChar(text, visit)
-    local depth, quote = 0, nil
-    for i = 1, #text do
-        local c = text:sub(i, i)
-        if quote then
-            if c == quote then quote = nil end
-        elseif c == "'" or c == '"' or c == "`" then
-            quote = c
-        elseif c == "(" then
-            depth = depth + 1
-        elseif c == ")" then
-            depth = depth - 1
-        elseif depth == 0 then
-            visit(i, c)
-        end
-    end
-end
-
---- Splits on commas that are outside parentheses and quotes.
----@param list string
----@return string[]
-local function splitTopLevel(list)
-    local entries, start = {}, 1
-    eachTopLevelChar(list, function(i, c)
-        if c ~= "," then return end
-        entries[#entries + 1] = list:sub(start, i - 1)
-        start = i + 1
-    end)
-    entries[#entries + 1] = list:sub(start)
-    return entries
-end
-
---- Bare words that are SQL literals or niladic functions, not columns.
-local SQL_BARE_KEYWORDS = {
-    NULL = true, TRUE = true, FALSE = true, DEFAULT = true,
-    CURRENT_DATE = true, CURRENT_TIME = true, CURRENT_TIMESTAMP = true,
-    CURRENT_USER = true, LOCALTIME = true, LOCALTIMESTAMP = true,
-}
-
----@param column string
----@return boolean
-local function isPlainColumn(column)
-    if column == "*" then return true end
-    if SQL_BARE_KEYWORDS[column:upper()] then return false end
-    local name = string_match(column, "^[%a_][%w_]*$")
-        or string_match(column, "^[%a_][%w_]*%.[%a_][%w_]*$")
-        or string_match(column, "^[%a_][%w_]*%.%*$")
-    return name ~= nil
-end
-
 --- Quotes every plain identifier of a comma-separated column list and keeps
 --- any other entry (expressions, aliases, functions, literals) verbatim.
+--- MySQL rules of utils/sql_lexer.lua (a `\'` inside a literal stays inside it).
 ---@param columns string
 ---@return string
 function Helpers.quoteColumnList(columns)
-    local out = {}
-    for i, entry in ipairs(splitTopLevel(columns)) do
-        local column = trim(entry)
-        out[i] = isPlainColumn(column) and Helpers.quoteId(column) or column
-    end
-    return table.concat(out, ", ")
+    return SqlLexer.quoteColumnList(columns, MYSQL_RULES, Helpers.quoteId)
 end
 
 -- ─── SQL string literals ───────────────────────────────────────────
@@ -456,87 +399,29 @@ function Helpers.quoteLiteral(value)
 end
 
 -- ─── Statement verbs ───────────────────────────────────────────────
+-- MySQL rules of utils/sql_lexer.lua; the dialects call the lexer with their own.
 
---- Statements that return rows. WITH (common table expressions) is routed
---- as a read; core/query.lua still checks it for a write verb.
-local READ_VERBS = { SELECT = true, SHOW = true, DESCRIBE = true, DESC = true, EXPLAIN = true, WITH = true }
-
---- Position just after the comment that starts at `pos`, or nil when no
---- comment starts there. `/*! ... */` (MySQL) and `/*M! ... */` (MariaDB)
---- are not comments: the server runs them.
---- An unterminated `/*` is not skipped either.
----@param sql string
----@param pos integer
----@return integer|nil
-local function commentEnd(sql, pos)
-    if sql:find("^/%*", pos) and not sql:find("^/%*M?!", pos) then
-        local _, close = sql:find("*/", pos + 2, true)
-        return close and close + 1
-    end
-    if sql:find("^%-%-%s", pos) or sql:find("^#", pos) then
-        local newline = sql:find("\n", pos, true)
-        return newline and newline + 1 or #sql + 1
-    end
-    return nil
-end
-
---- Position of the first keyword: after leading whitespace, comments and
---- the parentheses that open `(SELECT ...) UNION (SELECT ...)`.
----@param sql string
----@return integer
-local function statementStart(sql)
-    local pos = string_match(sql, "^[%s(]*()")
-    local after = commentEnd(sql, pos)
-    while after do
-        pos = string_match(sql, "^[%s(]*()", after)
-        after = commentEnd(sql, pos)
-    end
-    return pos
-end
-
---- First keyword of a statement, upper-cased (see `statementStart`).
+--- First keyword of a statement, upper-cased, after leading whitespace, comments
+--- and parentheses. `/*! ... */` (MySQL) and `/*M! ... */` (MariaDB) are not
+--- comments: the server runs them, so they are not skipped.
 ---@param sql string
 ---@return string|nil verb
 function Helpers.sqlVerb(sql)
-    local verb = string_match(sql, "^(%a+)", statementStart(sql))
-    return verb and string_upper(verb) or nil
+    return SqlLexer.sqlVerb(sql, MYSQL_RULES)
 end
 
 ---@param verb string|nil as returned by `Helpers.sqlVerb`
 ---@return boolean
 function Helpers.isReadVerb(verb)
-    return READ_VERBS[verb] == true
+    return SqlLexer.isReadVerb(verb)
 end
 
---- Keywords that can start the statement a WITH clause introduces.
-local CTE_STATEMENT_VERBS = { SELECT = true, UPDATE = true, DELETE = true, INSERT = true, REPLACE = true }
-
---- Verb of the statement after the common table expressions: the first
---- statement keyword outside parentheses and quotes (CTE bodies and
---- quoted names are skipped).
----@param sql string
----@return string|nil
-local function cteStatementVerb(sql)
-    local topLevel = {}
-    eachTopLevelChar(sql, function(i, c) topLevel[i] = c end)
-    for i = 1, #sql do topLevel[i] = topLevel[i] or " " end
-    for word in string_upper(table.concat(topLevel)):gmatch("[%a_][%w_]*") do
-        if CTE_STATEMENT_VERBS[word] then return word end
-    end
-    return nil
-end
-
---- Whether a statement returns rows, for drivers that route reads and
---- writes to different calls (mysql-async): leading comments are skipped,
---- CALL is a read (procedures usually return rows) and WITH takes the verb
---- of the statement that follows its CTEs (a read when it cannot be told).
+--- Whether a statement returns rows: CALL is a read (procedures usually return
+--- rows) and WITH takes the verb of the statement that follows its CTEs.
 ---@param sql string
 ---@return boolean
 function Helpers.isReadStatement(sql)
-    local verb = Helpers.sqlVerb(sql)
-    if verb == "CALL" then return true end
-    if verb == "WITH" then verb = cteStatementVerb(sql) or verb end
-    return Helpers.isReadVerb(verb)
+    return SqlLexer.isReadStatement(sql, MYSQL_RULES)
 end
 
 -- ─── Placeholder cache ─────────────────────────────────────────────

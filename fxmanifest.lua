@@ -10,6 +10,8 @@ description 'Lightweight ORM for FiveM with its own MySQL, MariaDB and PostgreSQ
 server_scripts {
     'dist/orvex-driver.js',
 
+    'utils/sql_lexer.lua',
+    'utils/sql_written_tables.lua',
     'utils/helpers.lua',
     'utils/serializer.lua',
     'utils/validator.lua',

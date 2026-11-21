@@ -3,6 +3,10 @@
 -- Every function is stateless -- no side-effects, no database calls.
 
 local Helpers = OrvexHelpers or require("utils.helpers")
+local SqlLexer = OrvexSqlLexer or require("utils.sql_lexer")
+local WrittenTables = OrvexSqlWrittenTables or require("utils.sql_written_tables")
+
+local MYSQL_RULES = SqlLexer.RULES.mysql
 
 local assertId = Helpers.assertSafeIdentifier
 local quoteId = Helpers.quoteId
@@ -435,85 +439,13 @@ end
 
 -- ─── Written tables (cache invalidation) ───────────────────────────
 
---- `WITH cte AS (...) UPDATE / DELETE / INSERT ...` writes: such a
---- statement cannot be attributed to a table.
----@param upper string
----@return boolean
-local function hasWriteVerb(upper)
-    for _, verb in ipairs({ "INSERT", "UPDATE", "DELETE", "REPLACE" }) do
-        if upper:find("%f[%w]" .. verb .. "%f[%W]") then return true end
-    end
-    return false
-end
-
-local IDENTIFIER = "([%w_$`%.]+)"
-
---- Single-table write forms, matched against the upper-cased statement.
-local WRITE_FORMS = {
-    "^INSERT%s+INTO%s+" .. IDENTIFIER,
-    "^INSERT%s+IGNORE%s+INTO%s+" .. IDENTIFIER,
-    "^REPLACE%s+INTO%s+" .. IDENTIFIER,
-    "^DELETE%s+FROM%s+" .. IDENTIFIER,
-    "^TRUNCATE%s+TABLE%s+" .. IDENTIFIER,
-    "^TRUNCATE%s+" .. IDENTIFIER,
-}
-
----@param identifier string e.g. users, `users`, `db`.`users`
----@return string
-local function bareTableName(identifier)
-    local name = identifier:gsub("`", "")
-    return name:match("([^%.]+)$") or name
-end
-
---- The table of `UPDATE <table> SET`, or nil for a multi-table UPDATE.
----@param upper string
----@param original string
----@return string|nil
-local function updatedTable(upper, original)
-    local first, last = upper:find("^UPDATE%s+")
-    local setAt = upper:find("%sSET%s", last)
-    if not first or not setAt then return nil end
-    local target = upper:sub(last + 1, setAt - 1)
-    if target:find(",", 1, true) or target:find("%f[%w]JOIN%f[%W]") then return nil end
-    local identifier = original:sub(last + 1, setAt - 1):match("^" .. IDENTIFIER .. "%s*$")
-    return identifier and bareTableName(identifier) or nil
-end
-
----@param upper string
----@return boolean
-local function isMultiTableDelete(upper)
-    return upper:find("^DELETE") ~= nil
-        and (upper:find("%f[%w]JOIN%f[%W]") ~= nil or upper:find("%f[%w]USING%f[%W]") ~= nil)
-end
-
 --- Tables a statement may modify, for cache invalidation: an empty list
 --- for a read, nil when it cannot tell (DDL, procedures, joins, several
 --- statements), in which case callers must flush every cached entry.
 ---@param sql string
 ---@return string[]|nil
 function Query.writtenTables(sql)
-    local statement = sql:gsub("^%s+", ""):gsub("[%s;]+$", "")
-    if statement:find(";", 1, true) then return nil end
-
-    local upper = statement:upper()
-    local verb = Helpers.sqlVerb(statement)
-    if verb == "WITH" then
-        return not hasWriteVerb(upper) and {} or nil
-    end
-    if Helpers.isReadVerb(verb) then return {} end
-
-    local updated = updatedTable(upper, statement)
-    if updated then return { updated } end
-    if isMultiTableDelete(upper) then return nil end
-
-    for _, form in ipairs(WRITE_FORMS) do
-        local start, finish = upper:find(form)
-        if start then
-            local identifier = statement:sub(start, finish):match(IDENTIFIER .. "$")
-            return { bareTableName(identifier) }
-        end
-    end
-    return nil
+    return WrittenTables.writtenTables(sql, MYSQL_RULES)
 end
 
 OrvexQuery = Query
