@@ -218,6 +218,13 @@ Paramètres nommés `@name` : refusés avec une erreur qui renvoie au guide [PRO
 
 ### 3.4 Types renvoyés
 
+> **Résultats du spike S1 (2026-11-21, FXServer 38435) : voir `tests/fivem/S1-RESULTS.md`.** Ils s'imposent à ce tableau :
+> le binaire ne traverse pas le pont en chaîne brute (octets non UTF-8 corrompus dans le sens Lua → JS, `Buffer` reçu en table indexée à 0 dans le sens JS → Lua).
+> Les BLOB et `ORM.binary(s)` passent donc en **base64 marqué** (`{ __orvex_b64 = "…" }`), encodé et décodé en Lua pur par `database/driver.lua` ;
+> l'utilisateur garde une chaîne Lua binaire. Ne jamais renvoyer `BigInt`, `Date`, `Map` ni `Buffer` brut ; remplacer les surrogates isolés ;
+> l'arrêt du pilote est synchrone (un `onResourceStop` async n'aboutit pas).
+
+
 | MySQL / MariaDB | PostgreSQL | Valeur Lua |
 |---|---|---|
 | TINY/SHORT/INT24/LONG/YEAR | int2/int4 | nombre |
