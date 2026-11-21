@@ -11,6 +11,7 @@
 local Helpers = OrvexHelpers or require("utils.helpers")
 local Result = OrvexResult or require("database.result")
 local Await = OrvexDriverAwait or require("database.driver_await")
+local Dialect = OrvexDialect or require("database.dialect")
 
 local RESOURCE = "orvexorm"
 local MAX_SAFE_INTEGER = 9007199254740991
@@ -345,9 +346,13 @@ function Driver:ping() return self:_call("ping", table.pack(), self:_deadline(SH
 --- Dialect named by the connection string convar, read synchronously (no database needed).
 ---@return "mysql"|"postgres"
 function Driver.dialectFromConvar()
-    local text = connectionString()
-    local scheme = (text:match("^%s*([%a][%w+.-]*)://") or ""):lower()
-    return (scheme == "postgres" or scheme == "postgresql") and "postgres" or "mysql"
+    return Dialect.fromConnectionString(connectionString()).name
+end
+
+--- Dialect of this driver, for Adapter.new (database/dialect.lua: Dialect.forDriver).
+---@return "mysql"|"postgres"
+function Driver:dialectName()
+    return self.dialectFromConvar()
 end
 
 --- Pings until the database answers (or timeoutMs), checks the dialect, caches the info.

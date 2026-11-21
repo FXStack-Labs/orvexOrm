@@ -107,4 +107,27 @@ tx:addRaw("UPDATE b SET v = 2", {})
 T.eq(tx:commit(), false, "a transaction whose first query fails reports failure")
 T.eq(isCached(cache, "a") and isCached(cache, "b"), true, "nothing was committed, so the cache is kept")
 
+-- ─── adapter.dialect ───
+
+local Dialect = require("database.dialect")
+
+T.section("adapter: dialect")
+
+T.eq(Adapter.new(plainDriver()).dialect, Dialect.get("mysql"), "a 1.x driver (no dialectName) gets the mysql dialect")
+T.eq(Adapter.new(plainDriver(), { dialect = "postgres" }).dialect, Dialect.get("postgres"), "opts.dialect names the dialect")
+T.eq(Adapter.new(plainDriver(), { dialect = Dialect.get("postgres") }).dialect.name, "postgres", "opts.dialect may be a dialect")
+local pgDriver = plainDriver()
+function pgDriver:dialectName() return "postgres" end
+T.eq(Adapter.new(pgDriver).dialect.name, "postgres", "driver:dialectName() picks the dialect")
+T.raises(function() Adapter.new(plainDriver(), { dialect = "oracle" }) end, "an unknown dialect is refused", "oracle")
+
+local served = Adapter.new(plainDriver())
+served:useServer({ dialect = "mysql", flavor = "mariadb", serverVersion = "10.4.32-MariaDB" })
+T.eq(served.dialect.name, "mysql", "useServer keeps the dialect")
+T.eq(served.dialect.flavor, "mariadb", "useServer records the engine")
+T.eq(served.dialect.serverVersion, "10.4.32-MariaDB", "and its version")
+T.eq(Dialect.get("mysql").flavor, nil, "the shared dialect is not changed")
+T.raises(function() served:useServer({ dialect = "postgres", flavor = "postgres" }) end,
+    "a server of another dialect is refused", "postgres")
+
 T.finish()

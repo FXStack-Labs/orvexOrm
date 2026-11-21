@@ -278,6 +278,17 @@ T.eq(info.flavor, "mariadb", "ready returns the driver info")
 T.eq(ORM.serverInfo().serverVersion, "11.4.4-MariaDB", "and caches it for the migrations")
 
 reset()
+local bridgeAdapter = Adapter.new(Driver.new())
+T.eq(bridgeAdapter.dialect.name, "mysql", "an OrvexDriver adapter takes the dialect of the connection string")
+ORM.setAdapter(bridgeAdapter)
+ORM.ready(10000)
+T.eq(bridgeAdapter.dialect.flavor, "mariadb", "ready gives the default adapter the server engine")
+T.eq(bridgeAdapter.dialect.serverVersion, "11.4.4-MariaDB", "and the server version (MariaDB DDL)")
+convars.orvex_connection_string = "postgres://u:p@db/game"
+T.eq(Adapter.new(Driver.new()).dialect.name, "postgres", "a postgres:// connection string gives the postgres dialect")
+convars.orvex_connection_string = nil
+
+reset()
 Mock.pingResult = DriverMock.failure("AUTH_FAILED", "access denied for the configured user")
 local authErr = caught(function() ORM.ready(10000) end)
 T.eq(Driver.errorCode(authErr), "AUTH_FAILED", "a permanent error is raised at once")

@@ -28,6 +28,9 @@ local orvexGlobals = {
     "OrvexORM", "OrvexSqlLexer", "OrvexSqlWrittenTables", "OrvexHelpers", "OrvexSerializer", "OrvexValidator",
     "OrvexCache", "OrvexErrors", "OrvexLogger", "OrvexMySQLDriver",
     "OrvexResult", "OrvexDriverAwait", "OrvexDriver",
+    -- database/dialect.lua and database/dialects/*.lua
+    "OrvexDialect", "OrvexDialectShared", "OrvexDialectMySQL", "OrvexDialectMySQLSchema",
+    "OrvexDialectPostgres", "OrvexDialectPostgresSchema",
     "OrvexAdapter", "OrvexSchema", "OrvexQuery", "OrvexRelations",
     "OrvexBuilder", "OrvexTransaction", "OrvexMigration", "OrvexModelFactory",
     -- core/builder/*.lua building blocks of the query builder
@@ -86,6 +89,10 @@ files["tests/**"] = {
         "431",     -- shadowing upvalues across test blocks
     },
 }
+
+-- The dialects implement one API called with `:`: a method may ignore `self` or an
+-- argument its engine does not need (MySQL has no RETURNING, casts nothing...).
+files["database/dialects/**"] = { ignore = { "212" } }
 
 -- First-value extraction from a SHOW TABLES row: the loop runs once on purpose.
 files["lib/studio/api.lua"] = { ignore = { "512" } }

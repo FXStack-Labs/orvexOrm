@@ -83,6 +83,11 @@ jobs:
             exit 1
           fi
 
+      # MySQL safety net of the 2.0 refactor (plan J6): the SQL the suites produce must
+      # still contain every line of tests/tools/sql_baseline.txt.
+      - name: SQL capture against the MySQL baseline
+        run: lua tests/tools/capture_sql.lua
+
       # Pure helpers of the spike S1 probe (tests/fivem/), outside tests/test_*.lua.
       - name: Spike S1 probe helpers
         run: lua tests/fivem/spec/report_spec.lua

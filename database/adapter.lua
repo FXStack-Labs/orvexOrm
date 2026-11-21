@@ -2,13 +2,16 @@
 
 local Helpers = OrvexHelpers or require("utils.helpers")
 local Result = OrvexResult or require("database.result")
+local Dialect = OrvexDialect or require("database.dialect")
 
 ---@class OrvexAdapterOptions
 ---@field allowNonAtomicTransactions? boolean run transactions query by query when the driver has no :transaction()
+---@field dialect? OrvexDialect|string SQL dialect; by default driver:dialectName(), or mysql for a 1.x driver
 
 ---@class OrvexAdapter
 ---@field driver OrvexDriver
 ---@field allowNonAtomicTransactions boolean
+---@field dialect OrvexDialect the only source of the SQL dialect (plan 2.0 §2.6)
 local Adapter = {}
 Adapter.__index = Adapter
 
@@ -23,10 +26,22 @@ function Adapter.new(driver, opts)
     Helpers.ensure(driver, "Adapter requires a driver")
     Helpers.ensure(driver.execute, "Driver must implement :execute()")
     Helpers.ensure(driver.scalar, "Driver must implement :scalar()")
+    local dialect = opts and opts.dialect
     return setmetatable({
         driver = driver,
         allowNonAtomicTransactions = (opts and opts.allowNonAtomicTransactions) == true,
+        dialect = dialect ~= nil and Dialect.resolve(dialect) or Dialect.forDriver(driver),
     }, Adapter)
+end
+
+--- Records the server behind the driver (OrvexDriver:info(), read by ORM.ready): the
+--- dialect then knows the engine and version its DDL depends on (MariaDB 10.4...).
+---@param info { dialect: string, flavor?: string, serverVersion?: string }
+function Adapter:useServer(info)
+    local server = Dialect.forServer(info)
+    Helpers.ensure(server.name == self.dialect.name, ("the adapter speaks %s but the server is %s")
+        :format(self.dialect.name, server.name))
+    self.dialect = server
 end
 
 --- Full result of one statement: OrvexDriver:run() when the driver has it, otherwise

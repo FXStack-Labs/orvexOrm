@@ -610,6 +610,19 @@ tests/test_core_orm.lua	Query.writtenTables	"CALL refresh_everything()"	=>	nil
 tests/test_core_orm.lua	Query.writtenTables	"SELECT 1"	=>	{}
 tests/test_core_orm.lua	Query.writtenTables	"UPDATE `orm_cached` SET name = ? WHERE id = ?"	=>	{1="orm_cached"}
 tests/test_core_orm.lua	Query.writtenTables	"UPDATE orm_after SET id = 2"	=>	{1="orm_after"}
+tests/test_dialect.lua	OrvexHelpers.quoteLiteral	"a"	=>	"'a'"
+tests/test_dialect.lua	OrvexHelpers.quoteLiteral	"a"	=>	"'a'"
+tests/test_dialect.lua	OrvexHelpers.quoteLiteral	"b"	=>	"'b'"
+tests/test_dialect.lua	OrvexHelpers.quoteLiteral	"b'c"	=>	"'b''c'"
+tests/test_dialect.lua	OrvexHelpers.quoteLiteral	"it's \\ok"	=>	"'it''s \\\\ok'"
+tests/test_dialect.lua	OrvexHelpers.quoteLiteral	"none"	=>	"'none'"
+tests/test_dialect.lua	OrvexHelpers.quoteLiteral	"x"	=>	"'x'"
+tests/test_dialect.lua	OrvexHelpers.quoteLiteral	"x"	=>	"'x'"
+tests/test_dialect.lua	OrvexHelpers.quoteLiteral	"x'y"	=>	"'x''y'"
+tests/test_dialect.lua	OrvexHelpers.quoteLiteral	"x'y"	=>	"'x''y'"
+tests/test_dialect.lua	OrvexHelpers.quoteLiteral	"{}"	=>	"'{}'"
+tests/test_dialect.lua	OrvexLogger.query	"SELECT COLUMN_NAME AS column_name, COLUMN_TYPE AS column_type, DATA_TYPE AS data_type, IS_NULLABLE AS is_nullable, COLUMN_DEFAULT AS column_default, COLUMN_KEY AS column_key, EXTRA AS extra FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION", {1="users"}	=>	
+tests/test_dialect.lua	OrvexLogger.query	"SELECT COLUMN_NAME AS column_name, COLUMN_TYPE AS column_type, DATA_TYPE AS data_type, IS_NULLABLE AS is_nullable, COLUMN_DEFAULT AS column_default, COLUMN_KEY AS column_key, EXTRA AS extra FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION", {1="users"}	=>	
 tests/test_driver_adapter.lua	OrvexLogger.query	"UPDATE a SET v = 1", {}	=>	
 tests/test_driver_adapter.lua	OrvexLogger.query	"UPDATE a SET v = 1", {}	=>	
 tests/test_driver_adapter.lua	OrvexLogger.query	"UPDATE b SET v = 2", {}	=>	
@@ -1520,6 +1533,10 @@ tests/test_security_where.lua	Query.select	"codes", {code="0",id=1}, "*", 1	=>	{
 tests/test_security_where.lua	Query.select	"codes", {id="12"}, "*", nil	=>	{params={1="12"},sql="SELECT * FROM `codes` WHERE `id` = ?"}
 tests/test_security_where.lua	Query.select	"codes", {undeclared=3}, "*", nil	=>	{params={1=3},sql="SELECT * FROM `codes` WHERE `undeclared` = ?"}
 tests/test_security_where.lua	Query.select	"users", {id=1}, "*", 1	=>	{params={1=1},sql="SELECT * FROM `users` WHERE `id` = ? LIMIT 1"}
+tests/test_sql_lexer.lua	OrvexHelpers.isReadStatement	"WITH a AS (SELECT 1) SELECT 2"	=>	true
+tests/test_sql_lexer.lua	OrvexHelpers.quoteColumnList	"id, 'it\\'s, x' AS label"	=>	"`id`, 'it\\'s, x' AS label"
+tests/test_sql_lexer.lua	OrvexHelpers.sqlVerb	"# c\nSELECT 1"	=>	"SELECT"
+tests/test_sql_lexer.lua	Query.writtenTables	"UPDATE `users` SET a = 'x;y'"	=>	{1="users"}
 tests/test_transaction.lua	OrvexLogger.query	"DELETE FROM `vehicles` WHERE `owner` = ?", {1="license:tx1"}	=>	
 tests/test_transaction.lua	OrvexLogger.query	"INSERT INTO `users` (`identifier`, `money`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `identifier` = VALUES(`identifier`), `money` = VALUES(`money`)", {1="license:tx2",2=200}	=>	
 tests/test_transaction.lua	OrvexLogger.query	"INSERT INTO `users` (`identifier`, `money`) VALUES (?, ?)", {1="license:builder",2=0}	=>	

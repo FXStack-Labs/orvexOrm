@@ -5,6 +5,7 @@
 --   T.section("Feature")
 --   T.eq(actual, expected, "message")
 --   T.match(str, "lua pattern", "message")
+--   T.sql(sql, { mysql = "...", postgres = "..." }, "message", "postgres")
 --   T.finish()  -- prints the totals and exits 1 on failure
 
 local Harness = {}
@@ -70,6 +71,28 @@ function Harness.raises(fn, message, pattern)
         return record(false, message, "error was: " .. err)
     end
     return record(true, message)
+end
+
+---@param value any
+---@return string
+local function sqlText(value)
+    if type(value) ~= "table" then return tostring(value) end
+    return "[" .. table.concat(value, " ;; ") .. "]"
+end
+
+--- Compares generated SQL. `expected` is the SQL itself (same for every dialect) or
+--- a table { mysql = ..., postgres = ... } read for `dialect` ("mysql" by default).
+--- A list of statements (string[]) compares element by element.
+---@param actual string|string[]
+---@param expected string|string[]|{ mysql: string|string[], postgres: string|string[] }
+---@param message string
+---@param dialect? string
+function Harness.sql(actual, expected, message, dialect)
+    if type(expected) == "table" and (expected.mysql ~= nil or expected.postgres ~= nil) then
+        expected = expected[dialect or "mysql"]
+    end
+    local got, want = sqlText(actual), sqlText(expected)
+    return record(got == want, message, ("\n      expected: %s\n      got:      %s"):format(want, got))
 end
 
 function Harness.finish()

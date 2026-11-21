@@ -159,7 +159,11 @@ end
 ---@param timeoutMs? integer orvex_boot_wait_ms + 5 s by default
 ---@return table info { version, dialect, flavor, serverVersion, ready, tls }
 function ORM.ready(timeoutMs)
-    return bridgeDriver:ready(timeoutMs)
+    local info = bridgeDriver:ready(timeoutMs)
+    -- The default adapter of the same dialect learns the engine and version (DDL).
+    local dialect = defaultAdapter.dialect
+    if dialect and dialect.name == info.dialect and defaultAdapter.useServer then defaultAdapter:useServer(info) end
+    return info
 end
 
 --- Dialect chosen by the connection string scheme ("mysql" or "postgres"), without

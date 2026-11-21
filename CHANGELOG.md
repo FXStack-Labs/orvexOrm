@@ -10,6 +10,20 @@ version mineure avec des changements cassants, fait exception.
 
 ### Ajouts
 
+- **Travaux 2.0 en cours : couche Dialect côté Lua.** `database/dialect.lua` choisit le dialecte
+  (`mysql` pour MySQL et MariaDB, `postgres` pour PostgreSQL) à partir de la chaîne de
+  connexion ou du pilote, puis `ORM.ready()` lui ajoute le moteur et sa version. Chaque
+  dialecte produit son SQL : identifiants cités (`` `a` `` ou `"a"`), littéraux, pagination,
+  ordre des `NULL` identique à MySQL, upsert (`ON DUPLICATE KEY UPDATE` ou `ON CONFLICT … DO
+  UPDATE`), recherches insensibles à la casse (`ILIKE`, `LOWER()` sur PostgreSQL), casts de
+  paramètres, DDL à partir de descriptions de colonnes, introspection par `information_schema`
+  avec le nom de table lié, et table de suivi des migrations. Sur PostgreSQL, une colonne texte
+  unique ou indexée reçoit un index sur `LOWER(col)`, et l'upsert la vise par cet index. Sur
+  MariaDB avant 10.5.2, renommer une colonne relit sa définition puis passe par `CHANGE
+  COLUMN`. Chaque adapter porte son dialecte (`adapter.dialect`). Rien ne change encore pour
+  le SQL émis par les modèles, le builder et les migrations : le branchement arrive avec les
+  jalons suivants.
+
 - **Travaux 2.0 en cours : pilote PostgreSQL.** Une chaîne `postgres://` (ou `postgresql://`)
   passe désormais par le même pool et les mêmes exports (`query`, `batch`, `ping`, `info`,
   `stats`) que MySQL. Testé sur PostgreSQL 14 et 17 ; les versions antérieures à la 14 sont
@@ -260,6 +274,11 @@ version mineure avec des changements cassants, fait exception.
   may still be written` : la migration n'est pas lancée.
 
 ### Corrections
+
+- Un `\'` dans un littéral MySQL ne coupe plus une liste de colonnes en deux, et un `;` ou un
+  mot comme `UPDATE` écrit dans une chaîne ou un commentaire ne vide plus tout le cache. Le
+  découpage du SQL passe désormais par un lexer qui connaît les règles de MySQL et de
+  PostgreSQL (`E'…'`, `"…"`, `$tag$…$tag$`, commentaires imbriqués).
 
 - **`lib/import.lua` ne charge plus que les scripts `.lua`** du manifeste d'`orvexorm`. Le manifeste
   liste désormais le bundle du pilote (`dist/orvex-driver.js`), qui tourne dans le runtime Node

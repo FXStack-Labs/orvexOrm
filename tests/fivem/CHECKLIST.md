@@ -9,6 +9,7 @@ Ce dossier sert aux vérifications manuelles sur un vrai FXServer (plan 2.0, jal
 | `j0-consumer/` | `orvex-j0-consumer` | Consommateur via `@orvexorm/lib/import.lua`, commande console `orvexj0` |
 | `j4-consumer/` | `orvex-j4-consumer` | Critères J4 avec une vraie base, commande console `orvexj4` (section 8) |
 | `j5-consumer/` | `orvex-j5-consumer` | Critères J5 sur PostgreSQL, commande console `orvexj5` (section 9) |
+| `j6-consumer/` | `orvex-j6-consumer` | Couche Dialect sur une vraie base, commande console `orvexj6` (section 10) |
 | `spec/` | — | Tests des fonctions pures de la sonde et du pont (hors serveur) |
 
 ## 1. Prérequis
@@ -198,3 +199,17 @@ ensure orvex-j5-consumer
 Tapez `orvexj5` dans la console. Les six lignes doivent finir en `OK` : `ORM.ready()` avec le dialecte `postgres`, 10 threads × 200 requêtes avec le pool au repos, le lot qui échoue à sa 3e requête (`index=3`, aucune ligne écrite), l'erreur typée, `QUERY_TIMEOUT` sur `pg_sleep(3)` suivi d'une requête qui passe, et les types (`bigint`, `bytea`, opérateur `??`, `bool`, `timestamptz`, `NULL`, `RETURNING`). Après `restart orvexorm`, `ensure orvex-j5-consumer` puis `orvexj5` donnent le même résultat. Une fois le serveur arrêté, `SELECT count(*) FROM pg_stat_activity WHERE application_name = 'orvexorm'` doit renvoyer 0.
 
 Le modèle (`ORM.model`) écrit encore du SQL MySQL jusqu'au jalon J7 : il n'est pas testé ici.
+
+## 10. Jalon J6 : couche Dialect
+
+La ressource prend le dialecte du serveur (`ORM.ready()`, puis `Adapter:useServer`) et exécute son SQL pour de bon : `CREATE TABLE` et ses index, upsert (avec `RETURNING` sur PostgreSQL), égalité et `LIKE` insensibles à la casse, pagination avec l'ordre des `NULL`, paramètre casté, introspection normalisée, `ALTER TABLE` avec renommage, table de suivi des migrations. Elle crée puis supprime la table `orvex_j6_items`.
+
+```cfg
+set orvex_connection_string "mariadb://root:orvex-root@127.0.0.1:33104/orvex_test"
+ensure orvexorm
+ensure orvex-j6-consumer
+```
+
+Tapez `orvexj6` dans la console : les sept lignes doivent finir en `OK`, puis `critère J6 : OK (7/7)`. À refaire avec MySQL 8.4 (port 33084), PostgreSQL 14 et 17 (ports 35414 et 35417, utilisateur `postgres`). Sur MariaDB 10.4, la ligne du renommage indique `1 différée(s)` : la définition de la colonne est relue avant le `CHANGE COLUMN`.
+
+Résultat du 2026-11-21 (FXServer 38435) : 7/7 sur MySQL 8.4.13, MariaDB 10.4.34, PostgreSQL 14 et 17.

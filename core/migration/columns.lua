@@ -56,7 +56,7 @@ end
 
 -- ─── Column spec ────────────────────────────────────────────────────
 
----@class OrvexColumnSpec
+---@class OrvexColumnSqlParts
 ---@field colType string
 ---@field nullable? boolean
 ---@field default? any
@@ -78,7 +78,7 @@ end
 ---@param name string
 ---@param def OrvexColumnDef
 ---@param isPrimaryKey? boolean
----@return OrvexColumnSpec
+---@return OrvexColumnSqlParts
 local function tableDefSpec(name, def, isPrimaryKey)
     local nullable = def.nullable
     if nullable == nil then nullable = not (isPrimaryKey or def.primary) end
@@ -95,7 +95,7 @@ end
 ---@param name string
 ---@param def any
 ---@param isPrimaryKey? boolean
----@return OrvexColumnSpec
+---@return OrvexColumnSqlParts
 local function columnSpec(name, def, isPrimaryKey)
     if type(def) == "string" then
         return {
@@ -110,7 +110,7 @@ local function columnSpec(name, def, isPrimaryKey)
 end
 
 ---@param name string
----@param spec OrvexColumnSpec
+---@param spec OrvexColumnSqlParts
 ---@return string|nil clause the DEFAULT clause, if any
 local function defaultClause(name, spec)
     if spec.default ~= nil then

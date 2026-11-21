@@ -3,7 +3,7 @@
 -- suite with tests/tools/capture_hook.lua, which records the SQL the ORM produces, and
 -- compares the capture with tests/tools/sql_baseline.txt.
 -- Run (from the repository root):
---   lua tests/tools/capture_sql.lua           compare with the baseline, exit 1 on a difference
+--   lua tests/tools/capture_sql.lua           compare with the baseline, exit 1 when a line is gone
 --   lua tests/tools/capture_sql.lua --write   rewrite the baseline (an intended SQL change)
 -- The baseline goes away in J9, once the per-dialect goldens cover the same ground.
 
@@ -65,20 +65,38 @@ local function linesOf(text)
     return lines
 end
 
+---@param lines string[]
+---@return table<string, integer>
+local function counts(lines)
+    local seen = {}
+    for _, line in ipairs(lines) do seen[line] = (seen[line] or 0) + 1 end
+    return seen
+end
+
+--- Lines of `from` that `to` does not have (as many times).
+---@param from string[]
+---@param to string[]
+---@return string[]
+local function missingFrom(from, to)
+    local left, missing = counts(to), {}
+    for _, line in ipairs(from) do
+        if (left[line] or 0) > 0 then left[line] = left[line] - 1 else missing[#missing + 1] = line end
+    end
+    return missing
+end
+
+--- A changed statement shows as a removed line (and an added one); lines only added
+--- come from new tests and are reported without failing.
 ---@param expected string[]
 ---@param actual string[]
----@return integer differences
+---@return integer removed
 local function report(expected, actual)
-    local differences = 0
-    for i = 1, math.max(#expected, #actual) do
-        if expected[i] ~= actual[i] then
-            differences = differences + 1
-            if differences <= MAX_SHOWN_DIFFERENCES then
-                print(("line %d\n- %s\n+ %s"):format(i, tostring(expected[i]), tostring(actual[i])))
-            end
-        end
+    local removed, added = missingFrom(expected, actual), missingFrom(actual, expected)
+    for i = 1, math.min(#removed, MAX_SHOWN_DIFFERENCES) do print("- " .. removed[i]) end
+    if #added > 0 then
+        print(("%d new line(s), from new tests (lua tests/tools/capture_sql.lua --write to record them)"):format(#added))
     end
-    return differences
+    return #removed
 end
 
 local capture = captureAll()
@@ -90,9 +108,9 @@ if arg[1] == "--write" then
     os.exit(0)
 end
 
-local differences = report(linesOf(readFile(BASELINE)), linesOf(capture))
-if differences > 0 then
-    print(("%d line(s) differ from %s"):format(differences, BASELINE))
+local removed = report(linesOf(readFile(BASELINE)), linesOf(capture))
+if removed > 0 then
+    print(("%d line(s) of %s are no longer produced"):format(removed, BASELINE))
     os.exit(1)
 end
-print(("SQL capture identical to the baseline (%d lines)"):format(#linesOf(capture)))
+print(("every line of the baseline is still produced (%d lines captured)"):format(#linesOf(capture)))

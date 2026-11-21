@@ -20,6 +20,12 @@ server_scripts {
     'utils/logger.lua',
 
     'database/result.lua',
+    'database/dialects/shared.lua',
+    'database/dialects/mysql_schema.lua',
+    'database/dialects/mysql.lua',
+    'database/dialects/postgres_schema.lua',
+    'database/dialects/postgres.lua',
+    'database/dialect.lua',
     'database/driver_await.lua',
     'database/driver.lua',
     'database/mysql.lua',

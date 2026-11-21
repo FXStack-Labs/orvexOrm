@@ -2,6 +2,7 @@
 -- The orvex_migrations tracking table: creation, reads and checked writes.
 
 local Logger = OrvexLogger or require("utils.logger")
+local MySQLDialect = OrvexDialectMySQL or require("database.dialects.mysql")
 
 -- ─── Tracking table ─────────────────────────────────────────────────
 -- orvex_migrations is shared by every resource on the database. Each row
@@ -12,24 +13,15 @@ local Logger = OrvexLogger or require("utils.logger")
 
 local LEGACY_RESOURCE = ""
 
-local TRACKING_TABLE_SQL = [[CREATE TABLE IF NOT EXISTS `orvex_migrations` (
-  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `name` VARCHAR(255) NOT NULL,
-  `resource` VARCHAR(255) NOT NULL DEFAULT '',
-  `batch` INT NOT NULL DEFAULT 1,
-  `executed_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `name` (`name`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4]]
-
-local RESOURCE_COLUMN_EXISTS_SQL = "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
-    .. "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orvex_migrations' AND COLUMN_NAME = 'resource'"
-
-local ADD_RESOURCE_COLUMN_SQL = "ALTER TABLE `orvex_migrations` ADD COLUMN `resource` VARCHAR(255) NOT NULL DEFAULT '' AFTER `name`"
-
-local RECORD_SQL = "INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)"
-local UNRECORD_SQL = "DELETE FROM orvex_migrations WHERE name = ? AND resource = ?"
-local SET_BATCH_SQL = "UPDATE orvex_migrations SET batch = ? WHERE name = ? AND resource = ? AND batch = ?"
+-- The SQL of the MySQL dialect (database/dialects/mysql_schema.lua); the tracking
+-- table follows adapter.dialect from J8 on.
+local TRACKING = MySQLDialect.tracking
+local TRACKING_TABLE_SQL = TRACKING.createTableSQL
+local RESOURCE_COLUMN_EXISTS_SQL = TRACKING.resourceColumnExistsSQL
+local ADD_RESOURCE_COLUMN_SQL = TRACKING.addResourceColumnSQL
+local RECORD_SQL = TRACKING.recordSQL
+local UNRECORD_SQL = TRACKING.unrecordSQL
+local SET_BATCH_SQL = TRACKING.setBatchSQL
 
 --- Runs a write and raises when the driver fails, including when it
 --- swallows the error and returns nil (oxmysql).
@@ -74,7 +66,7 @@ end
 ---@field batch number
 ---@field resource string
 
-local READ_RECORDS_SQL = "SELECT id, name, batch, resource FROM orvex_migrations ORDER BY id"
+local READ_RECORDS_SQL = TRACKING.readRecordsSQL
 
 --- Every tracking row, oldest first.
 ---@param adapter OrvexAdapter
