@@ -25,6 +25,14 @@ const config: Config = {
   tagline: 'Un ORM Lua léger pour les serveurs FiveM',
   favicon: 'img/favicon.ico',
 
+  // Icons from the R1 identity kit (branding/GUIDELINES.md §9).
+  headTags: [
+    {tagName: 'link', attributes: {rel: 'icon', href: '/orvexOrm/img/favicon.svg', type: 'image/svg+xml'}},
+    {tagName: 'link', attributes: {rel: 'apple-touch-icon', href: '/orvexOrm/img/apple-touch-icon.png'}},
+    {tagName: 'link', attributes: {rel: 'manifest', href: '/orvexOrm/img/site.webmanifest'}},
+    {tagName: 'meta', attributes: {name: 'theme-color', content: '#0d1512'}},
+  ],
+
   future: {
     v4: true,
     faster: true,
