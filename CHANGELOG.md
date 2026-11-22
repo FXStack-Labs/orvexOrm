@@ -8,33 +8,6 @@ version mineure avec des changements cassants, fait exception.
 
 ## [Non publié]
 
-### Corrections
-
-- **Doc 1.3.0 marquée « non maintenue ».** La copie figée de la 1.3.0 (`/docs/1.3.0/`) garde le
-  bandeau « non maintenue » pendant la bêta : elle ne reçoit plus de correctifs de sécurité. Elle
-  porte aussi `noindex` et sort du sitemap, pour que les moteurs de recherche n'indexent que la doc
-  courante. Le bandeau d'annonce de la préversion donne la dernière version stable sans la
-  conseiller pour la production. Politique complète : ADR 0012.
-- **Étiquette de la doc pour une préversion corrective.** Une version `2.0.1-dev` ou `2.0.1-rc.1`
-  s'affiche « 2.0.1 (préversion) », plus « 2.0 (préversion) », et une préversion de la même
-  version majeure ne demande plus de copie figée de la doc stable (`check:i18n`). La version de
-  `fxmanifest.lua`, écrite dans chaque page du site, doit suivre la règle de `release.yml`, sinon le
-  build de la doc échoue.
-- **Guide « Revenir à la 1.3.0 » complété et essayé.** Le retour a été essayé sur MySQL 8.4 avec
-  oxmysql (`tests/fivem/rollback-1.3.0/`). La section 12 du guide de migration dit maintenant que
-  la 1.3.0 n'impose plus TLS avec une base distante, qu'elle n'a pas les correctifs de sécurité de
-  la 2.0 (journal et cache à coût quadratique, cache partagé entre adaptateurs), et que les dates
-  d'un modèle y reviennent en millisecondes.
-- **`ORM.getAdapter()` en lecture seule.** La référence de l'API dit ce que prévoyait l'ADR 0011 :
-  l'adaptateur et son dialecte se lisent sans se modifier, `ORM.setAdapter` sert à les remplacer.
-- **Notes de release : version vérifiée.** `scripts/release-notes.sh` refuse (code 2) une version
-  hors de la règle `MAJOR.MINOR.PATCH[-PRERELEASE]`, et ne laisse plus `awk` interpréter les
-  séquences `\` de la version.
-- **Image luacheck locale installée comme la CI.** `scripts/luacheck/Dockerfile` télécharge
-  argparse, luafilesystem et luacheck, les vérifie avec la liste d'empreintes que la CI lit aussi
-  (`scripts/luacheck/rocks.sha256`), puis les installe sans résolution de dépendances.
-  `scripts/luacheck.sh` reconstruit l'image quand ses fichiers changent.
-
 ## [2.0.0-rc.1] - 2026-11-22
 
 Première version candidate de la 2.0, publiée en préversion pour une période de test : à essayer
@@ -613,6 +586,30 @@ il reprend chacun des changements cassants ci-dessous.
 
 ### Corrections
 
+- **Doc 1.3.0 marquée « non maintenue ».** La copie figée de la 1.3.0 (`/docs/1.3.0/`) garde le
+  bandeau « non maintenue » pendant la bêta : elle ne reçoit plus de correctifs de sécurité. Elle
+  porte aussi `noindex` et sort du sitemap, pour que les moteurs de recherche n'indexent que la doc
+  courante. Le bandeau d'annonce de la préversion donne la dernière version stable sans la
+  conseiller pour la production. Politique complète : ADR 0012.
+- **Étiquette de la doc pour une préversion corrective.** Une version `2.0.1-dev` ou `2.0.1-rc.1`
+  s'affiche « 2.0.1 (préversion) », plus « 2.0 (préversion) », et une préversion de la même
+  version majeure ne demande plus de copie figée de la doc stable (`check:i18n`). La version de
+  `fxmanifest.lua`, écrite dans chaque page du site, doit suivre la règle de `release.yml`, sinon le
+  build de la doc échoue.
+- **Guide « Revenir à la 1.3.0 » complété et essayé.** Le retour a été essayé sur MySQL 8.4 avec
+  oxmysql (`tests/fivem/rollback-1.3.0/`). La section 12 du guide de migration dit maintenant que
+  la 1.3.0 n'impose plus TLS avec une base distante, qu'elle n'a pas les correctifs de sécurité de
+  la 2.0 (journal et cache à coût quadratique, cache partagé entre adaptateurs), et que les dates
+  d'un modèle y reviennent en millisecondes.
+- **`ORM.getAdapter()` en lecture seule.** La référence de l'API dit ce que prévoyait l'ADR 0011 :
+  l'adaptateur et son dialecte se lisent sans se modifier, `ORM.setAdapter` sert à les remplacer.
+- **Notes de release : version vérifiée.** `scripts/release-notes.sh` refuse (code 2) une version
+  hors de la règle `MAJOR.MINOR.PATCH[-PRERELEASE]`, et ne laisse plus `awk` interpréter les
+  séquences `\` de la version.
+- **Image luacheck locale installée comme la CI.** `scripts/luacheck/Dockerfile` télécharge
+  argparse, luafilesystem et luacheck, les vérifie avec la liste d'empreintes que la CI lit aussi
+  (`scripts/luacheck/rocks.sha256`), puis les installe sans résolution de dépendances.
+  `scripts/luacheck.sh` reconstruit l'image quand ses fichiers changent.
 - **Aucun texte du serveur dans les journaux.** Le journal de l'ORM retire tout champ `dbMessage`
   (le texte brut de la base, qui peut contenir les valeurs d'une ligne) des contextes qu'il
   écrit, même quand une erreur entière y est passée ; le code, `sqlState` et la contrainte
