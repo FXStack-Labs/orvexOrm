@@ -3,7 +3,7 @@
 -- through ORM.op markers, scalar-only bound values (where, IN, cursors,
 -- pivot keys, relation keys, instance identity) and the identity of
 -- instances read through joins.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_security_where.lua
+-- Run: sh scripts/lua-tests.sh tests/test_security_where.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

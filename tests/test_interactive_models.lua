@@ -3,7 +3,7 @@
 -- hooks, scopes and relations the source model has when it is bound, whether given in the
 -- options or added after ORM.model; related models of an include are bound to the same
 -- transaction. Also lockForUpdate refused with aggregates and outer joins.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_interactive_models.lua
+-- Run: sh scripts/lua-tests.sh tests/test_interactive_models.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

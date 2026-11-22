@@ -1,6 +1,6 @@
 -- tests/benchmark.lua
 -- Performance benchmark for OrvexORM
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/benchmark.lua
+-- Run: sh scripts/lua-tests.sh tests/benchmark.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

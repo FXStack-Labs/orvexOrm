@@ -1,6 +1,6 @@
 -- tests/test_model_hooks_scopes.lua
 -- Model hooks and scopes, declared by method or inline, and findOrCreate / updateOrCreate.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_model_hooks_scopes.lua
+-- Run: sh scripts/lua-tests.sh tests/test_model_hooks_scopes.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

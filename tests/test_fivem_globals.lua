@@ -1,6 +1,6 @@
 -- tests/test_fivem_globals.lua
 -- Simulates FiveM loading order (no require, globals only)
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_fivem_globals.lua
+-- Run: sh scripts/lua-tests.sh tests/test_fivem_globals.lua
 
 -- ─── Mock FiveM globals ────────────────────────────────────────────
 

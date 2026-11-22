@@ -9,6 +9,7 @@ import { loadDriverConfig } from "../../src/config/load";
 import { Driver } from "../../src/driver";
 import type { DriverError } from "../../src/protocol/envelope";
 import { silentLogger } from "../support/fake-pool-connection";
+import { waitUntil } from "../support/wait";
 import { assertPgServersUp, PG_DATABASE, PG_SERVERS, pgLocalUrl, pgRemoteUrl, SCRAM } from "./pg-servers";
 import { CA, DOCKER_DIR } from "./servers";
 
@@ -124,7 +125,7 @@ describe.each(PG_SERVERS)("$service", (server) => {
     const driver = startDriver(pgLocalUrl(server));
     const error = await failure(driver.query("res", "SELECT pg_sleep(5)", [], 0, { timeoutMs: 300 }));
     expect(error.code).toBe("QUERY_TIMEOUT");
-    for (let wait = 0; wait < 50 && (driver.stats().pool?.busy ?? 1) > 0; wait += 1) await Bun.sleep(20);
+    await waitUntil(() => (driver.stats().pool?.busy ?? 1) === 0);
     expect(driver.stats().pool).toMatchObject({ busy: 0, idle: 1 });
     expect((await driver.query("res", "SELECT 1 AS v", [], 0, undefined)).rows).toEqual([{ v: 1 }]);
   });
@@ -153,7 +154,7 @@ describe.each(PG_SERVERS)("$service", (server) => {
       );
       return Number(rows[0]?.n);
     };
-    for (let wait = 0; wait < 50 && (await count()) > 0; wait += 1) await Bun.sleep(20);
+    await waitUntil(async () => (await count()) === 0);
     expect(await count()).toBe(0);
   });
 });

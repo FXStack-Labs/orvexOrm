@@ -1,6 +1,6 @@
 -- tests/test_migration_schema.lua
 -- Schema builder, column mapping, Model.sync() and ORM.migrate().
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_migration_schema.lua
+-- Run: sh scripts/lua-tests.sh tests/test_migration_schema.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

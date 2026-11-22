@@ -1,6 +1,6 @@
 -- tests/test_model_crud.lua
 -- Model CRUD: create, find, update, delete, upsert, JSON columns, soft delete, timestamps, shortcuts, instances.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_model_crud.lua
+-- Run: sh scripts/lua-tests.sh tests/test_model_crud.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

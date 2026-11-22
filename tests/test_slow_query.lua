@@ -1,7 +1,7 @@
 -- tests/test_slow_query.lua
 -- Slow query log of the adapter (plan 2.0, J12): orvex_slow_query_ms, an 80-character
 -- excerpt of the SQL, never a param; and no dbMessage in any log line.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_slow_query.lua
+-- Run: sh scripts/lua-tests.sh tests/test_slow_query.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

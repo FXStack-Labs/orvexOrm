@@ -1,6 +1,6 @@
 -- tests/test_utils.lua
 -- Validator and serializer (JSON, auto and date columns).
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_utils.lua
+-- Run: sh scripts/lua-tests.sh tests/test_utils.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

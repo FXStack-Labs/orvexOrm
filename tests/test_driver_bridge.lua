@@ -2,7 +2,7 @@
 -- database/driver.lua (OrvexDriver) against the orvexorm export double: envelopes, typed
 -- errors, params on the wire, watchdog, DRIVER_NOT_LOADED, THREAD_REQUIRED, the 1.x
 -- execute/scalar/transaction contract, Adapter, ORM.ready() and ORM.dialect().
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_driver_bridge.lua
+-- Run: sh scripts/lua-tests.sh tests/test_driver_bridge.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 
@@ -449,10 +449,18 @@ local _, _, causeNamed = driver:transaction({
 T.match(causeNamed, "^query 2 failed: PARAMS_INVALID", "named params are returned as a failed query too")
 T.eq(#Mock.txLog, 0, "no batch reached the driver")
 
-local started = os.clock()
-local sparse = caught(function() Driver.ensureBindableParams({ [2 ^ 40 // 1] = 1 }) end)
+-- Counted, not timed (A-13): every hole read goes through __index, which stops a regression
+-- at the first hole instead of looping 2^40 times.
+local holesRead = 0
+local sparseParams = setmetatable({ [2 ^ 40 // 1] = 1 }, {
+    __index = function()
+        holesRead = holesRead + 1
+        error("a hole was read")
+    end,
+})
+local sparse = caught(function() Driver.ensureBindableParams(sparseParams) end)
 T.eq(Driver.errorCode(sparse), "PARAMS_INVALID", "a sparse table with a huge index is refused")
-T.check(os.clock() - started < 0.5, "at once, without looping over the holes")
+T.eq(holesRead, 0, "at once, without looping over the holes")
 T.eq(Driver.errorCode(caught(function() Driver.ensureBindableParams({ [65536] = 1 }) end)), "PARAMS_INVALID",
     "more than 65535 params are refused")
 local _, maxN = Driver.ensureBindableParams({ [65535] = 1 })

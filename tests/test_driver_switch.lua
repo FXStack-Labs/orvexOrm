@@ -2,7 +2,7 @@
 -- Switch-over of plan 2.0 J9: the ORM runs on its own driver only. No oxmysql or
 -- mysql-async code path, global, module or manifest entry is left, the default adapter
 -- talks to exports.orvexorm, and the 1.x return values of Adapter and ORM.transaction hold.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_driver_switch.lua
+-- Run: sh scripts/lua-tests.sh tests/test_driver_switch.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

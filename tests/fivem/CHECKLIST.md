@@ -121,7 +121,7 @@ Les fonctions pures de la sonde et du pont se testent sans FXServer :
 
 ```bash
 # Lua (description des valeurs, tableau markdown, statistiques, matrice)
-docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/fivem/spec/report_spec.lua
+sh scripts/lua-tests.sh tests/fivem/spec/report_spec.lua
 
 # JS (description des valeurs, valeurs JS, lignes, délais)
 bun test tests/fivem/spec

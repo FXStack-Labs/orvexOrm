@@ -2,7 +2,7 @@
 -- attach() / detach() through the real OrvexDriver (A-01): a pivot without AUTO_INCREMENT
 -- answers no insert id (MySQL 0, PostgreSQL none), which is not a failure; the pivot's cache
 -- is invalidated whatever the outcome; a 1.x driver that swallows its error still fails.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_relations_pivot.lua
+-- Run: sh scripts/lua-tests.sh tests/test_relations_pivot.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

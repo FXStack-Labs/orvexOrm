@@ -18,6 +18,7 @@ import {
   startFakePgServer,
 } from "../../support/fake-pg-server";
 import { pgParams } from "../../support/pg-connect-params";
+import { waitUntil } from "../../support/wait";
 
 let server: FakePgServer | undefined;
 let connection: PostgresConnection | undefined;
@@ -47,10 +48,6 @@ async function failure(promise: Promise<unknown>): Promise<DriverError> {
     throw error;
   }
   throw new Error("expected a DriverError");
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 const HEAD = () => Buffer.concat([pg.parseComplete(), pg.bindComplete(), pg.rowDescription([["n", OID.INT4]])]);
@@ -220,7 +217,7 @@ describe("session parameters the decoder relies on", () => {
         ]),
       );
     });
-    for (let wait = 0; wait < 100 && subject.parameter("application_name")?.length !== 256; wait += 1) await sleep(10);
+    await waitUntil(() => subject.parameter("application_name")?.length === 256);
     expect(subject.parameter("custom.flood")).toBeUndefined();
     expect(subject.parameter("application_name")?.length).toBe(256);
     expect(subject.parameter("server_version")).toBe("17.2");
@@ -235,7 +232,7 @@ describe("asynchronous messages while idle (S15)", () => {
       await Bun.sleep(10);
       client.sendRaw(Buffer.concat(Array.from({ length: IDLE_FLOOD }, () => pg.notice("NOTICE"))));
     });
-    for (let wait = 0; wait < 100 && subject.isOpen; wait += 1) await sleep(5);
+    await waitUntil(() => !subject.isOpen);
     expect(subject.isOpen).toBe(false);
   });
 
@@ -244,16 +241,17 @@ describe("asynchronous messages while idle (S15)", () => {
       await Bun.sleep(10);
       client.sendRaw(Buffer.concat(Array.from({ length: IDLE_FLOOD }, () => pg.parameter("application_name", "x"))));
     });
-    for (let wait = 0; wait < 100 && subject.isOpen; wait += 1) await sleep(5);
+    await waitUntil(() => !subject.isOpen);
     expect(subject.isOpen).toBe(false);
   });
 
   test("a few asynchronous messages while idle are still absorbed", async () => {
     const subject = await open(async (client) => {
       await Bun.sleep(10);
-      client.sendRaw(Buffer.concat([pg.parameter("application_name", "x"), pg.notice("WARNING"), pg.notification()]));
+      client.sendRaw(Buffer.concat([pg.notice("WARNING"), pg.notification(), pg.parameter("application_name", "x")]));
     });
-    await sleep(50);
+    // The last message is read once the earlier ones were absorbed.
+    expect(await waitUntil(() => subject.parameter("application_name") === "x")).toBe(true);
     expect(subject.isOpen).toBe(true);
   });
 });

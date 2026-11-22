@@ -3,7 +3,7 @@
 -- reaches the server (foreign key actions, unsigned, caseSensitive, identifier lengths, raw types and
 -- expression defaults of CHANGE COLUMN), the MariaDB < 10.5.2 column rebuild, the
 -- MySQL default reader per engine, and castParam for every model field type.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_dialect_guards.lua
+-- Run: sh scripts/lua-tests.sh tests/test_dialect_guards.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

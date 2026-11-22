@@ -3,9 +3,10 @@
 # Runs the MySQL and PostgreSQL connection code under Node 22 (FXServer's runtime) against the test
 # databases: Bun bundles tests/integration/node22-smoke.ts, node:22 only executes it.
 set -eu
-# Exact version and digest: a moved tag would change the runtime under the test without notice.
-NODE_IMAGE=node:22.23.1-alpine@sha256:16e22a550f3863206a3f701448c45f7912c6896a62de43add43bb9c86130c3e2
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# Exact version and digest, pinned once in compose.yml: a moved tag would change the runtime
+# under the test without notice.
+NODE_IMAGE=$(sh "$DIR/tool-image.sh" node22)
 DRIVER=$(CDPATH= cd -- "$DIR/../.." && pwd)
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT

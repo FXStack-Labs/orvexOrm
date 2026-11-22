@@ -3,7 +3,7 @@
 -- (plan 2.0 J7), against the orvexorm export double: RETURNING ids, DEFAULT VALUES,
 -- LOWER equality and ILIKE, booleans, upsert conflict targets, ORM.binary and cache
 -- invalidation of quoted ("ident") tables.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_model_postgres.lua
+-- Run: sh scripts/lua-tests.sh tests/test_model_postgres.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

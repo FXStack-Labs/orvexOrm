@@ -83,7 +83,12 @@ bun run typecheck && bun run lint && bun run test
 bun run build                 # deux builds successifs donnent le même fichier
 bun run test:integration      # bases Docker démarrées par tests/docker/up.sh
 bun run test:conformance
+bun run test:hostname         # TLS par nom DNS, pilote lancé dans un conteneur sur le réseau Docker
 ```
+
+Sans Lua local, `sh scripts/lua-tests.sh` lance les suites Lua dans l'image épinglée par digest
+(`driver/tests/docker/compose.yml`, profil `tools`). Le fuzz nocturne affiche sa graine :
+`ORVEX_FUZZ_SEED=<graine> ORVEX_FUZZ_RUNS=1000000 bun test tests/unit/fuzz` rejoue un échec.
 
 Aucune dépendance d'exécution n'entre dans le bundle (`mysql2` et `pg` ne servent que d'oracles de
 test), et la cryptographie passe uniquement par `node:crypto`.

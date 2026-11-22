@@ -8,12 +8,15 @@ DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 OUT="$DIR/certs"
 DAYS=30
 # Keep in sync with the static addresses of compose.yml and tests/integration/servers.ts.
-# 10.213.85.84 (second bridge of mysql84) is left out on purpose: verify-full must refuse it.
-SAN="DNS:localhost,IP:127.0.0.1,IP:10.213.84.80,IP:10.213.84.84,IP:10.213.84.104,IP:10.213.84.114,IP:10.213.84.115,IP:10.213.84.140,IP:10.213.84.170"
+# 10.213.85.84 (second bridge of mysql84) and unnamed.orvex-it.test (an alias of mysql84) are left
+# out on purpose: verify-full must refuse them.
+NAMES="mysql80 mysql84 mariadb104 mariadb114 mariadb114-notls postgres14 postgres17"
+DNS_SAN=$(for name in $NAMES; do printf 'DNS:%s.orvex-it.test,' "$name"; done)
+SAN="${DNS_SAN}DNS:localhost,IP:127.0.0.1,IP:10.213.84.80,IP:10.213.84.84,IP:10.213.84.104,IP:10.213.84.114,IP:10.213.84.115,IP:10.213.84.140,IP:10.213.84.170"
 
-# Certificates made before the PostgreSQL servers were added lack their addresses: regenerate them.
+# Certificates made before the DNS names were added lack them: regenerate them.
 if [ -f "$OUT/ca.pem" ] && [ -f "$OUT/server-cert.pem" ] && [ "${1:-}" != "--force" ] &&
-  openssl x509 -in "$OUT/server-cert.pem" -noout -text | grep -q "10.213.84.170"; then
+  openssl x509 -in "$OUT/server-cert.pem" -noout -text | grep -q "postgres17.orvex-it.test"; then
   echo "certs already exist in $OUT (use --force to regenerate)"
   exit 0
 fi

@@ -2,10 +2,18 @@ name: Driver nightly
 
 # Fuzz lourd du pilote (plan 2.0, J12) : 1 million d'entrees par parseur, contre
 # 50 000 dans driver.yml. Jamais sur une PR : uniquement planifie ou lance a la main.
+# Graine nouvelle a chaque nuit (A-27), tiree de run_id et affichee dans le log : un echec
+# se rejoue en local avec ORVEX_FUZZ_SEED=<graine>, ou ici en la passant au lancement manuel.
+# driver.yml garde les graines fixes.
 on:
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
+    inputs:
+      seed:
+        description: Graine a rejouer (entier de 1 a 4294967295) ; vide pour une graine nouvelle.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -27,12 +35,41 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version-file: driver/package.json
 
       - name: Install dependencies
         run: bun ci
 
+      # seed.ts refuses anything but an integer from 0 to 2^32 - 1: a typo fails the run.
       - name: Parser fuzz
         env:
           ORVEX_FUZZ_RUNS: '1000000'
-        run: bun test tests/unit/fuzz
+          REPLAY_SEED: ${{ inputs.seed }}
+        run: |
+          set -euo pipefail
+          seed="${REPLAY_SEED:-$(( GITHUB_RUN_ID % 4294967295 + 1 ))}"
+          echo "Fuzz seed: ORVEX_FUZZ_SEED=$seed"
+          echo "Fuzz seed: \`ORVEX_FUZZ_SEED=$seed\` (replay: \`ORVEX_FUZZ_SEED=$seed ORVEX_FUZZ_RUNS=1000000 bun test tests/unit/fuzz\` in driver/)" >> "$GITHUB_STEP_SUMMARY"
+          ORVEX_FUZZ_SEED="$seed" bun test tests/unit/fuzz
+
+  # Meme alerte que deploy-docs.yml : une nuit rouge n'est vue par personne sans elle.
+  # Sans checkout, le webhook ne cotoie aucun code du depot. Secret Actions
+  # DISCORD_ALERT_WEBHOOK ; sans lui, le job ne fait rien.
+  alert:
+    name: Alert on failure
+    needs: [fuzz]
+    if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Post to Discord
+        env:
+          DISCORD_ALERT_WEBHOOK: ${{ secrets.DISCORD_ALERT_WEBHOOK }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TRIGGER: ${{ github.event_name }} (${{ github.actor }})
+        run: |
+          [ -n "$DISCORD_ALERT_WEBHOOK" ] || exit 0
+          jq -n --arg content "⚠️ Fuzz nocturne du pilote en echec, declenche par $TRIGGER (graine dans le log)"$'\n'"$RUN_URL" \
+            '{ content: $content, allowed_mentions: { parse: [] } }' \
+            | curl --fail --silent --show-error --max-time 15 \
+              --header "Content-Type: application/json" --data @- "$DISCORD_ALERT_WEBHOOK"

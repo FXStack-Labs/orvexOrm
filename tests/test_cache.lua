@@ -1,5 +1,5 @@
 -- tests/test_cache.lua
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_cache.lua
+-- Run: sh scripts/lua-tests.sh tests/test_cache.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 
@@ -285,26 +285,28 @@ fresh:invalidateTable("users")
 check(not fresh:setIfFresh(pgSchemaKey, { "stale" }, token), 'a "public"."Users" entry is indexed under users')
 
 print("\n-- table detection reads the SQL, never the bound values (S3) --")
-local BUDGET_SECONDS = 0.05
-local function cost(fn)
-    local started = os.clock()
-    fn()
-    return os.clock() - started
+-- n / 2n ratio instead of a CPU budget (A-13): a slow runner changes the times, not the ratio.
+local Scaling = require("tests.support.scaling")
+local HOSTILE_REPEATS = 4682 -- 32 KB of "from a ": the larger size is the 64 KB of the S3 report
+local function hostileKeyOf(repeats, call)
+    return Cache.makeKey("SELECT * FROM players WHERE name = ?", { ("from a "):rep(repeats) .. call })
 end
-local hostileValue = ("from a "):rep(9363)
-local hostileKey = Cache.makeKey("SELECT * FROM players WHERE name = ?", { hostileValue })
+local linear, detail = Scaling.check(hostileKeyOf, function(key) Cache.new():snapshot(key) end, HOSTILE_REPEATS)
+check(linear, "snapshot of a value made of 'from a ' grows linearly: " .. detail)
+linear, detail = Scaling.check(hostileKeyOf, function(key) Cache.new():set(key, { 1 }) end, HOSTILE_REPEATS)
+check(linear, "set of a value made of 'from a ' grows linearly: " .. detail)
+local hostileKey = hostileKeyOf(2 * HOSTILE_REPEATS, "")
 local hostile = Cache.new()
-check(cost(function() hostile:snapshot(hostileKey) end) < BUDGET_SECONDS,
-    "a 64 KB value made of 'from a ' costs under 50 ms to snapshot")
-check(cost(function() hostile:set(hostileKey, { 1 }) end) < BUDGET_SECONDS,
-    "a 64 KB value made of 'from a ' costs under 50 ms to set")
+hostile:set(hostileKey, { 1 })
 hostile:invalidateTable("a")
 check(isHit(hostile, hostileKey), "a table named in a bound value is not indexed")
 hostile:invalidateTable("players")
 check(not isHit(hostile, hostileKey), "the table of the SQL is still indexed")
-local hostileSql = "SELECT * FROM players WHERE " .. ("from a and "):rep(6000) .. "1 = 1"
-check(cost(function() hostile:snapshot(hostileSql) end) < BUDGET_SECONDS,
-    "a long SQL repeating FROM without a comma costs under 50 ms")
+local function hostileSqlOf(repeats, call)
+    return "SELECT * FROM players WHERE " .. ("from a and "):rep(repeats) .. call .. " = 1"
+end
+linear, detail = Scaling.check(hostileSqlOf, function(sql) Cache.new():snapshot(sql) end, 3000)
+check(linear, "a long SQL repeating FROM without a comma grows linearly: " .. detail)
 local implicitJoin = Cache.new()
 implicitJoin:set("SELECT * FROM users u, bans b WHERE b.user_id = u.id", { 1 })
 implicitJoin:invalidateTable("bans")

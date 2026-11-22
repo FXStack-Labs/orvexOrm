@@ -1,6 +1,6 @@
 -- tests/test_relations.lua
 -- Relations: lazy and eager loading, whereHas, countByRelation, nested writes, inline relations.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_relations.lua
+-- Run: sh scripts/lua-tests.sh tests/test_relations.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

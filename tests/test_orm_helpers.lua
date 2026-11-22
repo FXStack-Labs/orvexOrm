@@ -1,6 +1,6 @@
 -- tests/test_orm_helpers.lua
 -- ORM-level helpers: raw SQL, debug logger, seed, introspection, unpack.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_orm_helpers.lua
+-- Run: sh scripts/lua-tests.sh tests/test_orm_helpers.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

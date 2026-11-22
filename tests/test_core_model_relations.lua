@@ -1,6 +1,6 @@
 -- tests/test_core_model_relations.lua
 -- Regression tests for model CRUD helpers, relations and nested writes.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_core_model_relations.lua
+-- Run: sh scripts/lua-tests.sh tests/test_core_model_relations.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

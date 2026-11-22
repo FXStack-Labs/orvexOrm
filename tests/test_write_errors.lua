@@ -5,7 +5,7 @@
 -- transaction is unknown (COMMIT_UNKNOWN, DRIVER_UNRESPONSIVE, QUERY_TIMEOUT raised by the
 -- commit itself). A statement of the batch that fails, a timeout included, was rolled back:
 -- the created rows are removed.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_write_errors.lua
+-- Run: sh scripts/lua-tests.sh tests/test_write_errors.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

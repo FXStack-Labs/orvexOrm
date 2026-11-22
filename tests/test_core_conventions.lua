@@ -2,7 +2,7 @@
 -- Regression tests for the public API conventions: write results, error
 -- positions, lifecycle hooks, cache invalidation after transactions and raw
 -- SQL, the resource version and the ORM-managed columns.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_core_conventions.lua
+-- Run: sh scripts/lua-tests.sh tests/test_core_conventions.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

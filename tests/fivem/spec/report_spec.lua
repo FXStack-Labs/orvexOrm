@@ -1,7 +1,7 @@
 -- tests/fivem/spec/report_spec.lua
 -- Pure helpers of the spike S1 probe (value descriptions, markdown table, latency stats).
 -- Not part of the CI suites (tests/test_*.lua): the probe only runs on a real FXServer.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/fivem/spec/report_spec.lua
+-- Run: sh scripts/lua-tests.sh tests/fivem/spec/report_spec.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

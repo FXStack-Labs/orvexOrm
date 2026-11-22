@@ -2,7 +2,7 @@
 -- Instance layout: one metatable per model, row columns only on the
 -- instance, and columns named like an instance method (update, get...)
 -- that no longer shadow the method.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_core_model_instance.lua
+-- Run: sh scripts/lua-tests.sh tests/test_core_model_instance.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

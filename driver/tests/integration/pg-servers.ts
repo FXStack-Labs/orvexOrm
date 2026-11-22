@@ -2,6 +2,7 @@
 // PostgreSQL test databases of driver/tests/docker/compose.yml (start them with tests/docker/up.sh).
 
 import { connect } from "node:net";
+import { join } from "node:path";
 import { loadDriverConfig, requireConfig } from "../../src/config/load";
 import { connectPostgres, type PostgresConnection } from "../../src/postgres/connection";
 import { postgresConnectParams } from "../../src/postgres/params";
@@ -75,4 +76,27 @@ export async function assertPgServersUp(): Promise<void> {
       throw new Error(`test database ${server.service} is not reachable: run driver/tests/docker/up.sh first`);
     }
   }
+}
+
+/** Runs SQL as the postgres superuser inside the container (test setup only). */
+export function runPgAsSuperuser(service: string, sql: string): void {
+  const run = Bun.spawnSync([
+    "docker",
+    "compose",
+    "-f",
+    join(DOCKER_DIR, "compose.yml"),
+    "exec",
+    "-T",
+    service,
+    "psql",
+    "-v",
+    "ON_ERROR_STOP=1",
+    "-qU",
+    "postgres",
+    "-d",
+    PG_DATABASE,
+    "-c",
+    sql,
+  ]);
+  if (run.exitCode !== 0) throw new Error(`${sql} failed on ${service}: ${run.stderr.toString()}`);
 }

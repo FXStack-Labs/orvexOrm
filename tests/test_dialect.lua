@@ -2,7 +2,7 @@
 -- database/dialect.lua and database/dialects/*.lua: golden SQL per dialect
 -- (tests/golden/dialect.json), registry, Dialect.validate, server variants, DDL,
 -- tracking, parameters and insert ids. Introspection readers: tests/test_dialect_guards.lua.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_dialect.lua
+-- Run: sh scripts/lua-tests.sh tests/test_dialect.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

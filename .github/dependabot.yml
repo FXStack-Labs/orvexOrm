@@ -46,6 +46,39 @@ updates:
     commit-message:
       prefix: deps
 
+  # Images des bases de test (MySQL, MariaDB, PostgreSQL) et de la chaine d'outils locale
+  # (Lua 5.4, Node 22, Bun ; profil "tools") : toutes epinglees par version et digest dans
+  # driver/tests/docker/compose.yml, seule source de ces images. Une PR qui ne bouge que
+  # l'image Lua, Node ou Bun echoue a tests/test_toolchain_versions.lua tant que le pin de
+  # la CI (luaVersion, driver/.node-version, packageManager) n'est pas aligne a la main :
+  # elle ne se merge donc jamais seule. La matrice des versions testees se change a la main :
+  # pas de majeure (postgres 18, node 24), ni de mineure pour les bases (mysql:8.0 doit rester
+  # 8.0 a cote de 8.4) ni pour Lua (5.5 n'est pas le runtime de FiveM) ; restent les digests
+  # d'un meme tag et les correctifs.
+  - package-ecosystem: docker-compose
+    directory: /driver/tests/docker
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Paris
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
+      - dependency-name: mysql
+        update-types: [version-update:semver-minor]
+      - dependency-name: mariadb
+        update-types: [version-update:semver-minor]
+      - dependency-name: postgres
+        update-types: [version-update:semver-minor]
+      - dependency-name: nickblah/lua
+        update-types: [version-update:semver-minor]
+    commit-message:
+      prefix: deps
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

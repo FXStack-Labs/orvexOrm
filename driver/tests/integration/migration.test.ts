@@ -18,7 +18,7 @@ import type { BindValue } from "../../src/fivem/params";
 import { DriverError } from "../../src/protocol/envelope";
 import { openPgDriver } from "../conformance/pg-support";
 import { openDriver, SERVERS } from "../conformance/support";
-import { assertPgServersUp, PG_SERVERS, type PgServer } from "./pg-servers";
+import { assertPgServersUp, PG_SERVERS, type PgServer, runPgAsSuperuser } from "./pg-servers";
 import { assertServersUp } from "./servers";
 
 type Statement = { sql: string; params: BindValue[] };
@@ -165,6 +165,14 @@ describe("migration replay", () => {
   beforeAll(async () => {
     await assertServersUp();
     await assertPgServersUp();
+    // The condition that once failed the run: an orvex_migrations table left in public by
+    // another role (a FXServer check connected as postgres). The replay must not touch it.
+    for (const server of PG_SERVERS) {
+      runPgAsSuperuser(
+        server.service,
+        "CREATE TABLE IF NOT EXISTS public.orvex_migrations (id int); ALTER TABLE public.orvex_migrations OWNER TO postgres",
+      );
+    }
   });
   for (const server of SERVERS) {
     const variant: Variant = server.service === "mariadb104" ? "mariadb-10.4" : "mysql";

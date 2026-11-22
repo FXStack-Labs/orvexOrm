@@ -2,7 +2,7 @@
 -- utils/sql_lexer.lua: spans, statement verbs, top-level splitting, column lists,
 -- written tables and string lists, under the MySQL and PostgreSQL rules, plus a
 -- fixed-seed fuzz (no error, spans cover the input, same answers as the 1.x scanner).
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_sql_lexer.lua
+-- Run: sh scripts/lua-tests.sh tests/test_sql_lexer.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 
@@ -184,26 +184,26 @@ T.eq(show(Query.writtenTables("UPDATE `users` SET a = 'x;y'")), "{users}", "Quer
 
 T.section("linear time")
 
---- CPU seconds `fn` takes.
-local function timed(fn)
-    local start = os.clock()
-    fn()
-    return os.clock() - start
-end
+-- n / 2n ratio instead of a CPU budget (A-13): a slow runner changes the times, not the ratio.
+local Scaling = require("tests.support.scaling")
 
-local MAX_SECONDS = 1
+--- Hostile shapes of size n: unclosed comments, nested comments, a long run of blanks.
+local HOSTILE = {
+    { label = "unclosed comments", build = function(n) return "SELECT " .. ("/*"):rep(n) end },
+    { label = "nested comments", build = function(n) return "SELECT " .. ("/*"):rep(n) .. ("*/"):rep(n) .. " x" end },
+    { label = "a long blank run", build = function(n) return "UPDATE t SET a = 1" .. (" "):rep(4 * n) .. "x" end },
+}
+local HOSTILE_SIZE = 12500
+
 for _, rules in ipairs({ MY, PG }) do
-    local opens = "SELECT " .. ("/*"):rep(50000)
-    local nested = "SELECT " .. ("/*"):rep(20000) .. ("*/"):rep(20000) .. " x"
-    local blanks = "UPDATE t SET a = 1" .. (" "):rep(100000) .. "x"
-    local seconds = timed(function()
-        Lexer.spans(opens, rules)
-        WrittenTables.writtenTables(opens, rules)
-        Lexer.sqlVerb(opens, rules)
-        Lexer.spans(nested, rules)
-        WrittenTables.writtenTables(blanks, rules)
-    end)
-    T.check(seconds < MAX_SECONDS, ("%s: unclosed and nested comments, long blank runs in %.2f s"):format(rules.name, seconds))
+    for _, shape in ipairs(HOSTILE) do
+        local ok, detail = Scaling.check(shape.build, function(sql)
+            Lexer.spans(sql, rules)
+            WrittenTables.writtenTables(sql, rules)
+            Lexer.sqlVerb(sql, rules)
+        end, HOSTILE_SIZE)
+        T.check(ok, ("%s: %s grows linearly: %s"):format(rules.name, shape.label, detail))
+    end
 end
 
 -- ─── Fuzz (fixed seed) ───

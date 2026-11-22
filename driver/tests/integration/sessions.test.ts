@@ -10,6 +10,7 @@ import { loadDriverConfig } from "../../src/config/load";
 import { Driver } from "../../src/driver";
 import type { DriverError } from "../../src/protocol/envelope";
 import { silentLogger } from "../support/fake-pool-connection";
+import { waitUntil } from "../support/wait";
 import { assertPgServersUp, PG_DATABASE, PG_SERVERS, pgLocalUrl, SCRAM } from "./pg-servers";
 import { assertServersUp, DATABASE, DOCKER_DIR, defaultUser, localUrl, TLS_SERVERS } from "./servers";
 
@@ -22,6 +23,8 @@ type Family = {
   readonly name: string;
   readonly url: string;
   readonly sleep: (seconds: number) => string;
+  /** Counts the server sessions running a sleep of the driver (the oracle's own query excluded). */
+  readonly runningSleeps: string;
   readonly oracle: () => Promise<Oracle>;
 };
 
@@ -33,6 +36,7 @@ function mysqlFamily(server: (typeof TLS_SERVERS)[number]): Family {
     name: server.service,
     url: localUrl(server, who),
     sleep: (seconds) => `SELECT SLEEP(${seconds})`,
+    runningSleeps: "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT SLEEP(%'",
     oracle: async () => {
       const connection = await mysql.createConnection({
         host: "127.0.0.1",
@@ -54,6 +58,8 @@ function pgFamily(server: (typeof PG_SERVERS)[number]): Family {
     name: server.service,
     url: pgLocalUrl(server),
     sleep: (seconds) => `SELECT pg_sleep(${seconds})`,
+    runningSleeps:
+      "SELECT COUNT(*) AS n FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'SELECT pg_sleep(%'",
     oracle: async () => {
       const client = new pg.Client({
         host: "127.0.0.1",
@@ -122,13 +128,18 @@ async function lockable(oracle: Oracle, id: number): Promise<boolean> {
   }
 }
 
-async function msUntilLockable(oracle: Oracle, id: number, limitMs = 5000): Promise<number> {
+/**
+ * Contract bounds are checked with this margin on top (A-13): a busy CI runner adds latency to
+ * every round trip without any regression. A regression (a lock never released, a session
+ * left open) still fails, at the polling deadline.
+ */
+const CI_MARGIN_MS = 1500;
+
+/** Ms until the oracle can lock the row, or Infinity past the polling deadline. */
+async function msUntilLockable(oracle: Oracle, id: number): Promise<number> {
   const startedAt = performance.now();
-  while (performance.now() - startedAt < limitMs) {
-    if (await lockable(oracle, id)) return performance.now() - startedAt;
-    await Bun.sleep(20);
-  }
-  return Number.POSITIVE_INFINITY;
+  const released = await waitUntil(() => lockable(oracle, id), { intervalMs: 20 });
+  return released ? performance.now() - startedAt : Number.POSITIVE_INFINITY;
 }
 
 describe.each(FAMILIES)("$name", (family) => {
@@ -158,6 +169,15 @@ describe.each(FAMILIES)("$name", (family) => {
   function idle(driver: Driver): void {
     expect(driver.stats().sessions).toMatchObject({ open: 0, pinned: 0 });
     expect(driver.stats().pool?.busy).toBe(0);
+  }
+
+  /** Waits for the connections of ended sessions to go back to the pool, then checks idle(). */
+  async function settled(driver: Driver): Promise<void> {
+    await waitUntil(() => {
+      const stats = driver.stats();
+      return stats.sessions.open === 0 && stats.sessions.pinned === 0 && stats.pool?.busy === 0;
+    });
+    idle(driver);
   }
 
   test("read, decide, write, commit: visible to others only after the commit", async () => {
@@ -224,15 +244,22 @@ describe.each(FAMILIES)("$name", (family) => {
   test("time limit: the server rolls back, commit is SESSION_EXPIRED, rollback alreadyClosed", async () => {
     await reset([1, 100]);
     const driver = startDriver(family.url);
-    const { sessionId } = await driver.begin("shop", { timeoutMs: 1000 });
+    const timeLimitMs = 1000;
+    const begunAt = performance.now();
+    const { sessionId } = await driver.begin("shop", { timeoutMs: timeLimitMs });
     await driver.sessionQuery("shop", sessionId, `UPDATE ${TABLE} SET balance = 1 WHERE id = ?`, [1], 1, undefined);
-    expect(await lockable(oracle, 1)).toBe(false);
-    await Bun.sleep(1300);
-    expect(await lockable(oracle, 1)).toBe(true);
+    const heldEarly = !(await lockable(oracle, 1));
+    // On a runner slow enough to reach the limit before this check, the lock is already gone.
+    expect(heldEarly || performance.now() - begunAt >= timeLimitMs).toBe(true);
+    expect(await msUntilLockable(oracle, 1)).toBeLessThan(Number.POSITIVE_INFINITY);
+    const releasedAfterMs = performance.now() - begunAt;
+    expect(releasedAfterMs).toBeGreaterThanOrEqual(timeLimitMs);
+    expect(releasedAfterMs).toBeLessThan(timeLimitMs + CI_MARGIN_MS);
     expect(await balance(1)).toBe(100);
     expect((await failure(driver.commit("shop", sessionId))).code).toBe("SESSION_EXPIRED");
     expect(await driver.rollback("shop", sessionId)).toEqual({ alreadyClosed: true });
-    idle(driver);
+    // The lock goes as soon as the server rolls back; the connection comes back to the pool after.
+    await settled(driver);
   });
 
   test("another resource gets SESSION_FOREIGN; a concurrent call SESSION_BUSY", async () => {
@@ -274,9 +301,8 @@ describe.each(FAMILIES)("$name", (family) => {
     await driver.sessionQuery("shop", sessionId, `SELECT id FROM ${TABLE} WHERE id = ? FOR UPDATE`, [1], 1, undefined);
     expect(await lockable(oracle, 1)).toBe(false);
     driver.releaseOwner("shop");
-    expect(await msUntilLockable(oracle, 1)).toBeLessThan(1000);
-    await Bun.sleep(50);
-    idle(driver);
+    expect(await msUntilLockable(oracle, 1)).toBeLessThan(1000 + CI_MARGIN_MS);
+    await settled(driver);
   });
 
   test("a consumer stopped during a running query: interrupted, lock released quickly", async () => {
@@ -285,13 +311,13 @@ describe.each(FAMILIES)("$name", (family) => {
     const { sessionId } = await driver.begin("shop", undefined);
     await driver.sessionQuery("shop", sessionId, `UPDATE ${TABLE} SET balance = 2 WHERE id = ?`, [1], 1, undefined);
     const running = failure(driver.sessionQuery("shop", sessionId, family.sleep(30), [], 0, undefined));
-    await Bun.sleep(200);
+    const sleepRuns = async () => Number((await oracle.rows(family.runningSleeps))[0]?.n) > 0;
+    expect(await waitUntil(sleepRuns, { intervalMs: 20 })).toBe(true);
     driver.releaseOwner("shop");
     expect((await running).code).toBe("SESSION_EXPIRED");
-    expect(await msUntilLockable(oracle, 1)).toBeLessThan(1500);
+    expect(await msUntilLockable(oracle, 1)).toBeLessThan(1500 + CI_MARGIN_MS);
     expect(await balance(1)).toBe(100);
-    await Bun.sleep(100);
-    idle(driver);
+    await settled(driver);
   });
 
   test("the per-resource quota: POOL_TIMEOUT naming the open sessions", async () => {
@@ -307,13 +333,17 @@ describe.each(FAMILIES)("$name", (family) => {
   });
 
   test("a resource waiting on its own quota does not hold back another resource", async () => {
-    const driver = startDriver(`${family.url}?acquireTimeout=2000`);
+    // Ordered, not timed (A-13): held back, "bank" would only start once "shop"'s third begin
+    // had settled (its acquire timeout, far above any runner's latency).
+    const driver = startDriver(`${family.url}?acquireTimeout=10000`);
     const first = await driver.begin("shop", undefined);
     const second = await driver.begin("shop", undefined);
-    const third = driver.begin("shop", undefined);
-    const startedAt = performance.now();
+    let thirdSettled = false;
+    const third = driver.begin("shop", undefined).finally(() => {
+      thirdSettled = true;
+    });
     const other = await driver.begin("bank", undefined);
-    expect(performance.now() - startedAt).toBeLessThan(500);
+    expect(thirdSettled).toBe(false);
     await driver.rollback("bank", other.sessionId);
     await driver.rollback("shop", first.sessionId);
     await driver.rollback("shop", (await third).sessionId);

@@ -4,7 +4,7 @@
 -- migrate() then rollback() sends, tracking table included, for MySQL, MariaDB 10.4 (no
 -- RENAME COLUMN) and PostgreSQL. driver/tests/integration/migration.test.ts replays
 -- migration.json on the six servers: a golden compared with itself proves nothing.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_migration_golden.lua
+-- Run: sh scripts/lua-tests.sh tests/test_migration_golden.lua
 -- Rewrite the goldens after an intended change (then review the diff):
 --   ORVEX_GOLDEN_WRITE=1 lua tests/test_migration_golden.lua && python3 -m json.tool ...
 

@@ -1,6 +1,6 @@
 -- tests/test_query.lua
 -- SQL generation of core.query (insert, select, update, delete, upsert, joins, increment).
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_query.lua
+-- Run: sh scripts/lua-tests.sh tests/test_query.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

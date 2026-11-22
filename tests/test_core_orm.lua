@@ -2,7 +2,7 @@
 -- Tests for the ORM facade (core/orm.lua): setAdapter, fromTable, the
 -- shared cache controls (enableCache, disableCache, cacheStats, flushCache),
 -- Model.flushCache, and cache invalidation by raw SQL.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_core_orm.lua
+-- Run: sh scripts/lua-tests.sh tests/test_core_orm.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

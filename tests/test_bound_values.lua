@@ -4,7 +4,7 @@
 -- like it, such as a client's net-event argument { __orvex_b64 = "..." }, is refused by
 -- the model writes, the validation of `string` fields and the raw params, like a forged
 -- ORM.op marker.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_bound_values.lua
+-- Run: sh scripts/lua-tests.sh tests/test_bound_values.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

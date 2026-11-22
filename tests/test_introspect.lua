@@ -3,7 +3,7 @@
 -- the table name bound (no DESCRIBE built by concatenation), the normalized columns
 -- (OrvexColumnInfo) mapped to model field types, a composite primary key reported, and on
 -- PostgreSQL the string columns under a plain unique index (case-sensitive, ADR 0007).
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_introspect.lua
+-- Run: sh scripts/lua-tests.sh tests/test_introspect.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

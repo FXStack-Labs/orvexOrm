@@ -188,6 +188,43 @@ version mineure avec des changements cassants, fait exception.
   index) désigne la seule ligne voulue sur MySQL 8.0 et 8.4 et MariaDB 10.4 et 11.4. L'écart
   craint (comparaison en virgule flottante) ne se produit pas : aucun changement du pont.
 
+### Tests et CI
+
+Aucun changement du code livré : ces entrées concernent les contributeurs.
+
+- **Tests sans marge de temps fragile.** Les attentes fixes (dormir 1,3 s puis vérifier) sont
+  remplacées par une attente bornée qui rend la main dès que la condition est vraie
+  (`driver/tests/support/wait.ts`). Les bornes du contrat (verrou relâché en moins d'une seconde,
+  par exemple) restent vérifiées, avec une marge pour une CI chargée. Les budgets CPU absolus des
+  suites Lua (moins de 50 ms) deviennent un rapport de coût entre une entrée de taille n et une
+  de taille 2n (`tests/support/scaling.lua`) : environ 2 pour un coût linéaire, 4 pour un coût
+  quadratique, quelle que soit la vitesse de la machine. Le contrôle des paramètres creux compte
+  les lectures au lieu de les chronométrer.
+- **Rejeu des migrations PostgreSQL protégé.** Le test crée lui-même une table
+  `public.orvex_migrations` appartenant à `postgres` avant de rejouer : la situation qui l'avait
+  fait échouer (table laissée par un autre rôle) est désormais vérifiée à chaque exécution.
+- **Rejeu du corpus SQL réparé sur MySQL.** Le schéma de rejeu déclarait en `TEXT` une clé
+  primaire de type `auto` (modèles de `tests/test_model_cache.lua`), ce que MySQL refuse
+  (erreur 1170) : l'étape « Replay the Lua SQL corpus » de la CI échouait. Une telle clé est
+  maintenant un `VARCHAR(255)` sur MySQL.
+- **TLS par nom d'hôte réel.** Chaque base de test a un nom DNS `<service>.orvex-it.test`, inscrit
+  dans le certificat de test. `bun run test:hostname` lance le pilote dans un conteneur Bun sur le
+  réseau Docker, sans toucher à `/etc/hosts` : `verify-full` accepte le bon nom, refuse un nom
+  absent du certificat, et un nom distant exige TLS. La CI le lance après les tests d'intégration.
+- **Une seule source par version d'outil.** Bun : `packageManager` de `driver/package.json`, lu par
+  chaque étape `setup-bun` ; `bun run build` avertit quand le Bun local est différent. Node :
+  `driver/.node-version`. Lua : 5.4.9 exact en CI (`'5.4'` donnait la dernière 5.4.x) et en
+  local. `engines.bun` de la doc passe à `>=1.4.4`. `tests/test_toolchain_versions.lua` vérifie
+  que tout concorde.
+- **Images locales épinglées et suivies.** Les images Lua, Node 22 et Bun des scripts sont
+  épinglées par digest dans `driver/tests/docker/compose.yml` (profil `tools`), à côté des bases.
+  Dependabot surveille ce fichier (écosystème `docker-compose`, sans majeure ni mineure pour les
+  bases et Lua). `scripts/lua-tests.sh` lance les suites Lua dans l'image épinglée.
+- **Fuzz nocturne qui explore.** Le fuzz du pilote tire chaque nuit une nouvelle graine, affichée
+  dans le log et le résumé du run ; `ORVEX_FUZZ_SEED=<graine>` rejoue un échec, et un lancement
+  manuel accepte une graine. La CI garde des graines fixes. Un échec nocturne est signalé sur
+  Discord, comme le déploiement de la doc.
+
 ## [2.0.0-rc.1] - 2026-11-22
 
 Première version candidate de la 2.0, publiée en préversion pour une période de test : à essayer

@@ -1,6 +1,6 @@
 -- tests/test_transaction.lua
 -- Transactions: builder mode, callback mode, custom adapter.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_transaction.lua
+-- Run: sh scripts/lua-tests.sh tests/test_transaction.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

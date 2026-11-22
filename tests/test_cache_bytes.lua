@@ -1,7 +1,7 @@
 -- tests/test_cache_bytes.lua
 -- ARGUS A-20: the cache is bounded in bytes too (approximate size of the cached rows), not
 -- only in entries and rows per entry, so varied large lists cannot hold hundreds of MB.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_cache_bytes.lua
+-- Run: sh scripts/lua-tests.sh tests/test_cache_bytes.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

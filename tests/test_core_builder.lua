@@ -1,6 +1,6 @@
 -- tests/test_core_builder.lua
 -- Regression tests for the chainable query builder and identifier quoting.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_core_builder.lua
+-- Run: sh scripts/lua-tests.sh tests/test_core_builder.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

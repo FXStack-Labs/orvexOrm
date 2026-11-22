@@ -2,7 +2,7 @@
 -- Release readiness (plan 2.0 J14): the version line, the CHANGELOG section that
 -- release.yml looks for, the docs label rule, the committed driver bundle, and the
 -- package layout of release.yml (no driver/ sources needed at runtime).
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_release.lua
+-- Run: sh scripts/lua-tests.sh tests/test_release.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

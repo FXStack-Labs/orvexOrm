@@ -47,6 +47,9 @@ const COLUMN_TYPES: Record<Dialect, Record<string, string>> = {
   },
 };
 
+/** Type of a key column declared "auto" (any value): TEXT cannot be a MySQL key. */
+const TEXT_KEY: Record<Dialect, string> = { mysql: "VARCHAR(255)", postgres: "TEXT" };
+
 const QUOTE: Record<Dialect, string> = { mysql: "`", postgres: '"' };
 const INTEGER_KEY: Record<Dialect, string> = {
   mysql: "INT NOT NULL AUTO_INCREMENT",
@@ -101,7 +104,9 @@ function columnSQL(dialect: Dialect, model: CorpusModel, name: string, type: str
   const integerKey = isKey && model.primaryKey.length === 1 && (type === undefined || type === "number");
   if (integerKey) return `${quote(dialect, name)} ${INTEGER_KEY[dialect]}`;
   const sqlType = COLUMN_TYPES[dialect][type ?? "number"] ?? "TEXT";
-  return `${quote(dialect, name)} ${sqlType} ${isKey ? "NOT NULL" : "NULL"}`;
+  // MySQL refuses a TEXT key without a length (error 1170): an "auto" key is a VARCHAR there.
+  const keyType = isKey && sqlType === "TEXT" ? TEXT_KEY[dialect] : sqlType;
+  return `${quote(dialect, name)} ${keyType} ${isKey ? "NOT NULL" : "NULL"}`;
 }
 
 function createTableSQL(dialect: Dialect, table: string, model: CorpusModel): string {

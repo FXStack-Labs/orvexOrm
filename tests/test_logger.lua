@@ -1,6 +1,6 @@
 -- tests/test_logger.lua
 -- Structured logger: one JSON line per event, safe to print on the FiveM console.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_logger.lua
+-- Run: sh scripts/lua-tests.sh tests/test_logger.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 
@@ -173,19 +173,19 @@ Logger.slowQuery(accented, 300, 200)
 T.check(utf8.len(lines[1] or "") ~= nil, "the slow query line is valid UTF-8")
 
 T.section("logger: bounded cost on hostile strings (S2)")
-local BUDGET_SECONDS = 0.05
-local function timed(fn)
-    local started = os.clock()
-    fn()
-    return os.clock() - started
+-- n / 2n ratio instead of a CPU budget (A-13): a slow runner changes the times, not the ratio.
+local Scaling = require("tests.support.scaling")
+local function linearCost(label, prepare, run, n)
+    local ok, detail = Scaling.check(prepare, run, n)
+    T.check(ok, label .. " grows linearly: " .. detail)
 end
+local sanitize = function(text) Logger.sanitize(text) end
+linearCost("sanitizing 32 to 64 KB of letters", function(n, call) return ("A"):rep(n) .. call end, sanitize, 32768)
+linearCost("sanitizing 32 to 64 KB of 'a://b:'", function(n, call) return ("a://b:"):rep(n) .. call end, sanitize, 5462)
+linearCost("a single '@' at the end", function(n, call) return ("a://b:"):rep(n) .. call .. "@" end, sanitize, 5000)
+linearCost("logging a long cause", function(n, call) return ("A"):rep(n) .. call end,
+    function(cause) logLine("boom", { cause = cause }) end, 32768)
 local letters = ("A"):rep(65536)
-T.check(timed(function() Logger.sanitize(letters) end) < BUDGET_SECONDS, "sanitizing 64 KB of letters takes under 50 ms")
-local schemes = ("a://b:"):rep(10923)
-T.check(timed(function() Logger.sanitize(schemes) end) < BUDGET_SECONDS, "sanitizing 64 KB of 'a://b:' takes under 50 ms")
-local lateAt = ("a://b:"):rep(10000) .. "@"
-T.check(timed(function() Logger.sanitize(lateAt) end) < BUDGET_SECONDS, "a single '@' at the end does not make it quadratic")
-T.check(timed(function() logLine("boom", { cause = letters }) end) < BUDGET_SECONDS, "logging a 64 KB cause takes under 50 ms")
 local longLine = logLine("boom", { cause = letters })
 T.check(#longLine < 8192, "a logged string is cut to a fixed length")
 T.check(contains(longLine, "AAAA..."), "a cut string ends with '...'")

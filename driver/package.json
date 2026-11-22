@@ -15,6 +15,7 @@
     "test:conformance": "bun test tests/conformance",
     "test:recovery": "bun test tests/recovery",
     "test:node22": "sh tests/docker/node22-smoke.sh",
+    "test:hostname": "sh tests/docker/hostname-tls.sh",
     "test:smoke": "sh tests/smoke/bundle-smoke.sh"
   },
   "devDependencies": {

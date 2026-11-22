@@ -4,7 +4,7 @@
 -- runs a step in one atomic batch (transactional DDL), a MariaDB < 10.5.2 server is asked
 -- for its version before a rename, and a string column indexed on PostgreSQL gets a
 -- LOWER() index even when an earlier migration declared it.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_migration_dialects.lua
+-- Run: sh scripts/lua-tests.sh tests/test_migration_dialects.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

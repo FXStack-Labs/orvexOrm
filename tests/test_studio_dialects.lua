@@ -6,7 +6,7 @@
 -- the server, one row at most per write (LIMIT 1 on MySQL, a transaction rolled back past
 -- one row on PostgreSQL), and driver errors that reach the browser as a code and a generic
 -- message, never the server text. Column types: tests/test_studio_dialect_types.lua.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_studio_dialects.lua
+-- Run: sh scripts/lua-tests.sh tests/test_studio_dialects.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

@@ -20,6 +20,7 @@ import {
   startFakePgServer,
 } from "../../support/fake-pg-server";
 import { pgParams } from "../../support/pg-connect-params";
+import { waitUntil } from "../../support/wait";
 
 let server: FakePgServer | undefined;
 let connection: PostgresConnection | undefined;
@@ -265,7 +266,7 @@ describe("session parameters and idle messages", () => {
       client.sendRaw(Buffer.concat([pg.notice("NOTICE"), pg.notification(), pg.parameter("TimeZone", "UTC")]));
       await answerQuery(client, [], [], "SELECT 0");
     });
-    for (let wait = 0; wait < 100 && subject.parameter("TimeZone") !== "UTC"; wait += 1) await sleep(10);
+    await waitUntil(() => subject.parameter("TimeZone") === "UTC");
     expect(subject.isOpen).toBe(true);
     expect(subject.parameter("TimeZone")).toBe("UTC");
     await subject.query("SELECT 1");
@@ -277,7 +278,7 @@ describe("session parameters and idle messages", () => {
       // A real server closes the socket after a FATAL; the driver must not rely on it (A-02).
       client.close();
     });
-    for (let wait = 0; wait < 100 && subject.isOpen; wait += 1) await sleep(10);
+    await waitUntil(() => !subject.isOpen);
     expect(subject.isOpen).toBe(false);
   });
 
@@ -316,7 +317,7 @@ describe("query timeout", () => {
     expect(error.code).toBe("QUERY_TIMEOUT");
     expect(performance.now() - started).toBeLessThan(400);
     expect(subject.state).toBe("cancelling");
-    for (let wait = 0; wait < 50 && (server?.cancels.length ?? 0) === 0; wait += 1) await sleep(10);
+    await waitUntil(() => (server?.cancels.length ?? 0) > 0);
     expect(server?.cancels).toEqual([{ processId: PROCESS_ID, secretKey: SECRET_KEY }]);
     release();
     expect(await subject.idle()).toBe(true);

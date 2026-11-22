@@ -1,6 +1,6 @@
 -- tests/test_bounds.lua
 -- Upper bounds on caller-supplied sizes: paginate perPage and whereIn lists.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_bounds.lua
+-- Run: sh scripts/lua-tests.sh tests/test_bounds.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

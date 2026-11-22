@@ -3,7 +3,7 @@
 -- PostgreSQL (tests/golden/builder.json): quoting, LOWER equality on `string` columns,
 -- exact case on `exact_string` columns, ILIKE (on a text cast for a column not declared
 -- `string`), booleans, LIMIT / OFFSET, NULL ordering and the paging orders.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_builder_dialects.lua
+-- Run: sh scripts/lua-tests.sh tests/test_builder_dialects.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

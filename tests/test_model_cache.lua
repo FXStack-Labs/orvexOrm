@@ -1,6 +1,6 @@
 -- tests/test_model_cache.lua
 -- Query cache: basic operations, statistics and integration with models.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_model_cache.lua
+-- Run: sh scripts/lua-tests.sh tests/test_model_cache.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 
@@ -214,10 +214,12 @@ T.section("Cache: hostile lookup values stay cheap (S3)")
 ORM.enableCache({ ttl = 60 })
 reset()
 local Players = ORM.model("s3_players", { id = "auto", name = "string" })
-local hostileName = ("from a "):rep(4681)
-local started = os.clock()
-Players.find({ name = hostileName })
-T.check(os.clock() - started < 0.05, "a model lookup with 32 KB of 'from a ' costs under 50 ms")
+-- n / 2n ratio instead of a CPU budget (A-13): a slow runner changes the times, not the ratio.
+-- Every call looks up a new name, so the cache never answers it for free.
+local Scaling = require("tests.support.scaling")
+local linear, detail = Scaling.check(function(repeats, call) return ("from a "):rep(repeats) .. call end,
+    function(name) Players.find({ name = name }) end, 2341)
+T.check(linear, "a model lookup with 16 to 32 KB of 'from a ' grows linearly: " .. detail)
 ORM.disableCache()
 
 T.section("Cache: rows changed by a foreign key cascade (S8)")

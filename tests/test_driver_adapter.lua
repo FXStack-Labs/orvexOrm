@@ -1,6 +1,6 @@
 -- tests/test_driver_adapter.lua
 -- Adapter around a custom driver: delegation and the non-atomic transaction fallback.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_driver_adapter.lua
+-- Run: sh scripts/lua-tests.sh tests/test_driver_adapter.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

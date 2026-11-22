@@ -1,7 +1,7 @@
 -- tests/test_support_json.lua
 -- Self-test of the JSON codec the other suites use as FiveM's `json` global,
 -- so a broken mock cannot make the ORM's JSON tests pass by accident.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_support_json.lua
+-- Run: sh scripts/lua-tests.sh tests/test_support_json.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

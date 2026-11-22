@@ -5,12 +5,16 @@ on:
     paths:
       - 'docs/**'
       - 'fxmanifest.lua'
+      # packageManager: the Bun of setup-bun.
+      - 'driver/package.json'
       - '.github/workflows/docs-check.yml'
   push:
     branches-ignore: [main]
     paths:
       - 'docs/**'
       - 'fxmanifest.lua'
+      # packageManager: the Bun of setup-bun.
+      - 'driver/package.json'
       - '.github/workflows/docs-check.yml'
   workflow_call:
     inputs:
@@ -41,7 +45,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version-file: driver/package.json
 
       - name: Install dependencies
         run: bun ci

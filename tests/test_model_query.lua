@@ -1,6 +1,6 @@
 -- tests/test_model_query.lua
 -- Model queries: terminal methods, aggregates, operators, pagination, pluck / exists / chunk, whereRaw.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_model_query.lua
+-- Run: sh scripts/lua-tests.sh tests/test_model_query.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

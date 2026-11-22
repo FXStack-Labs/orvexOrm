@@ -8,7 +8,7 @@
 --   * a CREATE ... IF NOT EXISTS that loses a concurrent race is retried once;
 --   * `transaction = false` runs a PostgreSQL step statement by statement;
 --   * renaming a MariaDB JSON column keeps its json_valid() check.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_migration_runtime.lua
+-- Run: sh scripts/lua-tests.sh tests/test_migration_runtime.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

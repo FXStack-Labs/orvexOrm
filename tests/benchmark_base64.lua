@@ -1,7 +1,7 @@
 -- tests/benchmark_base64.lua
 -- Micro-benchmark of the base64 codec of database/result.lua (ARGUS A-08), compared to the
 -- frozen pre-rewrite codec of tests/support/base64_reference.lua. Not run in CI.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/benchmark_base64.lua
+-- Run: sh scripts/lua-tests.sh tests/benchmark_base64.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

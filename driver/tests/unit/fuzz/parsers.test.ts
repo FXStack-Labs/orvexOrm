@@ -2,8 +2,9 @@
 // Parser fuzz (plan 2.0, J12): every parser of server bytes and of the connection string,
 // fed valid inputs mutated at random and random bytes, either returns or throws a
 // DriverError. A RangeError, TypeError or any other exception would escape the typed error
-// path. Fixed seeds, so a failure always replays. ORVEX_FUZZ_RUNS sets the inputs per
-// parser: 50 000 in CI, 1 000 000 for the nightly run.
+// path. ORVEX_FUZZ_RUNS sets the inputs per parser: 50 000 in CI, 1 000 000 for the nightly
+// run. Fixed seeds in CI; the nightly run sets ORVEX_FUZZ_SEED to a new base every night and
+// prints it, and a failure names it: ORVEX_FUZZ_SEED=<base> replays it (seed.ts, A-27).
 
 import { describe, expect, test } from "bun:test";
 import { parseConnectionString } from "../../../src/config/connection-string";
@@ -25,8 +26,10 @@ import { DriverError } from "../../../src/protocol/envelope";
 import { pg } from "../../support/fake-pg-server";
 import { errPacket, greeting } from "../../support/mysql-packets";
 import { binaryRow, columnDef, eof, ok, textRow } from "../../support/mysql-results";
+import { fuzzBaseSeed, parserSeed } from "./seed";
 
 const RUNS = Number(process.env.ORVEX_FUZZ_RUNS ?? "50000");
+const BASE_SEED = fuzzBaseSeed(process.env.ORVEX_FUZZ_SEED);
 const FUZZ_TIMEOUT_MS = Math.max(60_000, RUNS / 10);
 const SETTINGS: readonly DecodeSettings[] = [{ timezone: "local" }, { timezone: "utc" }, { timezone: "+02:00" }];
 
@@ -100,13 +103,18 @@ function inputs(
   };
 }
 
-/** Returns the first input whose failure is not a DriverError, or null. */
-function firstEscape(seedValue: number, seeds: readonly Buffer[], parse: (bytes: Buffer, run: number) => unknown) {
-  for (const { run, bytes } of inputs(seedValue, seeds)) {
+/**
+ * Returns the first input whose failure is not a DriverError, or null. `parser` numbers the
+ * parser (its fixed seed in CI); the leak names ORVEX_FUZZ_SEED, which replays it.
+ */
+function firstEscape(parser: number, seeds: readonly Buffer[], parse: (bytes: Buffer, run: number) => unknown) {
+  for (const { run, bytes } of inputs(parserSeed(BASE_SEED, parser), seeds)) {
     try {
       parse(bytes, run);
     } catch (error) {
-      if (!(error instanceof DriverError)) return { run, hex: bytes.toString("hex"), error: String(error) };
+      if (!(error instanceof DriverError)) {
+        return { replay: `ORVEX_FUZZ_SEED=${BASE_SEED}`, run, hex: bytes.toString("hex"), error: String(error) };
+      }
     }
   }
   return null;

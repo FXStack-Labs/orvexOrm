@@ -3,7 +3,7 @@
 -- rollback exports, (ok, valueOrCause) results, rollback on a Lua error, COMMIT_UNKNOWN
 -- raised, models bound to the transaction (tx:model), cache invalidated after the commit,
 -- lockForUpdate only inside a transaction.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_interactive.lua
+-- Run: sh scripts/lua-tests.sh tests/test_interactive.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

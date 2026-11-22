@@ -3,7 +3,7 @@
 -- In FiveM every resource runs in its own Lua state, so the consumer is
 -- simulated by a fresh environment that only sees the standard library and
 -- the natives a consumer has (LoadResourceFile, resource metadata, exports.orvexorm).
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_core_import.lua
+-- Run: sh scripts/lua-tests.sh tests/test_core_import.lua
 
 local passed, failed = 0, 0
 

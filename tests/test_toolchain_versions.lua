@@ -1,0 +1,121 @@
+-- tests/test_toolchain_versions.lua
+-- One source per toolchain version (A-25, A-26): the CI and the local scripts must run the
+-- same Bun, Node and Lua. Bun: packageManager of driver/package.json, read by every setup-bun
+-- step. Node: driver/.node-version, read by setup-node. Lua: the exact luaVersion of the
+-- workflows. The local images (driver/tests/docker/compose.yml, profile "tools") are pinned
+-- by digest and must carry the same versions, whatever Dependabot bumps first.
+-- Run: sh scripts/lua-tests.sh tests/test_toolchain_versions.lua
+
+package.path = "./?/init.lua;./?.lua;" .. package.path
+
+local T = require("tests.support.harness")
+local JSON = require("tests.support.json")
+
+local RUN_FROM_ROOT = "run the suite from the repository root"
+local WORKFLOWS = {
+    "test.yml", "driver.yml", "driver-nightly.yml", "docs-check.yml", "deploy-docs.yml", "release.yml",
+    "dependabot-auto-merge.yml",
+}
+local COMPOSE = "driver/tests/docker/compose.yml"
+local DIGEST = "@sha256:%x+$"
+
+local function readFile(path)
+    local file = io.open(path, "rb")
+    if not file then error(("cannot read %s: %s"):format(path, RUN_FROM_ROOT), 0) end
+    local text = file:read("a")
+    file:close()
+    return text
+end
+
+--- The image of a service of compose.yml (two-space indented service names).
+local function composeImage(compose, service)
+    local inside = false
+    for line in (compose .. "\n"):gmatch("([^\n]*)\n") do
+        if line == "  " .. service .. ":" then
+            inside = true
+        elseif inside and line:match("^  %S") then
+            return nil
+        elseif inside then
+            local image = line:match("^%s+image:%s*(%S+)")
+            if image then return image end
+        end
+    end
+    return nil
+end
+
+local function each(text, pattern)
+    local found = {}
+    for value in text:gmatch(pattern) do found[#found + 1] = value end
+    return found
+end
+
+local compose = readFile(COMPOSE)
+local driverPackage = JSON.decode(readFile("driver/package.json"))
+local docsPackage = JSON.decode(readFile("docs/package.json"))
+
+-- ─── Bun ───
+
+T.section("Bun: packageManager of driver/package.json")
+
+local bunVersion = tostring(driverPackage.packageManager):match("^bun@(%d+%.%d+%.%d+)$")
+T.check(bunVersion ~= nil, "driver/package.json pins an exact Bun: " .. tostring(driverPackage.packageManager))
+T.eq(docsPackage.packageManager, driverPackage.packageManager, "docs/package.json pins the same Bun")
+T.eq(docsPackage.engines and docsPackage.engines.bun, ">=" .. tostring(bunVersion),
+    "docs/package.json engines.bun starts at that Bun")
+
+local bunImage = composeImage(compose, "bun") or ""
+T.eq(bunImage:match("^oven/bun:([%d%.]+)@"), bunVersion, "the local Bun image is that Bun: " .. bunImage)
+T.check(bunImage:match(DIGEST) ~= nil, "the local Bun image is pinned by digest")
+
+for _, name in ipairs(WORKFLOWS) do
+    local workflow = readFile(".github/workflows/" .. name)
+    T.eq(#each(workflow, "bun%-version:"), 0, name .. ": no literal bun-version")
+    local setups = #each(workflow, "uses: oven%-sh/setup%-bun@")
+    local fromFile = #each(workflow, "bun%-version%-file: driver/package.json")
+    T.eq(fromFile, setups, ("%s: its %d setup-bun step(s) read driver/package.json"):format(name, setups))
+end
+
+-- ─── Node ───
+
+T.section("Node: driver/.node-version")
+
+local nodeVersion = readFile("driver/.node-version"):match("^(%d+%.%d+%.%d+)%s*$")
+T.check(nodeVersion ~= nil, "driver/.node-version holds an exact version: " .. tostring(nodeVersion))
+T.eq(nodeVersion and nodeVersion:match("^%d+"), "22", "Node 22, the runtime of FXServer")
+local nodeImage = composeImage(compose, "node22") or ""
+T.eq(nodeImage:match("^node:([%d%.]+)%-alpine@"), nodeVersion, "the local Node image is that Node: " .. nodeImage)
+T.check(nodeImage:match(DIGEST) ~= nil, "the local Node image is pinned by digest")
+for _, name in ipairs(WORKFLOWS) do
+    local workflow = readFile(".github/workflows/" .. name)
+    T.eq(#each(workflow, "node%-version:"), 0, name .. ": no literal node-version")
+    local setups = #each(workflow, "uses: actions/setup%-node@")
+    local fromFile = #each(workflow, "node%-version%-file: driver/%.node%-version")
+    T.eq(fromFile, setups, ("%s: its %d setup-node step(s) read driver/.node-version"):format(name, setups))
+end
+
+-- ─── Lua ───
+
+T.section("Lua: luaVersion of the workflows")
+
+local luaImage = composeImage(compose, "lua") or ""
+local luaVersion = luaImage:match("^nickblah/lua:(%d+%.%d+%.%d+)@")
+T.check(luaVersion ~= nil and luaVersion:match("^5%.4%.") ~= nil, "the local Lua image is an exact 5.4.x: " .. luaImage)
+T.check(luaImage:match(DIGEST) ~= nil, "the local Lua image is pinned by digest")
+local luaSetups = 0
+for _, name in ipairs(WORKFLOWS) do
+    for version in readFile(".github/workflows/" .. name):gmatch("luaVersion:%s*'([^']*)'") do
+        luaSetups = luaSetups + 1
+        T.eq(version, luaVersion, name .. ": luaVersion is the Lua of the local image")
+    end
+end
+T.check(luaSetups >= 2, "test.yml and driver.yml set up Lua")
+
+-- ─── Dependabot ───
+
+T.section("Dependabot watches the pins")
+
+local dependabot = readFile(".github/dependabot.yml")
+T.check(dependabot:find("package-ecosystem: docker-compose\n    directory: /driver/tests/docker", 1, true) ~= nil,
+    "docker-compose ecosystem on driver/tests/docker (database and toolchain images)")
+
+T.finish()

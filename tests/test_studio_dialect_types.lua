@@ -5,7 +5,7 @@
 -- nor sorted (no content oracle) nor usable as a key, generated columns read-only on the
 -- server, and the PostgreSQL write session: bounded in time, one at a time, and its
 -- outcomes (pool busy, aborted, expired, commit unknown) mapped to Studio codes.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_studio_dialect_types.lua
+-- Run: sh scripts/lua-tests.sh tests/test_studio_dialect_types.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

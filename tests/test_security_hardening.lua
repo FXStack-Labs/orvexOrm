@@ -3,7 +3,7 @@
 -- inserts with different key sets, paginate overflow, chunk limits,
 -- whereColumn operators, identifier segments, json decoding and
 -- belongsToMany definitions.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_security_hardening.lua
+-- Run: sh scripts/lua-tests.sh tests/test_security_hardening.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 

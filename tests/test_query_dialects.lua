@@ -3,7 +3,7 @@
 -- PostgreSQL (tests/golden/query.json), typed columns (LOWER equality on `string`
 -- columns, exact case on `exact_string` ones, booleans), RETURNING, DEFAULT VALUES,
 -- upsert conflict targets and their validation, binary values.
--- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_query_dialects.lua
+-- Run: sh scripts/lua-tests.sh tests/test_query_dialects.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
 
