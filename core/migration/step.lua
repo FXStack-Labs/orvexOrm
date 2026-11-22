@@ -8,6 +8,7 @@
 --     statement of the step goes in one batch: a failure applies none of them. MySQL
 --     and MariaDB commit each DDL statement implicitly, so they run one by one.
 
+local Adapter  = OrvexAdapter or require("database.adapter")
 local Dialect  = OrvexDialect or require("database.dialect")
 local Schema   = OrvexMigrationSchema or require("core.migration.schema_builder")
 local Tracking = OrvexMigrationTracking or require("core.migration.tracking")
@@ -18,32 +19,8 @@ local hasFullResult = Tracking.hasFullResult
 ---@class OrvexMigrationStepModule
 local Step = {}
 
---- Server info of the driver: the info cached by ORM.ready() (driver.serverInfo), else
---- info(). A pool whose first connection is not open yet reports no flavor: a ping opens
---- one, then info() is read again.
----@param driver table
----@return table|nil
-local function serverInfo(driver)
-    local info = driver.serverInfo or driver:info()
-    if type(info) == "table" and info.flavor == nil and type(driver.ping) == "function" then
-        driver:ping()
-        info = driver:info()
-    end
-    return info
-end
-
---- Gives the adapter the server variant its DDL depends on, once it is known. Adapters
---- without useServer, drivers without info() (custom drivers, doubles) and adapters that
---- know it are left as is; an info() without a flavor (no connection yet, no ping) leaves
---- the adapter as is too, so a variant without its engine is never installed.
----@param adapter OrvexAdapter
-function Step.ensureServerVariant(adapter)
-    local driver, dialect = adapter.driver, adapter.dialect
-    if type(adapter.useServer) ~= "function" or type(dialect) ~= "table" or dialect.flavor ~= nil then return end
-    if type(driver) ~= "table" or type(driver.info) ~= "function" then return end
-    local info = serverInfo(driver)
-    if type(info) == "table" and info.dialect ~= nil and info.flavor ~= nil then adapter:useServer(info) end
-end
+--- Gives the adapter the server variant its DDL depends on (database/adapter.lua).
+Step.ensureServerVariant = Adapter.ensureServerVariant
 
 --- Reader of the existing columns of a table, through the adapter.
 ---@param adapter OrvexAdapter

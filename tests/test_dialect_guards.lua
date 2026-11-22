@@ -281,6 +281,19 @@ T.eq(pg.vip.defaultIsExpression, true, "false is kept as SQL text")
 T.eq(pg.made.type, "timestamp", "timestamptz -> timestamp")
 T.eq(pg.seen.type, "datetime", "timestamp without time zone -> datetime")
 T.eq(pg.data.type, "json", "jsonb -> json")
+T.eq(pg.data.generationExpression, nil, "a plain column has no generation expression")
+
+local pgColumnsSql = PG:columnsQuery("users")
+T.match(pgColumnsSql, "is_generated", "postgres: columnsQuery reads is_generated")
+T.match(pgColumnsSql, "^SELECT c%.table_schema, ", "postgres: columnsQuery reads the schema it introspected")
+local pgGenerated = readPg({
+    { column_name = "doubled", data_type = "integer", is_nullable = "YES", is_identity = "NO", is_primary = false,
+      is_generated = "ALWAYS", generation_expression = "(money * 2)" },
+    { column_name = "plain", data_type = "integer", is_nullable = "YES", is_identity = "NO", is_primary = false,
+      is_generated = "NEVER" },
+})
+T.eq(pgGenerated[1].generationExpression, "(money * 2)", "postgres: a GENERATED ALWAYS AS column keeps its expression")
+T.eq(pgGenerated[2].generationExpression, nil, "postgres: is_generated NEVER is a plain column")
 
 local _, _, readTables = PG:listTablesQuery()
 T.eq(table.concat(readTables({ { table_name = "a" }, { table_name = "b" } }), ","), "a,b", "listTables reads the names")

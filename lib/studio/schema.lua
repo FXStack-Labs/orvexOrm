@@ -15,6 +15,7 @@ local Schema = {}
 ---@field columns OrvexColumnInfo[] in table order
 ---@field byName table<string, OrvexColumnInfo>
 ---@field primaryKey string[] primary key columns, in table order
+---@field schema? string schema the introspection read the table in (PostgreSQL)
 
 local MS_PER_SECOND = 1000
 local DATE_FORMAT = "%Y-%m-%d"
@@ -35,14 +36,15 @@ end
 ---@return OrvexStudioTable
 function Schema.load(d, tableName)
     local sql, params, read = d:columnsQuery(tableName)
-    local columns = read(Db.rows(sql, params))
+    local rows = Db.rows(sql, params)
+    local columns = read(rows)
     if #columns == 0 then error(Errors.new("NOT_FOUND", "Table not found"), 0) end
     local byName, primaryKey = {}, {}
     for _, column in ipairs(columns) do
         byName[column.name] = column
         if column.primary then primaryKey[#primaryKey + 1] = column.name end
     end
-    return { name = tableName, columns = columns, byName = byName, primaryKey = primaryKey }
+    return { name = tableName, columns = columns, byName = byName, primaryKey = primaryKey, schema = rows[1].table_schema }
 end
 
 --- The browser's view of the columns: no charset, collation, comment nor expression text.
@@ -73,13 +75,17 @@ function Schema.column(tableInfo, name)
     return column
 end
 
---- A column the Studio may write: binary values do not survive the JSON round trip.
+--- A column the Studio may write: binary values do not survive the JSON round trip, and
+--- the database computes a generated column itself.
 ---@param tableInfo OrvexStudioTable
 ---@param name any
 ---@return OrvexColumnInfo
 function Schema.writableColumn(tableInfo, name)
     local column = Schema.column(tableInfo, name)
     if column.type == "binary" then validationError(("Binary column %s cannot be edited in the Studio"):format(name)) end
+    if column.generationExpression ~= nil then
+        validationError(("Generated column %s cannot be edited in the Studio"):format(name))
+    end
     return column
 end
 
@@ -89,6 +95,12 @@ end
 ---@param pk table<string, any>
 function Schema.requireExactPrimaryKey(tableInfo, pk)
     if #tableInfo.primaryKey == 0 then validationError("This table has no primary key: rows cannot be edited") end
+    -- The browser only sees "[binary, N bytes]": it cannot send the key back.
+    for _, name in ipairs(tableInfo.primaryKey) do
+        if tableInfo.byName[name].type == "binary" then
+            validationError("Rows keyed by a binary column cannot be edited in the Studio")
+        end
+    end
     local given = 0
     for name in pairs(pk) do
         given = given + 1

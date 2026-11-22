@@ -30,7 +30,8 @@ end
 local function openTable(tableName)
     if not Statements.isSafeName(tableName) then validationError("Invalid table name") end
     local d = Db.dialect()
-    return d, Statements.tableName(d, tableName), Schema.load(d, tableName)
+    local tableInfo = Schema.load(d, tableName)
+    return d, Statements.tableName(d, tableInfo), tableInfo
 end
 
 ---@return integer count
@@ -51,9 +52,11 @@ local function apiSchema(tableName)
     return { schema = Schema.describe(tableInfo), primaryKey = tableInfo.primaryKey }
 end
 
+--- Like every table route: a base table the introspection lists, never a view nor a
+--- catalog relation reached through search_path.
 local function apiCount(tableName)
-    if not Statements.isSafeName(tableName) then validationError("Invalid table name") end
-    return { count = countRows(Statements.tableName(Db.dialect(), tableName)) }
+    local _, quotedTable = openTable(tableName)
+    return { count = countRows(quotedTable) }
 end
 
 ---@return integer page

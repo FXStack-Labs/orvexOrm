@@ -281,6 +281,8 @@ table.grid { width: 100%; border-collapse: collapse; }
 .grid tbody tr:hover .action-btn, .grid tbody tr:focus-within .action-btn, .grid .action-btn:focus-visible { opacity: 1; }
 @media (hover: none) { .grid .action-btn { opacity: 1; } }
 .grid .action-btn:hover { background: var(--danger-dim); color: var(--danger); }
+.grid .action-btn:disabled { cursor: not-allowed; }
+.grid .action-btn:disabled:hover { background: none; color: inherit; }
 .grid .action-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Skeleton loading */
@@ -575,6 +577,10 @@ const REASON_MESSAGES = {
     DATA_TOO_LONG: 'A value is too long for its column.',
     OUT_OF_RANGE: 'A number is out of range for its column.',
     INVALID_VALUE: 'A value does not match its column type.',
+    COMMIT_UNKNOWN: 'The database did not confirm the write: it may have been applied. Reload the table and check before trying again.',
+    STUDIO_WRITE_BUSY: 'Another Studio write is still running. Wait for it to finish, then try again.',
+    POOL_BUSY: 'The database has no free connection right now. Try again in a moment.',
+    SESSION_EXPIRED: 'The write took too long and was rolled back. Try again.',
 };
 
 class ApiError extends Error {
@@ -796,14 +802,22 @@ async function loadRows() {
     }
 }
 
+// The server neither sorts nor compares these columns (no ordering on PostgreSQL's
+// json; a binary value is only shown by its size). Their filters: "contains" and the
+// NULL tests for JSON, the NULL tests only for binary.
+const UNCOMPARED_OPERATORS = { json: new Set(['LIKE', 'IS NULL', 'IS NOT NULL']), binary: new Set(['IS NULL', 'IS NOT NULL']) };
+function isComparable(column) { return !Object.hasOwn(UNCOMPARED_OPERATORS, column.type); }
+
 function gridHeader(cols) {
     return h('thead', {}, h('tr', {},
         cols.map((c, index) => {
             const sorted = currentSort === c;
             const indicator = sorted ? (currentDir === 'asc' ? '▲' : '▼') : '';
             const ariaSort = sorted ? (currentDir === 'asc' ? 'ascending' : 'descending') : 'none';
+            const sortable = isComparable(currentSchema[index]);
             return h('th', { className: sorted ? 'sorted' : '', 'aria-sort': ariaSort },
-                h('button', { dataset: { action: 'sort', colIndex: index } }, String(c),
+                h('button', { dataset: { action: 'sort', colIndex: index }, disabled: !sortable || undefined,
+                    title: sortable ? undefined : 'This column cannot be sorted' }, String(c),
                     h('span', { className: 'sort-ind' }, indicator)));
         }),
         h('th', { className: 'actions-head', 'aria-hidden': 'true' })));
@@ -815,10 +829,22 @@ function gridCell(value) {
     return h('td', {}, String(value));
 }
 
+// The server refuses a key it cannot match: no primary key, or a binary one (the page
+// only has its "[binary, N bytes]" placeholder to send back).
+function rowsEditable() {
+    return currentPK.length > 0 && currentPK.every(name => {
+        const column = currentSchema.find(c => c.name === name);
+        return column && column.type !== 'binary';
+    });
+}
+
 function rowActions(rowIndex) {
+    const editable = rowsEditable();
+    const common = { className: 'action-btn', disabled: !editable || undefined,
+        title: editable ? undefined : 'Rows of this table cannot be edited in the Studio' };
     return h('td', { className: 'row-actions' },
-        h('button', { className: 'action-btn', 'aria-label': 'Edit row', dataset: { action: 'edit-row', rowIndex } }, svg(ICONS.edit)),
-        h('button', { className: 'action-btn', 'aria-label': 'Delete row', dataset: { action: 'delete-row', rowIndex } }, svg(ICONS.trash)));
+        h('button', { ...common, 'aria-label': 'Edit row', dataset: { action: 'edit-row', rowIndex } }, svg(ICONS.edit)),
+        h('button', { ...common, 'aria-label': 'Delete row', dataset: { action: 'delete-row', rowIndex } }, svg(ICONS.trash)));
 }
 
 function renderGrid(rows, total) {
@@ -890,7 +916,16 @@ function sortBy(c) {
 }
 function goPage(p) { if (p < 1 || p > currentLastPage) return; currentPage = p; loadRows(); }
 function changePerPage(v) { currentPerPage = parseInt(v, 10); currentPage = 1; loadRows(); }
-function applyFilter() { currentPage = 1; loadRows(); }
+function applyFilter() {
+    const column = currentSchema.find(c => c.name === document.getElementById('filterCol').value);
+    const allowed = column && UNCOMPARED_OPERATORS[column.type];
+    if (allowed && !allowed.has(document.getElementById('filterOp').value)) {
+        toast('This column can only be filtered with ' + [...allowed].join(', '), 'error');
+        return;
+    }
+    currentPage = 1;
+    loadRows();
+}
 function clearFilter() {
     document.getElementById('filterCol').value = '';
     document.getElementById('filterVal').value = '';
@@ -954,10 +989,18 @@ function getInputType(column) {
 }
 
 // The server sends dates as 'YYYY-MM-DD HH:MM:SS[.mmm]'; datetime-local wants a 'T'.
+// The milliseconds are kept: dropping them would rewrite a DATETIME(3) value.
 function toInputValue(type, value) {
-    if (type === 'datetime-local' && typeof value === 'string') return value.replace(' ', 'T').replace(/\.\d+$/, '');
+    if (type === 'datetime-local' && typeof value === 'string') return value.replace(' ', 'T');
     return value;
 }
+// Seconds always, milliseconds when the value has them (the default step is a minute).
+function dateTimeStep(value) {
+    return /\.\d+$/.test(String(value)) ? '0.001' : '1';
+}
+
+// Binary values and generated columns cannot be written from the Studio.
+function isReadOnly(column) { return column.type === 'binary' || Boolean(column.generated); }
 
 function fieldValue(column, row) {
     if (!row) return column.default != null && !column.defaultIsExpression ? column.default : '';
@@ -974,9 +1017,7 @@ function inputTypeFor(column, value) {
 }
 
 function buildInput(column, value, inputId) {
-    // Binary values and generated columns cannot be written from the Studio.
-    const readOnly = column.type === 'binary' || column.generated;
-    const common = { id: inputId, dataset: { col: column.name }, disabled: readOnly || undefined };
+    const common = { id: inputId, dataset: { col: column.name }, disabled: isReadOnly(column) || undefined };
     const type = inputTypeFor(column, value);
     switch (type) {
         case 'checkbox':
@@ -987,15 +1028,19 @@ function buildInput(column, value, inputId) {
             return h('select', common, column.enumValues.map(v => h('option', { value: v, selected: v === String(value) }, v)));
         case 'number':
             return h('input', { ...common, type, step: 'any', value: String(value) });
+        case 'datetime-local':
+            return h('input', { ...common, type, step: dateTimeStep(value), value: String(toInputValue(type, value)) });
         default:
             return h('input', { ...common, type, value: String(toInputValue(type, value)) });
     }
 }
 
+// A read-only column keeps its toggle disabled: ticking it would send the column in `nulls`.
 function nullToggle(column, row, inputId) {
     const checked = Boolean(row) && row[column.name] == null;
     return h('label', { className: 'null-toggle' },
-        h('input', { type: 'checkbox', checked, dataset: { nullCol: column.name, nullFor: inputId } }), 'NULL');
+        h('input', { type: 'checkbox', checked, disabled: isReadOnly(column) || undefined,
+            dataset: { nullCol: column.name, nullFor: inputId } }), 'NULL');
 }
 
 function fieldCaption(column) {
@@ -1203,7 +1248,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
     if (!e.target.dataset) return;
     if (e.target.dataset.action === 'per-page') changePerPage(e.target.value);
-    if (e.target.dataset.nullFor) document.getElementById(e.target.dataset.nullFor).disabled = e.target.checked;
+    if (e.target.dataset.nullFor && !e.target.disabled) document.getElementById(e.target.dataset.nullFor).disabled = e.target.checked;
 });
 
 document.getElementById('tableSearch').addEventListener('input', debounce(filterTables, 80));

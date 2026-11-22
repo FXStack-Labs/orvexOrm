@@ -1,13 +1,13 @@
 -- lib/studio/db.lua
 -- Database access of the Studio: the default adapter and its dialect (plan 2.0 J11,
 -- ADR 0002), reads and writes through the ORM facade, the single-row write guard
--- (LIMIT 1 on MySQL, a transaction rolled back past one row on PostgreSQL) and the
--- mapping of driver errors to Studio errors. A driver error reaches the browser as a
--- Studio code, a generic message and the driver's stable code (`reason`): never the
--- server text (`dbMessage`, ADR 0010).
+-- (LIMIT 1 on MySQL; on PostgreSQL a transaction rolled back past one row, bounded in
+-- time and one at a time so the game keeps its pool) and the mapping of driver errors to
+-- Studio errors. A driver error reaches the browser as a Studio code, a generic message
+-- and the driver's stable code (`reason`): never the server text (`dbMessage`, ADR 0010).
 
-local Errors = OrvexErrors or require("utils.errors")
-local Step   = OrvexMigrationStep or require("core.migration.step")
+local Errors  = OrvexErrors or require("utils.errors")
+local Adapter = OrvexAdapter or require("database.adapter")
 
 ---@class OrvexStudioDbModule
 local Db = {}
@@ -28,9 +28,23 @@ local STUDIO_CODES = {
     TLS_REQUIRED = "SERVICE_UNAVAILABLE", TLS_UNAVAILABLE = "SERVICE_UNAVAILABLE",
     TLS_CERT_INVALID = "SERVICE_UNAVAILABLE", CONFIG_MISSING = "SERVICE_UNAVAILABLE",
     CONFIG_INVALID = "SERVICE_UNAVAILABLE", RUNTIME_UNSUPPORTED = "SERVICE_UNAVAILABLE",
+    -- Write sessions (PostgreSQL). Nothing was written, except after COMMIT_UNKNOWN: the
+    -- write may have been applied, so it is a non-retryable CONFLICT (reload and check).
+    TX_ABORTED = "SERVICE_UNAVAILABLE", SESSION_BUSY = "SERVICE_UNAVAILABLE",
+    SESSION_NOT_FOUND = "SERVICE_UNAVAILABLE", SESSION_EXPIRED = "TIMEOUT", COMMIT_UNKNOWN = "CONFLICT",
 }
 
 local TOO_MANY_ROWS = "the write matched more than one row: rolled back"
+--- Reason sent when a PostgreSQL write session is already open for the Studio.
+local WRITE_BUSY = "STUDIO_WRITE_BUSY"
+--- Bounds of a PostgreSQL write session: the statement waits for its row lock at most
+--- STATEMENT_TIMEOUT_MS, the session lives at most SESSION_TIMEOUT_MS.
+local STATEMENT_TIMEOUT_MS = 5000
+local SESSION_TIMEOUT_MS = 10000
+
+--- Whether a PostgreSQL write session of the Studio is open: at most one at a time, so
+--- the Studio never holds more than one pool connection the game server needs.
+local writeInFlight = false
 
 -- ─── Errors ───────────────────────────────────────────────────────
 
@@ -68,7 +82,7 @@ end
 ---@return OrvexDialect
 function Db.dialect()
     local adapter = Db.adapter()
-    guarded(Step.ensureServerVariant, adapter)
+    guarded(Adapter.ensureServerVariant, adapter)
     return adapter.dialect
 end
 
@@ -96,9 +110,23 @@ function Db.insert(sql, params)
     return guarded(OrvexORM.rawExec, sql, params)
 end
 
+--- One row at most, in an interactive transaction rolled back when more rows matched.
+--- ORM.interactive raises a programming error or COMMIT_UNKNOWN, returns false otherwise.
+---@return integer affectedRows
+local function writeInSession(sql, params)
+    local called, ok, result = pcall(OrvexORM.interactive, function(tx)
+        local affected = tonumber(tx:query(sql, params, { timeoutMs = STATEMENT_TIMEOUT_MS }).affectedRows) or 0
+        if affected > 1 then error(Errors.new("CONFLICT", TOO_MANY_ROWS), 0) end
+        return affected
+    end, { timeoutMs = SESSION_TIMEOUT_MS })
+    if not called then error(Db.toAppError(ok), 0) end
+    if not ok then error(Db.toAppError(result), 0) end
+    return result
+end
+
 --- An UPDATE or DELETE that must touch one row at most. With LIMIT in UPDATE / DELETE
 --- (MySQL) the statement carries it; otherwise (PostgreSQL) it runs in a transaction
---- that is rolled back when more than one row matched.
+--- that is rolled back when more than one row matched, one such session at a time.
 ---@param d OrvexDialect
 ---@param sql string without LIMIT
 ---@param params any[]
@@ -107,14 +135,15 @@ function Db.writeOneRow(d, sql, params)
     if d.capabilities.updateDeleteLimit then
         return tonumber(guarded(OrvexORM.rawExec, sql .. " LIMIT 1", params)) or 0
     end
-    -- ORM.interactive raises a programming error or COMMIT_UNKNOWN, returns false otherwise.
-    local called, ok, result = pcall(OrvexORM.interactive, function(tx)
-        local affected = tonumber(tx:query(sql, params).affectedRows) or 0
-        if affected > 1 then error(Errors.new("CONFLICT", TOO_MANY_ROWS), 0) end
-        return affected
-    end)
-    if not called then error(Db.toAppError(ok), 0) end
-    if not ok then error(Db.toAppError(result), 0) end
+    if writeInFlight then
+        local busy = Errors.new("SERVICE_UNAVAILABLE", "another Studio write is in progress")
+        busy.reason = WRITE_BUSY
+        error(busy, 0)
+    end
+    writeInFlight = true
+    local ok, result = pcall(writeInSession, sql, params)
+    writeInFlight = false
+    if not ok then error(result, 0) end
     return result
 end
 

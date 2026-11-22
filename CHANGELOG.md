@@ -14,11 +14,18 @@ version mineure avec des changements cassants, fait exception.
   refusait PostgreSQL depuis la bascule). Tables et colonnes sont lues par l'introspection du
   dialecte (nom de table lié), les identifiants passent par la liste blanche `^[%w_]+$` puis par
   `quoteId` du dialecte (une table `"Players"` garde sa casse sur PostgreSQL). La recherche `LIKE`
-  ignore la casse (`CAST(col AS TEXT) ILIKE` sur PostgreSQL) et l'égalité sur une colonne texte
-  aussi (`LOWER(col) = LOWER(?)`), comme les modèles (ADR 0007). Sur PostgreSQL, qui n'a pas de
-  `LIMIT` dans `UPDATE`/`DELETE`, chaque modification passe par une transaction interactive annulée
-  si plus d'une ligne est touchée (`409 CONFLICT`) ; il faut donc `poolSize` ≥ 3. L'ajout renvoie
-  l'id généré par `RETURNING`. `GET /api/connection` indique le dialecte.
+  ignore la casse (`CAST(col AS TEXT) ILIKE` sur PostgreSQL) et l'égalité sur une colonne
+  `VARCHAR`, `CHAR` ou `TEXT` aussi (`LOWER(col) = LOWER(?)`), comme les collations de MySQL (ADR
+  0007) ; une colonne `uuid` se compare telle quelle. Sur PostgreSQL, qui n'a pas de `LIMIT` dans
+  `UPDATE`/`DELETE`, chaque modification passe par une transaction interactive annulée si plus
+  d'une ligne est touchée (`409 CONFLICT`) ; il faut donc `poolSize` ≥ 3. Le Studio n'ouvre
+  qu'une de ces transactions à la fois (`503`, `reason = STUDIO_WRITE_BUSY` pour une deuxième
+  écriture simultanée), bornée à 5 secondes d'attente de verrou et 10 secondes au total, pour ne
+  pas prendre au serveur de jeu les connexions de son pool. Un `COMMIT` dont l'issue est inconnue
+  répond `409` avec `reason = COMMIT_UNKNOWN`, sans inviter à réessayer. La table est qualifiée
+  par le schéma que l'introspection a lu (`"public"."users"`), pour que `search_path` ne la
+  résolve pas vers `pg_catalog` ou une table temporaire. L'ajout renvoie l'id généré par
+  `RETURNING`. `GET /api/connection` indique le dialecte.
 - **`ORM.getAdapter()`** renvoie l'adaptateur par défaut (celui que `ORM.setAdapter` remplace) et,
   par lui, `adapter.dialect`.
 
@@ -283,10 +290,15 @@ version mineure avec des changements cassants, fait exception.
   `studio.html` personnalisé doit lire ces nouveaux champs.
 - **Studio : clé primaire vérifiée par le serveur.** `PUT` et `DELETE /api/tables/:t/rows`
   exigent que `pk` nomme exactement la clé primaire de la table : une clé partielle, une colonne
-  hors de la clé ou une table sans clé primaire reçoivent `422`. Les colonnes écrites, filtrées ou
-  triées doivent exister dans la table (`422` sinon). Une colonne binaire (`BLOB`, `bytea`) n'est
-  plus modifiable par le Studio et s'affiche `[binary, N bytes]` ; les dates s'affichent et
-  s'écrivent en `AAAA-MM-JJ HH:MM:SS`, heure locale du serveur.
+  hors de la clé, une table sans clé primaire ou une clé primaire binaire reçoivent `422`. Les
+  colonnes écrites, filtrées ou triées doivent exister dans la table (`422` sinon), et
+  `GET /api/tables/:t/count` ne compte plus qu'une table de base que liste l'introspection (une
+  vue ou une table du catalogue reçoit `404`). Une colonne binaire (`BLOB`, `bytea`) n'est plus
+  modifiable par le Studio et s'affiche `[binary, N bytes]` ; elle ne se trie plus et ne se filtre
+  qu'avec `IS NULL` / `IS NOT NULL`. Une colonne JSON ne se trie plus et ne se filtre qu'avec
+  `LIKE`, `IS NULL` et `IS NOT NULL`. Une colonne générée est en lecture seule sur les trois bases,
+  et le serveur refuse de l'écrire. Les dates s'affichent et s'écrivent en
+  `AAAA-MM-JJ HH:MM:SS[.mmm]`, heure locale du serveur, millisecondes gardées à l'édition.
 - **Studio : erreurs de la base.** Une erreur du pilote arrive au navigateur avec un code Studio,
   un message générique et le code stable du pilote dans `error.reason` (`UNIQUE_VIOLATION`,
   `INVALID_VALUE`…), jamais le texte du serveur : une valeur en double reçoit `409 CONFLICT`, une
@@ -297,7 +309,8 @@ version mineure avec des changements cassants, fait exception.
   Une colonne `varchar` en collation binaire (`utf8mb4_bin`) devient un champ `exact_string`, et une
   colonne JSON de MariaDB (`LONGTEXT` avec `json_valid()`) un champ `json` au lieu de `string`.
   Seuls `tinyint(1)` (signé ou non) et `bit(1)` deviennent `boolean` : un `bit(n)` plus large,
-  que la 1.x lisait en `boolean`, devient un champ `string`.
+  que la 1.x lisait en `boolean`, devient un champ `string`. Sur PostgreSQL, une colonne
+  `GENERATED ALWAYS AS (…) STORED` porte son expression (`generationExpression`), comme sur MySQL.
   `ORM.fromTable()` refuse une table à clé primaire composite sans `opts.primaryKey` (la 1.x prenait
   la dernière colonne de la clé).
 - **`Model.sync()` et le Schema Builder passent par le dialecte.** Une colonne `json` ou `auto`

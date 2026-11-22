@@ -220,6 +220,15 @@ local function readDefault(raw)
     return raw, true
 end
 
+--- Expression of a GENERATED ALWAYS AS (...) STORED column (is_generated = 'ALWAYS'), nil
+--- otherwise. An identity column reports NEVER: its values come from a sequence.
+---@param row table
+---@return string|nil
+local function generationExpression(row)
+    if row.is_generated ~= "ALWAYS" then return nil end
+    return tostring(row.generation_expression or "")
+end
+
 ---@param row table
 ---@return OrvexColumnInfo
 local function readColumn(row)
@@ -233,6 +242,7 @@ local function readColumn(row)
         type = LOGICAL_TYPES[dataType] or dataType, nullable = Shared.yes(row.is_nullable),
         default = default, defaultIsExpression = isExpression, primary = Shared.yes(row.is_primary),
         autoIncrement = autoIncrement, onUpdateCurrentTimestamp = false,
+        generationExpression = generationExpression(row),
     }
 end
 
@@ -248,13 +258,15 @@ function Schema:listTablesQuery()
     end
 end
 
---- Columns of a table of the current schema, the table name bound.
+--- Columns of a table of the current schema, the table name bound. Each row also names
+--- that schema (table_schema): the Studio qualifies the table with it.
 ---@param tableName string
 ---@return string sql
 ---@return any[] params
 ---@return fun(rows: table[]): OrvexColumnInfo[] read
 function Schema:columnsQuery(tableName)
-    return "SELECT c.column_name, c.data_type, c.character_maximum_length, c.is_nullable, c.column_default, c.is_identity, "
+    return "SELECT c.table_schema, c.column_name, c.data_type, c.character_maximum_length, c.is_nullable, "
+        .. "c.column_default, c.is_identity, c.is_generated, c.generation_expression, "
         .. "EXISTS (SELECT 1 FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage k "
         .. "ON k.constraint_name = tc.constraint_name AND k.table_schema = tc.table_schema AND k.table_name = tc.table_name "
         .. "WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = c.table_schema AND tc.table_name = c.table_name "

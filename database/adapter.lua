@@ -49,6 +49,35 @@ function Adapter:useServer(info)
     self.dialect = server
 end
 
+--- Server info of the driver: the info cached by ORM.ready() (driver.serverInfo), else
+--- info(). A pool whose first connection is not open yet reports no flavor: a ping opens
+--- one, then info() is read again.
+---@param driver table
+---@return table|nil
+local function serverInfo(driver)
+    local info = driver.serverInfo or driver:info()
+    if type(info) == "table" and info.flavor == nil and type(driver.ping) == "function" then
+        driver:ping()
+        info = driver:info()
+    end
+    return info
+end
+
+--- Gives `adapter` the server variant its SQL depends on (MariaDB < 10.5.2 DDL, JSON
+--- columns read from their json_valid() check), once it is known. Adapters without
+--- useServer, drivers without info() (custom drivers, doubles) and adapters that know it
+--- are left as is; an info() without a flavor (no connection yet, no ping) leaves the
+--- adapter as is too, so a variant without its engine is never installed. A plain
+--- function, not a method: it also takes adapter doubles.
+---@param adapter OrvexAdapter
+function Adapter.ensureServerVariant(adapter)
+    local driver, dialect = adapter.driver, adapter.dialect
+    if type(adapter.useServer) ~= "function" or type(dialect) ~= "table" or dialect.flavor ~= nil then return end
+    if type(driver) ~= "table" or type(driver.info) ~= "function" then return end
+    local info = serverInfo(driver)
+    if type(info) == "table" and info.dialect ~= nil and info.flavor ~= nil then adapter:useServer(info) end
+end
+
 --- Full result of one statement (OrvexDriver:run). A custom driver needs a :run() of
 --- its own; execute() and scalar() alone keep their 1.x shapes but give no OrvexResult.
 ---@param query string
