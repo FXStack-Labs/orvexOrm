@@ -3,16 +3,19 @@
 // interactive sessions through the Driver, as the exports call them. An oracle connection
 // (mysql2 / pg) checks what other clients see: commits, rollbacks, row locks.
 
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import mysql from "mysql2/promise";
 import pg from "pg";
 import { loadDriverConfig } from "../../src/config/load";
 import { Driver } from "../../src/driver";
 import type { DriverError } from "../../src/protocol/envelope";
 import { silentLogger } from "../support/fake-pool-connection";
-import { waitUntil } from "../support/wait";
+import { TEST_TIMEOUT_MS, waitUntil } from "../support/wait";
 import { assertPgServersUp, PG_DATABASE, PG_SERVERS, pgLocalUrl, SCRAM } from "./pg-servers";
 import { assertServersUp, DATABASE, DOCKER_DIR, defaultUser, localUrl, TLS_SERVERS } from "./servers";
+
+// Polling file: the deadline of waitUntil must end before the test does (support/wait.ts).
+setDefaultTimeout(TEST_TIMEOUT_MS);
 
 type Oracle = {
   rows(sql: string, params?: unknown[]): Promise<Array<Record<string, unknown>>>;
@@ -22,21 +25,35 @@ type Oracle = {
 type Family = {
   readonly name: string;
   readonly url: string;
-  readonly sleep: (seconds: number) => string;
-  /** Counts the server sessions running a sleep of the driver (the oracle's own query excluded). */
+  /** A sleep statement; `tag` ends it as a comment the server keeps in its process list. */
+  readonly sleep: (seconds: number, tag?: string) => string;
+  /**
+   * Counts the server sessions running a sleep tagged with `?` (the pattern runningPattern
+   * builds): only this test's own sleep matches, never one left over by an earlier test.
+   */
   readonly runningSleeps: string;
+  /** The LIKE pattern of a running sleep tagged `tag`. */
+  readonly runningPattern: (tag: string) => string;
   readonly oracle: () => Promise<Oracle>;
 };
 
 const TABLE = "session_it";
+
+/** A trailing SQL comment naming one statement (letters, digits and dashes only). */
+function tagComment(tag: string | undefined): string {
+  if (tag === undefined) return "";
+  if (!/^[A-Za-z0-9-]+$/.test(tag)) throw new Error(`invalid sleep tag: ${tag}`);
+  return ` /* ${tag} */`;
+}
 
 function mysqlFamily(server: (typeof TLS_SERVERS)[number]): Family {
   const who = defaultUser(server);
   return {
     name: server.service,
     url: localUrl(server, who),
-    sleep: (seconds) => `SELECT SLEEP(${seconds})`,
-    runningSleeps: "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT SLEEP(%'",
+    sleep: (seconds, tag) => `SELECT SLEEP(${seconds})${tagComment(tag)}`,
+    runningSleeps: "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST WHERE INFO LIKE ?",
+    runningPattern: (tag) => `SELECT SLEEP(%${tagComment(tag)}`,
     oracle: async () => {
       const connection = await mysql.createConnection({
         host: "127.0.0.1",
@@ -57,9 +74,9 @@ function pgFamily(server: (typeof PG_SERVERS)[number]): Family {
   return {
     name: server.service,
     url: pgLocalUrl(server),
-    sleep: (seconds) => `SELECT pg_sleep(${seconds})`,
-    runningSleeps:
-      "SELECT COUNT(*) AS n FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'SELECT pg_sleep(%'",
+    sleep: (seconds, tag) => `SELECT pg_sleep(${seconds})${tagComment(tag)}`,
+    runningSleeps: "SELECT COUNT(*) AS n FROM pg_stat_activity WHERE state = 'active' AND query LIKE ?",
+    runningPattern: (tag) => `SELECT pg_sleep(%${tagComment(tag)}`,
     oracle: async () => {
       const client = new pg.Client({
         host: "127.0.0.1",
@@ -310,8 +327,11 @@ describe.each(FAMILIES)("$name", (family) => {
     const driver = startDriver(family.url);
     const { sessionId } = await driver.begin("shop", undefined);
     await driver.sessionQuery("shop", sessionId, `UPDATE ${TABLE} SET balance = 2 WHERE id = ?`, [1], 1, undefined);
-    const running = failure(driver.sessionQuery("shop", sessionId, family.sleep(30), [], 0, undefined));
-    const sleepRuns = async () => Number((await oracle.rows(family.runningSleeps))[0]?.n) > 0;
+    // Tagged per run: a sleep an earlier test left on the server cannot pass for this one.
+    const tag = `orvex-running-${crypto.randomUUID()}`;
+    const running = failure(driver.sessionQuery("shop", sessionId, family.sleep(30, tag), [], 0, undefined));
+    const pattern = family.runningPattern(tag);
+    const sleepRuns = async () => Number((await oracle.rows(family.runningSleeps, [pattern]))[0]?.n) > 0;
     expect(await waitUntil(sleepRuns, { intervalMs: 20 })).toBe(true);
     driver.releaseOwner("shop");
     expect((await running).code).toBe("SESSION_EXPIRED");
@@ -339,9 +359,17 @@ describe.each(FAMILIES)("$name", (family) => {
     const first = await driver.begin("shop", undefined);
     const second = await driver.begin("shop", undefined);
     let thirdSettled = false;
-    const third = driver.begin("shop", undefined).finally(() => {
-      thirdSettled = true;
-    });
+    const third = driver.begin("shop", undefined);
+    // Observer only, and never rejected: an early failure of `third` surfaces at `await third`
+    // below, in this test, not as an unhandled rejection blamed on another one.
+    third.then(
+      () => {
+        thirdSettled = true;
+      },
+      () => {
+        thirdSettled = true;
+      },
+    );
     const other = await driver.begin("bank", undefined);
     expect(thirdSettled).toBe(false);
     await driver.rollback("bank", other.sessionId);

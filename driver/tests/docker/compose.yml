@@ -187,7 +187,8 @@ services:
     networks:
       orvex-it:
         ipv4_address: 10.213.84.170
-        aliases: [postgres17.orvex-it.test]
+        # unnamed-pg.orvex-it.test resolves to postgres17 but the certificate does not name it.
+        aliases: [postgres17.orvex-it.test, unnamed-pg.orvex-it.test]
     volumes: *postgres-volumes
     healthcheck: *healthcheck-postgres
 

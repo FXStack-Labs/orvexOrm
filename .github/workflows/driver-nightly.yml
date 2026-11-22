@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       seed:
-        description: Graine a rejouer (entier de 1 a 4294967295) ; vide pour une graine nouvelle.
+        description: Graine a rejouer (entier de 0 a 4294967295 ; 0 rejoue les graines fixes de la CI) ; vide pour une graine nouvelle.
         type: string
         default: ''
 
@@ -40,7 +40,8 @@ jobs:
       - name: Install dependencies
         run: bun ci
 
-      # seed.ts refuses anything but an integer from 0 to 2^32 - 1: a typo fails the run.
+      # The seed is checked before it reaches the step summary (a manual input is free text);
+      # seed.ts then bounds it to 0..2^32 - 1: a typo fails the run.
       - name: Parser fuzz
         env:
           ORVEX_FUZZ_RUNS: '1000000'
@@ -48,6 +49,9 @@ jobs:
         run: |
           set -euo pipefail
           seed="${REPLAY_SEED:-$(( GITHUB_RUN_ID % 4294967295 + 1 ))}"
+          case "$seed" in
+            ''|*[!0-9]*) echo "Invalid seed: digits only (0 to 4294967295)." >&2; exit 1 ;;
+          esac
           echo "Fuzz seed: ORVEX_FUZZ_SEED=$seed"
           echo "Fuzz seed: \`ORVEX_FUZZ_SEED=$seed\` (replay: \`ORVEX_FUZZ_SEED=$seed ORVEX_FUZZ_RUNS=1000000 bun test tests/unit/fuzz\` in driver/)" >> "$GITHUB_STEP_SUMMARY"
           ORVEX_FUZZ_SEED="$seed" bun test tests/unit/fuzz

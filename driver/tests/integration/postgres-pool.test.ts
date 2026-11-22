@@ -3,15 +3,18 @@
 // queries and batches on the pool (insertIdColumn, atomic batch with error.index, timeout
 // with cancellation), info and stats, shutdown, local in clear text and remote over TLS.
 
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import pg from "pg";
 import { loadDriverConfig } from "../../src/config/load";
 import { Driver } from "../../src/driver";
 import type { DriverError } from "../../src/protocol/envelope";
 import { silentLogger } from "../support/fake-pool-connection";
-import { waitUntil } from "../support/wait";
+import { TEST_TIMEOUT_MS, waitUntil } from "../support/wait";
 import { assertPgServersUp, PG_DATABASE, PG_SERVERS, pgLocalUrl, pgRemoteUrl, SCRAM } from "./pg-servers";
 import { CA, DOCKER_DIR } from "./servers";
+
+// Polling file: the deadline of waitUntil must end before the test does (support/wait.ts).
+setDefaultTimeout(TEST_TIMEOUT_MS);
 
 beforeAll(assertPgServersUp);
 

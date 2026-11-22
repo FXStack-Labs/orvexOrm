@@ -175,5 +175,14 @@ T.check(autoMerge:find("package-ecosystem: ${{ steps.metadata.outputs.package-ec
     "the metadata job exposes the package ecosystem")
 T.check(mergeCondition:find("needs.metadata.outputs.package-ecosystem != 'github_actions'", 1, true) ~= nil,
     "GitHub Actions bumps are never merged without a human review")
+-- fetch-metadata reads the ecosystem from the branch name: dependabot/docker_compose/...
+T.check(mergeCondition:find("needs.metadata.outputs.package-ecosystem != 'docker_compose'", 1, true) ~= nil,
+    "test image bumps (docker-compose) are never merged without a human review")
+local alertJob = autoMerge:match("\n  alert:\n(.-)$") or ""
+local alertCondition = alertJob:match("\n    if: ([^\n]+)") or ""
+T.check(alertCondition:find("needs.metadata.outputs.package-ecosystem == 'docker_compose'", 1, true) ~= nil,
+    "a docker-compose bump is flagged for review")
+local _, reviewMentions = alertJob:gsub("package%-ecosystem == 'docker_compose'", "")
+T.check(reviewMentions >= 2, "the alert message names a docker-compose bump as one to review by hand")
 
 T.finish()

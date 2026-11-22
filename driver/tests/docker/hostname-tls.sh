@@ -15,7 +15,8 @@ if ! docker network inspect "$NETWORK" >/dev/null 2>&1; then
   echo "network $NETWORK not found: run tests/docker/up.sh first" >&2
   exit 1
 fi
-# The tests resolve the docker folder from their own path: mount the driver where the source tree has it.
+# The tests resolve the docker folder from their own path: mount the driver where the source tree has it,
+# read-only (the tests only read; HOME=/tmp keeps Bun's caches out of the mount).
 docker run --rm --network "$NETWORK" --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -v "$DRIVER:$DRIVER" -w "$DRIVER" \
+  -v "$DRIVER:$DRIVER:ro" -w "$DRIVER" \
   "$BUN_IMAGE" bun test tests/hostname

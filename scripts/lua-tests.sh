@@ -4,10 +4,13 @@
 # pinned by digest in driver/tests/docker/compose.yml, so no local Lua is needed and a new
 # Lua 5.4.x never changes the runtime without a commit. Prints FAIL <suite> per failure and
 # exits 1 if any failed. ORVEX_LUA_VERBOSE=1 keeps the output of passing suites.
+# The image runs as the caller, on a read-only mount: no suite writes to the tree (golden and
+# corpus writes are opt-in tools run outside this script), and a pulled image cannot touch .git.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 IMAGE=$(sh "$ROOT/driver/tests/docker/tool-image.sh" lua)
-exec docker run --rm -e ORVEX_LUA_VERBOSE="${ORVEX_LUA_VERBOSE:-}" -v "$ROOT":/app -w /app "$IMAGE" sh -c '
+exec docker run --rm --user "$(id -u):$(id -g)" -e ORVEX_LUA_VERBOSE="${ORVEX_LUA_VERBOSE:-}" \
+  -v "$ROOT":/app:ro -w /app "$IMAGE" sh -c '
   [ $# -gt 0 ] || set -- tests/test_*.lua
   failed=0
   for suite in "$@"; do

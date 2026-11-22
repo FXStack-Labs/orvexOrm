@@ -3,9 +3,17 @@
 // a busy runner without any regression; polling until the condition holds returns as soon as
 // it does, and the deadline only bounds a real failure. Keep the deadline well above the
 // contract the test checks: it is a CI margin, not the contract.
+// The deadline must also end before the test does: Bun stops a test at 5 s by default, which
+// would turn a reached deadline into a bare "timed out" instead of the test's own assertion.
+// Every test file that imports this module calls setDefaultTimeout(TEST_TIMEOUT_MS) at its top:
+// the default timeout is per file (a preload or a shared import only sets it for the first file
+// Bun runs). tests/unit/support/wait.test.ts checks both the margin and those calls.
 
 /** Default deadline: far above every bound the tests check, so only a real failure reaches it. */
 export const DEFAULT_DEADLINE_MS = 10_000;
+
+/** Timeout of every driver test: the polling deadline plus room for setup and assertions. */
+export const TEST_TIMEOUT_MS = 30_000;
 const DEFAULT_INTERVAL_MS = 10;
 
 export type WaitOptions = {

@@ -118,4 +118,23 @@ local dependabot = readFile(".github/dependabot.yml")
 T.check(dependabot:find("package-ecosystem: docker-compose\n    directory: /driver/tests/docker", 1, true) ~= nil,
     "docker-compose ecosystem on driver/tests/docker (database and toolchain images)")
 
+-- ─── Pinned images run with the least access ───
+
+T.section("pinned images: no root, read-only sources")
+
+local luaTests = readFile("scripts/lua-tests.sh")
+T.check(luaTests:find('--user "$(id -u):$(id -g)"', 1, true) ~= nil, "lua-tests.sh runs the Lua image as the caller")
+T.check(luaTests:find('-v "$ROOT":/app:ro', 1, true) ~= nil, "lua-tests.sh mounts the repository read-only")
+local hostnameTls = readFile("driver/tests/docker/hostname-tls.sh")
+T.check(hostnameTls:find('-v "$DRIVER:$DRIVER:ro"', 1, true) ~= nil, "hostname-tls.sh mounts the driver read-only")
+
+T.section("nightly fuzz: the seed is checked before it is printed")
+
+local nightly = readFile(".github/workflows/driver-nightly.yml")
+local seedCheck = nightly:find("''|*[!0-9]*)", 1, true)
+local summary = nightly:find("GITHUB_STEP_SUMMARY", 1, true)
+T.check(seedCheck ~= nil and summary ~= nil and seedCheck < summary,
+    "a seed that is not a plain integer fails before reaching the step summary")
+T.check(nightly:find("entier de 0 a 4294967295", 1, true) ~= nil, "the seed input states the range seed.ts accepts")
+
 T.finish()

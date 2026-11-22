@@ -8,7 +8,8 @@ DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 OUT="$DIR/certs"
 DAYS=30
 # Keep in sync with the static addresses of compose.yml and tests/integration/servers.ts.
-# 10.213.85.84 (second bridge of mysql84) and unnamed.orvex-it.test (an alias of mysql84) are left
+# 10.213.85.84 (second bridge of mysql84), unnamed.orvex-it.test (an alias of mysql84) and
+# unnamed-pg.orvex-it.test (an alias of postgres17) are left
 # out on purpose: verify-full must refuse them.
 NAMES="mysql80 mysql84 mariadb104 mariadb114 mariadb114-notls postgres14 postgres17"
 DNS_SAN=$(for name in $NAMES; do printf 'DNS:%s.orvex-it.test,' "$name"; done)

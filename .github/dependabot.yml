@@ -51,7 +51,9 @@ updates:
   # driver/tests/docker/compose.yml, seule source de ces images. Une PR qui ne bouge que
   # l'image Lua, Node ou Bun echoue a tests/test_toolchain_versions.lua tant que le pin de
   # la CI (luaVersion, driver/.node-version, packageManager) n'est pas aligne a la main :
-  # elle ne se merge donc jamais seule. La matrice des versions testees se change a la main :
+  # elle ne se merge donc jamais seule. Aucune PR de cet ecosysteme ne se merge seule de toute
+# facon (dependabot-auto-merge.yml l'exclut et la signale) : un correctif d'image de base
+# attend aussi une relecture humaine. La matrice des versions testees se change a la main :
   # pas de majeure (postgres 18, node 24), ni de mineure pour les bases (mysql:8.0 doit rester
   # 8.0 a cote de 8.4) ni pour Lua (5.5 n'est pas le runtime de FiveM) ; restent les digests
   # d'un meme tag et les correctifs.

@@ -3,7 +3,7 @@
 // messages, decoding, errors, COPY, limits, transaction status, timeout with CancelRequest,
 // session parameters changed under the driver, asynchronous messages.
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { connectPostgres, type PostgresConnection } from "../../../src/postgres/connection";
 import { OID } from "../../../src/postgres/constants";
 import { MessageReader } from "../../../src/postgres/reader";
@@ -20,7 +20,10 @@ import {
   startFakePgServer,
 } from "../../support/fake-pg-server";
 import { pgParams } from "../../support/pg-connect-params";
-import { waitUntil } from "../../support/wait";
+import { TEST_TIMEOUT_MS, waitUntil } from "../../support/wait";
+
+// Polling file: the deadline of waitUntil must end before the test does (support/wait.ts).
+setDefaultTimeout(TEST_TIMEOUT_MS);
 
 let server: FakePgServer | undefined;
 let connection: PostgresConnection | undefined;

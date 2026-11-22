@@ -9,6 +9,10 @@ name: Dependabot auto-merge
 # Les mises a jour de GitHub Actions ne se mergent jamais seules, meme mineures :
 # release.yml et deploy-docs.yml tournent avec des jetons en ecriture et les tests
 # n'executent pas ces actions, donc une version piegee passerait sans etre vue.
+# Les images Docker de test (ecosysteme docker_compose, nom tire de la branche
+# dependabot/docker_compose/...) non plus : une image de base piegee tournerait en CI
+# et, par up.sh, sur le poste du mainteneur, sans garde de version comme pour Lua,
+# Node ou Bun.
 # Chaque job exige que la PR et le run viennent de Dependabot : un commit pousse
 # par un autre compte sur la branche dependabot/* ne declenche rien.
 # Une PR qui echoue ou une PR hors mineure/corrective en attente est signalee
@@ -62,7 +66,7 @@ jobs:
   # action tierce.
   merge:
     needs: [lua, docs, driver, metadata]
-    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' && needs.metadata.outputs.package-ecosystem != 'github_actions' && (needs.metadata.outputs.update-type == 'version-update:semver-minor' || needs.metadata.outputs.update-type == 'version-update:semver-patch')
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' && needs.metadata.outputs.package-ecosystem != 'github_actions' && needs.metadata.outputs.package-ecosystem != 'docker_compose' && (needs.metadata.outputs.update-type == 'version-update:semver-minor' || needs.metadata.outputs.update-type == 'version-update:semver-patch')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -108,10 +112,10 @@ jobs:
   # Sans checkout : le webhook ne cotoie aucun code de la PR. Le secret doit
   # aussi exister dans les secrets Dependabot, seuls visibles depuis ces runs.
   # Une PR ni mineure ni corrective (majeure, type vide ou inattendu) ou une PR
-  # de GitHub Actions saute le job merge (resultat skipped) : elle est signalee a part.
+  # de GitHub Actions ou d'image Docker saute le job merge (resultat skipped) : elle est signalee a part.
   alert:
     needs: [lua, docs, driver, metadata, merge]
-    if: ${{ !cancelled() && github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.metadata.outputs.package-ecosystem == 'github_actions' || (needs.metadata.outputs.update-type != 'version-update:semver-minor' && needs.metadata.outputs.update-type != 'version-update:semver-patch')) }}
+    if: ${{ !cancelled() && github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.metadata.outputs.package-ecosystem == 'github_actions' || needs.metadata.outputs.package-ecosystem == 'docker_compose' || (needs.metadata.outputs.update-type != 'version-update:semver-minor' && needs.metadata.outputs.update-type != 'version-update:semver-patch')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -120,13 +124,13 @@ jobs:
           DISCORD_ALERT_WEBHOOK: ${{ secrets.DISCORD_ALERT_WEBHOOK }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_URL: ${{ github.event.pull_request.html_url }}
-          NEEDS_REVIEW: ${{ needs.metadata.outputs.package-ecosystem == 'github_actions' || (needs.metadata.outputs.update-type != 'version-update:semver-minor' && needs.metadata.outputs.update-type != 'version-update:semver-patch') }}
+          NEEDS_REVIEW: ${{ needs.metadata.outputs.package-ecosystem == 'github_actions' || needs.metadata.outputs.package-ecosystem == 'docker_compose' || (needs.metadata.outputs.update-type != 'version-update:semver-minor' && needs.metadata.outputs.update-type != 'version-update:semver-patch') }}
           HAS_FAILURE: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: |
           [ -n "$DISCORD_ALERT_WEBHOOK" ] || exit 0
           reason="Auto-merge Dependabot bloque"
           if [ "$NEEDS_REVIEW" = "true" ] && [ "$HAS_FAILURE" != "true" ]; then
-            reason="Mise a jour Dependabot a relire et fusionner a la main (majeure ou GitHub Actions)"
+            reason="Mise a jour Dependabot a relire et fusionner a la main (majeure, GitHub Actions ou image Docker de test)"
           fi
           jq -n --arg content "⚠️ $reason : $PR_TITLE"$'\n'"$PR_URL" \
             '{ content: $content, allowed_mentions: { parse: [] } }' \

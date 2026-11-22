@@ -195,10 +195,14 @@ Aucun changement du code livré : ces entrées concernent les contributeurs.
 - **Tests sans marge de temps fragile.** Les attentes fixes (dormir 1,3 s puis vérifier) sont
   remplacées par une attente bornée qui rend la main dès que la condition est vraie
   (`driver/tests/support/wait.ts`). Les bornes du contrat (verrou relâché en moins d'une seconde,
-  par exemple) restent vérifiées, avec une marge pour une CI chargée. Les budgets CPU absolus des
-  suites Lua (moins de 50 ms) deviennent un rapport de coût entre une entrée de taille n et une
-  de taille 2n (`tests/support/scaling.lua`) : environ 2 pour un coût linéaire, 4 pour un coût
-  quadratique, quelle que soit la vitesse de la machine. Le contrôle des paramètres creux compte
+  par exemple) restent vérifiées, avec une marge pour une CI chargée. Chaque fichier de test qui
+  attend ainsi porte son délai à 30 s : le délai par défaut de Bun (5 s) coupait le test avant la
+  fin de l'attente (10 s), avec un simple « timed out » au lieu de l'assertion en échec. Le test
+  d'une requête interrompue ne compte plus que sa propre requête `SLEEP`, marquée par un
+  commentaire unique : un `SLEEP` laissé par un test précédent ne le fait plus passer sans rien
+  vérifier. Les budgets CPU absolus des suites Lua (moins de 50 ms) deviennent un rapport de coût
+  entre une entrée de taille n et une de taille 2n (`tests/support/scaling.lua`) : environ 2 pour
+  un coût linéaire, 4 pour un coût quadratique, quelle que soit la vitesse de la machine. Le contrôle des paramètres creux compte
   les lectures au lieu de les chronométrer.
 - **Rejeu des migrations PostgreSQL protégé.** Le test crée lui-même une table
   `public.orvex_migrations` appartenant à `postgres` avant de rejouer : la situation qui l'avait
@@ -210,7 +214,11 @@ Aucun changement du code livré : ces entrées concernent les contributeurs.
 - **TLS par nom d'hôte réel.** Chaque base de test a un nom DNS `<service>.orvex-it.test`, inscrit
   dans le certificat de test. `bun run test:hostname` lance le pilote dans un conteneur Bun sur le
   réseau Docker, sans toucher à `/etc/hosts` : `verify-full` accepte le bon nom, refuse un nom
-  absent du certificat, et un nom distant exige TLS. La CI le lance après les tests d'intégration.
+  absent du certificat, et un nom distant exige TLS. PostgreSQL, qui passe en TLS par son propre
+  chemin, est vérifié comme MySQL et MariaDB : refus de la CA de test par la politique par défaut,
+  refus d'un nom absent du certificat (`unnamed-pg.orvex-it.test`) en `verify-full`, acceptation en
+  `verify-ca`. Le conteneur ne monte le pilote qu'en lecture. La CI le lance après les tests
+  d'intégration.
 - **Une seule source par version d'outil.** Bun : `packageManager` de `driver/package.json`, lu par
   chaque étape `setup-bun` ; `bun run build` avertit quand le Bun local est différent. Node :
   `driver/.node-version`. Lua : 5.4.9 exact en CI (`'5.4'` donnait la dernière 5.4.x) et en
@@ -219,10 +227,14 @@ Aucun changement du code livré : ces entrées concernent les contributeurs.
 - **Images locales épinglées et suivies.** Les images Lua, Node 22 et Bun des scripts sont
   épinglées par digest dans `driver/tests/docker/compose.yml` (profil `tools`), à côté des bases.
   Dependabot surveille ce fichier (écosystème `docker-compose`, sans majeure ni mineure pour les
-  bases et Lua). `scripts/lua-tests.sh` lance les suites Lua dans l'image épinglée.
+  bases et Lua). Comme celles de GitHub Actions, ces PR ne fusionnent jamais seules, même pour un
+  correctif d'image de base : elles sont signalées sur Discord pour relecture. `scripts/lua-tests.sh`
+  lance les suites Lua dans l'image épinglée, avec l'utilisateur courant et le dépôt en lecture
+  seule.
 - **Fuzz nocturne qui explore.** Le fuzz du pilote tire chaque nuit une nouvelle graine, affichée
   dans le log et le résumé du run ; `ORVEX_FUZZ_SEED=<graine>` rejoue un échec, et un lancement
-  manuel accepte une graine. La CI garde des graines fixes. Un échec nocturne est signalé sur
+  manuel accepte une graine (entier de 0 à 4294967295, vérifié avant d'être écrit dans le résumé du
+  run ; 0 rejoue les graines fixes). La CI garde des graines fixes. Un échec nocturne est signalé sur
   Discord, comme le déploiement de la doc.
 
 ## [2.0.0-rc.1] - 2026-11-22
