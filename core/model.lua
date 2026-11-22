@@ -79,8 +79,9 @@ local function newContext(tableName, fields, adapter, opts, cache)
         hooks      = {},
         softDelete = softDelete,
         timestamps = timestamps,
-        -- The adapter's dialect (plan 2.0 J7): its SQL, typed by the declared fields.
-        query      = Query.with(type(adapter) == "table" and adapter.dialect or nil,
+        -- The adapter's dialect (plan 2.0 J7), read at each use: useServer() may replace
+        -- it with the server variant after this model is declared.
+        query      = Query.following(function() return type(adapter) == "table" and adapter.dialect or nil end,
             { types = schema.allFields, primaryKey = primaryKey }),
     }
 end

@@ -10,6 +10,7 @@
 -- upsert return true (an INSERT reports its insert id, not a row count).
 
 local Query        = OrvexQuery or require("core.query")
+local Statements   = OrvexQueryStatements or require("core.query.statements")
 local Serializer   = OrvexSerializer or require("utils.serializer")
 local Helpers      = OrvexHelpers or require("utils.helpers")
 local Builder      = OrvexBuilder or require("core.builder")
@@ -247,8 +248,7 @@ local function installCreate(M, ctx, execWrite)
     function M.upsert(data, opts)
         ensure(opts == nil or type(opts) == "table", "upsert(data, opts): opts must be a table")
         local conflict = opts and opts.conflict
-        ensure(conflict == nil or (type(conflict) == "table" and #conflict > 0),
-            "upsert(): opts.conflict must be a non-empty array of column names")
+        Statements.checkConflict(conflict, ("upsert('%s')"):format(tableName))
         Write.refuseManagedColumns(data, schema, "upsert")
         data = Helpers.shallowCopy(data)
         Hooks.fire(hooks, "beforeUpsert", data)

@@ -67,6 +67,7 @@ local COLUMNS = {
     timestampNow = { name = "created_at", type = "timestamp", default = { expression = "CURRENT_TIMESTAMP" } },
     enum = { name = "kind", type = "enum", enumValues = { "a", "b'c" } },
     binary = { name = "blob", type = "binary" },
+    stringCaseSensitive = { name = "token", type = "string", length = 64, unique = true, caseSensitive = true },
 }
 
 ---@type table<string, fun(d: OrvexDialect): string|string[]>
@@ -91,6 +92,9 @@ local CASES = {
     ["upsert.lowerConflict"] = function(d)
         return d:upsert("users", { "email", "score" }, "(?, ?)", { "score" }, { "email" }, { email = "string" })
     end,
+    ["upsert.exactConflict"] = function(d)
+        return d:upsert("users", { "token", "score" }, "(?, ?)", { "score" }, { "token" }, { token = "exact_string" })
+    end,
     ["upsert.primaryKey"] = function(d)
         return d:upsert("players", { "identifier", "money" }, "(?, ?)", { "money" }, { "identifier" },
             { identifier = "string", money = "number" }, "identifier")
@@ -100,7 +104,10 @@ local CASES = {
             { id = "number", email = "string", kind = "enum" }, "id")
     end,
     ["likeClause"] = function(d) return d:likeClause(d:quoteId("name")) end,
-    ["likeClause.negated"] = function(d) return d:likeClause(d:quoteId("name"), true) end,
+    ["likeClause.negated"] = function(d) return d:likeClause(d:quoteId("name"), true, "string") end,
+    ["likeClause.string"] = function(d) return d:likeClause(d:quoteId("name"), false, "string") end,
+    ["likeClause.exactString"] = function(d) return d:likeClause(d:quoteId("token"), true, "exact_string") end,
+    ["likeClause.number"] = function(d) return d:likeClause(d:quoteId("money"), false, "number") end,
     ["textContains"] = function(d) return d:textContains(d:quoteId("name")) end,
     ["stringEquals.eq"] = function(d) return d:stringEquals(d:quoteId("name"), "=") end,
     ["stringEquals.ne"] = function(d) return d:stringEquals(d:quoteId("name"), "!=") end,
@@ -132,6 +139,13 @@ local CASES = {
             { name = "money", type = "integer" },
         }, { { columns = { "identifier", "money" }, unique = true }, { columns = { "name" } } })
     end,
+    ["createTable.caseSensitive"] = function(d)
+        return d:createTable("sessions", {
+            { name = "id", type = "increments" },
+            { name = "token", type = "string", length = 64, unique = true, caseSensitive = true },
+            { name = "owner", type = "string", length = 64, caseSensitive = true },
+        }, { { columns = { "owner" } } })
+    end,
     ["createTable.longName"] = function(d)
         return d:createTable(("a"):rep(40), {
             { name = "id", type = "increments" },
@@ -150,6 +164,12 @@ local CASES = {
             onUpdateExpression = "current_timestamp(3)", autoIncrement = false })
     end,
     ["alterTable"] = function(d) return d:alterTable("users", ALTER_USERS) end,
+    ["alterTable.caseSensitive"] = function(d)
+        return d:alterTable("users", {
+            addColumns = { { name = "token", type = "string", length = 64, unique = true, caseSensitive = true } },
+            indexes = { { columns = { "token" } } },
+        })
+    end,
     ["dropTable"] = function(d) return d:dropTable("t") end,
     ["dropTable.ifExists"] = function(d) return d:dropTable("t", true) end,
     ["introspect.listTables"] = function(d) return (d:listTablesQuery()) end,

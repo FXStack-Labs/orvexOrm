@@ -33,7 +33,8 @@ When defining your schema, you need to specify what **type** of data each column
 
 | Type | Description | Example value |
 |---|---|---|
-| `"string"` | Text | `"license:abc"`, `"police"` |
+| `"string"` | Text, compared without letter case | `"license:abc"`, `"police"` |
+| `"exact_string"` | Text compared with its letter case (tokens, keys) | `"aB3xZ9"` |
 | `"number"` | A number | `500`, `-20` |
 | `"float"` | A decimal number (`DOUBLE` column with `sync()`) | `19.99` |
 | `"boolean"` | True or false | `true`, `false` |
@@ -41,6 +42,16 @@ When defining your schema, you need to specify what **type** of data each column
 | `"date"` | A date | `"2024-03-15"` |
 | `"datetime"` | Date and time | `"2024-03-15 14:30:00"` |
 | `"timestamp"` | Timestamp | `"2024-03-15 14:30:00"` |
+
+### `string` or `exact_string`
+
+A `string` column is compared without letter case, as with the default collations of MySQL and MariaDB: `where({ name = "bob" })` also finds `"Bob"`. On PostgreSQL the ORM writes `LOWER(col) = LOWER(?)` and `ILIKE` for that.
+
+For a session token, an API key, a hash, a license or an identifier whose letter case matters, declare the column as `exact_string`: equality, `IN`, `LIKE` and the target of an `upsert` then keep the case on PostgreSQL. On MySQL and MariaDB the column's collation decides: `Model.sync()` creates an `exact_string` column as `utf8mb4_bin`, but an existing table keeps its collation, which you switch to `utf8mb4_bin` yourself.
+
+:::caution[Tokens and secrets on PostgreSQL]
+A `string` column holding a token also accepts the other letter cases of that token: `where({ token = clientToken })` finds `"ABC"` for `"abc"`. Declare these columns as `exact_string`.
+:::
 
 ### The `json` type in detail
 
@@ -150,7 +161,7 @@ Column and table names are always wrapped in backticks in the generated SQL: a `
 
 The schema (`fields`) is not just a hint: a write with a key missing from the schema is **rejected** (`Unknown field 'x'`). Declare every column you write. The only exceptions: `created_at` / `updated_at` with `timestamps = true` and `deleted_at` with `softDelete = true`, which the ORM manages. Your data cannot write them: never `deleted_at` (use `delete()` / `restore()`), `created_at` / `updated_at` only with `allowManagedColumns = true`. See [Validation](/docs/guides/validation#unknown-columns).
 
-Every type must be one of `string`, `number`, `float`, `boolean`, `json`, `auto`, `date`, `datetime`, `timestamp`. An unknown type (a typo such as `"int"` or `"text"`) raises an error from `OrvexORM.model(...)` on, instead of disabling the check for that field.
+Every type must be one of `string`, `exact_string`, `number`, `float`, `boolean`, `json`, `auto`, `date`, `datetime`, `timestamp`. An unknown type (a typo such as `"int"` or `"text"`) raises an error from `OrvexORM.model(...)` on, instead of disabling the check for that field.
 
 ## All options
 

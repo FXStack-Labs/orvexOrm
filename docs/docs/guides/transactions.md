@@ -117,6 +117,8 @@ Sans modèle, il n'y a pas de clé primaire à viser. Sur PostgreSQL, `conflict`
 tx:upsert("users", { identifier = "license:abc", money = 2000 }, { conflict = { "identifier" } })
 ```
 
+`conflict` doit être un tableau de noms de colonnes : une chaîne seule (`{ conflict = "identifier" }`) est refusée sur toutes les bases. Sur MySQL et MariaDB, la cible n'est pas imposée : si `data` porte la clé primaire ou une autre colonne unique d'une autre ligne, c'est cette ligne qui est mise à jour. Ne mets dans `data` aucune clé venue d'un client.
+
 ### `tx:addRaw(sql, params)`
 
 Pour les requêtes SQL personnalisées (toujours avec des `?`, jamais de concaténation) :

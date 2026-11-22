@@ -3,6 +3,7 @@
 local Query   = OrvexQuery or require("core.query")
 local Builder = OrvexBuilder or require("core.builder")
 local Helpers = OrvexHelpers or require("utils.helpers")
+local BoundValues = OrvexBoundValues or require("utils.bound_values")
 local Logger  = OrvexLogger or require("utils.logger")
 
 ---@alias OrvexRelationType "hasOne"|"hasMany"|"belongsTo"|"belongsToMany"
@@ -93,7 +94,7 @@ end
 ---@param rel OrvexRelationDef
 ---@param column string
 local function ensureKey(key, rel, column)
-    Helpers.ensureBindable(key, ("%s relation key '%s'"):format(rel.type, column))
+    BoundValues.ensureBindable(key, ("%s relation key '%s'"):format(rel.type, column))
 end
 
 ---@param instance OrvexInstance
@@ -158,8 +159,8 @@ local function pivotKeys(instance, rel, relatedInstance, method)
         ("%s(): the parent has no '%s' value"):format(method, tostring(rel.localKey)))
     Helpers.ensure(relatedKey ~= nil,
         ("%s(): the related row has no '%s' value"):format(method, rel.model._primaryKey))
-    Helpers.ensureBindable(parentKey, ("%s(): parent key '%s'"):format(method, tostring(rel.localKey)))
-    Helpers.ensureBindable(relatedKey, ("%s(): related key '%s'"):format(method, rel.model._primaryKey))
+    BoundValues.ensureBindable(parentKey, ("%s(): parent key '%s'"):format(method, tostring(rel.localKey)))
+    BoundValues.ensureBindable(relatedKey, ("%s(): related key '%s'"):format(method, rel.model._primaryKey))
     return {
         [rel.foreignKey] = parentKey,
         [rel.otherKey]   = relatedKey,

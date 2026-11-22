@@ -1,6 +1,7 @@
 -- utils/validator.lua
 
 local Helpers = OrvexHelpers or require("utils.helpers")
+local BoundValues = OrvexBoundValues or require("utils.bound_values")
 
 local type = type
 
@@ -10,6 +11,7 @@ local Validator = {}
 ---@type table<OrvexFieldType, string>
 local TYPE_MAP = {
     string    = "string",
+    exact_string = "string",
     number    = "number",
     float     = "number",
     boolean   = "boolean",
@@ -22,7 +24,10 @@ local TYPE_MAP = {
 --- Every supported field type, in documentation order: the types of
 --- TYPE_MAP plus 'auto', the explicit "any value" type.
 ---@type OrvexFieldType[]
-Validator.SUPPORTED_TYPES = { "string", "number", "float", "boolean", "json", "auto", "date", "datetime", "timestamp" }
+Validator.SUPPORTED_TYPES = { "string", "exact_string", "number", "float", "boolean", "json", "auto", "date", "datetime", "timestamp" }
+
+--- Text field types: they also take an ORM.binary() value.
+local TEXT_TYPES = { string = true, exact_string = true }
 
 ---@type table<string, true>
 local KNOWN_TYPES = {}
@@ -50,8 +55,9 @@ function Validator.checkType(field, value, fieldType)
         return false, ("Field '%s': unknown type '%s'"):format(field, tostring(fieldType))
     end
     if value == nil or Helpers.isNull(value) then return true end
-    -- An ORM.binary() marker is the written form of a binary string (BLOB / bytea).
-    if fieldType == "string" and Helpers.isBinary(value) then return true end
+    -- An ORM.binary() marker is the written form of a binary string (BLOB / bytea). Only a
+    -- registered one: a client's table shaped like it is still a table.
+    if expected == "string" and TEXT_TYPES[fieldType] and BoundValues.isBinary(value) then return true end
     if type(value) ~= expected then
         return false, ("Field '%s': expected %s, got %s"):format(field, expected, type(value))
     end

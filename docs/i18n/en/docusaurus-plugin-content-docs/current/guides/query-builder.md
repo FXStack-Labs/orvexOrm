@@ -118,6 +118,8 @@ The `%` is a wildcard that matches any text:
 
 `LIKE` and `NOT LIKE` (through `OrvexORM.op` as well as `whereLike`) always name their escape character, `!` (`ESCAPE '!'`). It reads the same whatever the SQL mode, so the escaping of `escapeLike` still holds when MySQL runs with `NO_BACKSLASH_ESCAPES`.
 
+On PostgreSQL, `LIKE` becomes `ILIKE` (case-insensitive, as on MySQL) on a `string` column, stays `LIKE` on an `exact_string` column, and compares the column's text (`CAST(col AS TEXT) ILIKE ?`) on any other column, declared or not: `where("money", "LIKE", "1%")` gives the same result on the three databases.
+
 ### IN (among a list)
 
 ```lua
@@ -196,7 +198,7 @@ RegisterNetEvent("garage:spawn", function(plate)
 end)
 ```
 
-A client cannot forge an operator either: an argument decoded from the network can be shaped like `{ "LIKE", "%" }`, but only a value created by `OrvexORM.op` on the server is read as an operator. `User.find({ identifier = payload })` with a table therefore raises an error instead of becoming `identifier LIKE '%'`.
+A client cannot forge an operator either: an argument decoded from the network can be shaped like `{ "LIKE", "%" }`, but only a value created by `OrvexORM.op` on the server is read as an operator. `User.find({ identifier = payload })` with a table therefore raises an error instead of becoming `identifier LIKE '%'`. The same goes for `OrvexORM.binary`: a `{ __orvex_b64 = "..." }` table from the network is not a binary value, and a `string` field refuses it like any other table.
 
 ---
 

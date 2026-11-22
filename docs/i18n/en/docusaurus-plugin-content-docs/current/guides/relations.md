@@ -373,6 +373,8 @@ SELECT * FROM users WHERE EXISTS (
 
 The linking condition is a constraint: an `orWhere` inside the callback stays grouped with it (`link AND (cond1 OR cond2)`) and cannot match other players' vehicles. For `belongsToMany`, the callback filters the **related** table (joined to the pivot table): qualify ambiguous columns (`b:where("roles.name", "admin")`).
 
+The callback knows the declared fields of the related model: a value there is checked against their type, as in `Model.query()`. `b:where("user_id", "5")` on a `number` field therefore raises an error (pass `5`); on PostgreSQL an equality on a `string` field goes through `LOWER()` there.
+
 A relation can target **the same table** as its model, for example a player's referrals:
 
 ```lua

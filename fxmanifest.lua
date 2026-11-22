@@ -13,6 +13,7 @@ server_scripts {
     'utils/sql_lexer.lua',
     'utils/sql_written_tables.lua',
     'utils/helpers.lua',
+    'utils/bound_values.lua',
     'utils/serializer.lua',
     'utils/validator.lua',
     'utils/cache.lua',

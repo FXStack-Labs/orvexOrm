@@ -30,6 +30,8 @@ local INTEGER_TYPES = { integer = true, bigInteger = true }
 local EXPRESSION_DEFAULT_TYPES = { text = true, json = true, binary = true }
 
 local TABLE_OPTIONS = "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+--- A caseSensitive string column compares bytes, like PostgreSQL text (MySQL 8 and MariaDB).
+local CASE_SENSITIVE_COLLATION = " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
 
 -- ─── Columns ──────────────────────────────────────────────────────
 
@@ -37,7 +39,9 @@ local TABLE_OPTIONS = "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
 ---@param spec OrvexColumnSpec normalized
 ---@return string
 local function typeSQL(d, spec)
-    if spec.type == "string" then return ("VARCHAR(%d)"):format(spec.length) end
+    if spec.type == "string" then
+        return ("VARCHAR(%d)"):format(spec.length) .. (spec.caseSensitive and CASE_SENSITIVE_COLLATION or "")
+    end
     if spec.type == "enum" then
         local values = {}
         for i, value in ipairs(spec.enumValues) do values[i] = d:quoteLiteral(value) end

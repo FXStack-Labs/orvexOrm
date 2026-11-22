@@ -7,6 +7,7 @@
 local Query   = OrvexQuery or require("core.query")
 local Logger  = OrvexLogger or require("utils.logger")
 local Helpers = OrvexHelpers or require("utils.helpers")
+local BoundValues = OrvexBoundValues or require("utils.bound_values")
 
 ---@class OrvexTransactionQuery
 ---@field query string
@@ -95,12 +96,12 @@ end
 
 --- The statement is sent verbatim: NEVER interpolate user input into it.
 --- Every param must be a string, boolean or finite number, without nil
---- holes (see `Helpers.ensureBindableParams`).
+--- holes (see `BoundValues.ensureBindableParams`).
 ---@param sql string
 ---@param params any[]
 ---@return OrvexTransaction
 function Transaction:addRaw(sql, params)
-    return queue(self, sql, Helpers.ensureBindableParams(params or {}, "tx:addRaw()"))
+    return queue(self, sql, BoundValues.ensureBindableParams(params or {}, "tx:addRaw()"))
 end
 
 ---@param tableName string
@@ -136,6 +137,7 @@ end
 ---@param opts? { conflict?: string[] }
 ---@return OrvexTransaction
 function Transaction:upsert(tableName, data, opts)
+    Helpers.ensure(opts == nil or type(opts) == "table", "tx:upsert(table, data, opts): opts must be a table")
     local q = self._query.upsert(tableName, data, nil, opts and opts.conflict)
     return queue(self, q.sql, q.params)
 end

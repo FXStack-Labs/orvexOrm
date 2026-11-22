@@ -4,7 +4,8 @@
 -- Index names are global to a schema on PostgreSQL: the default names carry the
 -- table (<table>_<cols>_idx, _key when unique), shortened with a hash past 63 bytes.
 -- A `string` column that is unique or indexed, and not in the primary key, is indexed
--- on LOWER(col), to match the case-insensitive equality (primary keys stay `=`).
+-- on LOWER(col), to match the case-insensitive equality (primary keys stay `=`); a
+-- caseSensitive one keeps a plain index and an inline UNIQUE.
 -- CREATE INDEX keeps IF NOT EXISTS: createTable is CREATE TABLE IF NOT EXISTS, so
 -- running it again (Model.sync at each start) must not fail on the existing indexes.
 -- Differences with the MySQL dialect: ENUM is VARCHAR + CHECK (col IN (...)), which
@@ -43,6 +44,13 @@ local function typeSQL(spec)
     return TYPE_SQL[spec.type]
 end
 
+--- Whether a column is compared through LOWER(): a `string` one outside the primary key.
+---@param spec OrvexColumnSpec normalized
+---@return boolean
+local function isLowered(spec)
+    return spec.type == "string" and not spec.caseSensitive and not spec.primary
+end
+
 ---@param d OrvexDialect
 ---@param spec OrvexColumnSpec normalized
 ---@return string
@@ -58,7 +66,7 @@ local function columnSQL(d, spec)
     elseif spec.nullable and not NO_DEFAULT_NULL_TYPES[spec.type] then
         parts[#parts + 1] = "DEFAULT NULL"
     end
-    if spec.unique and not spec.primary and spec.type ~= "string" then parts[#parts + 1] = "UNIQUE" end
+    if spec.unique and not spec.primary and not isLowered(spec) then parts[#parts + 1] = "UNIQUE" end
     -- Shared.normalizeSpec only lets unsigned through on integer types.
     if spec.unsigned then parts[#parts + 1] = ("CHECK (%s >= 0)"):format(name) end
     if spec.type == "enum" then
@@ -123,8 +131,8 @@ function Schema:createTable(tableName, specs, indexes, foreignKeys)
     for i, spec in ipairs(specs) do
         local column = Shared.normalizeSpec(spec, MAX_VARCHAR_LENGTH)
         normalized[i], lines[i] = column, "  " .. columnSQL(self, column)
-        columnTypes[column.name] = column.type
-        if column.unique and not column.primary and column.type == "string" then
+        columnTypes[column.name] = column.caseSensitive and "exact_string" or column.type
+        if column.unique and isLowered(column) then
             uniqueIndexes[#uniqueIndexes + 1] = { columns = { column.name }, unique = true }
         end
     end
@@ -158,9 +166,9 @@ function Schema:alterTable(tableName, ops)
     local stringColumns = Shared.loweredColumns(ops.columnTypes, ops.primaryKey)
     for _, spec in ipairs(ops.addColumns or {}) do
         local column = Shared.normalizeSpec(spec, MAX_VARCHAR_LENGTH)
-        if column.type == "string" and not column.primary then stringColumns[column.name] = true end
+        if isLowered(column) then stringColumns[column.name] = true end
         push(alter .. "ADD COLUMN " .. columnSQL(self, column) .. (column.primary and " PRIMARY KEY" or ""))
-        if column.unique and not column.primary and column.type == "string" then
+        if column.unique and isLowered(column) then
             push(createIndexSQL(self, tableName, { columns = { column.name }, unique = true }, stringColumns))
         end
     end

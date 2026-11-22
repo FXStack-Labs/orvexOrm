@@ -369,6 +369,15 @@ Reprises de la revue J5 : `castParam` doit aussi couvrir `SELECT ?` (sans type, 
   - Une écriture de modèle passe par `adapter:run` avec le pilote intégré : sans cela, un `upsert` (pas d'id d'insertion sans `RETURNING`) levait « the driver returned no result » sur PG, constaté dans FXServer.
   - Le DDL (`Model.sync`, migrations, `ORM.introspect`) et le Studio émettent encore du SQL MySQL : J8 et J11. Le corpus ne garde que le SQL produit par le cœur : le SQL écrit à la main dans les suites (`ORM.raw`, `tx:addRaw`, requêtes factices envoyées aux doubles) n'est pas rejoué.
   - À noter pour le guide de migration : sur PG, un id explicite ne fait pas avancer l'identité (MySQL avance `AUTO_INCREMENT`).
+- Reprises de la revue J7 :
+  - Rejeu du corpus (§6.3) : le corpus des suites tournait sur une connexion sans table et comptait `UNDEFINED_TABLE`/`UNDEFINED_COLUMN` comme un succès. Or PostgreSQL résout la table avant de typer les paramètres : seul l'analyseur syntaxique était vérifié. Désormais `tests/support/sql_corpus.lua` enregistre aussi les modèles de chaque suite, et `driver/tests/integration/corpus-fixture.ts` crée leurs tables (types déclarés, index uniques des cibles `ON CONFLICT`) avant de rejouer les requêtes de la suite. Ne passent que le succès et les erreurs de données ; une erreur de nom n'est tolérée que pour une table ou une colonne qu'aucun modèle de la suite ne déclare (tables pivot), au plus un dixième du corpus. Les fragments SQL écrits à la main dans les suites (`whereRaw`, `whereInSub`, `whereExists`, `having`) ne sont plus enregistrés. Un essai avec `"money" ILIKE ?` et `LOWER("money")` injectés échoue bien.
+  - `ORM.binary()` : les marqueurs sont enregistrés dans un ensemble à clés faibles (`utils/bound_values.lua`), comme ceux de `ORM.op`. Une table de même forme venue d'un client n'est plus acceptée par la validation `string`, les écritures ni les paramètres bruts ; seul le décodage du fil lit la forme seule. Pas de métatable sur le marqueur : il traverse le pont msgpack.
+  - `conflict` : un tableau non vide est exigé partout (`Statements.checkConflict`) ; avec une cible sans la clé primaire, des données qui la contiennent sont refusées sur les deux dialectes. Les colonnes uniques autres que la clé ne sont pas connues des modèles : l'écart MySQL est documenté (`crud.md`, `transactions.md`).
+  - `LIKE` sur PG : `ILIKE` sur une colonne `string`, `LIKE` sur une `exact_string`, `CAST(col AS TEXT) ILIKE` sinon (colonne non déclarée comprise).
+  - Opt-out de la casse : type de champ `exact_string` (pas de `LOWER()` ni `ILIKE`, cible d'upsert sans `LOWER`) et `caseSensitive = true` dans `OrvexColumnSpec` (`utf8mb4_bin` sur MySQL, index sans `LOWER` sur PG). Le branchement de `caseSensitive` dans `TableBuilder` et `Model.sync` via le dialecte se fait en J8.
+  - Les modèles lisent `adapter.dialect` à chaque usage (`Query.following`) : un modèle déclaré avant `ORM.ready()` écrit avec la variante du serveur.
+  - Écart conservé, à valider : les callbacks de relation vérifient les valeurs contre les types du modèle lié (entrée du CHANGELOG ajoutée).
+  - Fichiers au-delà de 400 lignes, écart connu : `core/model/crud.lua` (586), `core/model/instance.lua` (438) et `database/mysql.lua` (427, supprimé en J9). `utils/helpers.lua` repasse à 384 lignes (valeurs liées et marqueurs binaires dans `utils/bound_values.lua`).
 
 ### J8 : DDL, migrations, introspection (8–11 j)
 
@@ -453,7 +462,7 @@ Voir §7. ✅ Critères : `bun run check:i18n`, `typecheck`, `build` verts dans 
 
 ### 6.3 Rejeu du corpus SQL Lua sur de vrais serveurs
 
-`tests/support/sql_corpus.lua` (activé par `ORVEX_SQL_CORPUS=path`) écrit chaque entrée de `Mock.log` en JSON ligne. `driver/tests/integration/corpus.test.ts` l'exécute dans une transaction annulée sur un schéma de fixtures, pour chaque dialecte, y compris le SQL du Studio. Seul moyen de détecter une erreur de syntaxe PG produite par le cœur Lua.
+`tests/support/sql_corpus.lua` (activé par `ORVEX_SQL_CORPUS=path`) écrit chaque entrée de `Mock.log` en JSON ligne. `driver/tests/integration/corpus.test.ts` l'exécute dans une transaction annulée sur un schéma de fixtures, pour chaque dialecte, y compris le SQL du Studio. Le schéma d'une suite vient des modèles qu'elle déclare (types déclarés), pour que PG aille jusqu'au typage des paramètres. Seul moyen de détecter une erreur de syntaxe ou de typage PG produite par le cœur Lua.
 
 ### 6.4 Workflows
 
@@ -497,7 +506,8 @@ Tableau avant / après :
 7. **SQL brut** : `@name` refusés ; requêtes multiples refusées ; binds typés (ex. `LIMIT ?` avec un flottant refusé) ; sur PG, `?` réécrit en `$n`, `??` pour un `?` littéral, fonctions MySQL non traduites ; entiers > 2^53 convertis en chaîne.
 8. **API** : `Adapter.new(driver)` personnalisé et `allowNonAtomicTransactions` changent ; `ORM.introspect` et le Studio renvoient la forme normalisée ; `orvex_query_timeout` s'applique partout ; tout appel à la base exige un thread.
 9. **Ruptures déjà dans `## [Non publié]`** (préfixe `[OrvexORM]`, `where` vide refusé, dates relues en chaîne…), reprises ici.
-10. **Passer de MySQL à PostgreSQL** : ce que l'ORM couvre, ce que le SQL brut doit adapter, `UNIQUE (LOWER(col))` ; un `enum` devient `VARCHAR` + `CHECK (col IN (…))` sur PG et respecte la casse, alors que l'`ENUM` de MySQL accepte toute casse ; une clé primaire texte reste sensible à la casse sur PG.
+10. **Casse et relations** : sur PG, une colonne `string` se compare sans casse (`LOWER()`, `ILIKE`) ; les jetons, clés API, hachages et licences doivent être déclarés `exact_string`. Les callbacks de `whereHas`, `include` et `countByRelation` contrôlent les valeurs contre les types du modèle lié (`q:where("user_id", "5")` sur un champ `number` est refusé). `conflict` d'un upsert : tableau obligatoire, et sur MySQL la cible n'est pas imposée (ne pas passer de clé venue d'un client). Une instance créée sans id (table sans `AUTO_INCREMENT`) ne peut pas être mise à jour sans clé explicite.
+11. **Passer de MySQL à PostgreSQL** : ce que l'ORM couvre, ce que le SQL brut doit adapter, `UNIQUE (LOWER(col))` ; un `enum` devient `VARCHAR` + `CHECK (col IN (…))` sur PG et respecte la casse, alors que l'`ENUM` de MySQL accepte toute casse ; une clé primaire texte reste sensible à la casse sur PG.
 
 ### 7.3 CHANGELOG
 

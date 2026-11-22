@@ -183,11 +183,19 @@ function Postgres:likeOperator(negated)
     return negated and "NOT ILIKE" or "ILIKE"
 end
 
+--- `col ILIKE ?` on a `string` column, `col LIKE ?` (case-sensitive) on an `exact_string`
+--- one, and `CAST(col AS TEXT) ILIKE ?` on any other or unknown column: PostgreSQL has no
+--- LIKE on numbers or dates, where MySQL compares their text.
 ---@param column string quoted column
 ---@param negated? boolean
+---@param declaredType? string declared type of the column, when known
 ---@return string
-function Postgres:likeClause(column, negated)
-    return column .. " " .. self:likeOperator(negated) .. " ?" .. LIKE_ESCAPE_CLAUSE
+function Postgres:likeClause(column, negated, declaredType)
+    if declaredType == "exact_string" then
+        return column .. (negated and " NOT LIKE ?" or " LIKE ?") .. LIKE_ESCAPE_CLAUSE
+    end
+    local target = declaredType == "string" and column or ("CAST(" .. column .. " AS TEXT)")
+    return target .. " " .. self:likeOperator(negated) .. " ?" .. LIKE_ESCAPE_CLAUSE
 end
 
 --- Studio search: the pattern is escaped with Helpers.escapeLike by the caller.

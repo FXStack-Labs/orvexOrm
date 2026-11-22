@@ -3,13 +3,14 @@
 -- column comparisons, IN lists and subqueries, BETWEEN, LIKE, NULL, EXISTS.
 
 local Helpers    = OrvexHelpers or require("utils.helpers")
+local BoundValues = OrvexBoundValues or require("utils.bound_values")
 local Conditions = OrvexBuilderConditions or require("core.builder.conditions")
 
 local assertId = Helpers.assertSafeIdentifier
 local assertOp = Helpers.assertValidOperator
 local ensure   = Helpers.ensure
-local ensureBindable = Helpers.ensureBindable
-local ensureBindableParams = Helpers.ensureBindableParams
+local ensureBindable = BoundValues.ensureBindable
+local ensureBindableParams = BoundValues.ensureBindableParams
 local unqualified = Conditions.unqualified
 
 ---@class OrvexBuilderWhere

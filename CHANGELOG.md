@@ -37,6 +37,19 @@ version mineure avec des changements cassants, fait exception.
   introspection) reste MySQL jusqu'au jalon suivant. Le SQL produit par les suites de tests est
   rejoué sur MySQL 8.0 et 8.4, MariaDB 10.4 et 11.4, PostgreSQL 14 et 17.
 
+- **Type de champ `exact_string`.** Une colonne texte comparée avec sa casse : sur PostgreSQL,
+  l'égalité, `IN`, `LIKE` et la cible d'un upsert n'y passent pas par `LOWER()` ni `ILIKE`.
+  À utiliser pour les jetons, clés API, hachages, licences et identifiants sensibles à la casse,
+  qu'une colonne `string` comparerait sans casse. `Model.sync()` la crée en `utf8mb4_bin` sur
+  MySQL et MariaDB. Côté DDL du dialecte, une description de colonne `string` accepte
+  `caseSensitive = true` : `utf8mb4_bin` sur MySQL, `UNIQUE` et index simples (sans `LOWER`) sur
+  PostgreSQL.
+
+- **`LIKE` identique sur les trois bases.** Sur PostgreSQL, `LIKE` sur une colonne qui n'est pas
+  déclarée `string` (nombre, date, colonne non déclarée) compare son texte
+  (`CAST(col AS TEXT) ILIKE ?`), comme MySQL : `where("money", "LIKE", "1%")` n'échoue plus avec
+  `operator does not exist`. Sur une colonne `exact_string`, il reste `LIKE`.
+
 - **`Model.upsert(data, { conflict = { "colonne" } })` et `tx:upsert(table, data, { conflict = … })`.**
   La cible du conflit est la clé primaire par défaut ; `conflict` en nomme une autre (une clé
   unique). Sur PostgreSQL, `tx:upsert` sans modèle exige `conflict`, et l'upsert d'un modèle
@@ -187,7 +200,25 @@ version mineure avec des changements cassants, fait exception.
   sous-requêtes refusent des paramètres `{ ["@id"] = 1 }`, quel que soit le pilote, avec une
   erreur qui renvoie au guide de migration : utiliser des `?` et un tableau.
 - **`Model.create` sans `AUTO_INCREMENT`.** Un id généré de `0` (table sans `AUTO_INCREMENT`,
-  clé primaire absente des données) est lu comme « pas d'id » : l'instance n'a plus `id = 0`.
+  clé primaire absente des données) est lu comme « pas d'id » : l'instance n'a plus `id = 0`. Un
+  `update` ou un `delete` sur cette instance lève `<méthode>(): the instance has no 'id' value`
+  au lieu de viser la ligne `id = 0` : il faut fournir la clé dans les données du `create`.
+- **Callbacks de relation typées.** `whereHas`, le chargement (`include`) et `countByRelation`
+  connaissent maintenant les champs déclarés du modèle lié : une valeur y est contrôlée contre
+  leur type, comme dans `Model.query()`. `q:where("user_id", "5")` sur un champ `number`, accepté
+  avant, lève `expected number, got string` (passer `5`). Sur PostgreSQL, une égalité sur un
+  champ `string` y passe par `LOWER()`.
+- **`ORM.binary()` ne se contrefait pas.** Seule une valeur créée par `ORM.binary()` dans la
+  ressource s'écrit en binaire. Une table `{ __orvex_b64 = "…" }` venue d'un client, ou passée
+  par un export d'une autre ressource, est refusée comme toute table : par la validation d'un
+  champ `string` (`expected string, got table`), dans les données d'une écriture et dans les
+  paramètres de `ORM.raw`, `whereRaw` ou `tx:addRaw`.
+- **`conflict` d'un upsert contrôlé.** `Model.upsert`, `tx:upsert` et `Query.upsert` refusent un
+  `conflict` qui n'est pas un tableau non vide de noms de colonnes, sur toutes les bases (une
+  chaîne comme `{ conflict = "identifier" }` passait en silence sur MySQL et mettait à jour toutes
+  les colonnes). Avec un `conflict` qui ne contient pas la clé primaire, des données qui la
+  contiennent sont refusées : sur MySQL, une clé primaire envoyée par un client pouvait réécrire
+  la ligne d'un autre joueur, puisque `ON DUPLICATE KEY UPDATE` réagit à toute clé unique.
 
 - **Travaux 2.0 en cours : FXServer 12913 ou plus récent et Node 22 requis.** Le manifeste déclare
   `node_version '22'` et `dependencies { '/server:12913' }`, et charge le bundle de pilote

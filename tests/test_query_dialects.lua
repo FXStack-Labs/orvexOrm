@@ -1,7 +1,8 @@
 -- tests/test_query_dialects.lua
 -- core/query.lua bound to a dialect (Query.with, plan 2.0 J7): golden SQL under MySQL and
 -- PostgreSQL (tests/golden/query.json), typed columns (LOWER equality on `string`
--- columns, booleans), RETURNING, DEFAULT VALUES, upsert conflict targets, binary values.
+-- columns, exact case on `exact_string` ones, booleans), RETURNING, DEFAULT VALUES,
+-- upsert conflict targets and their validation, binary values.
 -- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_query_dialects.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
@@ -12,12 +13,14 @@ local Dialect = require("database.dialect")
 local Helpers = require("utils.helpers")
 local Result = require("database.result")
 local Query = require("core.query")
+local Transaction = require("core.transaction")
 
 local NULL = Helpers.NULL
 local STAMP = "2026-01-01 00:00:00"
 local USERS = {
     id = "number", identifier = "string", name = "string", money = "number", vip = "boolean",
     meta = "json", created_at = "datetime", updated_at = "datetime", deleted_at = "datetime",
+    token = "exact_string",
 }
 local COLUMNS = { types = USERS, primaryKey = "id" }
 
@@ -45,6 +48,7 @@ Golden.check(T, "query", {
     ["select.columns"] = function(d)
         return unpackQuery(typed(d).select("users", { identifier = "license:x" }, "id, name"))
     end,
+    ["select.exactString"] = function(d) return unpackQuery(typed(d).select("users", { token = "AbC" })) end,
     ["select.booleanWhere"] = function(d) return unpackQuery(typed(d).select("users", { vip = 1 })) end,
     ["select.untyped"] = function(d) return unpackQuery(Query.with(d).select("users", { name = "Bob" })) end,
     ["update.softDelete"] = function(d)
@@ -60,6 +64,9 @@ Golden.check(T, "query", {
     end,
     ["upsert.conflictString"] = function(d)
         return unpackQuery(typed(d).upsert("users", { identifier = "license:x", money = 5 }, nil, { "identifier" }))
+    end,
+    ["upsert.conflictExactString"] = function(d)
+        return unpackQuery(typed(d).upsert("users", { token = "AbC", money = 5 }, nil, { "token" }))
     end,
     ["upsert.nothingToUpdate"] = function(d) return unpackQuery(typed(d).upsert("users", { id = 3 })) end,
     ["upsert.updateFields"] = function(d)
@@ -105,6 +112,28 @@ T.eq(typed(MySQL).upsert("users", { identifier = "x", money = 1 }).sql,
 T.eq(Query.with(MySQL).upsert("users", { id = 1, name = "a" }).sql,
     "INSERT INTO `users` (`id`, `name`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `id` = VALUES(`id`), `name` = VALUES(`name`)",
     "MySQL: an untyped upsert keeps the 1.x SQL")
+
+T.section("upsert conflict validation")
+
+for _, conflict in ipairs({ "name", {}, { name = true } }) do
+    T.raises(function() Query.with(MySQL, COLUMNS).upsert("users", { id = 1, name = "A" }, nil, conflict) end,
+        ("a conflict of %s is refused, even on MySQL"):format(type(conflict) == "table" and "a non-array table" or "a string"),
+        'conflict must be a non-empty array of column names, e.g. { conflict = { "identifier" } }')
+end
+T.raises(function() Transaction.new({ dialect = MySQL }):upsert("users", { id = 1, name = "A" }, { conflict = "name" }) end,
+    "tx:upsert refuses a string conflict on MySQL", "non-empty array of column names")
+T.raises(function() Transaction.new({ dialect = PG }):upsert("users", { id = 1, name = "A" }, { conflict = "name" }) end,
+    "tx:upsert names the expected form on PostgreSQL too", "non-empty array of column names")
+T.raises(function() Transaction.new({ dialect = MySQL }):upsert("users", { id = 1 }, "id") end,
+    "tx:upsert refuses opts that are not a table", "opts must be a table")
+
+for _, d in ipairs({ MySQL, PG }) do
+    T.raises(function() typed(d).upsert("users", { id = 3, identifier = "x", money = 1 }, nil, { "identifier" }) end,
+        d.name .. ": a conflict target without the primary key refuses data that carries the key",
+        "the data carries the primary key 'id'")
+    T.check(pcall(typed(d).upsert, "users", { id = 3, identifier = "x" }, nil, { "id", "identifier" }),
+        d.name .. ": a target that holds the primary key accepts it")
+end
 
 -- ─── Values ───
 

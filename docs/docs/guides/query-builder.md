@@ -118,6 +118,8 @@ Le `%` est un joker qui remplace n'importe quel texte :
 
 `LIKE` et `NOT LIKE` (avec `OrvexORM.op` comme avec `whereLike`) précisent toujours leur caractère d'échappement, `!` (`ESCAPE '!'`). Ce caractère se lit de la même façon quel que soit le mode SQL, donc l'échappement de `escapeLike` tient aussi quand MySQL tourne avec `NO_BACKSLASH_ESCAPES`.
 
+Sur PostgreSQL, `LIKE` devient `ILIKE` (insensible à la casse, comme MySQL) sur une colonne `string`, reste `LIKE` sur une colonne `exact_string`, et compare le texte de la colonne (`CAST(col AS TEXT) ILIKE ?`) sur toute autre colonne, déclarée ou non : `where("money", "LIKE", "1%")` donne le même résultat sur les trois bases.
+
 ### IN (parmi une liste)
 
 ```lua
@@ -196,7 +198,7 @@ RegisterNetEvent("garage:spawn", function(plate)
 end)
 ```
 
-Un client ne peut pas non plus fabriquer un opérateur : un argument décodé depuis le réseau peut avoir la forme `{ "LIKE", "%" }`, mais seule une valeur créée par `OrvexORM.op` côté serveur est lue comme un opérateur. `User.find({ identifier = payload })` avec une table lève donc une erreur au lieu de devenir `identifier LIKE '%'`.
+Un client ne peut pas non plus fabriquer un opérateur : un argument décodé depuis le réseau peut avoir la forme `{ "LIKE", "%" }`, mais seule une valeur créée par `OrvexORM.op` côté serveur est lue comme un opérateur. `User.find({ identifier = payload })` avec une table lève donc une erreur au lieu de devenir `identifier LIKE '%'`. Il en va de même pour `OrvexORM.binary` : une table `{ __orvex_b64 = "..." }` venue du réseau n'est pas une valeur binaire, et un champ `string` la refuse comme toute autre table.
 
 ---
 

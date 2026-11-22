@@ -88,7 +88,11 @@ User.upsert({ steam_id = "steam:110000", money = 2000 }, { conflict = { "steam_i
 ```
 
 :::info[MySQL et PostgreSQL ne réagissent pas pareil]
-Sur MySQL et MariaDB, `ON DUPLICATE KEY UPDATE` réagit à **n'importe quelle** clé unique : `conflict` y retire seulement ses colonnes de la mise à jour. Sur PostgreSQL, seule la cible compte, et ses colonnes doivent faire partie des données : sans la clé primaire dans `data` ni `conflict`, l'appel est refusé avec un message clair.
+Sur MySQL et MariaDB, `ON DUPLICATE KEY UPDATE` réagit à **n'importe quelle** clé unique : `conflict` y retire seulement ses colonnes de la mise à jour, il ne choisit pas la ligne. Sur PostgreSQL, seule la cible compte, et ses colonnes doivent faire partie des données : sans la clé primaire dans `data` ni `conflict`, l'appel est refusé avec un message clair.
+:::
+
+:::caution[Données venues d'un client]
+Sur MySQL et MariaDB, si `data` contient la clé primaire ou une autre colonne unique d'une ligne qui n'est pas celle visée, c'est **cette ligne-là** qui est mise à jour avec les valeurs reçues. Ne passe jamais à `upsert` une table reçue d'un client telle quelle : recopie seulement les champs attendus, et prends la clé (licence, identifiant) côté serveur. Avec un `conflict` qui ne contient pas la clé primaire, des données qui la contiennent sont refusées : `the data carries the primary key 'id' but the conflict target does not`. `conflict` doit être un tableau de noms de colonnes, par exemple `{ conflict = { "steam_id" } }` ; une chaîne seule est refusée.
 :::
 
 :::tip[Quand utiliser upsert ?]

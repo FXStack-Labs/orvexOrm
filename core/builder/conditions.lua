@@ -3,11 +3,12 @@
 -- types checked against where values, and the SQL of a single condition.
 
 local Helpers   = OrvexHelpers or require("utils.helpers")
+local BoundValues = OrvexBoundValues or require("utils.bound_values")
 local Validator = OrvexValidator or require("utils.validator")
 local Typed     = OrvexQueryTyped or require("core.query.typed")
 
 local ensure = Helpers.ensure
-local ensureBindable = Helpers.ensureBindable
+local ensureBindable = BoundValues.ensureBindable
 
 ---@class OrvexBuilderConditions
 local Conditions = {}
@@ -166,8 +167,9 @@ local function inSQL(target, column, field, op, value, maxInValues)
 end
 
 --- SQL and params of `field op value`, the operator already validated, in the dialect of
---- `target`: LIKE is case-insensitive (ILIKE on PostgreSQL), equality on a declared
---- `string` column too (ADR 0007), values normalised to the declared type.
+--- `target`: LIKE is case-insensitive (ILIKE on PostgreSQL, on a text cast for a column
+--- not declared `string`), equality on a declared `string` column too (ADR 0007), an
+--- `exact_string` column keeps the case, values normalised to the declared type.
 ---@param target OrvexConditionColumn
 ---@param field string
 ---@param op string upper-case, valid operator
@@ -190,7 +192,7 @@ function Conditions.conditionSQL(target, field, op, value, maxInValues)
     end
     ensureBindable(value, ("where('%s', '%s')"):format(field, op))
     if op == "LIKE" or op == "NOT LIKE" then
-        return d:likeClause(column, op == "NOT LIKE"), { value }
+        return d:likeClause(column, op == "NOT LIKE", target.declaredType), { value }
     end
     local folds = Typed.foldsCase(target.declaredType, Conditions.unqualified(field), target.primaryKey, op, value)
     return Typed.comparison(d, column, op, folds), { Typed.param(d, value, target.declaredType) }

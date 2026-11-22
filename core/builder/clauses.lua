@@ -3,12 +3,13 @@
 -- joins, GROUP BY / HAVING, ordering, LIMIT / OFFSET and cursors.
 
 local Helpers    = OrvexHelpers or require("utils.helpers")
+local BoundValues = OrvexBoundValues or require("utils.bound_values")
 local Conditions = OrvexBuilderConditions or require("core.builder.conditions")
 local Where      = OrvexBuilderWhere or require("core.builder.where")
 
 local assertId = Helpers.assertSafeIdentifier
 local ensure   = Helpers.ensure
-local ensureBindable = Helpers.ensureBindable
+local ensureBindable = BoundValues.ensureBindable
 local toNonNegativeInteger = Conditions.toNonNegativeInteger
 local normalizeDirection = Conditions.normalizeDirection
 

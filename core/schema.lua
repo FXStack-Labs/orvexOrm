@@ -13,7 +13,7 @@ local DECODED_TYPES = { json = true, auto = true, date = true, datetime = true, 
 ---@type table<OrvexFieldType, boolean>
 local ENCODED_TYPES = { json = true, auto = true }
 
----@alias OrvexFieldType "string"|"number"|"float"|"boolean"|"json"|"auto"|"date"|"datetime"|"timestamp"
+---@alias OrvexFieldType "string"|"exact_string"|"number"|"float"|"boolean"|"json"|"auto"|"date"|"datetime"|"timestamp"
 
 ---@class OrvexSchema
 ---@field fields table<string, OrvexFieldType> declared fields, as given

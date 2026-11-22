@@ -117,6 +117,8 @@ Without a model there is no primary key to target. On PostgreSQL `conflict` is t
 tx:upsert("users", { identifier = "license:abc", money = 2000 }, { conflict = { "identifier" } })
 ```
 
+`conflict` must be an array of column names: a lone string (`{ conflict = "identifier" }`) is refused on every database. On MySQL and MariaDB the target is not enforced: if `data` carries the primary key or another unique column of another row, that row is updated. Put no key that came from a client in `data`.
+
 ### `tx:addRaw(sql, params)`
 
 For custom SQL queries (always with `?`, never string concatenation):

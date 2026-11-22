@@ -8,9 +8,13 @@ local ensure   = Helpers.ensure
 
 ---@alias OrvexColumnDef { type: string, length?: number, nullable?: boolean, default?: any, primary?: boolean, unique?: boolean, autoIncrement?: boolean, unsigned?: boolean, references?: { table: string, column: string } }
 
+--- `exact_string` compares with its case: a binary collation (MySQL 8 and MariaDB).
+local BINARY_COLLATION = " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
+
 ---@type table<string, string>
 local TYPE_MAP = {
     string    = "VARCHAR(255)",
+    exact_string = "VARCHAR(255)" .. BINARY_COLLATION,
     number    = "INT",
     float     = "DOUBLE",
     boolean   = "TINYINT(1)",
@@ -68,9 +72,9 @@ end
 ---@param def OrvexColumnDef
 ---@return string
 local function tableDefType(name, def)
-    if def.length and (def.type == "string") then
+    if def.length and (def.type == "string" or def.type == "exact_string") then
         ensure(isVarcharLength(def.length), ("column '%s': %s"):format(name, VARCHAR_LENGTH_MESSAGE))
-        return ("VARCHAR(%d)"):format(def.length)
+        return ("VARCHAR(%d)"):format(def.length) .. (def.type == "exact_string" and BINARY_COLLATION or "")
     end
     return TYPE_MAP[def.type] or "TEXT"
 end

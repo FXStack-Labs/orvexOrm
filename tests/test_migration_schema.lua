@@ -22,6 +22,10 @@ local MigrationLib = require("core.migration")
 
 -- Test type mapping
 T.eq(MigrationLib.TYPE_MAP["string"], "VARCHAR(255)", "type map: string → VARCHAR(255)")
+T.eq(MigrationLib.TYPE_MAP["exact_string"], "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+    "type map: exact_string → binary-collated VARCHAR(255) (compared with its case)")
+T.match(MigrationLib.columnToSQL("token", { type = "exact_string", length = 64 }, false),
+    "`token` VARCHAR%(64%) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin", "columnToSQL: exact_string with a length")
 T.eq(MigrationLib.TYPE_MAP["number"], "INT", "type map: number → INT")
 T.eq(MigrationLib.TYPE_MAP["boolean"], "TINYINT(1)", "type map: boolean → TINYINT(1)")
 T.eq(MigrationLib.TYPE_MAP["json"], "JSON", "type map: json → JSON")

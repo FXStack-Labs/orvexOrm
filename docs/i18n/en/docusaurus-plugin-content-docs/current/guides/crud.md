@@ -88,7 +88,11 @@ User.upsert({ steam_id = "steam:110000", money = 2000 }, { conflict = { "steam_i
 ```
 
 :::info[MySQL and PostgreSQL do not react the same way]
-On MySQL and MariaDB, `ON DUPLICATE KEY UPDATE` reacts to **any** unique key: `conflict` only removes its columns from the update there. On PostgreSQL only the target counts, and its columns must be part of the data: without the primary key in `data` and without `conflict`, the call is refused with a clear message.
+On MySQL and MariaDB, `ON DUPLICATE KEY UPDATE` reacts to **any** unique key: `conflict` only removes its columns from the update there, it does not choose the row. On PostgreSQL only the target counts, and its columns must be part of the data: without the primary key in `data` and without `conflict`, the call is refused with a clear message.
+:::
+
+:::caution[Data sent by a client]
+On MySQL and MariaDB, if `data` holds the primary key or another unique column of a row other than the targeted one, **that row** is updated with the values received. Never pass a table received from a client to `upsert` as is: copy only the expected fields, and take the key (license, identifier) on the server side. With a `conflict` that does not hold the primary key, data that holds it is refused: `the data carries the primary key 'id' but the conflict target does not`. `conflict` must be an array of column names, for example `{ conflict = { "steam_id" } }`; a lone string is refused.
 :::
 
 :::tip[When should I use upsert?]

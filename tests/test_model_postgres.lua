@@ -195,6 +195,20 @@ T.raises(function() Players.query():whereRaw("name = @name", { ["@name"] = "x" }
     "whereRaw refuses @name params", "named parameters (@name)")
 T.raises(function() ORM.raw("SELECT 1 WHERE @a = 1", { ["@a"] = 1 }) end, "ORM.raw refuses @name params", "named parameters")
 
+-- ─── server variant ───
+
+T.section("models follow the adapter's dialect after ORM.ready()")
+
+local mariadb = Adapter.new(Driver.new(), { dialect = "mysql" })
+local Codes = ORM.model("codes", { id = "number", code = "string" }, { adapter = mariadb })
+local generic = Codes._query.dialect
+mariadb:useServer({ dialect = "mysql", flavor = "mariadb", serverVersion = "10.4.34-MariaDB" })
+T.check(mariadb.dialect ~= generic, "useServer replaces the adapter's dialect with the server variant")
+T.eq(Codes._query.dialect, mariadb.dialect, "a model declared before useServer writes with the server variant")
+reset()
+Codes.create({ code = "a" })
+T.eq(Mock.log[1].sql, "INSERT INTO `codes` (`code`) VALUES (?)", "the variant writes the same DML")
+
 -- ─── every statement ───
 
 T.section("no MySQL syntax reaches PostgreSQL")

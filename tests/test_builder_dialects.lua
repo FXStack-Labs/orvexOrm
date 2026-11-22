@@ -1,7 +1,8 @@
 -- tests/test_builder_dialects.lua
 -- core/builder.lua on the adapter's dialect (plan 2.0 J7): golden SQL under MySQL and
 -- PostgreSQL (tests/golden/builder.json): quoting, LOWER equality on `string` columns,
--- ILIKE, booleans, LIMIT / OFFSET, NULL ordering and the paging orders.
+-- exact case on `exact_string` columns, ILIKE (on a text cast for a column not declared
+-- `string`), booleans, LIMIT / OFFSET, NULL ordering and the paging orders.
 -- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_builder_dialects.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
@@ -15,6 +16,7 @@ local Builder = require("core.builder")
 local USERS = {
     id = "number", identifier = "string", name = "string", money = "number", vip = "boolean",
     meta = "json", created_at = "datetime", updated_at = "datetime", deleted_at = "datetime",
+    token = "exact_string",
 }
 
 --- Adapter double on `d` that records every statement; `rowsFor(n)` answers the n-th.
@@ -56,10 +58,14 @@ Golden.check(T, "builder", {
     ["where.notEqualString"] = function(d) return users(d):where("name", "!=", "Bob"):toSQL() end,
     ["where.greaterString"] = function(d) return users(d):where("name", ">", "M"):toSQL() end,
     ["where.qualified"] = function(d) return users(d):where("users.name", "Bob"):toSQL() end,
+    ["where.exactString"] = function(d) return users(d):where("token", "AbC"):toSQL() end,
     ["where.undeclared"] = function(d) return users(d):where("nickname", "Bob"):toSQL() end,
     ["whereIn.strings"] = function(d) return users(d):whereIn("name", { "a", "b" }):toSQL() end,
     ["whereNotIn.numbers"] = function(d) return users(d):whereNotIn("money", { 1, 2 }):toSQL() end,
     whereLike = function(d) return users(d):whereLike("name", "%bo%"):toSQL() end,
+    ["whereLike.exactString"] = function(d) return users(d):whereLike("token", "Ab%"):toSQL() end,
+    ["whereLike.number"] = function(d) return users(d):whereLike("money", "1%"):toSQL() end,
+    ["whereLike.undeclared"] = function(d) return users(d):whereLike("nickname", "%bo%"):toSQL() end,
     whereNotLike = function(d) return users(d):where({ name = Helpers.op("NOT LIKE", "a%") }):toSQL() end,
     whereBetween = function(d) return users(d):whereBetween("money", 1, 10):toSQL() end,
     whereNull = function(d) return users(d):whereNull("deleted_at"):toSQL() end,

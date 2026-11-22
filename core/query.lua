@@ -67,6 +67,30 @@ function Query.with(dialect, columns)
     return bound
 end
 
+--- Statements typed by `columns`, in the dialect `currentDialect()` returns at each use:
+--- Adapter:useServer() replaces adapter.dialect after ORM.ready(), and a model declared
+--- at resource load must then write with the server variant. One bound query is kept
+--- per dialect object.
+---@param currentDialect fun(): OrvexDialect|string|nil
+---@param columns OrvexQueryColumns
+---@return OrvexBoundQuery
+function Query.following(currentDialect, columns)
+    local perDialect = setmetatable({}, { __mode = "k" })
+    local function current()
+        local key = currentDialect() or Dialect.default()
+        local bound = perDialect[key]
+        if not bound then
+            bound = Query.with(key, columns)
+            perDialect[key] = bound
+        end
+        return bound
+    end
+    return setmetatable({}, {
+        __index = function(_, key) return current()[key] end,
+        __newindex = function() error("[OrvexORM] bound statements are read-only", 2) end,
+    })
+end
+
 -- ─── Batching (dialect-free) ──────────────────────────────────────
 
 --- Splits `rows` into groups that share the same key set, in first-seen

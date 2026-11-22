@@ -382,12 +382,13 @@ local BINARY_UNSUPPORTED = "[OrvexORM] ORM.binary() values need the OrvexORM 2.0
     .. "not the bytes"
 
 --- oxmysql and mysql-async do not know the binary marker: refuse it rather than store it.
+--- Any table of its shape is refused, registered or not (the core refuses forged ones first).
 ---@param params any
 local function refuseBinary(params)
     if type(params) ~= "table" then return end
-    local Result = OrvexResult or require("database.result")
+    local BoundValues = OrvexBoundValues or require("utils.bound_values")
     for _, value in pairs(params) do
-        if Result.isBinary(value) then error(BINARY_UNSUPPORTED, 0) end
+        if BoundValues.isWireBinary(value) then error(BINARY_UNSUPPORTED, 0) end
     end
 end
 

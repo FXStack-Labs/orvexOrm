@@ -24,4 +24,5 @@ Avec oxmysql, `DATETIME`/`TIMESTAMP`/`DATE` arrivent en millisecondes (`new Date
 - Les scripts qui lisent les dates ne cassent pas.
 - Les tests vérifient un serveur dont `time_zone` diffère du fuseau de Node.
 - L'insensibilité aux accents reste propre à MySQL/MariaDB : écart documenté.
-- Les identifiants sensibles (licences, jetons) sont comparés sans casse : à documenter.
+- Les identifiants sensibles (licences, jetons) seraient comparés sans casse : le type de champ `exact_string` (et `caseSensitive = true` dans une description de colonne) les en exclut, sans `LOWER()` ni `ILIKE` sur PostgreSQL et en `utf8mb4_bin` sur MySQL (ajout de la revue J7).
+- `LIKE` sur une colonne non déclarée `string` passe par `CAST(col AS TEXT) ILIKE` sur PostgreSQL, comme MySQL qui compare le texte d'un nombre.

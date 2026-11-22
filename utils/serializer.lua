@@ -1,6 +1,7 @@
 -- utils/serializer.lua
 
 local Helpers = OrvexHelpers or require("utils.helpers")
+local BoundValues = OrvexBoundValues or require("utils.bound_values")
 
 local type = type
 local string_byte = string.byte
@@ -19,20 +20,13 @@ local function looksLikeJSON(s)
     return b == BYTE_LBRACE or b == BYTE_LBRACKET
 end
 
---- database/result.lua loads after this file: resolve it on use.
----@return OrvexResult|nil
-local function result()
-    return OrvexResult or (type(require) == "function" and require("database.result")) or nil
-end
-
 --- A table to JSON-encode: ORM.NULL is a table too, but it stays SQL NULL, and an
 --- ORM.binary() marker goes to the driver as is (it binds it as a BLOB).
 ---@param value any
 ---@return boolean
 local function isEncodableTable(value)
     if type(value) ~= "table" or Helpers.isNull(value) then return false end
-    local Result = result()
-    return not (Result and Result.isBinary(value))
+    return not BoundValues.isBinary(value)
 end
 
 ---@param value any

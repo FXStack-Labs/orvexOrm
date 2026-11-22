@@ -1,7 +1,8 @@
 -- database/result.lua
 -- Normalized query result (plan §2.4 QueryResult) and the binary marker of the bridge.
 -- Raw bytes do not survive the Lua <-> JS bridge (spike S1): binary values travel as
--- { __orvex_b64 = "<base64>" }, encoded and decoded here in pure Lua.
+-- { __orvex_b64 = "<base64>" }, encoded and decoded here in pure Lua. Only a marker built
+-- here is written by the core (utils/bound_values.lua); decoding reads the wire shape.
 
 ---@class OrvexResult
 ---@field rows table[] NULL columns are absent keys
@@ -13,11 +14,11 @@
 ---@field durationMs number|nil
 ---@field waitMs number|nil
 
-local Helpers = OrvexHelpers or require("utils.helpers")
+local BoundValues = OrvexBoundValues or require("utils.bound_values")
 
 local Result = {}
 
-local BINARY_KEY = Helpers.BINARY_KEY
+local BINARY_KEY = BoundValues.BINARY_KEY
 local ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local PAD = "="
 local INVALID_BASE64 = "[OrvexORM] invalid base64 value in a binary column"
@@ -86,13 +87,14 @@ function Result.binary(bytes)
     if type(bytes) ~= "string" then
         error(("[OrvexORM] binary(): expected a string, got %s"):format(type(bytes)), 2)
     end
-    return { [BINARY_KEY] = Result.base64Encode(bytes) }
+    return BoundValues.binary(Result.base64Encode(bytes))
 end
 
+--- Whether `value` is a marker built by Result.binary (ORM.binary) in this Lua state.
 ---@param value any
 ---@return boolean
 function Result.isBinary(value)
-    return Helpers.isBinary(value)
+    return BoundValues.isBinary(value)
 end
 
 -- ─── Rows ─────────────────────────────────────────────────────────
@@ -103,7 +105,7 @@ end
 local function decodeRow(row)
     local decoded
     for key, value in pairs(row) do
-        if Result.isBinary(value) then
+        if BoundValues.isWireBinary(value) then
             decoded = decoded or {}
             decoded[key] = Result.base64Decode(value[BINARY_KEY])
         end

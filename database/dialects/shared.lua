@@ -20,6 +20,7 @@ local assertId = Helpers.assertSafeIdentifier
 ---@field unique? boolean
 ---@field autoIncrement? boolean
 ---@field enumValues? string[]
+---@field caseSensitive? boolean string only: compared with its case (utf8mb4_bin on MySQL, no LOWER() index on PostgreSQL)
 
 ---@class OrvexIndexSpec
 ---@field name? string default: idx_/uq_<cols> (MySQL), <table>_<cols>_idx|_key (PostgreSQL)
@@ -154,6 +155,8 @@ function Shared.normalizeSpec(spec, maxVarchar)
         ensure(math.type(out.length) == "integer" and out.length >= 1 and out.length <= maxVarchar,
             ("column '%s': VARCHAR length must be an integer between 1 and %d"):format(spec.name, maxVarchar))
     end
+    ensure(not out.caseSensitive or out.type == "string",
+        ("column '%s': caseSensitive only applies to string columns, not %s"):format(spec.name, out.type))
     ensure(not out.unsigned or UNSIGNED_TYPES[out.type],
         ("column '%s': unsigned only applies to integer columns, not %s"):format(spec.name, out.type))
     if out.type == "enum" then

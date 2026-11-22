@@ -114,6 +114,11 @@
     "postgres": "SELECT * FROM \"users\" WHERE LOWER(\"name\") = LOWER(?)",
     "params": ["Bob"]
   },
+  "where.exactString": {
+    "mysql": "SELECT * FROM `users` WHERE `token` = ?",
+    "postgres": "SELECT * FROM \"users\" WHERE \"token\" = ?",
+    "params": ["AbC"]
+  },
   "where.undeclared": {
     "mysql": "SELECT * FROM `users` WHERE `nickname` = ?",
     "postgres": "SELECT * FROM \"users\" WHERE \"nickname\" = ?",
@@ -148,6 +153,21 @@
     "mysql": "SELECT * FROM `users` WHERE `money` NOT IN (?, ?)",
     "postgres": "SELECT * FROM \"users\" WHERE \"money\" NOT IN (?, ?)",
     "params": [1, 2]
+  },
+  "whereLike.exactString": {
+    "mysql": "SELECT * FROM `users` WHERE `token` LIKE ? ESCAPE '!'",
+    "postgres": "SELECT * FROM \"users\" WHERE \"token\" LIKE ? ESCAPE '!'",
+    "params": ["Ab%"]
+  },
+  "whereLike.number": {
+    "mysql": "SELECT * FROM `users` WHERE `money` LIKE ? ESCAPE '!'",
+    "postgres": "SELECT * FROM \"users\" WHERE CAST(\"money\" AS TEXT) ILIKE ? ESCAPE '!'",
+    "params": ["1%"]
+  },
+  "whereLike.undeclared": {
+    "mysql": "SELECT * FROM `users` WHERE `nickname` LIKE ? ESCAPE '!'",
+    "postgres": "SELECT * FROM \"users\" WHERE CAST(\"nickname\" AS TEXT) ILIKE ? ESCAPE '!'",
+    "params": ["%bo%"]
   },
   "whereNotLike": {
     "mysql": "SELECT * FROM `users` WHERE `name` NOT LIKE ? ESCAPE '!'",

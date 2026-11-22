@@ -6,6 +6,7 @@
 -- are normalised to their column's type (core/query/typed.lua).
 
 local Helpers = OrvexHelpers or require("utils.helpers")
+local BoundValues = OrvexBoundValues or require("utils.bound_values")
 local Typed = OrvexQueryTyped or require("core.query.typed")
 
 local assertId = Helpers.assertSafeIdentifier
@@ -35,7 +36,7 @@ local function checkWhereValues(method, keys, where)
         Helpers.ensure(not Helpers.isOp(value),
             ("%s where '%s': only equality is supported here, use Model.query():where() for ORM.op conditions")
                 :format(method, k))
-        Helpers.ensureBindable(value, ("%s where '%s'"):format(method, k))
+        BoundValues.ensureBindable(value, ("%s where '%s'"):format(method, k))
     end
 end
 
@@ -78,6 +79,37 @@ local function keyList(primaryKey)
     return primaryKey
 end
 
+--- Raises unless `conflict` is nil or a non-empty array of column names. A string or a
+--- keyed table would iterate as an empty target (ipairs) and silently change the upsert.
+---@param conflict any
+---@param label string e.g. "upsert('players')"
+function Statements.checkConflict(conflict, label)
+    if conflict == nil then return end
+    local isArray = type(conflict) == "table" and #conflict > 0
+    if isArray then
+        local count = 0
+        for _ in pairs(conflict) do count = count + 1 end
+        isArray = count == #conflict
+    end
+    Helpers.ensure(isArray, ('%s: conflict must be a non-empty array of column names, e.g. { conflict = { "identifier" } }')
+        :format(label))
+end
+
+--- An explicit target without the primary key must not come with the key in the data: on
+--- MySQL any unique key fires the update (a client-sent id would rewrite another row),
+--- on PostgreSQL the key would be updated on the row the target found.
+---@param label string
+---@param inserted table<string, boolean>
+---@param target string[]
+---@param primaryKey? string|string[]
+local function refuseForeignKeyInData(label, inserted, target, primaryKey)
+    local targeted = asSet(target)
+    for _, column in ipairs(keyList(primaryKey) or {}) do
+        Helpers.ensure(not inserted[column] or targeted[column], ("%s: the data carries the primary key '%s' but the "
+            .. "conflict target does not; remove it from the data or add it to conflict"):format(label, column))
+    end
+end
+
 --- Statement builders bound to `d` and, optionally, to the declared columns of a table.
 ---@param d OrvexDialect
 ---@param columns? OrvexQueryColumns
@@ -97,7 +129,7 @@ function Statements.build(d, columns)
     --- `NULL` for ORM.NULL, otherwise `?` with the value (or binary marker) appended.
     local function dataPlaceholder(label, column, value, params)
         if Helpers.isNull(value) then return "NULL" end
-        Helpers.ensureWritable(value, ("%s column '%s'"):format(label, column))
+        BoundValues.ensureWritable(value, ("%s column '%s'"):format(label, column))
         params[#params + 1] = Typed.param(d, value, types[column])
         return "?"
     end
@@ -265,11 +297,14 @@ function Statements.build(d, columns)
     ---@return OrvexQueryResult
     function S.upsert(tableName, data, updateFields, conflict)
         assertId(tableName)
+        local label = ("upsert('%s')"):format(tableName)
+        Statements.checkConflict(conflict, label)
         local keys = sortedKeys(data)
         validateKeys(keys)
         local target = conflict or keyList(primaryKey)
         if target then validateKeys(target) end
         local inserted = asSet(keys)
+        if conflict then refuseForeignKeyInData(label, inserted, conflict, primaryKey) end
         if d.capabilities.upsertConflictTarget and target then
             for _, column in ipairs(target) do
                 Helpers.ensure(inserted[column], ("upsert('%s') on %s: the conflict target '%s' must be one of the "
@@ -285,7 +320,7 @@ function Statements.build(d, columns)
             if not excluded[k] then kept[#kept + 1] = k end
         end
         local params = {}
-        local values = valuesTuple(("upsert('%s')"):format(tableName), keys, data, params)
+        local values = valuesTuple(label, keys, data, params)
         return { sql = d:upsert(tableName, keys, values, kept, target, types, primaryKey), params = params }
     end
 
@@ -325,7 +360,7 @@ function Statements.build(d, columns)
     ---@return OrvexQueryResult
     function S.selectJoin(relatedTable, pivotTable, pivotOtherKey, relatedPK, pivotForeignKey, foreignValue)
         for _, name in ipairs({ relatedTable, pivotTable, pivotOtherKey, relatedPK, pivotForeignKey }) do assertId(name) end
-        Helpers.ensureBindable(foreignValue, "selectJoin foreign key")
+        BoundValues.ensureBindable(foreignValue, "selectJoin foreign key")
         local related, pivot = q(relatedTable), q(pivotTable)
         return {
             sql = "SELECT " .. related .. ".* FROM " .. related

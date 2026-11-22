@@ -29,7 +29,7 @@ T.raises(function() ORM.model("typos", { id = "number", level = { type = "string
     "a table-form column definition raises", "unknown type")
 T.check(pcall(ORM.model, "every_type", {
     a = "string", b = "number", c = "boolean", d = "json",
-    e = "auto", f = "date", g = "datetime", h = "timestamp",
+    e = "auto", f = "date", g = "datetime", h = "timestamp", i = "exact_string", j = "float",
 }), "every documented type is accepted")
 
 local ok, err = Validator.checkType("level", 3, "int")

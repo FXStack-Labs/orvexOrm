@@ -64,7 +64,7 @@ Vocabulaire commun pour le code, les docs, les ADR et les discussions. Un terme 
 : Colonnes dont l'unicité déclenche la mise à jour dans un upsert. Par défaut, la clé primaire du modèle. Imposée sur PostgreSQL (`ON CONFLICT`), non applicable sur MySQL/MariaDB (`ON DUPLICATE KEY` réagit à toute clé unique).
 
 **Recherche insensible à la casse**
-: `LIKE` et égalité sur colonne texte qui ignorent la casse sur les trois bases (`ILIKE` et `LOWER()` sur PostgreSQL).
+: `LIKE` et égalité sur colonne `string` qui ignorent la casse sur les trois bases (`ILIKE` et `LOWER()` sur PostgreSQL). Une colonne `exact_string` en est exclue.
 
 **Description de colonne** (`OrvexColumnSpec`)
 : Donnée produite par `TableBuilder`/`Columns` (nom, type logique, longueur, nullabilité, défaut…), que seul le dialecte transforme en DDL.
@@ -76,7 +76,10 @@ Vocabulaire commun pour le code, les docs, les ADR et les discussions. Un terme 
 : SQL attendu, par dialecte, rangé dans `tests/golden/*.json` et comparé exactement par les suites de génération SQL.
 
 **Corpus SQL**
-: SQL produit par les suites Lua, rejoué par la CI du pilote contre de vrais serveurs pour vérifier sa syntaxe.
+: SQL produit par les suites Lua, rejoué par la CI du pilote contre de vrais serveurs, sur les tables des modèles de chaque suite, pour vérifier sa syntaxe et le typage de ses paramètres.
+
+**Texte exact** (`exact_string`)
+: Colonne texte comparée avec sa casse sur les trois bases, sans `LOWER()` ni `ILIKE` sur PostgreSQL. Pour les jetons, clés, hachages et licences.
 
 ## Transactions
 

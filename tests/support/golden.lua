@@ -2,7 +2,7 @@
 -- Golden SQL per dialect (plan 2.0 §6.1, J7): every case of tests/golden/<zone>.json is
 -- { mysql = sql, postgres = sql, params = values | { mysql = values, postgres = values } },
 -- produced by a function of the suite that receives the dialect and returns sql, params.
--- The same files are replayed on the real servers by driver/tests/conformance/corpus.test.ts.
+-- The same files are replayed on the real servers by driver/tests/integration/corpus.test.ts.
 --   Golden.check(T, zone, producers)   compares every case under both dialects
 
 local Dialects = require("tests.support.dialects")

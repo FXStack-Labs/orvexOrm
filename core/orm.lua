@@ -11,6 +11,7 @@ local Cache         = OrvexCache or require("utils.cache")
 local Migration     = OrvexMigration or require("core.migration")
 local Logger        = OrvexLogger or require("utils.logger")
 local Helpers       = OrvexHelpers or require("utils.helpers")
+local BoundValues   = OrvexBoundValues or require("utils.bound_values")
 
 ---@class OrvexORM
 local ORM = {}
@@ -127,7 +128,7 @@ end
 ---@param params any[]
 ---@return any
 local function runRaw(method, sql, params)
-    Helpers.ensureBindableParams(params, method == "execute" and "ORM.raw()" or "ORM.rawExec()")
+    BoundValues.ensureBindableParams(params, method == "execute" and "ORM.raw()" or "ORM.rawExec()")
     Logger.query(sql, params)
     local ok, result = pcall(defaultAdapter[method], defaultAdapter, sql, params)
     Transaction.invalidateWritten(globalCache, sql, defaultAdapter.dialect)

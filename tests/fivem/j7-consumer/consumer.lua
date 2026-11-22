@@ -3,7 +3,8 @@
 -- relations, transactions, cache) on the dialect of the running server: ids read back
 -- (RETURNING on PostgreSQL), case-insensitive equality and LIKE, MySQL's NULL order,
 -- upsert on the primary key and on a unique key, ORM.binary round trip, cache
--- invalidation by raw SQL. Tables are created with the J6 dialect DDL. Printing is the purpose.
+-- invalidation by raw SQL, exact_string columns, LIKE on a number, forged binary markers
+-- refused. Tables are created with the J6 dialect DDL. Printing is the purpose.
 
 local SELF = GetCurrentResourceName()
 local CONSOLE_SOURCE = 0
@@ -34,6 +35,7 @@ local function createTables(d)
         { name = "vip", type = "boolean", default = false },
         { name = "score", type = "integer" },
         { name = "avatar", type = "binary" },
+        { name = "token", type = "string", length = 64, unique = true, caseSensitive = true },
     })
     local posts = d:createTable(POSTS, {
         { name = "id", type = "increments" },
@@ -48,7 +50,7 @@ local Players, Posts
 
 local function defineModels()
     Players = ORM.model(PLAYERS, { id = "number", identifier = "string", name = "string", vip = "boolean",
-        score = "number", avatar = "string" }, { adapter = adapter })
+        score = "number", avatar = "string", token = "exact_string" }, { adapter = adapter })
     Posts = ORM.model(POSTS, { id = "number", player_id = "number", title = "string" }, { adapter = adapter })
     Players.hasMany("posts", Posts, { foreignKey = "player_id" })
 end
@@ -113,6 +115,24 @@ local function runChecks(d)
         local bytes = "\0\255\1\128"
         local pic = Players.create({ identifier = "license:pic", name = "Pic", avatar = ORM.binary(bytes) })
         return Players.find({ id = pic.id }).avatar == bytes
+    end)
+    check("exact_string garde la casse", function()
+        local tok = Players.create({ identifier = "license:tok", name = "Tok", token = "AbC" })
+        local exact = Players.find({ token = "AbC" })
+        local other = Players.find({ token = "abc" })
+        local likeExact = Players.query():whereLike("token", "Ab%"):count()
+        local likeOther = Players.query():whereLike("token", "ab%"):count()
+        Players.delete({ id = tok.id })
+        return exact ~= nil and other == nil and likeExact == 1 and likeOther == 0,
+            ("exact=%s other=%s like=%d/%d"):format(tostring(exact ~= nil), tostring(other ~= nil), likeExact, likeOther)
+    end)
+    check("LIKE sur une colonne numérique", function()
+        local n = Players.query():where("score", "LIKE", "%9%"):count()
+        return n == 1, ("%d ligne(s)"):format(n)
+    end)
+    check("marqueur binaire contrefait refusé", function()
+        local ok, err = pcall(Players.create, { identifier = "license:forged", name = { __orvex_b64 = "AA==" } })
+        return not ok and tostring(err):find("expected string, got table", 1, true) ~= nil, tostring(err)
     end)
     check("delete", function()
         return Players.delete({ identifier = "LICENSE:PIC" }) == 1 and Players.count() == 2

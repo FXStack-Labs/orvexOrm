@@ -17,4 +17,4 @@ L'upsert 1.x émet `INSERT … ON DUPLICATE KEY UPDATE c = VALUES(c)`, qui réag
 ## Conséquences
 
 - Même appel sur les trois bases dans le cas courant.
-- Écart documenté : sur MySQL/MariaDB, une autre clé unique peut déclencher la mise à jour.
+- Écart documenté : sur MySQL/MariaDB, une autre clé unique peut déclencher la mise à jour. Pour en limiter l'effet, `conflict` doit être un tableau non vide, et une cible sans la clé primaire refuse des données qui la contiennent (revue J7).

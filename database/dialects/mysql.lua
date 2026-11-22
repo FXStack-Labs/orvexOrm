@@ -154,11 +154,14 @@ function MySQL:likeOperator(negated)
     return negated and "NOT LIKE" or "LIKE"
 end
 
---- `col LIKE ? ESCAPE '!'` (the escape character of Helpers.escapeLike).
+--- `col LIKE ? ESCAPE '!'` (the escape character of Helpers.escapeLike), whatever the
+--- column's type: MySQL compares the text of a number or a date, and the column's
+--- collation decides the case (utf8mb4_bin for an `exact_string` column).
 ---@param column string quoted column
 ---@param negated? boolean
+---@param _declaredType? string unused: the collation decides
 ---@return string
-function MySQL:likeClause(column, negated)
+function MySQL:likeClause(column, negated, _declaredType)
     return column .. " " .. self:likeOperator(negated) .. " ?" .. LIKE_ESCAPE_CLAUSE
 end
 

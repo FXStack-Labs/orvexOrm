@@ -1,3 +1,16 @@
+tests/test_bound_values.lua	OrvexHelpers.isReadStatement	"SELECT * FROM `players` WHERE `id` = ? LIMIT 1"	=>	true
+tests/test_bound_values.lua	OrvexHelpers.isReadStatement	"UPDATE players SET avatar = ? WHERE id = 1"	=>	false
+tests/test_bound_values.lua	OrvexHelpers.sqlVerb	"UPDATE players SET avatar = ? WHERE id = 1"	=>	"UPDATE"
+tests/test_bound_values.lua	OrvexLogger.query	"INSERT INTO `players` (`avatar`, `name`) VALUES (?, ?)", {1={__orvex_b64="AAE="},2="Pic"}	=>	
+tests/test_bound_values.lua	OrvexLogger.query	"SELECT * FROM `players` WHERE `id` = ? LIMIT 1", {1=7}	=>	
+tests/test_bound_values.lua	OrvexLogger.query	"UPDATE `players` SET `avatar` = ?, `name` = ? WHERE `id` = ?", {1="\0ÿ",2="Ann2",3=7}	=>	
+tests/test_bound_values.lua	OrvexLogger.query	"UPDATE players SET avatar = ? WHERE id = 1", {1={__orvex_b64="AQ=="}}	=>	
+tests/test_bound_values.lua	Query.following	<function>, {primaryKey="id",types={avatar="string",id="number",name="string"}}	=>	{}
+tests/test_bound_values.lua	Query.insert	"players", {avatar={__orvex_b64="AAE="},name="Pic"}, {returning="id"}	=>	{params={1={__orvex_b64="AAE="},2="Pic"},sql="INSERT INTO `players` (`avatar`, `name`) VALUES (?, ?)"}
+tests/test_bound_values.lua	Query.insert	"players", {avatar={__orvex_b64="AP8="}}	=>	{params={1={__orvex_b64="AP8="}},sql="INSERT INTO `players` (`avatar`) VALUES (?)"}
+tests/test_bound_values.lua	Query.select	"players", {id=7}, "*", 1	=>	{params={1=7},sql="SELECT * FROM `players` WHERE `id` = ? LIMIT 1"}
+tests/test_bound_values.lua	Query.update	"players", {avatar="\0ÿ",name="Ann2"}, {id=7}	=>	{params={1="\0ÿ",2="Ann2",3=7},sql="UPDATE `players` SET `avatar` = ?, `name` = ? WHERE `id` = ?"}
+tests/test_bound_values.lua	Query.writtenTables	"UPDATE players SET avatar = ? WHERE id = 1"	=>	{1="players"}
 tests/test_bounds.lua	Builder._buildAggregateSQL	<self>, "COUNT(*) AS cnt", "COUNT(*) AS cnt"	=>	"SELECT COUNT(*) AS cnt FROM `bounded_items`", {}
 tests/test_bounds.lua	Builder._buildAggregateSQL	<self>, "COUNT(*) AS cnt", "COUNT(*) AS cnt"	=>	"SELECT COUNT(*) AS cnt FROM `bounded_items`", {}
 tests/test_bounds.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `bounded_items` ORDER BY `bounded_items`.`id` ASC LIMIT 1000 OFFSET 0", {}
@@ -8,6 +21,7 @@ tests/test_bounds.lua	OrvexLogger.query	"SELECT * FROM `bounded_items` ORDER BY 
 tests/test_bounds.lua	OrvexLogger.query	"SELECT * FROM `bounded_items` ORDER BY `bounded_items`.`id` ASC LIMIT 5000 OFFSET 0", {}	=>	
 tests/test_bounds.lua	OrvexLogger.query	"SELECT COUNT(*) AS cnt FROM `bounded_items`", {}	=>	
 tests/test_bounds.lua	OrvexLogger.query	"SELECT COUNT(*) AS cnt FROM `bounded_items`", {}	=>	
+tests/test_bounds.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string"}}	=>	{}
 tests/test_builder_dialects.lua	Builder._buildAggregateSQL	<self>, "COUNT(*) AS cnt", "COUNT(*) AS cnt"	=>	"SELECT COUNT(*) AS cnt FROM (SELECT DISTINCT \"users\".* FROM \"users\") AS t", {}
 tests/test_builder_dialects.lua	Builder._buildAggregateSQL	<self>, "COUNT(*) AS cnt", "COUNT(*) AS cnt"	=>	"SELECT COUNT(*) AS cnt FROM (SELECT DISTINCT `users`.* FROM `users`) AS t", {}
 tests/test_builder_dialects.lua	Builder._buildAggregateSQL	<self>, "COUNT(*) AS cnt", "COUNT(*) AS cnt"	=>	"SELECT COUNT(*) AS cnt FROM \"users\"", {}
@@ -25,6 +39,8 @@ tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM \"use
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM \"users\" ORDER BY \"name\" ASC NULLS FIRST LIMIT 10 OFFSET 20", {}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM \"users\" ORDER BY \"name\" ASC NULLS FIRST, \"users\".\"id\" ASC LIMIT 10 OFFSET 10", {}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM \"users\" ORDER BY \"users\".\"id\" ASC LIMIT 10 OFFSET 0", {}
+tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM \"users\" WHERE CAST(\"money\" AS TEXT) ILIKE ? ESCAPE '!'", {1="1%"}
+tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM \"users\" WHERE CAST(\"nickname\" AS TEXT) ILIKE ? ESCAPE '!'", {1="%bo%"}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM \"users\" WHERE LOWER(\"name\") != LOWER(?)", {1="Bob"}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM \"users\" WHERE LOWER(\"name\") = LOWER(?)", {1="Bob"}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM \"users\" WHERE LOWER(\"name\") IN (LOWER(?), LOWER(?))", {1="a",2="b"}
@@ -43,6 +59,8 @@ tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM \"use
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM \"users\" WHERE \"name\" ILIKE ? ESCAPE '!'", {1="%bo%"}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM \"users\" WHERE \"name\" NOT ILIKE ? ESCAPE '!'", {1="a%"}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM \"users\" WHERE \"nickname\" = ?", {1="Bob"}
+tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM \"users\" WHERE \"token\" = ?", {1="AbC"}
+tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM \"users\" WHERE \"token\" LIKE ? ESCAPE '!'", {1="Ab%"}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` LIMIT 18446744073709551615 OFFSET 5", {}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` ORDER BY `id` ASC LIMIT 2", {}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` ORDER BY `money` DESC", {}
@@ -59,6 +77,7 @@ tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `user
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` WHERE `money` > ? OR `name` = ?", {1=5,2="Bob"}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` WHERE `money` > ? ORDER BY `money` ASC LIMIT 10", {1=5}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` WHERE `money` BETWEEN ? AND ?", {1=1,2=10}
+tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` WHERE `money` LIKE ? ESCAPE '!'", {1="1%"}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` WHERE `money` NOT IN (?, ?)", {1=1,2=2}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` WHERE `name` != ?", {1="Bob"}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` WHERE `name` = ?", {1="Bob"}
@@ -67,6 +86,9 @@ tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `user
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` WHERE `name` LIKE ? ESCAPE '!'", {1="%bo%"}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` WHERE `name` NOT LIKE ? ESCAPE '!'", {1="a%"}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` WHERE `nickname` = ?", {1="Bob"}
+tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` WHERE `nickname` LIKE ? ESCAPE '!'", {1="%bo%"}
+tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` WHERE `token` = ?", {1="AbC"}
+tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` WHERE `token` LIKE ? ESCAPE '!'", {1="Ab%"}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `users` WHERE `users`.`name` = ?", {1="Bob"}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT DISTINCT \"name\" FROM \"users\"", {}
 tests/test_builder_dialects.lua	Builder._buildSQL	<self>	=>	"SELECT DISTINCT `name` FROM `users`", {}
@@ -259,6 +281,8 @@ tests/test_core_builder.lua	OrvexLogger.query	"SELECT `job`, COUNT(*) AS n FROM 
 tests/test_core_builder.lua	OrvexLogger.query	"SELECT `users`.`id` FROM `users`", {}	=>	
 tests/test_core_builder.lua	OrvexLogger.query	"UPDATE `cb_posts` SET `deleted_at` = NULL WHERE `id` = ? AND `deleted_at` IS NOT NULL", {1=1}	=>	
 tests/test_core_builder.lua	Query.delete	"users", {key="x"}	=>	{params={1="x"},sql="DELETE FROM `users` WHERE `key` = ?"}
+tests/test_core_builder.lua	Query.following	<function>, {primaryKey="id",types={deleted_at="datetime",id="number",title="string",user_id="number"}}	=>	{}
+tests/test_core_builder.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string"}}	=>	{}
 tests/test_core_builder.lua	Query.increment	"users", "rank", 1, {key="x"}	=>	{params={1=1,2="x"},sql="UPDATE `users` SET `rank` = `rank` + ? WHERE `key` = ?"}
 tests/test_core_builder.lua	Query.insert	"users", {group="vip",key="x"}	=>	{params={1="vip",2="x"},sql="INSERT INTO `users` (`group`, `key`) VALUES (?, ?)"}
 tests/test_core_builder.lua	Query.insertMany	"users", {1={group="a"},2={group="b"}}	=>	{params={1="a",2="b"},sql="INSERT INTO `users` (`group`) VALUES (?), (?)"}
@@ -326,6 +350,10 @@ tests/test_core_conventions.lua	Query.delete	"conv_users", {name="nobody"}	=>	{p
 tests/test_core_conventions.lua	Query.delete	"conv_users", {name="x"}	=>	{params={1="x"},sql="DELETE FROM `conv_users` WHERE `name` = ?"}
 tests/test_core_conventions.lua	Query.delete	"conv_users", {name="x"}	=>	{params={1="x"},sql="DELETE FROM `conv_users` WHERE `name` = ?"}
 tests/test_core_conventions.lua	Query.delete	"conv_users", {name="x"}	=>	{params={1="x"},sql="DELETE FROM `conv_users` WHERE `name` = ?"}
+tests/test_core_conventions.lua	Query.following	<function>, {primaryKey="id",types={created_at="datetime",deleted_at="datetime",id="number",name="string",updated_at="datetime"}}	=>	{}
+tests/test_core_conventions.lua	Query.following	<function>, {primaryKey="id",types={deleted_at="datetime",id="number",name="string"}}	=>	{}
+tests/test_core_conventions.lua	Query.following	<function>, {primaryKey="id",types={id="number",money="number",name="string"}}	=>	{}
+tests/test_core_conventions.lua	Query.following	<function>, {primaryKey="id",types={id="number",money="number",name="string"}}	=>	{}
 tests/test_core_conventions.lua	Query.increment	"conv_users", "money", 1, {id=7}, nil, nil	=>	{params={1=1,2=7},sql="UPDATE `conv_users` SET `money` = `money` + ? WHERE `id` = ?"}
 tests/test_core_conventions.lua	Query.increment	"conv_users", "money", 5, {name="x"}, nil, nil	=>	{params={1=5,2="x"},sql="UPDATE `conv_users` SET `money` = `money` + ? WHERE `name` = ?"}
 tests/test_core_conventions.lua	Query.insert	"conv_stamped", {created_at="<timestamp>",name="a",updated_at="<timestamp>"}, {returning="id"}	=>	{params={1="<timestamp>",2="a",3="<timestamp>"},sql="INSERT INTO `conv_stamped` (`created_at`, `name`, `updated_at`) VALUES (?, ?, ?)"}
@@ -486,6 +514,24 @@ tests/test_core_hardening.lua	Query.delete	"cd_parents", {id=1}	=>	{params={1=1}
 tests/test_core_hardening.lua	Query.delete	"nw_parents", {id=1}	=>	{params={1=1},sql="DELETE FROM `nw_parents` WHERE `id` = ?"}
 tests/test_core_hardening.lua	Query.delete	"pv_user_roles", {role_id=1,user_id=1}	=>	{params={1=1,2=1},sql="DELETE FROM `pv_user_roles` WHERE `role_id` = ? AND `user_id` = ?"}
 tests/test_core_hardening.lua	Query.delete	"pv_user_roles", {role_id=1,user_id=1}	=>	{params={1=1,2=1},sql="DELETE FROM `pv_user_roles` WHERE `role_id` = ? AND `user_id` = ?"}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={body="string",parent_id="number"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={created_at="datetime",deleted_at="datetime",money="number",updated_at="datetime"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={deleted_at="datetime",name="string"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={money="number"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={name="string"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={name="string"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={name="string"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={name="string"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={name="string"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={name="string"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={name="string"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={name="string"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={name="string"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={name="string"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={name="string"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={owner_id="number"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={parent_id="number",title="string"}}	=>	{}
+tests/test_core_hardening.lua	Query.following	<function>, {primaryKey="id",types={parent_id="number",title="string"}}	=>	{}
 tests/test_core_hardening.lua	Query.increment	"ts_accounts", "money", 1, {id=1}, nil, {updated_at="<timestamp>"}	=>	{params={1=1,2="<timestamp>",3=1},sql="UPDATE `ts_accounts` SET `money` = `money` + ?, `updated_at` = ? WHERE `id` = ?"}
 tests/test_core_hardening.lua	Query.increment	"ts_accounts", "money", 1, {id=1}, {1="deleted_at"}, {updated_at="<timestamp>"}	=>	{params={1=1,2="<timestamp>",3=1},sql="UPDATE `ts_accounts` SET `money` = `money` + ?, `updated_at` = ? WHERE `id` = ? AND `deleted_at` IS NULL"}
 tests/test_core_hardening.lua	Query.insert	"cd_parents", {name="p"}, {returning="id"}	=>	{params={1="p"},sql="INSERT INTO `cd_parents` (`name`) VALUES (?)"}
@@ -532,6 +578,9 @@ tests/test_core_model_instance.lua	OrvexLogger.query	"SELECT * FROM `tasks` WHER
 tests/test_core_model_instance.lua	OrvexLogger.query	"UPDATE `tasks` SET `update` = ? WHERE `id` = ?", {1="daily",2=7}	=>	
 tests/test_core_model_instance.lua	OrvexLogger.query	"UPDATE `users` SET `id` = ? WHERE `id` = ?", {1=10,2=1}	=>	
 tests/test_core_model_instance.lua	OrvexLogger.query	"UPDATE `users` SET `name` = ? WHERE `id` = ?", {1="alicia",2=10}	=>	
+tests/test_core_model_instance.lua	Query.following	<function>, {primaryKey="id",types={get="string",id="number",update="string"}}	=>	{}
+tests/test_core_model_instance.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string"}}	=>	{}
+tests/test_core_model_instance.lua	Query.following	<function>, {primaryKey="id",types={id="number"}}	=>	{}
 tests/test_core_model_instance.lua	Query.select	"tasks", {id=7}, "*"	=>	{params={1=7},sql="SELECT * FROM `tasks` WHERE `id` = ?"}
 tests/test_core_model_instance.lua	Query.select	"tasks", {id=8}, "*", 1	=>	{params={1=8},sql="SELECT * FROM `tasks` WHERE `id` = ? LIMIT 1"}
 tests/test_core_model_instance.lua	Query.update	"tasks", {update="daily"}, {id=7}	=>	{params={1="daily",2=7},sql="UPDATE `tasks` SET `update` = ? WHERE `id` = ?"}
@@ -601,6 +650,10 @@ tests/test_core_model_relations.lua	Query.delete	"role_user", {role_id=7,user_id
 tests/test_core_model_relations.lua	Query.delete	"users", {id=1}	=>	{params={1=1},sql="DELETE FROM `users` WHERE `id` = ?"}
 tests/test_core_model_relations.lua	Query.delete	"users", {id=1}	=>	{params={1=1},sql="DELETE FROM `users` WHERE `id` = ?"}
 tests/test_core_model_relations.lua	Query.delete	"users", {id=1}	=>	{params={1=1},sql="DELETE FROM `users` WHERE `id` = ?"}
+tests/test_core_model_relations.lua	Query.following	<function>, {primaryKey="id",types={bio="string",id="number",user_id="number"}}	=>	{}
+tests/test_core_model_relations.lua	Query.following	<function>, {primaryKey="id",types={created_at="datetime",deleted_at="datetime",id="number",title="string",updated_at="datetime",user_id="number"}}	=>	{}
+tests/test_core_model_relations.lua	Query.following	<function>, {primaryKey="id",types={deleted_at="datetime",id="number",name="string"}}	=>	{}
+tests/test_core_model_relations.lua	Query.following	<function>, {primaryKey="id",types={group="string",id="number",job="string",name="string"}}	=>	{}
 tests/test_core_model_relations.lua	Query.insert	"posts", {created_at="<timestamp>",title="hello",updated_at="<timestamp>"}, {returning="id"}	=>	{params={1="<timestamp>",2="hello",3="<timestamp>"},sql="INSERT INTO `posts` (`created_at`, `title`, `updated_at`) VALUES (?, ?, ?)"}
 tests/test_core_model_relations.lua	Query.insert	"posts", {created_at="<timestamp>",title="hello",updated_at="<timestamp>"}, {returning="id"}	=>	{params={1="<timestamp>",2="hello",3="<timestamp>"},sql="INSERT INTO `posts` (`created_at`, `title`, `updated_at`) VALUES (?, ?, ?)"}
 tests/test_core_model_relations.lua	Query.insert	"roles", {name="a"}, {returning="id"}	=>	{params={1="a"},sql="INSERT INTO `roles` (`name`) VALUES (?)"}
@@ -673,6 +726,16 @@ tests/test_core_orm.lua	OrvexLogger.query	"SELECT * FROM `orm_private` WHERE `id
 tests/test_core_orm.lua	OrvexLogger.query	"SELECT 1", {}	=>	
 tests/test_core_orm.lua	OrvexLogger.query	"UPDATE `orm_cached` SET name = ? WHERE id = ?", {1="x",2=1}	=>	
 tests/test_core_orm.lua	OrvexLogger.query	"UPDATE orm_after SET id = 2", {}	=>	
+tests/test_core_orm.lua	Query.following	<function>, {primaryKey="citizenid",types={citizenid="string",is_admin="boolean",money="number",position="json"}}	=>	{}
+tests/test_core_orm.lua	Query.following	<function>, {primaryKey="citizenid",types={citizenid="string",is_admin="boolean",money="number",position="json"}}	=>	{}
+tests/test_core_orm.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string"}}	=>	{}
+tests/test_core_orm.lua	Query.following	<function>, {primaryKey="id",types={id="number"}}	=>	{}
+tests/test_core_orm.lua	Query.following	<function>, {primaryKey="id",types={id="number"}}	=>	{}
+tests/test_core_orm.lua	Query.following	<function>, {primaryKey="id",types={id="number"}}	=>	{}
+tests/test_core_orm.lua	Query.following	<function>, {primaryKey="id",types={id="number"}}	=>	{}
+tests/test_core_orm.lua	Query.following	<function>, {primaryKey="id",types={id="number"}}	=>	{}
+tests/test_core_orm.lua	Query.following	<function>, {primaryKey="money",types={citizenid="string",is_admin="boolean",money="number",position="json"}}	=>	{}
+tests/test_core_orm.lua	Query.following	<function>, {primaryKey="plate",types={plate="string"}}	=>	{}
 tests/test_core_orm.lua	Query.select	"orm_after", {id=1}, "*", 1	=>	{params={1=1},sql="SELECT * FROM `orm_after` WHERE `id` = ? LIMIT 1"}
 tests/test_core_orm.lua	Query.select	"orm_before", {id=1}, "*", 1	=>	{params={1=1},sql="SELECT * FROM `orm_before` WHERE `id` = ? LIMIT 1"}
 tests/test_core_orm.lua	Query.select	"orm_cached", {id=1}, "*", 1	=>	{params={1=1},sql="SELECT * FROM `orm_cached` WHERE `id` = ? LIMIT 1"}
@@ -848,6 +911,10 @@ tests/test_fivem_globals.lua	OrvexLogger.query	"SELECT SUM(`money`) AS val FROM 
 tests/test_fivem_globals.lua	OrvexLogger.query	"UPDATE `users` SET `money` = ? WHERE `identifier` = ?", {1=1000,2="license:abc"}	=>	
 tests/test_fivem_globals.lua	OrvexMigrationColumns.generateCreateSQL	"sd_fivem_users", {deleted_at="datetime",id="number",name="string"}, "id"	=>	"CREATE TABLE IF NOT EXISTS `sd_fivem_users` (\n  `deleted_at` DATETIME NULL DEFAULT NULL,\n  `id` INT NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NULL DEFAULT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
 tests/test_fivem_globals.lua	OrvexMigrationColumns.generateCreateSQL	"ts_fivem_users", {created_at="datetime",id="number",name="string",updated_at="datetime"}, "id"	=>	"CREATE TABLE IF NOT EXISTS `ts_fivem_users` (\n  `created_at` DATETIME NULL DEFAULT NULL,\n  `id` INT NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NULL DEFAULT NULL,\n  `updated_at` DATETIME NULL DEFAULT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+tests/test_fivem_globals.lua	Query.following	<function>, {primaryKey="id",types={created_at="datetime",id="number",name="string",updated_at="datetime"}}	=>	{}
+tests/test_fivem_globals.lua	Query.following	<function>, {primaryKey="id",types={deleted_at="datetime",id="number",name="string"}}	=>	{}
+tests/test_fivem_globals.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string"}}	=>	{}
+tests/test_fivem_globals.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",job="string",money="number"}}	=>	{}
 tests/test_fivem_globals.lua	Query.insert	"inline_users", {id=1,name="test"}, {returning="id"}	=>	{params={1=1,2="test"},sql="INSERT INTO `inline_users` (`id`, `name`) VALUES (?, ?)"}
 tests/test_fivem_globals.lua	Query.insert	"users", {identifier="license:abc",job="police",money=500}, {returning="identifier"}	=>	{params={1="license:abc",2="police",3=500},sql="INSERT INTO `users` (`identifier`, `job`, `money`) VALUES (?, ?, ?)"}
 tests/test_fivem_globals.lua	Query.insert	"users", {identifier="license:tx",money=100}	=>	{params={1="license:tx",2=100},sql="INSERT INTO `users` (`identifier`, `money`) VALUES (?, ?)"}
@@ -1200,11 +1267,16 @@ tests/test_migration_schema.lua	OrvexLogger.query	"SELECT id, name, batch, resou
 tests/test_migration_schema.lua	OrvexMigrationColumns.columnToSQL	"id", "number", true	=>	"`id` INT NOT NULL AUTO_INCREMENT"
 tests/test_migration_schema.lua	OrvexMigrationColumns.columnToSQL	"identifier", {length=60,type="string"}, true	=>	"`identifier` VARCHAR(60) NOT NULL"
 tests/test_migration_schema.lua	OrvexMigrationColumns.columnToSQL	"name", "string", false	=>	"`name` VARCHAR(255) NULL DEFAULT NULL"
+tests/test_migration_schema.lua	OrvexMigrationColumns.columnToSQL	"token", {length=64,type="exact_string"}, false	=>	"`token` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL DEFAULT NULL"
 tests/test_migration_schema.lua	OrvexMigrationColumns.generateCreateSQL	"both_users", {created_at="datetime",deleted_at="datetime",id="number",name="string",updated_at="datetime"}, "id"	=>	"CREATE TABLE IF NOT EXISTS `both_users` (\n  `created_at` DATETIME NULL DEFAULT NULL,\n  `deleted_at` DATETIME NULL DEFAULT NULL,\n  `id` INT NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NULL DEFAULT NULL,\n  `updated_at` DATETIME NULL DEFAULT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
 tests/test_migration_schema.lua	OrvexMigrationColumns.generateCreateSQL	"sd_users", {deleted_at="datetime",id="number",name="string"}, "id"	=>	"CREATE TABLE IF NOT EXISTS `sd_users` (\n  `deleted_at` DATETIME NULL DEFAULT NULL,\n  `id` INT NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NULL DEFAULT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
 tests/test_migration_schema.lua	OrvexMigrationColumns.generateCreateSQL	"sync_users", {identifier="string",money="number"}, "identifier"	=>	"CREATE TABLE IF NOT EXISTS `sync_users` (\n  `identifier` VARCHAR(255) NOT NULL,\n  `money` INT NULL DEFAULT NULL,\n  PRIMARY KEY (`identifier`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
 tests/test_migration_schema.lua	OrvexMigrationColumns.generateCreateSQL	"ts_users", {created_at="datetime",id="number",name="string",updated_at="datetime"}, "id"	=>	"CREATE TABLE IF NOT EXISTS `ts_users` (\n  `created_at` DATETIME NULL DEFAULT NULL,\n  `id` INT NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NULL DEFAULT NULL,\n  `updated_at` DATETIME NULL DEFAULT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
 tests/test_migration_schema.lua	OrvexMigrationColumns.generateCreateSQL	"users", {identifier="string",job="string",money="number"}, "identifier"	=>	"CREATE TABLE IF NOT EXISTS `users` (\n  `identifier` VARCHAR(255) NOT NULL,\n  `job` VARCHAR(255) NULL DEFAULT NULL,\n  `money` INT NULL DEFAULT NULL,\n  PRIMARY KEY (`identifier`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+tests/test_migration_schema.lua	Query.following	<function>, {primaryKey="id",types={created_at="datetime",deleted_at="datetime",id="number",name="string",updated_at="datetime"}}	=>	{}
+tests/test_migration_schema.lua	Query.following	<function>, {primaryKey="id",types={created_at="datetime",id="number",name="string",updated_at="datetime"}}	=>	{}
+tests/test_migration_schema.lua	Query.following	<function>, {primaryKey="id",types={deleted_at="datetime",id="number",name="string"}}	=>	{}
+tests/test_migration_schema.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",money="number"}}	=>	{}
 tests/test_migration_schema.lua	Schema.toSQL	<self>	=>	{1="ALTER TABLE `users` ADD COLUMN `email` VARCHAR(255) NULL DEFAULT NULL",2="ALTER TABLE `users` DROP COLUMN `old_col`",3="ALTER TABLE `users` RENAME COLUMN `name` TO `full_name`"}
 tests/test_migration_schema.lua	Schema.toSQL	<self>	=>	{1="CREATE TABLE IF NOT EXISTS `items` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NULL DEFAULT NULL,\n  `quantity` INT NULL DEFAULT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"}
 tests/test_migration_schema.lua	Schema.toSQL	<self>	=>	{1="CREATE TABLE IF NOT EXISTS `orders` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `user_id` VARCHAR(60) NULL DEFAULT NULL,\n  `total` INT NULL DEFAULT NULL,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `uq_user_id` (`user_id`),\n  KEY `idx_total` (`total`),\n  CONSTRAINT `fk_orders_user_id` FOREIGN KEY (`user_id`) REFERENCES `users` (`identifier`) ON DELETE CASCADE ON UPDATE CASCADE\n) ENGINE=InnoDB...<425 bytes, sum 2128565892>}
@@ -1231,6 +1303,10 @@ tests/test_model_cache.lua	OrvexLogger.query	"SELECT * FROM `race_users` WHERE `
 tests/test_model_cache.lua	OrvexLogger.query	"UPDATE `cached_users` SET `money` = ? WHERE `identifier` = ?", {1=1000,2="license:abc"}	=>	
 tests/test_model_cache.lua	OrvexLogger.query	"UPDATE `race_items` SET `label` = ? WHERE `id` = ?", {1="new",2=1}	=>	
 tests/test_model_cache.lua	OrvexLogger.query	"UPDATE `race_users` SET `money` = ? WHERE `id` = ?", {1=1000,2=1}	=>	
+tests/test_model_cache.lua	Query.following	<function>, {primaryKey="id",types={id="number",label="string"}}	=>	{}
+tests/test_model_cache.lua	Query.following	<function>, {primaryKey="id",types={id="number",money="number"}}	=>	{}
+tests/test_model_cache.lua	Query.following	<function>, {primaryKey="id",types={id="number",position="json"}}	=>	{}
+tests/test_model_cache.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",money="number"}}	=>	{}
 tests/test_model_cache.lua	Query.select	"cached_users", {identifier="license:abc"}, "*", 1	=>	{params={1="license:abc"},sql="SELECT * FROM `cached_users` WHERE `identifier` = ? LIMIT 1"}
 tests/test_model_cache.lua	Query.select	"cached_users", {identifier="license:abc"}, "*", 1	=>	{params={1="license:abc"},sql="SELECT * FROM `cached_users` WHERE `identifier` = ? LIMIT 1"}
 tests/test_model_cache.lua	Query.select	"cached_users", {identifier="license:abc"}, "*", 1	=>	{params={1="license:abc"},sql="SELECT * FROM `cached_users` WHERE `identifier` = ? LIMIT 1"}
@@ -1258,6 +1334,7 @@ tests/test_model_crud.lua	OrvexHelpers.sqlVerb	"DELETE FROM `users` WHERE `ident
 tests/test_model_crud.lua	OrvexHelpers.sqlVerb	"INSERT INTO `players` (`identifier`, `inventory`, `position`) VALUES (?, ?, ?)"	=>	"INSERT"
 tests/test_model_crud.lua	OrvexHelpers.sqlVerb	"INSERT INTO `scope_users` (`identifier`, `job`, `money`) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)"	=>	"INSERT"
 tests/test_model_crud.lua	OrvexHelpers.sqlVerb	"INSERT INTO `soft_users` (`identifier`, `money`) VALUES (?, ?)"	=>	"INSERT"
+tests/test_model_crud.lua	OrvexHelpers.sqlVerb	"INSERT INTO `tickets` (`label`) VALUES (?)"	=>	"INSERT"
 tests/test_model_crud.lua	OrvexHelpers.sqlVerb	"INSERT INTO `ts_users` (`created_at`, `identifier`, `money`, `updated_at`) VALUES (?, ?, ?, ?)"	=>	"INSERT"
 tests/test_model_crud.lua	OrvexHelpers.sqlVerb	"INSERT INTO `up_users` (`created_at`, `id`, `name`, `updated_at`) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE `name` = VALUES(`name`), `updated_at` = VALUES(`updated_at`)"	=>	"INSERT"
 tests/test_model_crud.lua	OrvexHelpers.sqlVerb	"INSERT INTO `users` (`identifier`, `job`, `money`) VALUES (?, ?, ?)"	=>	"INSERT"
@@ -1281,6 +1358,7 @@ tests/test_model_crud.lua	OrvexLogger.query	"DELETE FROM `users` WHERE `identifi
 tests/test_model_crud.lua	OrvexLogger.query	"INSERT INTO `players` (`identifier`, `inventory`, `position`) VALUES (?, ?, ?)", {1="license:json",2="[{\"count\":5,\"item\":\"bread\"}]",3="{\"x\":100,\"y\":200}"}	=>	
 tests/test_model_crud.lua	OrvexLogger.query	"INSERT INTO `scope_users` (`identifier`, `job`, `money`) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)", {1="license:a",2="police",3=100,4="license:b",5="medic",6=200,7="license:c",8="mechanic",9=300}	=>	
 tests/test_model_crud.lua	OrvexLogger.query	"INSERT INTO `soft_users` (`identifier`, `money`) VALUES (?, ?)", {1="license:soft1",2=100}	=>	
+tests/test_model_crud.lua	OrvexLogger.query	"INSERT INTO `tickets` (`label`) VALUES (?)", {1="a"}	=>	
 tests/test_model_crud.lua	OrvexLogger.query	"INSERT INTO `ts_users` (`created_at`, `identifier`, `money`, `updated_at`) VALUES (?, ?, ?, ?)", {1="<timestamp>",2="license:ts1",3=100,4="<timestamp>"}	=>	
 tests/test_model_crud.lua	OrvexLogger.query	"INSERT INTO `up_users` (`created_at`, `id`, `name`, `updated_at`) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE `name` = VALUES(`name`), `updated_at` = VALUES(`updated_at`)", {1="<timestamp>",2=1,3="Bob",4="<timestamp>"}	=>	
 tests/test_model_crud.lua	OrvexLogger.query	"INSERT INTO `users` (`identifier`, `job`, `money`) VALUES (?, ?, ?)", {1="license:abc",2="unemployed",3=500}	=>	
@@ -1325,11 +1403,22 @@ tests/test_model_crud.lua	Query.delete	"soft_users", {identifier="license:soft1"
 tests/test_model_crud.lua	Query.delete	"soft_users", {identifier="license:soft1"}	=>	{params={1="license:soft1"},sql="DELETE FROM `soft_users` WHERE `identifier` = ?"}
 tests/test_model_crud.lua	Query.delete	"users", {identifier="license:abc"}	=>	{params={1="license:abc"},sql="DELETE FROM `users` WHERE `identifier` = ?"}
 tests/test_model_crud.lua	Query.delete	"users", {identifier="license:dw"}	=>	{params={1="license:dw"},sql="DELETE FROM `users` WHERE `identifier` = ?"}
+tests/test_model_crud.lua	Query.following	<function>, {primaryKey="id",types={created_at="datetime",id="number",name="string",updated_at="datetime"}}	=>	{}
+tests/test_model_crud.lua	Query.following	<function>, {primaryKey="id",types={deleted_at="datetime",id="number",job="string"}}	=>	{}
+tests/test_model_crud.lua	Query.following	<function>, {primaryKey="id",types={id="number",job="string"}}	=>	{}
+tests/test_model_crud.lua	Query.following	<function>, {primaryKey="id",types={id="number",label="string"}}	=>	{}
+tests/test_model_crud.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string",position="json"}}	=>	{}
+tests/test_model_crud.lua	Query.following	<function>, {primaryKey="identifier",types={created_at="datetime",identifier="string",money="number",updated_at="datetime"}}	=>	{}
+tests/test_model_crud.lua	Query.following	<function>, {primaryKey="identifier",types={deleted_at="datetime",identifier="string",money="number"}}	=>	{}
+tests/test_model_crud.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",inventory="auto",position="auto"}}	=>	{}
+tests/test_model_crud.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",job="string",money="number"}}	=>	{}
+tests/test_model_crud.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",job="string",money="number"}}	=>	{}
 tests/test_model_crud.lua	Query.increment	"scope_users", "money", 1, {identifier="license:inc"}, nil, nil	=>	{params={1=1,2="license:inc"},sql="UPDATE `scope_users` SET `money` = `money` + ? WHERE `identifier` = ?"}
 tests/test_model_crud.lua	Query.increment	"scope_users", "money", 250, {identifier="license:inc"}, nil, nil	=>	{params={1=250,2="license:inc"},sql="UPDATE `scope_users` SET `money` = `money` + ? WHERE `identifier` = ?"}
 tests/test_model_crud.lua	Query.increment	"scope_users", "money", 500, {identifier="license:a"}, nil, nil	=>	{params={1=500,2="license:a"},sql="UPDATE `scope_users` SET `money` = `money` + ? WHERE `identifier` = ?"}
 tests/test_model_crud.lua	Query.insert	"players", {identifier="license:json",inventory="[{\"count\":5,\"item\":\"bread\"}]",position="{\"x\":100,\"y\":200}"}, {returning="identifier"}	=>	{params={1="license:json",2="[{\"count\":5,\"item\":\"bread\"}]",3="{\"x\":100,\"y\":200}"},sql="INSERT INTO `players` (`identifier`, `inventory`, `position`) VALUES (?, ?, ?)"}
 tests/test_model_crud.lua	Query.insert	"soft_users", {identifier="license:soft1",money=100}, {returning="identifier"}	=>	{params={1="license:soft1",2=100},sql="INSERT INTO `soft_users` (`identifier`, `money`) VALUES (?, ?)"}
+tests/test_model_crud.lua	Query.insert	"tickets", {label="a"}, {returning="id"}	=>	{params={1="a"},sql="INSERT INTO `tickets` (`label`) VALUES (?)"}
 tests/test_model_crud.lua	Query.insert	"ts_users", {created_at="<timestamp>",identifier="license:ts1",money=100,updated_at="<timestamp>"}, {returning="identifier"}	=>	{params={1="<timestamp>",2="license:ts1",3=100,4="<timestamp>"},sql="INSERT INTO `ts_users` (`created_at`, `identifier`, `money`, `updated_at`) VALUES (?, ?, ?, ?)"}
 tests/test_model_crud.lua	Query.insert	"users", {identifier="license:abc",job="unemployed",money=500}, {returning="identifier"}	=>	{params={1="license:abc",2="unemployed",3=500},sql="INSERT INTO `users` (`identifier`, `job`, `money`) VALUES (?, ?, ?)"}
 tests/test_model_crud.lua	Query.insertBatches	{1={identifier="license:a",job="police",money=100},2={identifier="license:b",job="medic",money=200},3={identifier="license:c",job="mechanic",money=300}}	=>	{1={1={identifier="license:a",job="police",money=100},2={identifier="license:b",job="medic",money=200},3={identifier="license:c",job="mechanic",money=300}}}
@@ -1383,6 +1472,11 @@ tests/test_model_hooks_scopes.lua	OrvexLogger.query	"SELECT * FROM `scope_users`
 tests/test_model_hooks_scopes.lua	OrvexLogger.query	"UPDATE `hook_users` SET `money` = ? WHERE `identifier` = ?", {1=200,2="license:hook1"}	=>	
 tests/test_model_hooks_scopes.lua	OrvexLogger.query	"UPDATE `scope_users` SET `job` = ?, `money` = ? WHERE `identifier` = ?", {1="ceo",2=5000,3="license:uoc2"}	=>	
 tests/test_model_hooks_scopes.lua	Query.delete	"hook_users", {identifier="license:hook1"}	=>	{params={1="license:hook1"},sql="DELETE FROM `hook_users` WHERE `identifier` = ?"}
+tests/test_model_hooks_scopes.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",job="string",money="number"}}	=>	{}
+tests/test_model_hooks_scopes.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",job="string",money="number"}}	=>	{}
+tests/test_model_hooks_scopes.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",job="string",money="number"}}	=>	{}
+tests/test_model_hooks_scopes.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",money="number"}}	=>	{}
+tests/test_model_hooks_scopes.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",money="number"}}	=>	{}
 tests/test_model_hooks_scopes.lua	Query.insert	"hook_users", {identifier="license:hook1",money=100}, {returning="identifier"}	=>	{params={1="license:hook1",2=100},sql="INSERT INTO `hook_users` (`identifier`, `money`) VALUES (?, ?)"}
 tests/test_model_hooks_scopes.lua	Query.insert	"inline_hook_users", {identifier="license:inline1",money=100}, {returning="identifier"}	=>	{params={1="license:inline1",2=100},sql="INSERT INTO `inline_hook_users` (`identifier`, `money`) VALUES (?, ?)"}
 tests/test_model_hooks_scopes.lua	Query.insert	"scope_users", {identifier="license:new",job="unemployed",money=500}, {returning="identifier"}	=>	{params={1="license:new",2="unemployed",3=500},sql="INSERT INTO `scope_users` (`identifier`, `job`, `money`) VALUES (?, ?, ?)"}
@@ -1422,6 +1516,7 @@ tests/test_model_postgres.lua	OrvexLogger.query	"INSERT INTO \"players\" (\"iden
 tests/test_model_postgres.lua	OrvexLogger.query	"INSERT INTO \"players\" (\"name\") VALUES (?) RETURNING \"id\"", {1="Ann"}	=>	
 tests/test_model_postgres.lua	OrvexLogger.query	"INSERT INTO \"players\" (\"name\", \"vip\") VALUES (?, ?) RETURNING \"id\"", {1="Bob",2=true}	=>	
 tests/test_model_postgres.lua	OrvexLogger.query	"INSERT INTO \"players\" DEFAULT VALUES RETURNING \"id\"", {}	=>	
+tests/test_model_postgres.lua	OrvexLogger.query	"INSERT INTO `codes` (`code`) VALUES (?)", {1="a"}	=>	
 tests/test_model_postgres.lua	OrvexLogger.query	"INSERT INTO `players` (`name`) VALUES (?)", {1="NoAuto"}	=>	
 tests/test_model_postgres.lua	OrvexLogger.query	"SELECT * FROM \"players\" WHERE LOWER(\"name\") = LOWER(?) LIMIT 1", {1="bob"}	=>	
 tests/test_model_postgres.lua	OrvexLogger.query	"SELECT * FROM \"players\" WHERE \"id\" = ? LIMIT 1", {1=3}	=>	
@@ -1441,6 +1536,12 @@ tests/test_model_postgres.lua	OrvexLogger.query	"UPDATE \"players\" SET \"name\"
 tests/test_model_postgres.lua	OrvexLogger.query	"UPDATE \"players\" SET \"vip\" = ? WHERE LOWER(\"identifier\") = LOWER(?)", {1=false,2="license:A"}	=>	
 tests/test_model_postgres.lua	OrvexLogger.query	"UPDATE \"public\".\"players\" SET \"name\" = ? WHERE \"id\" = ?", {1="z",2=3}	=>	
 tests/test_model_postgres.lua	Query.delete	"players", {id=7}	=>	{params={1=7},sql="DELETE FROM \"players\" WHERE \"id\" = ?"}
+tests/test_model_postgres.lua	Query.following	<function>, {primaryKey="id",types={avatar="string",id="number",identifier="string",name="string",vip="boolean"}}	=>	{}
+tests/test_model_postgres.lua	Query.following	<function>, {primaryKey="id",types={avatar="string",id="number",identifier="string",name="string",vip="boolean"}}	=>	{}
+tests/test_model_postgres.lua	Query.following	<function>, {primaryKey="id",types={code="string",id="number"}}	=>	{}
+tests/test_model_postgres.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string"}}	=>	{}
+tests/test_model_postgres.lua	Query.following	<function>, {primaryKey="id",types={id="number",title="string",user_id="number"}}	=>	{}
+tests/test_model_postgres.lua	Query.insert	"codes", {code="a"}, {returning="id"}	=>	{params={1="a"},sql="INSERT INTO `codes` (`code`) VALUES (?)"}
 tests/test_model_postgres.lua	Query.insert	"players", {avatar={__orvex_b64="AP8="},name="Pic"}, {returning="id"}	=>	{params={1={__orvex_b64="AP8="},2="Pic"},sql="INSERT INTO \"players\" (\"avatar\", \"name\") VALUES (?, ?) RETURNING \"id\""}
 tests/test_model_postgres.lua	Query.insert	"players", {name="Ann"}, {returning="id"}	=>	{params={1="Ann"},sql="INSERT INTO \"players\" (\"name\") VALUES (?) RETURNING \"id\""}
 tests/test_model_postgres.lua	Query.insert	"players", {name="Bob",vip=true}, {returning="id"}	=>	{params={1="Bob",2=true},sql="INSERT INTO \"players\" (\"name\", \"vip\") VALUES (?, ?) RETURNING \"id\""}
@@ -1513,6 +1614,10 @@ tests/test_model_query.lua	OrvexLogger.query	"SELECT SUM(`money`) AS val FROM `u
 tests/test_model_query.lua	OrvexLogger.query	"SELECT SUM(`money`) AS val FROM `users`", {}	=>	
 tests/test_model_query.lua	OrvexLogger.query	"SELECT SUM(`money`) AS val FROM `users`", {}	=>	
 tests/test_model_query.lua	OrvexLogger.query	"SELECT `job` FROM `users`", {}	=>	
+tests/test_model_query.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string",position="json"}}	=>	{}
+tests/test_model_query.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string"}}	=>	{}
+tests/test_model_query.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",job="string",money="number"}}	=>	{}
+tests/test_model_query.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",job="string",money="number"}}	=>	{}
 tests/test_orm_helpers.lua	OrvexHelpers.sqlVerb	"DELETE FROM logs WHERE age > ?"	=>	"DELETE"
 tests/test_orm_helpers.lua	OrvexLogger.query	"DELETE FROM logs WHERE age > ?", {1=30}	=>	
 tests/test_orm_helpers.lua	OrvexLogger.query	"DESCRIBE `test_table`", {}	=>	
@@ -1556,6 +1661,8 @@ tests/test_query_dialects.lua	Query.select	"users", {identifier="license:x"}, "i
 tests/test_query_dialects.lua	Query.select	"users", {identifier="license:x"}, "id, name"	=>	{params={1="license:x"},sql="SELECT `id`, `name` FROM `users` WHERE `identifier` = ?"}
 tests/test_query_dialects.lua	Query.select	"users", {name="Bob"}	=>	{params={1="Bob"},sql="SELECT * FROM \"users\" WHERE \"name\" = ?"}
 tests/test_query_dialects.lua	Query.select	"users", {name="Bob"}	=>	{params={1="Bob"},sql="SELECT * FROM `users` WHERE `name` = ?"}
+tests/test_query_dialects.lua	Query.select	"users", {token="AbC"}	=>	{params={1="AbC"},sql="SELECT * FROM \"users\" WHERE \"token\" = ?"}
+tests/test_query_dialects.lua	Query.select	"users", {token="AbC"}	=>	{params={1="AbC"},sql="SELECT * FROM `users` WHERE `token` = ?"}
 tests/test_query_dialects.lua	Query.select	"users", {vip=1}	=>	{params={1=1},sql="SELECT * FROM `users` WHERE `vip` = ?"}
 tests/test_query_dialects.lua	Query.select	"users", {vip=1}	=>	{params={1=true},sql="SELECT * FROM \"users\" WHERE \"vip\" = ?"}
 tests/test_query_dialects.lua	Query.selectJoin	"roles", "user_roles", "role_id", "id", "user_id", 1	=>	{params={1=1},sql="SELECT \"roles\".* FROM \"roles\" INNER JOIN \"user_roles\" ON \"user_roles\".\"role_id\" = \"roles\".\"id\" WHERE \"user_roles\".\"user_id\" = ?"}
@@ -1568,6 +1675,8 @@ tests/test_query_dialects.lua	Query.update	"users", {name={},vip=0}, {id=3}, {1=
 tests/test_query_dialects.lua	Query.upsert	"users", {created_at="<timestamp>",id=3,name="Bob"}, {id=true,name=true}	=>	{params={1="<timestamp>",2=3,3="Bob"},sql="INSERT INTO \"users\" (\"created_at\", \"id\", \"name\") VALUES (?, ?, ?) ON CONFLICT (\"id\") DO UPDATE SET \"name\" = EXCLUDED.\"name\""}
 tests/test_query_dialects.lua	Query.upsert	"users", {created_at="<timestamp>",id=3,name="Bob"}, {id=true,name=true}	=>	{params={1="<timestamp>",2=3,3="Bob"},sql="INSERT INTO `users` (`created_at`, `id`, `name`) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE `name` = VALUES(`name`)"}
 tests/test_query_dialects.lua	Query.upsert	"users", {id=1,name="a"}	=>	{params={1=1,2="a"},sql="INSERT INTO `users` (`id`, `name`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `id` = VALUES(`id`), `name` = VALUES(`name`)"}
+tests/test_query_dialects.lua	Query.upsert	"users", {id=3,identifier="x"}, nil, {1="id",2="identifier"}	=>	{params={1=3,2="x"},sql="INSERT INTO \"users\" (\"id\", \"identifier\") VALUES (?, ?) ON CONFLICT (\"id\", (LOWER(\"identifier\"))) DO NOTHING"}
+tests/test_query_dialects.lua	Query.upsert	"users", {id=3,identifier="x"}, nil, {1="id",2="identifier"}	=>	{params={1=3,2="x"},sql="INSERT INTO `users` (`id`, `identifier`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `id` = `id`"}
 tests/test_query_dialects.lua	Query.upsert	"users", {id=3,money=5,name="Bob"}	=>	{params={1=3,2=5,3="Bob"},sql="INSERT INTO \"users\" (\"id\", \"money\", \"name\") VALUES (?, ?, ?) ON CONFLICT (\"id\") DO UPDATE SET \"money\" = EXCLUDED.\"money\", \"name\" = EXCLUDED.\"name\""}
 tests/test_query_dialects.lua	Query.upsert	"users", {id=3,money=5,name="Bob"}	=>	{params={1=3,2=5,3="Bob"},sql="INSERT INTO `users` (`id`, `money`, `name`) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE `money` = VALUES(`money`), `name` = VALUES(`name`)"}
 tests/test_query_dialects.lua	Query.upsert	"users", {id=3}	=>	{params={1=3},sql="INSERT INTO \"users\" (\"id\") VALUES (?) ON CONFLICT (\"id\") DO NOTHING"}
@@ -1575,6 +1684,8 @@ tests/test_query_dialects.lua	Query.upsert	"users", {id=3}	=>	{params={1=3},sql=
 tests/test_query_dialects.lua	Query.upsert	"users", {identifier="license:x",money=5}, nil, {1="identifier"}	=>	{params={1="license:x",2=5},sql="INSERT INTO \"users\" (\"identifier\", \"money\") VALUES (?, ?) ON CONFLICT ((LOWER(\"identifier\"))) DO UPDATE SET \"money\" = EXCLUDED.\"money\""}
 tests/test_query_dialects.lua	Query.upsert	"users", {identifier="license:x",money=5}, nil, {1="identifier"}	=>	{params={1="license:x",2=5},sql="INSERT INTO `users` (`identifier`, `money`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `money` = VALUES(`money`)"}
 tests/test_query_dialects.lua	Query.upsert	"users", {identifier="x",money=1}	=>	{params={1="x",2=1},sql="INSERT INTO `users` (`identifier`, `money`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `identifier` = VALUES(`identifier`), `money` = VALUES(`money`)"}
+tests/test_query_dialects.lua	Query.upsert	"users", {money=5,token="AbC"}, nil, {1="token"}	=>	{params={1=5,2="AbC"},sql="INSERT INTO \"users\" (\"money\", \"token\") VALUES (?, ?) ON CONFLICT (\"token\") DO UPDATE SET \"money\" = EXCLUDED.\"money\""}
+tests/test_query_dialects.lua	Query.upsert	"users", {money=5,token="AbC"}, nil, {1="token"}	=>	{params={1=5,2="AbC"},sql="INSERT INTO `users` (`money`, `token`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `money` = VALUES(`money`)"}
 tests/test_query_dialects.lua	Query.writtenTables	"UPDATE \"public\".\"Users\" SET \"a\" = 1"	=>	{1="Users"}
 tests/test_query_dialects.lua	Query.writtenTables	"UPDATE `users` SET a = 1"	=>	{1="users"}
 tests/test_relations.lua	Builder._buildSQL	<self>	=>	"SELECT * FROM `cars` WHERE `owner_id` IN (?)", {1="2"}
@@ -1672,6 +1783,26 @@ tests/test_relations.lua	OrvexLogger.query	"SELECT `tags`.*, `owner_tag`.`owner_
 tests/test_relations.lua	OrvexLogger.query	"SELECT `tags`.*, `owner_tag`.`owner_id` AS __pivot_fk FROM `tags` INNER JOIN `owner_tag` ON `owner_tag`.`tag_id` = `tags`.`id` WHERE `owner_tag`.`owner_id` IN (?, ?)", {1=1,2=2}	=>	
 tests/test_relations.lua	OrvexLogger.query	"SELECT `wh_vehicles`.`owner_id` AS fk, COUNT(*) AS cnt FROM `wh_vehicles` WHERE `wh_vehicles`.`owner_id` IN (?) GROUP BY `wh_vehicles`.`owner_id`", {1=1}	=>	
 tests/test_relations.lua	Query.delete	"user_roles", {role_id=5,user_id="license:abc"}	=>	{params={1=5,2="license:abc"},sql="DELETE FROM `user_roles` WHERE `role_id` = ? AND `user_id` = ?"}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={bio="string",id="number",user_id="number"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={bio="string",id="number",user_id="string"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={bio="string",id="number",user_id="string"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={bio="string",id="number",user_id="string"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={deleted_at="datetime",id="number",name="string",parent_id="number"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={id="number",identifier="string",money="number"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={id="number",owner_id="number",plate="string"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={id="number",owner_id="number",plate="string"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={id="number",owner_id="number"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={id="number",owner_id="string",plate="string"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={id="number",title="string",user_id="number"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={id="number"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="id",types={id="number"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",job="string",money="number"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",money="number"}}	=>	{}
+tests/test_relations.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",money="number"}}	=>	{}
 tests/test_relations.lua	Query.insert	"nw_users", {name="Alice"}, {returning="id"}	=>	{params={1="Alice"},sql="INSERT INTO `nw_users` (`name`) VALUES (?)"}
 tests/test_relations.lua	Query.insert	"nw_users", {name="Bob"}, {returning="id"}	=>	{params={1="Bob"},sql="INSERT INTO `nw_users` (`name`) VALUES (?)"}
 tests/test_relations.lua	Query.insert	"user_roles", {role_id=5,user_id="license:abc"}	=>	{params={1=5,2="license:abc"},sql="INSERT INTO `user_roles` (`role_id`, `user_id`) VALUES (?, ?)"}
@@ -1717,6 +1848,10 @@ tests/test_security_hardening.lua	OrvexLogger.query	"SELECT * FROM `items` ORDER
 tests/test_security_hardening.lua	OrvexLogger.query	"SELECT * FROM `items` ORDER BY `items`.`id` ASC LIMIT 2 OFFSET 0", {}	=>	
 tests/test_security_hardening.lua	OrvexLogger.query	"SELECT * FROM `items` ORDER BY `items`.`id` ASC LIMIT 2 OFFSET 2", {}	=>	
 tests/test_security_hardening.lua	OrvexLogger.query	"SELECT * FROM `items` WHERE `id` > ? ORDER BY `id` ASC LIMIT 1", {1=2}	=>	
+tests/test_security_hardening.lua	Query.following	<function>, {primaryKey="id",types={a="string",b="number",c="boolean",d="json",e="auto",f="date",g="datetime",h="timestamp",i="exact_string",j="float"}}	=>	{}
+tests/test_security_hardening.lua	Query.following	<function>, {primaryKey="id",types={id="number",meta="json"}}	=>	{}
+tests/test_security_hardening.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string",qty="number"}}	=>	{}
+tests/test_security_hardening.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string"}}	=>	{}
 tests/test_security_hardening.lua	Query.insertBatches	{1={name="a",qty=1},2={name="b",qty=2}}	=>	{1={1={name="a",qty=1},2={name="b",qty=2}}}
 tests/test_security_hardening.lua	Query.insertBatches	{1={name="a",qty=1},2={name="b"},3={name="c",qty=3}}	=>	{1={1={name="a",qty=1},2={name="c",qty=3}},2={1={name="b"}}}
 tests/test_security_hardening.lua	Query.insertMany	"items", {1={name="a",qty=1},2={name="b",qty=2}}	=>	{params={1="a",2=1,3="b",4=2},sql="INSERT INTO `items` (`name`, `qty`) VALUES (?, ?), (?, ?)"}
@@ -1759,6 +1894,12 @@ tests/test_security_where.lua	OrvexLogger.query	"SELECT `users`.* FROM `users` I
 tests/test_security_where.lua	Query.adjustMethod	"+"	=>	"increment"
 tests/test_security_where.lua	Query.adjustMethod	"+"	=>	"increment"
 tests/test_security_where.lua	Query.adjustMethod	"-"	=>	"decrement"
+tests/test_security_where.lua	Query.following	<function>, {primaryKey="id",types={active="boolean",any="auto",code="string",id="number",meta="json",used_at="datetime"}}	=>	{}
+tests/test_security_where.lua	Query.following	<function>, {primaryKey="id",types={deleted_at="datetime",id="number",name="string"}}	=>	{}
+tests/test_security_where.lua	Query.following	<function>, {primaryKey="id",types={id="number",identifier="string",money="number"}}	=>	{}
+tests/test_security_where.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string"}}	=>	{}
+tests/test_security_where.lua	Query.following	<function>, {primaryKey="id",types={id="number",title="string",user_id="number"}}	=>	{}
+tests/test_security_where.lua	Query.following	<function>, {primaryKey="identifier",types={identifier="string",money="number",pin="string"}}	=>	{}
 tests/test_security_where.lua	Query.select	"accounts", {identifier="a"}, "*", 1	=>	{params={1="a"},sql="SELECT * FROM `accounts` WHERE `identifier` = ? LIMIT 1"}
 tests/test_security_where.lua	Query.select	"accounts", {}, "*", 1	=>	{params={},sql="SELECT * FROM `accounts` LIMIT 1"}
 tests/test_security_where.lua	Query.select	"accounts", {}, "*", nil	=>	{params={},sql="SELECT * FROM `accounts`"}
@@ -1899,6 +2040,22 @@ tests/test_write_guards.lua	OrvexLogger.query	"UPDATE `w_touched` SET `name` = ?
 tests/test_write_guards.lua	OrvexLogger.query	"UPDATE `w_touched` SET `name` = ?, `updated_at` = ? WHERE `id` = ?", {1="x",2="<timestamp>",3=1}	=>	
 tests/test_write_guards.lua	Query.decrement	"w_soft", "score", 2, {id=1}, {1="deleted_at"}, nil	=>	{params={1=2,2=1},sql="UPDATE `w_soft` SET `score` = `score` - ? WHERE `id` = ? AND `deleted_at` IS NULL"}
 tests/test_write_guards.lua	Query.delete	"w_soft", {id=1}	=>	{params={1=1},sql="DELETE FROM `w_soft` WHERE `id` = ?"}
+tests/test_write_guards.lua	Query.following	<function>, {primaryKey="id",types={code="string",id="number",owner_id="number",plate="string"}}	=>	{}
+tests/test_write_guards.lua	Query.following	<function>, {primaryKey="id",types={created_at="datetime",day="date",deleted_at="datetime",id="number",seen_at="timestamp",starts_at="datetime",updated_at="datetime"}}	=>	{}
+tests/test_write_guards.lua	Query.following	<function>, {primaryKey="id",types={created_at="datetime",deleted_at="datetime",id="number",name="string",updated_at="datetime"}}	=>	{}
+tests/test_write_guards.lua	Query.following	<function>, {primaryKey="id",types={created_at="datetime",deleted_at="datetime",id="number",name="string",updated_at="datetime"}}	=>	{}
+tests/test_write_guards.lua	Query.following	<function>, {primaryKey="id",types={created_at="datetime",deleted_at="datetime",id="number",title="string",updated_at="datetime"}}	=>	{}
+tests/test_write_guards.lua	Query.following	<function>, {primaryKey="id",types={created_at="datetime",deleted_at="datetime",id="number"}}	=>	{}
+tests/test_write_guards.lua	Query.following	<function>, {primaryKey="id",types={created_at="datetime",id="number",name="string",parent_id="number",updated_at="datetime"}}	=>	{}
+tests/test_write_guards.lua	Query.following	<function>, {primaryKey="id",types={created_at="datetime",id="number",name="string",updated_at="datetime"}}	=>	{}
+tests/test_write_guards.lua	Query.following	<function>, {primaryKey="id",types={deleted_at="datetime",id="number",name="string",score="number"}}	=>	{}
+tests/test_write_guards.lua	Query.following	<function>, {primaryKey="id",types={deleted_at="datetime",id="number",title="string"}}	=>	{}
+tests/test_write_guards.lua	Query.following	<function>, {primaryKey="id",types={id="number",job="string",meta="json",money="number"}}	=>	{}
+tests/test_write_guards.lua	Query.following	<function>, {primaryKey="id",types={id="number",n="number",score="float"}}	=>	{}
+tests/test_write_guards.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string",qty="number"}}	=>	{}
+tests/test_write_guards.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string"}}	=>	{}
+tests/test_write_guards.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string"}}	=>	{}
+tests/test_write_guards.lua	Query.following	<function>, {primaryKey="id",types={id="number",name="string"}}	=>	{}
 tests/test_write_guards.lua	Query.increment	"w_soft", "score", 2, {id=1}, {1="deleted_at"}, nil	=>	{params={1=2,2=1},sql="UPDATE `w_soft` SET `score` = `score` + ? WHERE `id` = ? AND `deleted_at` IS NULL"}
 tests/test_write_guards.lua	Query.insert	"a_users", {job={},money=3}, {returning="id"}	=>	{params={1=3},sql="INSERT INTO `a_users` (`job`, `money`) VALUES (NULL, ?)"}
 tests/test_write_guards.lua	Query.insert	"t", {a={}}	=>	{params={},sql="INSERT INTO `t` (`a`) VALUES (NULL)"}

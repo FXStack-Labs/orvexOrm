@@ -6,6 +6,7 @@
 
 local Errors     = OrvexErrors or require("utils.errors")
 local Helpers    = OrvexHelpers or require("utils.helpers")
+local BoundValues = OrvexBoundValues or require("utils.bound_values")
 local StudioJson = OrvexStudioJson or require("lib.studio.json")
 
 local isArray = StudioJson.isArray
@@ -65,7 +66,7 @@ end
 -- into `key` = value pairs or a list. JSON null decodes to nil, so NULL
 -- is written through the explicit `nulls` list instead.
 local function requireScalar(value, label)
-    if not Helpers.isBindable(value) then
+    if not BoundValues.isBindable(value) then
         validationError(label .. " must be a string, number or boolean")
     end
 end

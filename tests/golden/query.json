@@ -44,6 +44,11 @@
     "postgres": "UPDATE \"users\" SET \"deleted_at\" = NULL, \"updated_at\" = ? WHERE \"id\" = ? AND \"deleted_at\" IS NOT NULL",
     "params": ["2026-01-01 00:00:00", 3]
   },
+  "select.exactString": {
+    "mysql": "SELECT * FROM `users` WHERE `token` = ?",
+    "postgres": "SELECT * FROM \"users\" WHERE \"token\" = ?",
+    "params": ["AbC"]
+  },
   "select.columns": {
     "mysql": "SELECT `id`, `name` FROM `users` WHERE `identifier` = ?",
     "postgres": "SELECT \"id\", \"name\" FROM \"users\" WHERE LOWER(\"identifier\") = LOWER(?)",
@@ -78,6 +83,11 @@
     "mysql": "UPDATE `users` SET `money` = ? WHERE `identifier` = ?",
     "postgres": "UPDATE \"users\" SET \"money\" = ? WHERE LOWER(\"identifier\") = LOWER(?)",
     "params": [1, "license:x"]
+  },
+  "upsert.conflictExactString": {
+    "mysql": "INSERT INTO `users` (`money`, `token`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `money` = VALUES(`money`)",
+    "postgres": "INSERT INTO \"users\" (\"money\", \"token\") VALUES (?, ?) ON CONFLICT (\"token\") DO UPDATE SET \"money\" = EXCLUDED.\"money\"",
+    "params": [5, "AbC"]
   },
   "upsert.conflictString": {
     "mysql": "INSERT INTO `users` (`identifier`, `money`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `money` = VALUES(`money`)",

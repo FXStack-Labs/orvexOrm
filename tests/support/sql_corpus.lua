@@ -3,6 +3,9 @@
 -- when ORVEX_SQL_CORPUS names a file: every statement an OrvexAdapter sends (run, execute,
 -- scalar, transaction) is appended to it as one JSON line
 --   {"suite":"tests/test_x.lua","dialect":"postgres","sql":"...","params":[...]}
+-- and every model the suite declares as one line too, so the replay can build its tables
+-- with the declared column types (PostgreSQL types the parameters from the columns):
+--   {"suite":"tests/test_x.lua","model":"players","primaryKey":"id","fields":{"name":"string"}}
 -- driver/tests/integration/corpus.test.ts replays the lines on the real servers of their
 -- dialect. With ORVEX_SQL_CORPUS_DIALECT=postgres, every adapter created without an
 -- explicit dialect speaks PostgreSQL: the MySQL suites then emit the PostgreSQL SQL of the
@@ -60,6 +63,20 @@ end
 --- statements sent to doubles) is not the core's output, and the DDL is plan J8.
 local generated = {}
 
+--- Hand-written fragments a suite passes to the builder (whereRaw, whereInSub, whereExists,
+--- having): a statement holding one is the suite's SQL as much as the core's (a MySQL
+--- JSON_EXTRACT, say), so it is not recorded either.
+local rawFragments = {}
+
+---@param statement string
+---@return boolean
+local function holdsRawFragment(statement)
+    for fragment in pairs(rawFragments) do
+        if statement:find(fragment, 1, true) then return true end
+    end
+    return false
+end
+
 ---@param sql any
 ---@param dialectName string dialect that produced it
 local function remember(sql, dialectName)
@@ -72,11 +89,47 @@ end
 local function record(dialect, sql, params)
     local name = type(dialect) == "table" and dialect.name or "mysql"
     -- SQL a suite built for another dialect (Query.insert is MySQL) is not this adapter's.
-    if type(sql) ~= "string" or generated[sql] ~= name then return end
+    if type(sql) ~= "string" or generated[sql] ~= name or holdsRawFragment(sql) then return end
     local encoded = encodeParams(params)
     if not encoded then return end
     out:write('{"suite":', Json.encode(suite), ',"dialect":', Json.encode(name), ',"sql":', Json.encode(sql),
         ',"params":', encoded, "}\n")
+end
+
+---@param primaryKey any
+---@return string
+local function encodePrimaryKey(primaryKey)
+    if type(primaryKey) ~= "table" then return Json.encode(tostring(primaryKey or "id")) end
+    local parts = {}
+    for i, name in ipairs(primaryKey) do parts[i] = Json.encode(tostring(name)) end
+    return "[" .. table.concat(parts, ",") .. "]"
+end
+
+--- One line per declared model: its table, primary key and declared column types
+--- (managed columns included).
+---@param model table
+local function recordModel(model)
+    if type(model) ~= "table" or type(model._tableName) ~= "string" or type(model._schema) ~= "table" then return end
+    local names = {}
+    for name in pairs(model._schema.allFields or {}) do names[#names + 1] = name end
+    table.sort(names)
+    local fields = {}
+    for i, name in ipairs(names) do
+        fields[i] = Json.encode(name) .. ":" .. Json.encode(tostring(model._schema.allFields[name]))
+    end
+    out:write('{"suite":', Json.encode(suite), ',"model":', Json.encode(model._tableName), ',"primaryKey":',
+        encodePrimaryKey(model._primaryKey), ',"fields":{', table.concat(fields, ","), "}}\n")
+end
+
+---@param Factory table OrvexModelFactory
+local function patchModels(Factory)
+    local new = rawget(Factory, "new")
+    if type(new) ~= "function" then return end
+    Factory.new = function(...)
+        local model = new(...)
+        recordModel(model)
+        return model
+    end
 end
 
 ---@param Adapter table
@@ -133,6 +186,23 @@ local function watchStatements(bound)
     end
 end
 
+--- Remembers the SQL text argument `position` of each builder method in `names`.
+---@param methods table
+---@param names string[]
+---@param position integer
+local function watchRawArguments(methods, names, position)
+    for _, name in ipairs(names) do
+        local original = rawget(methods, name)
+        if type(original) == "function" then
+            methods[name] = function(self, ...)
+                local fragment = select(position, ...)
+                if type(fragment) == "string" and fragment ~= "" then rawFragments[fragment] = true end
+                return original(self, ...)
+            end
+        end
+    end
+end
+
 ---@param builder table
 ---@return string
 local function builderDialect(builder)
@@ -160,6 +230,14 @@ setmetatable(_G, {
         if type(value) ~= "table" then return end
         if key == "OrvexAdapter" then patch(value) end
         if key == "OrvexQuery" then patchQuery(value) end
+        if key == "OrvexModelFactory" then patchModels(value) end
+        if key == "OrvexBuilderWhere" and type(value.methods) == "table" then
+            watchRawArguments(value.methods, { "whereRaw", "whereExists" }, 1)
+            watchRawArguments(value.methods, { "whereInSub", "whereNotInSub" }, 2)
+        end
+        if key == "OrvexBuilderClauses" and type(value.methods) == "table" then
+            watchRawArguments(value.methods, { "having" }, 1)
+        end
         if key == "OrvexBuilderSQL" and type(value.methods) == "table" then
             for _, name in ipairs({ "_buildSQL", "_buildAggregateSQL", "_buildCountSQL" }) do
                 watchProducer(value.methods, name, builderDialect)

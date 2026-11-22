@@ -373,6 +373,8 @@ SELECT * FROM users WHERE EXISTS (
 
 La condition de liaison est une contrainte : un `orWhere` dans la callback reste groupé avec elle (`liaison AND (cond1 OR cond2)`) et ne peut pas faire correspondre des véhicules d'autres joueurs. Pour `belongsToMany`, la callback filtre la table **liée** (jointe à la table pivot) : qualifie les colonnes ambiguës (`b:where("roles.name", "admin")`).
 
+La callback connaît les champs déclarés du modèle lié : une valeur y est contrôlée contre leur type, comme dans `Model.query()`. `b:where("user_id", "5")` sur un champ `number` lève donc une erreur (passe `5`) ; sur PostgreSQL, une égalité sur un champ `string` y passe par `LOWER()`.
+
 Une relation peut viser **la même table** que son modèle, par exemple les filleuls d'un joueur :
 
 ```lua

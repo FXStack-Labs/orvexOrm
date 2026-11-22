@@ -1,6 +1,6 @@
 -- tests/test_dialect_guards.lua
 -- database/dialects/*.lua: what the dialect DDL refuses or normalizes before it
--- reaches the server (foreign key actions, unsigned, identifier lengths, raw types and
+-- reaches the server (foreign key actions, unsigned, caseSensitive, identifier lengths, raw types and
 -- expression defaults of CHANGE COLUMN), the MariaDB < 10.5.2 column rebuild, the
 -- MySQL default reader per engine, and castParam for every model field type.
 -- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_dialect_guards.lua
@@ -52,6 +52,18 @@ Dialects.each(function(d)
 end)
 T.eq(PG:columnDefinition({ name = "n", type = "integer", unsigned = true }),
     '"n" INTEGER NULL DEFAULT NULL CHECK ("n" >= 0)', "postgres: unsigned integer becomes a CHECK")
+
+-- ─── caseSensitive ───
+
+T.section("caseSensitive")
+
+Dialects.each(function(d)
+    for _, columnType in ipairs({ "text", "integer", "enum", "json" }) do
+        T.raises(function()
+            d:columnDefinition({ name = "x", type = columnType, caseSensitive = true, enumValues = { "a" } })
+        end, ("%s: caseSensitive is refused on %s"):format(d.name, columnType), "caseSensitive")
+    end
+end)
 
 -- ─── Identifier lengths ───
 

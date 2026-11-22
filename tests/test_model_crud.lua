@@ -372,4 +372,19 @@ do
         "ORM.NULL is still accepted as a written value")
 end
 
+-- ─── Table without AUTO_INCREMENT ──────────────────────────────────
+
+T.section("create without AUTO_INCREMENT (insertId 0)")
+
+local Ticket = ORM.model("tickets", { id = "number", label = "string" })
+reset()
+mockResults[1] = 0
+local ticket = Ticket.create({ label = "a" })
+T.eq(ticket.id, nil, "an insertId of 0 gives no id rather than id = 0")
+reset()
+T.raises(function() ticket:update({ label = "b" }) end,
+    "a later update names the missing key instead of targeting id = 0", "update(): the instance has no 'id' value")
+T.raises(function() ticket:delete() end, "a later delete too", "delete(): the instance has no 'id' value")
+T.eq(#dbLog, 0, "no statement was sent for the keyless instance")
+
 T.finish()
