@@ -211,7 +211,7 @@ ensure orvexorm
 ensure orvex-j6-consumer
 ```
 
-Tapez `orvexj6` dans la console : les sept lignes doivent finir en `OK`, puis `critère J6 : OK (7/7)`. À refaire avec MySQL 8.4 (port 33084), PostgreSQL 14 et 17 (ports 35414 et 35417, utilisateur `postgres`). Sur MariaDB 10.4, la ligne du renommage indique `1 différée(s)` : la définition de la colonne est relue avant le `CHANGE COLUMN`.
+Tapez `orvexj6` dans la console : les sept lignes doivent finir en `OK`, puis `critère J6 : OK (7/7)`. À refaire avec MySQL 8.4 (port 33084), PostgreSQL 14 et 17 (ports 35414 et 35417, utilisateur `orvex_scram`, jamais le superutilisateur `postgres` : une table `orvex_migrations` qui lui appartient bloque ensuite les autres utilisateurs de test, qui ne peuvent ni la modifier ni la supprimer). Sur MariaDB 10.4, la ligne du renommage indique `1 différée(s)` : la définition de la colonne est relue avant le `CHANGE COLUMN`.
 
 Résultat du 2026-11-21 (FXServer 38435) : 7/7 sur MySQL 8.4.13, MariaDB 10.4.34, PostgreSQL 14 et 17.
 

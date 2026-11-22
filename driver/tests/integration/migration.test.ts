@@ -11,13 +11,14 @@
 // the tracking rows are gone.
 
 import { beforeAll, describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { BindValue } from "../../src/fivem/params";
 import { DriverError } from "../../src/protocol/envelope";
 import { openPgDriver } from "../conformance/pg-support";
 import { openDriver, SERVERS } from "../conformance/support";
-import { assertPgServersUp, PG_SERVERS } from "./pg-servers";
+import { assertPgServersUp, PG_SERVERS, type PgServer } from "./pg-servers";
 import { assertServersUp } from "./servers";
 
 type Statement = { sql: string; params: BindValue[] };
@@ -26,7 +27,7 @@ type Variant = "mysql" | "mariadb-10.4" | "postgres";
 type Golden = Record<"migrate" | "rollback", Record<Variant, Entry[]>>;
 type Runner = {
   query(sql: string, params?: readonly BindValue[]): Promise<{ rows: Record<string, unknown>[] }>;
-  close(): void;
+  close(): void | Promise<void>;
 };
 
 const GOLDEN: Golden = JSON.parse(readFileSync(resolve(__dirname, "../../../tests/golden/migration.json"), "utf8"));
@@ -47,6 +48,33 @@ const EXPECTED_COLUMNS = [
   "deleted_at",
   "nickname",
 ];
+
+/**
+ * PostgreSQL runs in a schema of its own, created for the run and dropped after it: a table
+ * left in public by another role (a FXServer check connected as postgres, say) would make
+ * the cleanup DROP TABLE fail with PERMISSION_DENIED.
+ */
+async function openPgIsolated(server: PgServer): Promise<Runner> {
+  const connection = await openPgDriver(server);
+  const schema = `"orvex_it_j8_${randomBytes(6).toString("hex")}"`;
+  try {
+    await connection.query(`CREATE SCHEMA ${schema}`);
+    await connection.query(`SET search_path TO ${schema}`);
+  } catch (error) {
+    connection.close();
+    throw error;
+  }
+  return {
+    query: (sql, params) => connection.query(sql, params),
+    close: async () => {
+      try {
+        await connection.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+      } finally {
+        connection.close();
+      }
+    },
+  };
+}
 
 /** Runs the entries in order; a batch runs in one transaction, like the driver's batch export. */
 async function replay(runner: Runner, entries: readonly Entry[]): Promise<void> {
@@ -128,7 +156,7 @@ function scenario(label: string, variant: Variant, dialect: Dialect, open: () =>
       expect((await runner.query("SELECT name FROM orvex_migrations")).rows).toEqual([]);
     } finally {
       for (const table of TABLES) await runner.query(`DROP TABLE IF EXISTS ${q(table)}`);
-      runner.close();
+      await runner.close();
     }
   });
 }
@@ -142,5 +170,5 @@ describe("migration replay", () => {
     const variant: Variant = server.service === "mariadb104" ? "mariadb-10.4" : "mysql";
     scenario(server.service, variant, MYSQL, () => openDriver(server));
   }
-  for (const server of PG_SERVERS) scenario(server.service, "postgres", POSTGRES, () => openPgDriver(server));
+  for (const server of PG_SERVERS) scenario(server.service, "postgres", POSTGRES, () => openPgIsolated(server));
 });
