@@ -260,6 +260,25 @@ describe("Driver.info, stats, ping", () => {
     expect(stats.sessions).toEqual({ open: 0, pinned: 0, waiting: 0, byResource: {} });
     expect(JSON.stringify(stats)).not.toContain("secret-param");
   });
+
+  test("stats time the calls that reach the database", async () => {
+    const connector = fakeDriverConnector();
+    const subject = makeDriver(connector);
+    await subject.query("res", "SELECT 1", [], 0, undefined);
+    await subject.query("res", "SELECT 2", [], 0, undefined);
+    await subject.ping();
+    const { latency } = subject.stats();
+    expect(latency.count).toBe(3);
+    expect(latency.totalMs).toBeGreaterThanOrEqual(latency.maxMs);
+    expect(latency.maxMs).toBeGreaterThanOrEqual(0);
+  });
+
+  test("stats report the prepared statement cache on MySQL, nothing on PostgreSQL", () => {
+    expect(makeDriver(fakeDriverConnector()).stats().statements).toEqual({ hits: 0, misses: 0 });
+    driver?.shutdown();
+    const pg = makeDriver(fakeDriverConnector(), silentLogger, "postgres://app:S3ntinel-Pa55@127.0.0.1:5432/game");
+    expect(pg.stats().statements).toBeNull();
+  });
 });
 
 describe("Driver.shutdown", () => {

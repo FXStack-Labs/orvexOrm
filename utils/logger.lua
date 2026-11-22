@@ -10,6 +10,10 @@ local sensitiveKeys = {
 }
 
 local REDACTED = "[REDACTED]"
+--- The raw server text of an OrvexDbError: it may hold the values of a row (duplicate
+--- key, check constraint...), so no log line ever carries it (plan 2.0, J12).
+local DROPPED_KEYS = { dbmessage = true }
+local EXCERPT_LENGTH = 80
 
 --- "pwd" → "[Pp][Ww][Dd]": a Lua pattern that matches the word in any case.
 ---@param word string
@@ -71,6 +75,7 @@ end
 
 local function sanitize(value, key, seen)
     local normalized = key and tostring(key):lower():gsub("[^%w]", "")
+    if normalized and DROPPED_KEYS[normalized] then return nil end
     if normalized and sensitiveKeys[normalized] then return REDACTED end
     if type(value) == "string" then return sanitizeString(value) end
     if type(value) ~= "table" then return value end
@@ -130,6 +135,31 @@ function Logger.sanitize(value) return sanitize(value) end
 
 function Logger.query(sql, params)
     if Logger._enabled then emit("debug", "Database query", { sql = sql, parameterCount = params and #params or 0 }) end
+end
+
+--- First 80 characters of `sql`, whitespace runs collapsed, "..." when cut.
+---@param sql string
+---@return string
+function Logger.excerpt(sql)
+    local flat = tostring(sql):gsub("%s+", " "):match("^%s*(.-)%s*$")
+    if #flat <= EXCERPT_LENGTH then return flat end
+    return flat:sub(1, EXCERPT_LENGTH) .. "..."
+end
+
+--- Warns about a statement that took `durationMs` (orvex_slow_query_ms): an excerpt of
+--- the SQL and the timing, never a param.
+---@param sql string
+---@param durationMs number
+---@param thresholdMs integer
+---@param extra? { failed?: boolean, queries?: integer }
+function Logger.slowQuery(sql, durationMs, thresholdMs, extra)
+    emit("warn", "[OrvexORM] slow query", {
+        sql = Logger.excerpt(sql),
+        durationMs = durationMs,
+        thresholdMs = thresholdMs,
+        failed = extra and extra.failed or nil,
+        queries = extra and extra.queries or nil,
+    })
 end
 
 function Logger.info(message, context)

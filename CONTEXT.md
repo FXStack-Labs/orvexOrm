@@ -122,7 +122,10 @@ Vocabulaire commun pour le code, les docs, les ADR et les discussions. Un terme 
 : Table Lua levée par `database/driver.lua`, avec `code`, `message`, éventuellement `dbMessage`, `sqlState`, `constraint`, `retryable`, et un `__tostring` au format `"[OrvexORM] CODE: message"`.
 
 **Message serveur** (`dbMessage`)
-: Texte brut renvoyé par la base, qui peut contenir des valeurs : jamais journalisé hors mode debug, jamais envoyé au navigateur.
+: Texte brut renvoyé par la base, qui peut contenir des valeurs : jamais journalisé (le journal de l'ORM retire la clé, mode debug compris), jamais envoyé au navigateur ; seul l'appelant le lit sur l'erreur.
+
+**Requête lente**
+: Requête dont la durée atteint `orvex_slow_query_ms` (désactivé à 0, la valeur par défaut) : l'adaptateur la journalise avec un extrait de 80 caractères du SQL, jamais ses paramètres.
 
 **Chien de garde**
 : Échéance côté Lua qui libère un thread si le pilote ne répond pas (`DRIVER_UNRESPONSIVE`).

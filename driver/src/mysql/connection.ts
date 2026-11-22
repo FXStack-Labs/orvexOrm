@@ -68,7 +68,7 @@ export class MysqlConnection {
   constructor(
     established: Established,
     private readonly commandTimeoutMs: number,
-    options: Pick<MysqlConnectParams, "results" | "statementCacheSize" | "cancelGraceMs"> = {},
+    options: Pick<MysqlConnectParams, "results" | "statementCacheSize" | "statementCounters" | "cancelGraceMs"> = {},
   ) {
     this.socket = established.socket;
     this.channel = established.channel;
@@ -79,7 +79,7 @@ export class MysqlConnection {
     this.authMethod = established.authMethod;
     const results = options.results ?? defaultResults();
     this.context = { channel: this.channel, settings: { timezone: results.timezone }, limits: results };
-    this.statements = new StatementCache(options.statementCacheSize);
+    this.statements = new StatementCache(options.statementCacheSize, options.statementCounters);
     this.cycle = new CommandCycle(
       {
         healthy: () => this.channel.isOpen,

@@ -12,6 +12,7 @@ local Helpers = OrvexHelpers or require("utils.helpers")
 local Result = OrvexResult or require("database.result")
 local Await = OrvexDriverAwait or require("database.driver_await")
 local Dialect = OrvexDialect or require("database.dialect")
+local Logger = OrvexLogger or require("utils.logger")
 
 local RESOURCE = "orvexorm"
 local MAX_SAFE_INTEGER = 9007199254740991
@@ -26,7 +27,6 @@ local DEFAULT_BOOT_WAIT_MS = 60000
 --- Deadline of the calls that do not run a query (info, stats) and of a COM_PING.
 local SHORT_CALL_MS = 10000
 local WATCHDOG_MARGIN_MS = 5000
-local QUERY_EXCERPT_LENGTH = 80
 local READY_POLL_MS = 250
 local WITH_COLUMNS = { columns = true } -- execute/scalar: the column names tell a result set
 
@@ -160,11 +160,6 @@ local awaitExport = Await.call
 
 -- ─── Calls ────────────────────────────────────────────────────────
 
-local function excerpt(sql)
-    if #sql <= QUERY_EXCERPT_LENGTH then return sql end
-    return sql:sub(1, QUERY_EXCERPT_LENGTH) .. "..."
-end
-
 local function raiseInvokeError(err)
     if getmetatable(err) == DbError then error(err, 0) end
     local text = tostring(err)
@@ -186,7 +181,7 @@ local function unwrap(envelope, sql)
     local wire = type(envelope.error) == "table" and envelope.error or {}
     local message = tostring(wire.message or "unknown driver error")
     local named = type(sql) == "function" and sql(wire) or sql
-    if wire.code == "QUERY_TIMEOUT" and type(named) == "string" then message = message .. ": " .. excerpt(named) end
+    if wire.code == "QUERY_TIMEOUT" and type(named) == "string" then message = message .. ": " .. Logger.excerpt(named) end
     raise(wire.code or "INTERNAL_ERROR", message, wire)
 end
 

@@ -13,7 +13,8 @@ import type { QueryCanceller } from "./mysql/connection";
 import { KillSwitch } from "./mysql/kill-switch";
 import { mysqlOpeners } from "./mysql/pool-connector";
 import type { ResultLimits } from "./mysql/result-set";
-import { type Counters, Observer } from "./observe";
+import { type StatementCacheStats, StatementCounters } from "./mysql/statements";
+import { type Counters, type Latency, Observer } from "./observe";
 import { Breaker, DEFAULT_BREAKER_SETTINGS } from "./pool/breaker";
 import { POOL_TIMINGS, Pool } from "./pool/pool";
 import type { Connector, Lease, PoolConnection, PoolStats } from "./pool/types";
@@ -67,6 +68,9 @@ export type DriverStats = {
   counters: Counters;
   errors: Record<string, number>;
   resources: Record<string, number>;
+  latency: Latency;
+  /** Prepared statement cache of the MySQL / MariaDB connections; null on PostgreSQL (unnamed statements). */
+  statements: StatementCacheStats | null;
 };
 
 type ServerFacts = Pick<DriverConnection, "flavor" | "serverVersion" | "tls">;
@@ -83,11 +87,11 @@ type Openers = { readonly open: Connector<DriverConnection>; readonly canceller:
  * MySQL cancels a timed-out query through KILL QUERY on a side connection; PostgreSQL
  * connections send their own CancelRequest, so they need no canceller.
  */
-function openersFor(config: DriverConfig, resourceDir: string): Openers {
+function openersFor(config: DriverConfig, resourceDir: string, counters: StatementCounters): Openers {
   if (config.connection.dialect === "postgres") {
     return { open: postgresOpener(config, resourceDir) as Connector<DriverConnection>, canceller: null };
   }
-  const mysql = mysqlOpeners(config, resourceDir);
+  const mysql = mysqlOpeners(config, resourceDir, counters);
   return { open: mysql.pooled as Connector<DriverConnection>, canceller: new KillSwitch(mysql.plain) };
 }
 
@@ -97,6 +101,7 @@ export class Driver {
   private readonly sessions: SessionRegistry<DriverConnection> | null = null;
   private readonly failure: DriverError | null = null;
   private readonly observer = new Observer();
+  private readonly statementCounters = new StatementCounters();
   private readonly warnedOwners = new Set<string>();
   private server: ServerFacts | null = null;
   private stopped = false;
@@ -109,7 +114,8 @@ export class Driver {
       this.failure = config.error;
       return;
     }
-    const openers = deps.connector === undefined ? openersFor(config.config, deps.resourceDir ?? ".") : null;
+    const openers =
+      deps.connector === undefined ? openersFor(config.config, deps.resourceDir ?? ".", this.statementCounters) : null;
     const open = deps.connector ?? (openers?.open as Connector<DriverConnection>);
     this.canceller = deps.canceller ?? openers?.canceller ?? null;
     this.pool = this.createPool(config.config, open);
@@ -296,7 +302,13 @@ export class Driver {
       counters: this.observer.counters(),
       errors: this.observer.errorsByCode(),
       resources: this.observer.callsByResource(),
+      latency: this.observer.latency(),
+      statements: this.usesStatementCache() ? this.statementCounters.snapshot() : null,
     };
+  }
+
+  private usesStatementCache(): boolean {
+    return this.config.ok && this.config.config.connection.dialect === "mysql";
   }
 
   /** Resource stop: synchronous (an async onResourceStop never completes, spike S1). */

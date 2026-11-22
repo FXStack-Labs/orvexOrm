@@ -69,7 +69,8 @@ export function encodeParams(params: readonly BindValue[]): Encoded {
   return { types, values, formats };
 }
 
-function readFields(payload: Buffer): Field[] {
+/** RowDescription payload; exported for the parser fuzz suite. */
+export function readFields(payload: Buffer): Field[] {
   const reader = new MessageReader(payload);
   const count = reader.i16();
   const fields: Field[] = [];
@@ -83,7 +84,8 @@ function readFields(payload: Buffer): Field[] {
   return fields;
 }
 
-function readRow(payload: Buffer, fields: readonly Field[], settings: DecodeSettings): Array<WireValue | null> {
+/** DataRow payload against its description; exported for the parser fuzz suite. */
+export function readRow(payload: Buffer, fields: readonly Field[], settings: DecodeSettings): Array<WireValue | null> {
   const reader = new MessageReader(payload);
   const count = reader.i16();
   if (count !== fields.length) throw protocolError("row does not match its description");

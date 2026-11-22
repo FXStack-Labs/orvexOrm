@@ -1,5 +1,7 @@
 -- database/adapter.lua
 
+-- luacheck: read globals GetConvarInt GetGameTimer
+
 local Helpers = OrvexHelpers or require("utils.helpers")
 local Dialect = OrvexDialect or require("database.dialect")
 local Logger = OrvexLogger or require("utils.logger")
@@ -9,7 +11,8 @@ local Logger = OrvexLogger or require("utils.logger")
 ---@field dialect? OrvexDialect|string SQL dialect; by default driver:dialectName(), or mysql for a custom driver without it
 
 --- Every statement goes through one of the methods below, which log it (Logger.query, debug
---- mode only): callers never log a statement themselves.
+--- mode only) and time it (Logger.slowQuery past orvex_slow_query_ms): callers never log a
+--- statement themselves.
 ---@class OrvexAdapter
 ---@field driver OrvexDriver
 ---@field allowNonAtomicTransactions boolean
@@ -19,6 +22,9 @@ Adapter.__index = Adapter
 
 local RUN_REQUIRED = "[OrvexORM] this driver has no :run(sql, params, opts): implement it to return an "
     .. "OrvexResult ({ rows, affectedRows, insertId, ... }), or use OrvexDriver.new()"
+
+--- Statements slower than this many ms are logged (0: off, the default).
+local SLOW_QUERY_CONVAR = "orvex_slow_query_ms"
 
 local NON_ATOMIC_REFUSED = "[OrvexORM] this driver has no :transaction(), so a transaction cannot be atomic. "
     .. "Implement driver:transaction(queries), or accept partial commits explicitly with "
@@ -78,6 +84,42 @@ function Adapter.ensureServerVariant(adapter)
     if type(info) == "table" and info.dialect ~= nil and info.flavor ~= nil then adapter:useServer(info) end
 end
 
+-- ─── Slow query log ───────────────────────────────────────────────
+
+---@return integer
+local function slowQueryThreshold()
+    if type(GetConvarInt) ~= "function" then return 0 end
+    return GetConvarInt(SLOW_QUERY_CONVAR, 0)
+end
+
+--- Milliseconds of wall time on FXServer (GetGameTimer); CPU time elsewhere.
+---@return number
+local function nowMs()
+    if type(GetGameTimer) == "function" then return GetGameTimer() end
+    return os.clock() * 1000
+end
+
+--- Runs `fn(...)` and logs it when it reaches orvex_slow_query_ms, failed or not. The
+--- results, or the error, pass through unchanged.
+---@param sql string statement quoted in the log (an excerpt, never its params)
+---@param queries? integer statements of a transaction
+---@param fn function
+---@return any ...
+local function timed(sql, queries, fn, ...)
+    local threshold = slowQueryThreshold()
+    if threshold <= 0 then return fn(...) end
+    local startedAt = nowMs()
+    local outcome = table.pack(pcall(fn, ...))
+    local durationMs = nowMs() - startedAt
+    if durationMs >= threshold then
+        Logger.slowQuery(sql, durationMs, threshold, { failed = not outcome[1] or nil, queries = queries })
+    end
+    if not outcome[1] then error(outcome[2], 0) end
+    return table.unpack(outcome, 2, outcome.n)
+end
+
+-- ─── Statements ───────────────────────────────────────────────────
+
 --- Full result of one statement (OrvexDriver:run). A custom driver needs a :run() of
 --- its own; execute() and scalar() alone keep their 1.x shapes but give no OrvexResult.
 ---@param query string
@@ -87,7 +129,7 @@ end
 function Adapter:run(query, params, opts)
     Helpers.ensure(self.driver.run, RUN_REQUIRED)
     Logger.query(query, params)
-    return self.driver:run(query, params, opts)
+    return timed(query, nil, self.driver.run, self.driver, query, params, opts)
 end
 
 ---@param query string
@@ -95,7 +137,7 @@ end
 ---@return table[]
 function Adapter:execute(query, params)
     Logger.query(query, params)
-    return self.driver:execute(query, params)
+    return timed(query, nil, self.driver.execute, self.driver, query, params)
 end
 
 ---@param query string
@@ -103,7 +145,7 @@ end
 ---@return any
 function Adapter:scalar(query, params)
     Logger.query(query, params)
-    return self.driver:scalar(query, params)
+    return timed(query, nil, self.driver.scalar, self.driver, query, params)
 end
 
 --- Delegates to driver:transaction(). A driver without it is refused unless the
@@ -117,6 +159,15 @@ end
 ---@return string? cause the failing query index and driver error (OrvexDriver, non-atomic fallback)
 function Adapter:transaction(queries)
     for _, q in ipairs(queries) do Logger.query(q.query, q.values) end
+    local first = queries[1]
+    return timed(first and first.query or "", #queries, self._transaction, self, queries)
+end
+
+---@param queries OrvexTransactionQuery[]
+---@return boolean success
+---@return boolean partiallyCommitted
+---@return string? cause
+function Adapter:_transaction(queries)
     if self.driver.transaction then
         local success, partiallyCommitted, cause = self.driver:transaction(queries)
         return success, partiallyCommitted == true, cause

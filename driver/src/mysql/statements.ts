@@ -27,11 +27,34 @@ function needsReprepare(error: unknown): boolean {
   return error instanceof DriverError && error.details.dbCode === NEED_REPREPARE;
 }
 
+export type StatementCacheStats = { readonly hits: number; readonly misses: number };
+
+/**
+ * Lookups of the statement caches of every connection of a pool (stats().statements): the
+ * driver owns one and hands it to each connection, so the totals outlive the connections.
+ */
+export class StatementCounters {
+  private counts: StatementCacheStats = { hits: 0, misses: 0 };
+
+  record(hit: boolean): void {
+    this.counts = hit
+      ? { ...this.counts, hits: this.counts.hits + 1 }
+      : { ...this.counts, misses: this.counts.misses + 1 };
+  }
+
+  snapshot(): StatementCacheStats {
+    return this.counts;
+  }
+}
+
 export class StatementCache {
   private readonly cache: LruCache<string, PreparedStatement>;
   private toClose: readonly number[] = [];
 
-  constructor(size = DEFAULT_STATEMENT_CACHE_SIZE) {
+  constructor(
+    size = DEFAULT_STATEMENT_CACHE_SIZE,
+    private readonly counters?: StatementCounters,
+  ) {
     this.cache = new LruCache(size, (statement) => {
       this.toClose = [...this.toClose, statement.id];
     });
@@ -55,6 +78,7 @@ export class StatementCache {
    */
   private async statementFor(context: CommandContext, sql: string, signal: AbortSignal): Promise<PreparedStatement> {
     const cached = this.cache.get(sql);
+    this.counters?.record(cached !== undefined);
     if (cached !== undefined) return cached;
     signal.throwIfAborted();
     const statement = await prepare(context, sql);

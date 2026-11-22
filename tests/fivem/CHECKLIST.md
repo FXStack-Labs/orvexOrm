@@ -10,6 +10,7 @@ Ce dossier sert aux vérifications manuelles sur un vrai FXServer (plan 2.0, jal
 | `j4-consumer/` | `orvex-j4-consumer` | Critères J4 avec une vraie base, commande console `orvexj4` (section 8) |
 | `j5-consumer/` | `orvex-j5-consumer` | Critères J5 sur PostgreSQL, commande console `orvexj5` (section 9) |
 | `j6-consumer/` | `orvex-j6-consumer` | Couche Dialect sur une vraie base, commande console `orvexj6` (section 10) |
+| `j12-consumer/` | `orvex-j12-consumer` | Durcissement : requêtes lentes, `stats()`, journaux sans texte du serveur, commande console `orvexj12` (section 12) |
 | `spec/` | — | Tests des fonctions pures de la sonde et du pont (hors serveur) |
 
 ## 1. Prérequis
@@ -247,3 +248,62 @@ Résultats du 2026-11-22, après la revue J9 :
 | `stop orvexorm` pendant `orvexj9 hang` | `DRIVER_UNRESPONSIVE` au moment de l'arrêt (MySQL 8.4 et PostgreSQL 17) |
 | Base démarrée 30 s plus tard | prête après 31,2 s (PostgreSQL 17) et 44,3 s (MySQL 8.4, démarrage du conteneur compris), migration appliquée puis annulée |
 | Banc en local, 6 tours (MySQL 8.4) | orvexorm 32 367 ms, oxmysql 29 468 ms : rapport 1,098 ; tours bruités (10 s pour les deux pilotes au 2e tour). Banc avec latence simulée non rejoué |
+
+## 12. Jalon J12 : durcissement
+
+### 12.1 Requêtes lentes, `stats()` et journaux
+
+`orvex-j12-consumer` passe par `import.lua` et l'adapter par défaut. Dans `server.cfg` :
+
+```cfg
+set orvex_connection_string "mysql://orvex_sha2:sha2-secret@127.0.0.1:33084/orvex_test"
+set orvex_slow_query_ms 200
+ensure orvexorm
+ensure orvex-j12-consumer
+```
+
+Tapez `orvexj12` : les six lignes doivent finir en `OK`, puis `critère J12 : OK (6/6)`. La ressource capte le journal de l'ORM (`OrvexLogger.setSink`) et vérifie qu'une requête de 0,5 s est journalisée comme lente, avec un extrait du SQL et sans son paramètre, qu'une requête rapide ne l'est pas, qu'une transaction en échec (`UNIQUE_VIOLATION`) journalise son code sans `dbMessage` ni la valeur en double, et que `stats()` donne `latency` et, sur MySQL et MariaDB, `statements` (au moins 4 succès du cache sur 5 requêtes identiques ; `nil` sur PostgreSQL).
+
+### 12.2 Critères runtime de J4, rejoués
+
+Mêmes commandes qu'en section 11 (`orvex-j9-consumer`, avec `orvex-j4-consumer` pour `orvexlag`), dans un seul passage du serveur : `orvexlag start`, 10 s, `orvexlag stop` ; `orvexlag start`, `orvexj9 load`, `orvexlag stop` ; `orvexj9 conns` ; 20 fois `restart orvexorm` (2 s d'écart) ; `ensure orvex-j9-consumer`, `orvexj9 load`, `orvexj9 conns` ; `orvexj9 hang` puis `stop orvexorm` 4 s plus tard. Après `quit`, le nombre de connexions de l'utilisateur est relu sur la base (`information_schema.PROCESSLIST` ou `pg_stat_activity`). Pour la base démarrée après le serveur : `set orvex_j9_boot 1`, chaîne de connexion vers `127.0.0.1:33291`, un relais TCP vers la base ouvert 30 s après le lancement.
+
+### 12.3 Résultats du 2026-11-22
+
+FXServer 38435 Linux, Node 22.23.4, bases de `driver/tests/docker` (images épinglées par empreinte), `set orvex_slow_query_ms 200`.
+
+| Critère | MySQL 8.4.13 | PostgreSQL 17.10 | MariaDB 11.4.13 |
+|---|---|---|---|
+| `orvexj12` | 6/6 OK ; 506 ms journalisés, `statements` 5 succès, 3 échecs | 6/6 OK ; 506 ms journalisés, `statements` nil | 6/6 OK ; 506 ms journalisés, `statements` 5 succès, 3 échecs |
+| `orvexj9 load`, 10 threads × 1 000 lectures | 6,1 s, puis 5,3 s après les redémarrages ; 0 échec, pool `open=10 busy=0 waiting=0` | 5,5 s, puis 4,9 s ; 0 échec, pool `open=10 busy=0 waiting=0` | — |
+| Lag au repos, puis sous charge | repos p99 50,0 ms, max 50,1 ms ; charge p99 67,9 ms, max 87,4 ms | repos p99 50,1 ms, max 50,4 ms ; charge p99 62,1 ms, max 79,4 ms | — |
+| 20 `restart orvexorm` | 10 connexions avant, 10 après les redémarrages et un nouveau `load` | 10 avant, 10 après | — |
+| `stop orvexorm` pendant `orvexj9 hang` | `DRIVER_UNRESPONSIVE` au moment de l'arrêt (4 010 ms, arrêt tapé à 4 s) ; la ligne « slow query » de l'appel porte `failed` | idem (4 012 ms) | — |
+| Connexions après `quit` | 1 aussitôt (le `SLEEP(30)` interrompu court encore sur le serveur), 0 vingt secondes plus tard | 1 aussitôt (`pg_sleep(30)`), 0 ensuite | — |
+| Base ouverte 30 s après le serveur | `ORM.ready()` après 34,9 s, migration appliquée puis annulée | après 33,1 s, migration appliquée puis annulée | — |
+
+Le critère J4 « lag p99 < 5 ms » reste ouvert, comme en section 8 : sous FXServer, la mesure inclut le tick du serveur et le travail Lua des dix threads (+18 ms au p99 sur MySQL 8.4, +12 ms sur PostgreSQL 17 ce jour-là, contre +9 et +12 ms en section 11). Le max reste sous 50 ms au-delà du tick.
+
+### 12.4 Hors FXServer : redémarrage de la base sous charge
+
+`bun run test:recovery` (dans `driver/`) redémarre MariaDB 11.4 puis PostgreSQL 17 (`docker compose restart`) pendant que huit boucles interrogent un pilote de quatre connexions. Résultat du 2026-11-22 : aucune erreur avant ; pendant le redémarrage, MariaDB 11.4 répond 0 `CONNECTION_LOST` et environ 2 950 `CONNECT_FAILED` (disjoncteur ouvert, échec immédiat), PostgreSQL 17 un seul `CONNECTION_LOST` et environ 2 990 `CONNECT_FAILED` ; la première requête passe dès que le conteneur est sain, sans redémarrer le pilote, puis aucune erreur. Deux lignes de journal par base (« database connection failed … », « database connection restored »), sans mot de passe ni paramètre.
+
+### 12.5 Banc Lua (`tests/benchmark.lua`)
+
+oxmysql n'est pas comparé ici (le banc FXServer de la section 8 le fait). `tests/benchmark.lua` mesure le coût côté Lua avec une base simulée : il a été lancé en alternance sur le tag `v1.3.0` et sur l'arbre J12, cinq passages chacun, même machine (Lua 5.4 en conteneur). Meilleur temps par opération, en ms :
+
+| Opération | 1.3.0 | 2.0 (J12) | Rapport |
+|---|---|---|---|
+| `Model.find` (1 where) | 0,0078 | 0,0180 | ×2,31 |
+| `Model.create` (3 champs) | 0,0065 | 0,0166 | ×2,55 |
+| `Model.update` (classe, 1 champ) | 0,0060 | 0,0180 | ×3,00 |
+| `Model.delete` (1 where) | 0,0042 | 0,0125 | ×2,98 |
+| `Model.upsert` (3 champs) | 0,0061 | 0,0200 | ×3,28 |
+| `Model.findAll` (10 lignes) | 0,0209 | 0,0351 | ×1,68 |
+| `Model.findAll` (1 000 lignes) | 1,3469 | 1,3772 | ×1,02 |
+| `findAll` 1 000 lignes + `include` hasMany | 3,5727 | 5,2076 | ×1,46 |
+| `Model.find` (cache) | 0,0060 | 0,0110 | ×1,83 |
+| Transaction (2 opérations) | 0,0153 | 0,0647 | ×4,23 |
+| Builder complexe (3 where, join, tri, limit) | 0,0133 | 0,0269 | ×2,02 |
+
+Le nombre d'allers-retours par opération est identique. Avant les deux corrections de J12 (colonnes nommées comme une méthode, binaires), `findAll` de 1 000 lignes était à ×1,21 et avec `include` à ×1,82. Le surcoût restant par requête (environ 0,01 ms : enveloppe du pont, contrôle des paramètres, lexer qui trouve les tables écrites pour le cache, dialecte) reste petit devant un aller-retour réel (0,3 à 1 ms en local, section 8), mais c'est la référence 2.0 à surveiller.

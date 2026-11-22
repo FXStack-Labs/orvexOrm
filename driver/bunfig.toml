@@ -1,0 +1,11 @@
+# driver/bunfig.toml
+# Coverage of `bun run test:coverage` (plan 2.0, J12: at least 80 % of src/). Bun checks
+# the threshold file by file, so it is stricter than the plan: every file of src/ keeps 80 %
+# of its lines. Functions stay at 60 % per file: a file of three functions counts one
+# anonymous callback Bun never reports as run (postgres/auth/one-at-a-time.ts).
+[test]
+coverageSkipTestFiles = true
+coveragePathIgnorePatterns = ["tests/**", "tooling/**", "build.ts"]
+coverageThreshold = { lines = 0.8, functions = 0.6 }
+coverageReporter = ["text", "lcov"]
+coverageDir = "coverage"

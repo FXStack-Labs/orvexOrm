@@ -3514,10 +3514,22 @@ function needsReprepare(error) {
   return error instanceof DriverError && error.details.dbCode === NEED_REPREPARE;
 }
 
+class StatementCounters {
+  counts = { hits: 0, misses: 0 };
+  record(hit) {
+    this.counts = hit ? { ...this.counts, hits: this.counts.hits + 1 } : { ...this.counts, misses: this.counts.misses + 1 };
+  }
+  snapshot() {
+    return this.counts;
+  }
+}
+
 class StatementCache {
+  counters;
   cache;
   toClose = [];
-  constructor(size = DEFAULT_STATEMENT_CACHE_SIZE) {
+  constructor(size = DEFAULT_STATEMENT_CACHE_SIZE, counters) {
+    this.counters = counters;
     this.cache = new LruCache(size, (statement) => {
       this.toClose = [...this.toClose, statement.id];
     });
@@ -3534,6 +3546,7 @@ class StatementCache {
   }
   async statementFor(context, sql, signal) {
     const cached = this.cache.get(sql);
+    this.counters?.record(cached !== undefined);
     if (cached !== undefined)
       return cached;
     signal.throwIfAborted();
@@ -3601,7 +3614,7 @@ class MysqlConnection {
     this.authMethod = established.authMethod;
     const results = options.results ?? defaultResults();
     this.context = { channel: this.channel, settings: { timezone: results.timezone }, limits: results };
-    this.statements = new StatementCache(options.statementCacheSize);
+    this.statements = new StatementCache(options.statementCacheSize, options.statementCounters);
     this.cycle = new CommandCycle({
       healthy: () => this.channel.isOpen,
       teardown: () => {
@@ -3738,11 +3751,11 @@ var ISOLATION_SQL = {
   "REPEATABLE READ": "SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ",
   SERIALIZABLE: "SET SESSION TRANSACTION ISOLATION LEVEL SERIALIZABLE"
 };
-function mysqlOpeners(config, resourceDir) {
+function mysqlOpeners(config, resourceDir, counters) {
   const ca = lazyRootCert(resourceDir, config.tls);
   const plain = async (signal) => connectMysql(mysqlConnectParams(config, await ca()), signal);
   const pooled = async (signal) => {
-    const connection = await plain(signal);
+    const connection = await connectMysql({ ...mysqlConnectParams(config, await ca()), statementCounters: counters }, signal);
     const stop = () => connection.destroy();
     signal?.addEventListener("abort", stop, { once: true });
     try {
@@ -3760,14 +3773,20 @@ function mysqlOpeners(config, resourceDir) {
 
 // src/observe.ts
 class Observer {
+  now;
   counts = { queries: 0, batches: 0, pings: 0, sessions: 0, failures: 0 };
   errors = new Map;
   resources = new Map;
+  timing = { count: 0, totalMs: 0, maxMs: 0 };
+  constructor(now = () => performance.now()) {
+    this.now = now;
+  }
   async track(kind, owner, run) {
     if (kind !== null)
       this.counts = { ...this.counts, [kind]: this.counts[kind] + 1 };
     if (owner !== null)
       this.resources.set(owner, (this.resources.get(owner) ?? 0) + 1);
+    const startedAt = this.now();
     try {
       return await run();
     } catch (error) {
@@ -3775,7 +3794,17 @@ class Observer {
       this.counts = { ...this.counts, failures: this.counts.failures + 1 };
       this.errors.set(code, (this.errors.get(code) ?? 0) + 1);
       throw error;
+    } finally {
+      this.recordTiming(this.now() - startedAt);
     }
+  }
+  recordTiming(elapsedMs) {
+    const { count, totalMs, maxMs } = this.timing;
+    this.timing = { count: count + 1, totalMs: totalMs + elapsedMs, maxMs: Math.max(maxMs, elapsedMs) };
+  }
+  latency() {
+    const { count, totalMs, maxMs } = this.timing;
+    return { count, totalMs: Math.round(totalMs), maxMs: Math.round(maxMs) };
   }
   counters() {
     return { ...this.counts };
@@ -6143,11 +6172,11 @@ var DRIVER_VERSION = "2.0.0-dev";
 // src/driver.ts
 var POOL_RESERVE = 2;
 var LARGE_RESULT_ROWS = 1e4;
-function openersFor(config, resourceDir) {
+function openersFor(config, resourceDir, counters) {
   if (config.connection.dialect === "postgres") {
     return { open: postgresOpener(config, resourceDir), canceller: null };
   }
-  const mysql = mysqlOpeners(config, resourceDir);
+  const mysql = mysqlOpeners(config, resourceDir, counters);
   return { open: mysql.pooled, canceller: new KillSwitch(mysql.plain) };
 }
 
@@ -6159,6 +6188,7 @@ class Driver {
   sessions = null;
   failure = null;
   observer = new Observer;
+  statementCounters = new StatementCounters;
   warnedOwners = new Set;
   server = null;
   stopped = false;
@@ -6169,7 +6199,7 @@ class Driver {
       this.failure = config.error;
       return;
     }
-    const openers = deps.connector === undefined ? openersFor(config.config, deps.resourceDir ?? ".") : null;
+    const openers = deps.connector === undefined ? openersFor(config.config, deps.resourceDir ?? ".", this.statementCounters) : null;
     const open4 = deps.connector ?? openers?.open;
     this.canceller = deps.canceller ?? openers?.canceller ?? null;
     this.pool = this.createPool(config.config, open4);
@@ -6301,8 +6331,13 @@ class Driver {
       sessions: this.sessions?.stats() ?? { open: 0, pinned: 0, waiting: 0, byResource: {} },
       counters: this.observer.counters(),
       errors: this.observer.errorsByCode(),
-      resources: this.observer.callsByResource()
+      resources: this.observer.callsByResource(),
+      latency: this.observer.latency(),
+      statements: this.usesStatementCache() ? this.statementCounters.snapshot() : null
     };
+  }
+  usesStatementCache() {
+    return this.config.ok && this.config.config.connection.dialect === "mysql";
   }
   shutdown() {
     this.stopped = true;

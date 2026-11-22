@@ -51,3 +51,6 @@ docs/.dockerignore
 # Local publishing drafts
 POST_CFX.md
 tests/.sql_corpus.jsonl
+
+# Driver coverage reports (bun run test:coverage)
+driver/coverage/

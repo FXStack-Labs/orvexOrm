@@ -1,0 +1,38 @@
+name: Driver nightly
+
+# Fuzz lourd du pilote (plan 2.0, J12) : 1 million d'entrees par parseur, contre
+# 50 000 dans driver.yml. Jamais sur une PR : uniquement planifie ou lance a la main.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Parser fuzz, 1 000 000 inputs per parser
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: driver
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: bun ci
+
+      - name: Parser fuzz
+        env:
+          ORVEX_FUZZ_RUNS: '1000000'
+        run: bun test tests/unit/fuzz

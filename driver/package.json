@@ -10,9 +10,12 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "test": "bun test tests/unit",
+    "test:coverage": "bun test tests/unit --coverage",
     "test:integration": "bun test tests/integration",
     "test:conformance": "bun test tests/conformance",
-    "test:node22": "sh tests/docker/node22-smoke.sh"
+    "test:recovery": "bun test tests/recovery",
+    "test:node22": "sh tests/docker/node22-smoke.sh",
+    "test:smoke": "sh tests/smoke/bundle-smoke.sh"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.7",

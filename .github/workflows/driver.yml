@@ -2,7 +2,8 @@ name: Driver
 
 # Pilote TypeScript (driver/) et son bundle commite (dist/orvex-driver.js,
 # ADR 0005). fxmanifest.lua declenche aussi ce workflow : le build y lit la
-# version, donc un changement de version change le bundle.
+# version, donc un changement de version change le bundle. Le coeur Lua aussi :
+# son SQL est rejoue sur les vrais serveurs (corpus, plan 2.0 §6.3).
 on:
   push:
     branches: ['**']
@@ -10,14 +11,22 @@ on:
       - 'driver/**'
       - 'dist/**'
       - 'fxmanifest.lua'
-      - 'tests/fivem/**'
+      - 'tests/**'
+      - 'core/**'
+      - 'database/**'
+      - 'utils/**'
+      - 'lib/**'
       - '.github/workflows/driver.yml'
   pull_request:
     paths:
       - 'driver/**'
       - 'dist/**'
       - 'fxmanifest.lua'
-      - 'tests/fivem/**'
+      - 'tests/**'
+      - 'core/**'
+      - 'database/**'
+      - 'utils/**'
+      - 'lib/**'
       - '.github/workflows/driver.yml'
   workflow_call:
     inputs:
@@ -60,8 +69,19 @@ jobs:
       - name: Lint (Biome)
         run: bun run lint
 
-      - name: Unit tests
-        run: bun run test
+      # Unit tests, parser fuzz included (50 000 inputs per parser, plan 2.0 J12), with the
+      # coverage threshold of bunfig.toml (80 % of the lines of every file of src/).
+      - name: Unit tests and coverage
+        run: bun run test:coverage
+
+      - name: Upload the coverage report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: driver-coverage
+          path: driver/coverage/lcov.info
+          if-no-files-found: ignore
+          retention-days: 14
 
       # Helpers of the spike S1 resources (tests/fivem/), run with the driver toolchain.
       - name: Spike S1 helpers (tests and Biome)
@@ -115,11 +135,53 @@ jobs:
             exit 1
           fi
 
+  # The committed bundle under Node 22, FXServer's runtime, on Linux and on Windows (txAdmin
+  # hosts): every export registered, envelopes without a database, no handle left after the
+  # stop. Node only runs the check; Bun bundles it.
+  node22-smoke:
+    name: Node 22 smoke test of the bundle (${{ matrix.os }})
+    if: inputs.called || github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: driver
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      # Same Node version as the node:22 image of the Docker smoke test.
+      - name: Setup Node 22 (runtime only, no npm)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.23.1
+          package-manager-cache: false
+
+      - name: Bundle smoke test
+        env:
+          ORVEX_SMOKE_RUNTIME: node
+        run: bun run test:smoke
+
+  # One runner holds the seven servers: the conformance suite compares them with each other,
+  # and the containers need the CA generated in the job and TLS flags on their command line,
+  # which GitHub service containers cannot take. Images are pinned by digest in compose.yml.
   integration-mysql:
     name: MySQL / MariaDB / PostgreSQL integration and conformance (Docker, TLS)
     if: inputs.called || github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: driver
@@ -154,6 +216,24 @@ jobs:
       # FXServer runs the driver on Node 22: the same connection code, bundled, under node:22.
       - name: Node 22 smoke test
         run: bun run test:node22
+
+      # Plan 2.0 §6.3: the SQL every Lua suite makes the core send, replayed on every server
+      # of its dialect in a transaction rolled back.
+      - name: Setup Lua (SQL corpus of the Lua suites)
+        uses: leafo/gh-actions-lua@32909a2dea0a48c433aec79e7fcd31b4cd55800f # v13.1.0
+        with:
+          luaVersion: '5.4'
+
+      - name: Replay the Lua SQL corpus on the real servers
+        run: |
+          set -euo pipefail
+          (cd .. && lua tests/tools/sql_corpus.lua)
+          ORVEX_SQL_CORPUS=../tests/.sql_corpus.jsonl bun test tests/integration/corpus.test.ts
+
+      # Restarts MariaDB 11.4 and PostgreSQL 17 under load: bounded CONNECTION_LOST, then the
+      # same driver queries again. Last, since it restarts containers.
+      - name: Recovery after a database restart
+        run: bun run test:recovery
 
       - name: Stop the test databases
         if: always()

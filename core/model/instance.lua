@@ -362,22 +362,22 @@ end
 
 -- ─── Classes ───────────────────────────────────────────────────────
 
---- Method names, listed once: a row's columns are checked against them.
----@type string[]
-local METHOD_NAMES = Helpers.sortedKeys(Instance)
+--- Method names, as a set: a row's columns are checked against them.
+---@type table<string, true>
+local METHOD_NAMES = {}
+for _, name in ipairs(Helpers.sortedKeys(Instance)) do METHOD_NAMES[name] = true end
 
---- Moves the columns named like a method out of a raw row.
+--- Moves the columns named like a method out of a raw row (no metatable yet). Walks its few
+--- columns, not the dozens of methods (J12 benchmark); clearing a field during next() is allowed.
 ---@param row table<string, any>
 ---@return table<string, any>|nil
 local function takeMethodColumns(row)
     local taken
-    for i = 1, #METHOD_NAMES do
-        local name = METHOD_NAMES[i]
-        local value = rawget(row, name)
-        if value ~= nil then
+    for name, value in next, row do
+        if METHOD_NAMES[name] then
             taken = taken or {}
             taken[name] = value
-            rawset(row, name, nil)
+            row[name] = nil
         end
     end
     return taken

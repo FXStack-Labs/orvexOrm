@@ -247,6 +247,23 @@ describe("TLS negotiation", () => {
     expect(error.code).toBe("PROTOCOL_ERROR");
   });
 
+  test("a server that closes instead of answering the SSLRequest is CONNECT_FAILED", async () => {
+    const port = await serve(async (client) => {
+      await client.readUntyped();
+      client.close();
+    });
+    const error = await failure(connectPostgres(pgParams(port, { tls: LOCAL_REQUIRE })));
+    expect(error.code).toBe("CONNECT_FAILED");
+  });
+
+  test("an answer other than S or N is a PROTOCOL_ERROR", async () => {
+    const port = await serve(async (client) => {
+      client.sendRaw(Buffer.from("X"));
+    });
+    const error = await failure(connectPostgres(pgParams(port, { tls: LOCAL_REQUIRE })));
+    expect(error.code).toBe("PROTOCOL_ERROR");
+  });
+
   test("the first message is the SSLRequest when TLS is required", async () => {
     let first: Buffer = Buffer.alloc(0);
     const port = await serve(async (client) => {

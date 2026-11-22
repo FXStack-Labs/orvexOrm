@@ -99,13 +99,14 @@ end
 
 -- ─── Rows ─────────────────────────────────────────────────────────
 
---- Copy-on-write: a row without binary value is returned as is.
+--- Copy-on-write: a row without binary value is returned as is. Only a table can be a
+--- binary value: the type test first spares a call per column (J12 benchmark).
 ---@param row table
 ---@return table
 local function decodeRow(row)
     local decoded
     for key, value in pairs(row) do
-        if BoundValues.isWireBinary(value) then
+        if type(value) == "table" and BoundValues.isWireBinary(value) then
             decoded = decoded or {}
             decoded[key] = Result.base64Decode(value[BINARY_KEY])
         end

@@ -26,6 +26,7 @@ import {
   type ServerGreeting,
 } from "./handshake";
 import type { ResultLimits } from "./result-set";
+import type { StatementCounters } from "./statements";
 import type { DecodeSettings } from "./values";
 
 export type MysqlConnectParams = {
@@ -47,6 +48,8 @@ export type MysqlConnectParams = {
   readonly results?: ResultSettings | undefined;
   /** Prepared statements kept per connection (64 by default). */
   readonly statementCacheSize?: number | undefined;
+  /** Shared hit and miss counters of the statement caches (stats()). */
+  readonly statementCounters?: StatementCounters | undefined;
   /** How long a timed-out query may take to stop after KILL QUERY before the socket is destroyed. */
   readonly cancelGraceMs?: number | undefined;
 };

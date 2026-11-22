@@ -10,6 +10,25 @@ version mineure avec des changements cassants, fait exception.
 
 ### Ajouts
 
+- **Journal des requêtes lentes.** La convar `orvex_slow_query_ms` (désactivée par défaut, `0`)
+  fait journaliser en avertissement toute requête qui dure au moins ce nombre de millisecondes :
+  les 80 premiers caractères du SQL, espaces regroupés, la durée et le seuil, jamais les
+  paramètres. Une requête en échec est journalisée aussi (`failed`), une transaction avec sa
+  première requête et leur nombre. Le contrôle se fait dans l'adaptateur, donc il couvre les
+  modèles, le SQL brut, les transactions et les sessions interactives.
+- **`stats()` du pilote complet.** En plus du pool, des sessions, des compteurs et des erreurs
+  par code, `exports.orvexorm:stats()` donne `latency` (nombre d'appels, durée totale et
+  maximale, attente du pool comprise) et, sur MySQL et MariaDB, `statements` (succès et échecs
+  du cache des requêtes préparées, tous pools confondus ; `nil` sur PostgreSQL, qui n'en garde
+  pas).
+- **CI du pilote complète.** Couverture des tests unitaires (80 % des lignes de chaque fichier de
+  `driver/src`, rapport `lcov` en artefact), fuzz des parseurs (trames, paquets et lignes MySQL,
+  messages et lignes PostgreSQL, chaînes de connexion : 50 000 entrées par parseur à chaque
+  passage, 1 million chaque nuit dans `driver-nightly.yml`), test du bundle sous Node 22 sur
+  Linux et Windows sans base, rejeu du SQL des suites Lua sur les six serveurs, redémarrage
+  d'une base MariaDB puis PostgreSQL sous charge, recherche du mot de passe et des paramètres
+  dans tous les journaux. Les images Docker des bases de test sont épinglées par empreinte.
+
 - **Studio sur MySQL, MariaDB et PostgreSQL.** `orvexstudio` démarre sur les trois bases (il
   refusait PostgreSQL depuis la bascule). Tables et colonnes sont lues par l'introspection du
   dialecte (nom de table lié), les identifiants passent par la liste blanche `^[%w_]+$` puis par
@@ -464,6 +483,15 @@ version mineure avec des changements cassants, fait exception.
   may still be written` : la migration n'est pas lancée.
 
 ### Corrections
+
+- **Aucun texte du serveur dans les journaux.** Le journal de l'ORM retire tout champ `dbMessage`
+  (le texte brut de la base, qui peut contenir les valeurs d'une ligne) des contextes qu'il
+  écrit, même quand une erreur entière y est passée ; le code, `sqlState` et la contrainte
+  restent. L'erreur reçue par l'appelant garde son `dbMessage`.
+- **Lecture des lignes plus rapide côté Lua.** La recherche des colonnes qui portent le nom d'une
+  méthode d'instance parcourt les colonnes de la ligne et non plus toutes les méthodes, et seules
+  les valeurs de type table sont examinées comme binaires : `findAll` de 1 000 lignes revient au
+  temps de la 1.3.0 dans `tests/benchmark.lua`.
 
 - **Studio : écritures refusées dans FXServer.** FXServer passe `req.setDataHandler` sous forme de
   référence de fonction (une table appelable), que le Studio prenait pour une absence de corps :

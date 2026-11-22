@@ -4,6 +4,7 @@
 # the static bridge addresses (10.213.84.0/24) are the "remote" hosts, covered by the test certificate.
 # MySQL 8.4 also has an address on a second bridge (10.213.85.0/24) that the certificate does
 # not name: verify-full must refuse it, verify-ca must accept it.
+# Images are pinned by digest (plan 2.0 §6.4): a moved tag never changes the servers under test.
 name: orvex-driver-it
 
 x-mariadb-env: &mariadb-env
@@ -65,7 +66,7 @@ services:
   # MySQL 8.0 with its defaults: mysql_native_password still enabled, caching_sha2_password
   # the default plugin.
   mysql80:
-    image: mysql:8.0
+    image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
     command:
       - --ssl-ca=/etc/orvex-certs/ca.pem
       - --ssl-cert=/etc/orvex-certs/server-cert.pem
@@ -86,7 +87,7 @@ services:
   # --mysql-native-password=ON only serves the orvex_native user (AuthSwitch tests); the
   # TLS matrix runs with the default caching_sha2_password user.
   mysql84:
-    image: mysql:8.4
+    image: mysql:8.4@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902
     command:
       - --mysql-native-password=ON
       - --ssl-ca=/etc/orvex-certs/ca.pem
@@ -110,7 +111,7 @@ services:
     healthcheck: *healthcheck-mysql
 
   mariadb104:
-    image: mariadb:10.4
+    image: mariadb:10.4@sha256:22edfe1c78349f8cae88bbb5c2873b7e6c515be767c91c691308ce57445806f3
     environment: *mariadb-env
     ports:
       - "127.0.0.1:33104:3306"
@@ -124,7 +125,7 @@ services:
     healthcheck: *healthcheck-mariadb
 
   mariadb114:
-    image: mariadb:11.4
+    image: mariadb:11.4@sha256:a8992b5e5404d11e03c54a31d0c1bdea3fd116d283aa6d1a627551f29045309b
     environment: *mariadb-env
     ports:
       - "127.0.0.1:33114:3306"
@@ -139,7 +140,7 @@ services:
 
   # Without TLS: a remote host must get TLS_UNAVAILABLE, a local one connects in clear text.
   mariadb114-notls:
-    image: mariadb:11.4
+    image: mariadb:11.4@sha256:a8992b5e5404d11e03c54a31d0c1bdea3fd116d283aa6d1a627551f29045309b
     command: ["--skip-ssl"]
     environment: *mariadb-env
     ports:
@@ -156,7 +157,7 @@ services:
   # pg_hba.conf: SCRAM-SHA-256 or md5 depending on how each password is stored, a cleartext
   # user, a TLS-only user.
   postgres14:
-    image: postgres:14
+    image: postgres:14@sha256:c0e9c0e9bac7e4c1834b698217a03ee5c708de30d313c84a506972de0e24b059
     entrypoint: *postgres-entrypoint
     environment: *postgres-env
     ports:
@@ -168,7 +169,7 @@ services:
     healthcheck: *healthcheck-postgres
 
   postgres17:
-    image: postgres:17
+    image: postgres:17@sha256:a426e44bac0b759c95894d68e1a0ac03ecc20b619f498a91aae373bf06d8508d
     entrypoint: *postgres-entrypoint
     environment: *postgres-env
     ports:
