@@ -194,7 +194,9 @@ local notes, notesStatus = run(("sh scripts/release-notes.sh '%s'"):format(tostr
 T.eq(notesStatus, 0, "release-notes.sh succeeds for the manifest version")
 T.match(notes, "^## OrvexORM v" .. tostring(version):gsub("%p", "%%%0") .. "\n", "the notes start with the version title")
 T.check(notes:find("set orvex_connection_string", 1, true) ~= nil, "the notes tell to set orvex_connection_string")
-T.check(notes:find("setr", 1, true) ~= nil, "the notes warn against setr")
+local installBlock = notes:match("^(.-)\n## Changements\n") or ""
+T.check(installBlock:find("jamais `setr` ni `sets`", 1, true) ~= nil,
+    "the install steps, before ## Changements, warn: jamais `setr` ni `sets`")
 T.check(notes:find("12913", 1, true) ~= nil, "the notes name the FXServer 12913 requirement")
 T.check(notes:find("ensure orvexorm", 1, true) ~= nil, "the notes end the install with ensure orvexorm")
 local body = (sectionBody(changelog, tostring(version)) or ""):gsub("^\n## [^\n]*\n", "")
@@ -203,18 +205,47 @@ T.check(notes:find(firstEntry, 1, true) ~= nil, "the notes carry the CHANGELOG s
 T.check(not notes:find("\n## %[") , "the notes stop before the next CHANGELOG section")
 local _, unknownStatus = run("sh scripts/release-notes.sh 0.0.0-none")
 T.check(unknownStatus ~= 0, "release-notes.sh fails for a version without CHANGELOG section")
+--- awk -v expands backslash escapes: "\\062" is the octal escape of "2", so without its own check
+--- the script would publish the notes of 2.x under a forged title. It rejects any version
+--- outside the release.yml rule with status 2, before reading the CHANGELOG.
+for _, bad in ipairs({ "\\062" .. tostring(version):sub(2), "2.0.0-<b>", "2.0", "2.0.0\\n## [1.3.0]" }) do
+    local _, badStatus = run(("sh scripts/release-notes.sh '%s'"):format(bad))
+    T.eq(badStatus, 2, ("release-notes.sh rejects the version %s (status 2)"):format(bad))
+end
 
 T.section("LuaLS globals (A-24)")
 
 local luacheckrc = readFile(".luacheckrc")
 local luarc = readFile(".luarc.json")
 local fivemList = luacheckrc:match("local fivemGlobals = (%b{})") or ""
-local missingInLuarc = {}
+local MIN_FIVEM_GLOBALS = 10
+local missingInLuarc, fivemNames = {}, 0
 for name in fivemList:gmatch('"([%w_]+)"') do
+    fivemNames = fivemNames + 1
     if not luarc:find('"' .. name .. '"', 1, true) then missingInLuarc[#missingInLuarc + 1] = name end
 end
-T.check(#fivemList > 2, ".luacheckrc declares the FiveM globals")
+T.check(fivemNames >= MIN_FIVEM_GLOBALS,
+    ("the check compares the FiveM globals of .luacheckrc (%d names read, %d expected at least)")
+        :format(fivemNames, MIN_FIVEM_GLOBALS))
 T.eq(table.concat(missingInLuarc, ", "), "", "every FiveM global of .luacheckrc is declared in .luarc.json")
+
+T.section("luacheck toolchain (G5)")
+
+--- CI and the local image (scripts/luacheck/Dockerfile) install the same three rocks from
+--- files checked against one hash list, never from an unverified registry lookup.
+local ROCKS_SUMS = "scripts/luacheck/rocks.sha256"
+local rockSums = fileExists(ROCKS_SUMS) and readFile(ROCKS_SUMS) or ""
+local _, pinnedRocks = rockSums:gsub("%x+  [%w%.%-]+%.src%.rock\n", "")
+T.eq(pinnedRocks, 3, ROCKS_SUMS .. " pins argparse, luafilesystem and luacheck")
+local dockerfile = readFile("scripts/luacheck/Dockerfile")
+T.check(testWorkflow:find('SUMS="$GITHUB_WORKSPACE/' .. ROCKS_SUMS .. '"', 1, true) ~= nil
+    and testWorkflow:find('sha256sum -c "$SUMS"', 1, true) ~= nil, "test.yml checks the rocks against " .. ROCKS_SUMS)
+T.check(not testWorkflow:find("<<'SUMS'", 1, true), "test.yml keeps no second copy of the rock hashes")
+T.check(dockerfile:find("sha256sum -c rocks.sha256", 1, true) ~= nil, "the luacheck image checks the rocks against the same list")
+T.check(not dockerfile:find("luarocks install luacheck", 1, true) and dockerfile:find("--deps-mode=none", 1, true) ~= nil,
+    "the luacheck image installs the verified files only (--deps-mode=none)")
+local luacheckScript = readFile("scripts/luacheck.sh")
+T.check(luacheckScript:find("sha256sum", 1, true) ~= nil, "scripts/luacheck.sh tags the image with a hash of its build files")
 
 T.section("handover (A-23, A-29)")
 

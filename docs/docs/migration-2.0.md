@@ -169,9 +169,16 @@ Le code de tes ressources écrit pour la 2.0 ne tourne pas tel quel sur la 1.3.0
 
 - **API absentes de la 1.3.0** : `OrvexORM.ready()`, `OrvexORM.interactive()` et `tx:model`, `Builder:lockForUpdate()`, `OrvexORM.binary()`, `OrvexORM.dialect()`, `OrvexORM.serverInfo()`, `OrvexORM.getAdapter()`, `OrvexDriver.errorCode()`, le type de champ `exact_string`, `t:binary()`, `schema:raw({ mysql = …, postgres = … })` et `transaction = false` sur une migration. Le code qui s'en sert échoue en 1.3.0.
 - **Erreurs** : la 2.0 lève une erreur avec un `code` stable là où la 1.x renvoyait souvent `nil`. Un `pcall` qui lit `err.code` ne trouve plus de code.
-- **Valeurs lues** : les BLOB, `DECIMAL` et grands `BIGINT` reviennent sous la forme du connecteur 1.x (tableau d'octets, nombres), plus en chaîne.
+- **Valeurs lues** : les BLOB, `DECIMAL` et grands `BIGINT` reviennent sous la forme du connecteur 1.x (tableau d'octets, nombres), plus en chaîne. Les dates d'un modèle reviennent en millisecondes, plus en chaîne `"AAAA-MM-JJ HH:MM:SS"`.
 - **`update` et `delete`** comptent de nouveau les lignes modifiées (selon le connecteur) et non les lignes trouvées.
 - **Configuration** : la 1.3.0 ne lit pas `orvex_connection_string` ni les autres convars `orvex_*`. Elle passe par le connecteur 1.x et sa `mysql_connection_string`.
+- **TLS** : avec une base distante, la 1.3.0 n'impose plus TLS. C'est le connecteur 1.x qui décide, et une `mysql_connection_string` sans option SSL se connecte en clair ou sans vérifier le certificat. Active TLS dans la chaîne du connecteur, avec la vérification du certificat, avant de redescendre.
+- **Sécurité** : la 1.3.0 ne reçoit plus de correctifs de sécurité. Ceux de la 2.0 ne lui seront pas reportés, en particulier :
+  - le masquage des mots de passe du journal, à coût quadratique : une valeur envoyée par un client et reprise dans une erreur journalisée peut bloquer le thread Lua plusieurs secondes ;
+  - la détection des tables du cache, faite sur toute la clé (paramètres compris) avec un motif quadratique : une valeur choisie coûte des secondes de CPU à chaque recherche quand le cache est actif ;
+  - le cache global partagé entre adaptateurs : deux modèles du même nom sur deux bases peuvent recevoir les lignes l'un de l'autre.
+
+  Le détail est dans la [section Sécurité de la 2.0.0-rc.1](https://github.com/slayercode1/orvexOrm/blob/main/CHANGELOG.md#s%C3%A9curit%C3%A9) du CHANGELOG. Garde ce retour aussi court que possible.
 
 ### Les données et `orvex_migrations`
 

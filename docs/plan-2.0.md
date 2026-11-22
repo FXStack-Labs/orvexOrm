@@ -16,7 +16,7 @@ Registre unique des points ouverts ou tranchés depuis J4 (revue ARGUS A-12). Il
 | # | Point | Jalon | Bloquant pour 2.0.0 | Décision | Date |
 |---|---|---|---|---|---|
 | 1 | Commit que désigne `2.0.0-rc.1` : la recette rc.1 a tourné sur `3d7c299`, les correctifs ARGUS sont venus après, sous `[Non publié]` (A-11) | J14 | Oui | Tranché : la rc.1, ni taguée ni publiée, prend tout le contenu de `[Non publié]` (CHANGELOG fusionné, `[Non publié]` vide) et se tague sur le commit de fin des corrections ARGUS, après `ORVEX_RELEASE_TAG=v2.0.0-rc.1 lua tests/test_release.lua` vert sur ce commit. Ne jamais taguer `3d7c299` ni `ed85a74`. La recette FXServer est à rejouer sur ce commit (`tests/fivem/CHECKLIST.md`, section 13) | 2026-11-22 |
-| 2 | Docs publiées pendant la bêta : la 2.0 sous l'étiquette « 1.3.0 » (A-06) | J14 | Oui | Tranché : docs versionnées. La doc courante est « 2.0 (préversion) », la 1.3.0 est figée sous `/docs/1.3.0/` (FR et EN), un bandeau y renvoie, et `docs-check` refuse oxmysql et mysql-async hors du guide de migration et de la 1.3.0 | 2026-11-22 |
+| 2 | Docs publiées pendant la bêta : la 2.0 sous l'étiquette « 1.3.0 » (A-06) | J14 | Oui | Tranché : docs versionnées. La doc courante est « 2.0 (préversion) », la 1.3.0 est figée sous `/docs/1.3.0/` (FR et EN), un bandeau y renvoie, et `docs-check` refuse oxmysql et mysql-async hors du guide de migration et de la 1.3.0. Revue G5 : la 1.3.0 garde le bandeau « non maintenue » (elle ne reçoit plus de correctifs de sécurité) et sort des moteurs de recherche (`noindex`) ; politique complète, y compris après la 2.0.0, dans l'[ADR 0012](adr/0012-versions-de-la-doc.md) | 2026-11-22 |
 | 3 | `ORM.getAdapter()` ou `ORM.dialectInfo()` en lecture seule | J11 | Oui (API publique) | Tranché : `ORM.getAdapter()` reste, pas de `dialectInfo` ([ADR 0011](adr/0011-api-getadapter.md)) | 2026-11-22 |
 | 4 | Critère « lag de l'event loop p99 < 5 ms, max < 50 ms » : mesuré à 59 à 62 ms, il mesure le tick du serveur et les threads Lua (§3.7, J4, J9, section 12.3 de la checklist) | J4 | Oui | Ouvert : redéfinir le critère (lag ajouté par rapport au repos ?) ou mesurer hors tick | — |
 | 5 | Banc comparé à oxmysql avec 20 ms de latence simulée (`tc netem`) | J4, J9 | Non | Ouvert : à rejouer pendant la bêta | — |
@@ -30,7 +30,7 @@ Registre unique des points ouverts ou tranchés depuis J4 (revue ARGUS A-12). Il
 | 13 | Non faits : PREPARE + EXECUTE de MariaDB, option `require_auth` de libpq, option UTC pour les modèles (`Serializer.decode`) | J12, J13 | Non | Reportés après 2.0.0 | 2026-11-22 |
 | 14 | Section Stack du `CLAUDE.md` local réécrite en J13 sans accord noté | J13 | Non | Tranché : le mainteneur a demandé sa mise à jour (revue ARGUS A-22) ; le fichier reste local, ignoré par git, et ses faits sont repris dans `CONTRIBUTING.md` | 2026-11-22 |
 | 15 | `POST_CFX.md` (ignoré par git) cite encore oxmysql et mysql-async | J13 | Non | Ouvert : à réécrire ou retirer avec la release | — |
-| 16 | Essai tracé du retour 2.0 → 1.3.0 sur MySQL 8.4 (garde-fou d'A-21 ; la procédure est dans le guide de migration, section 12) | J14 | Non | Ouvert : à faire pendant la bêta | — |
+| 16 | Essai tracé du retour 2.0 → 1.3.0 sur MySQL 8.4 (garde-fou d'A-21 ; la procédure est dans le guide de migration, section 12) | J14 | Non | Tranché : essai fait sur MySQL 8.4 avec oxmysql 2.14.3 (`tests/fivem/RESULTS-2.0.0-rc.1.md`, 4.6, ressource `tests/fivem/rollback-1.3.0/`) : historique repris, données relues, `rollback` et `migrate` corrects, `batch <= 0` bien bloquant ; guide corrigé (dates relues en millisecondes). MariaDB et mysql-async non essayés | 2026-11-22 |
 
 ---
 
@@ -705,6 +705,7 @@ Hypothèses techniques levées par les spikes (pas des décisions) : forme msgpa
 - `adr/0009-reecriture-placeholders-dans-le-pilote.md` (arbitrage de ce plan)
 - `adr/0010-enveloppe-du-pont-et-erreurs-typees.md` (arbitrage de ce plan)
 - `adr/0011-api-getadapter.md` (registre des questions ouvertes, point 3)
+- `adr/0012-versions-de-la-doc.md` (registre des questions ouvertes, point 2 ; revue G5)
 - `CONTEXT.md` : glossaire.
 
 Ces fichiers sont dans `docs/adr/` et `CONTEXT.md` à la racine du dépôt.

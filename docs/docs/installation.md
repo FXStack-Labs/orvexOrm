@@ -49,7 +49,7 @@ Indique ta base dans le `server.cfg`, **avant** `ensure orvexorm` :
 set orvex_connection_string "mysql://user:motdepasse@127.0.0.1/nom_de_ta_base"
 ```
 
-Le début de l'URL choisit la base : `mysql://` (MySQL ou MariaDB), `mariadb://` ou `postgres://`. Si tu as déjà une `mysql_connection_string`, OrvexORM la lit quand `orvex_connection_string` est absente : tu n'as rien à changer.
+Le début de l'URL choisit la base : `mysql://` (MySQL ou MariaDB), `mariadb://` ou `postgres://`. Si tu as déjà une `mysql_connection_string` (celle d'oxmysql ou de mysql-async), OrvexORM la lit quand `orvex_connection_string` est absente : tu n'as rien à changer. {/* legacy-driver: compat 1.x */}
 
 ```cfg
 # MariaDB de XAMPP, utilisateur root sans mot de passe

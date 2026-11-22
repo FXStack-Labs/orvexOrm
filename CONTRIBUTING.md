@@ -6,7 +6,8 @@ respecter les conventions du code et publier une version.
 ## Prérequis
 
 - **Lua 5.4** (l'interpréteur `lua` dans le `PATH`) et **luacheck 1.2.0**, la version de la CI
-  (`luarocks install luacheck 1.2.0`). Le code tourne sous FiveM, mais les tests se lancent hors du
+  (installée comme en CI : les trois rocks vérifiés par `scripts/luacheck/rocks.sha256`, puis
+  `luarocks install --deps-mode=none`). Le code tourne sous FiveM, mais les tests se lancent hors du
   jeu, avec un Lua standard. **Sans Lua local**, Docker suffit : voir plus bas
   `scripts/lua-tests.sh` et `scripts/luacheck.sh`.
 
@@ -40,8 +41,10 @@ sh scripts/luacheck.sh                           # luacheck 1.2.0 (image constru
 ```
 
 `scripts/lua-tests.sh` lit l'image dans `driver/tests/docker/compose.yml` (profil `tools`) et monte
-le dépôt en lecture seule. `scripts/luacheck.sh` construit l'image `orvex-luacheck:1.2.0` au premier
-appel (accès réseau nécessaire une fois).
+le dépôt en lecture seule. `scripts/luacheck.sh` construit l'image `orvex-luacheck:1.2.0-<empreinte>` au premier
+appel (accès réseau nécessaire une fois). L'empreinte vient du `Dockerfile` et de `rocks.sha256` :
+modifier l'un d'eux reconstruit l'image. Elle installe les mêmes rocks que la CI, vérifiés par la
+même liste d'empreintes.
 
 Une suite qui échoue se termine avec un code de sortie non nul. `tests/benchmark.lua` n'est pas
 lancé par la CI.
@@ -140,10 +143,12 @@ bun run build
 bun run start        # serveur local
 ```
 
-Versions de la doc : `docs/docs/` décrit la version en cours (« 2.0 (préversion) » tant que
-`fxmanifest.lua` porte un suffixe), et `docs/versioned_docs/version-1.3.0/` garde la doc figée de
-la 1.3.0 (copie anglaise dans `docs/i18n/en/docusaurus-plugin-content-docs/version-1.3.0/`). On ne
-modifie pas une version figée, sauf pour corriger un lien.
+Versions de la doc ([ADR 0012](docs/adr/0012-versions-de-la-doc.md)) : `docs/docs/` décrit la
+version en cours (« 2.0 (préversion) » tant que `fxmanifest.lua` porte un suffixe, « 2.0.1
+(préversion) » pour une préversion corrective), et `docs/versioned_docs/version-1.3.0/` garde la
+doc figée de la 1.3.0 (copie anglaise dans `docs/i18n/en/docusaurus-plugin-content-docs/version-1.3.0/`),
+avec le bandeau « non maintenue » et `noindex`. On ne modifie pas une version figée, sauf pour
+corriger un lien.
 
 Tout changement visible pour un utilisateur s'accompagne d'une entrée dans la section
 `## [Non publié]` de `CHANGELOG.md`, en français, sous **Ajouts**, **Corrections** ou
@@ -182,7 +187,8 @@ Le numéro de version a une seule source : `version` dans `fxmanifest.lua`.
 7. Doc : l'étiquette « préversion » et le bandeau suivent `fxmanifest.lua` et disparaissent seuls
    avec une version stable. Avant de passer `main` à la préversion d'une version majeure suivante,
    fige la doc de la version stable en cours (`cd docs && bun run docusaurus docs:version X.Y.Z`,
-   plus la copie anglaise), comme la 1.3.0 : `bun run check:i18n` l'exige.
+   plus la copie anglaise), comme la 1.3.0 : `bun run check:i18n` l'exige. Une préversion de la
+   même version majeure (`2.0.1-rc.1`, `2.1.0-rc.1`) ne demande pas de copie figée (ADR 0012).
 
 Le workflow `release.yml` refuse un tag qui ne pointe pas sur un commit de `main`, une version
 de `fxmanifest.lua` différente du tag, un `CHANGELOG.md` sans section `## [X.Y.Z]` datée, ou une

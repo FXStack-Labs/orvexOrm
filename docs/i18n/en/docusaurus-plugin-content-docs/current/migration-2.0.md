@@ -169,9 +169,16 @@ Your resources' code written for 2.0 does not run as is on 1.3.0:
 
 - **APIs missing from 1.3.0**: `OrvexORM.ready()`, `OrvexORM.interactive()` and `tx:model`, `Builder:lockForUpdate()`, `OrvexORM.binary()`, `OrvexORM.dialect()`, `OrvexORM.serverInfo()`, `OrvexORM.getAdapter()`, `OrvexDriver.errorCode()`, the `exact_string` field type, `t:binary()`, `schema:raw({ mysql = …, postgres = … })` and `transaction = false` on a migration. Code that uses them fails on 1.3.0.
 - **Errors**: 2.0 raises an error with a stable `code` where 1.x often returned `nil`. A `pcall` that reads `err.code` no longer finds a code.
-- **Values read**: BLOB, `DECIMAL` and large `BIGINT` come back in the 1.x connector's form (byte array, numbers), no longer as strings.
+- **Values read**: BLOB, `DECIMAL` and large `BIGINT` come back in the 1.x connector's form (byte array, numbers), no longer as strings. A model's dates come back as milliseconds, no longer as a `"YYYY-MM-DD HH:MM:SS"` string.
 - **`update` and `delete`** count changed rows again (depending on the connector), not found rows.
 - **Configuration**: 1.3.0 reads neither `orvex_connection_string` nor the other `orvex_*` convars. It goes through the 1.x connector and its `mysql_connection_string`.
+- **TLS**: with a remote database, 1.3.0 no longer enforces TLS. The 1.x connector decides, and a `mysql_connection_string` without SSL options connects in clear text or without checking the certificate. Enable TLS in the connector's string, with certificate verification, before going back.
+- **Security**: 1.3.0 no longer gets security fixes. Those of 2.0 will not be backported, in particular:
+  - password masking in the log, with a quadratic cost: a value sent by a client and repeated in a logged error can block the Lua thread for several seconds;
+  - cache table detection, done on the whole key (parameters included) with a quadratic pattern: a crafted value costs seconds of CPU on each lookup while the cache is on;
+  - the global cache shared across adapters: two models with the same name on two databases can receive each other's rows.
+
+  Details are in the [Security section of 2.0.0-rc.1](https://github.com/slayercode1/orvexOrm/blob/main/CHANGELOG.md#s%C3%A9curit%C3%A9) of the CHANGELOG. Keep this rollback as short as possible.
 
 ### Data and `orvex_migrations`
 

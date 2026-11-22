@@ -4,7 +4,9 @@
 # (FXServer requirement, `set orvex_connection_string`, `ensure orvexorm`) followed by the
 # `## [VERSION]` section of the CHANGELOG, up to the next `## [` heading. release.yml calls
 # it; tests/test_release.lua checks its output. Fails when the section is missing or empty.
-# The version and the CHANGELOG are written as data, never expanded by the shell.
+# The version and the CHANGELOG are written as data, never expanded by the shell or by awk:
+# the version must pass the tag rule of release.yml (exit 2 otherwise), and awk reads the
+# heading from the environment (`awk -v` would expand backslash escapes such as \062).
 set -eu
 
 if [ $# -lt 1 ] || [ -z "$1" ]; then
@@ -12,11 +14,18 @@ if [ $# -lt 1 ] || [ -z "$1" ]; then
   exit 2
 fi
 VERSION=$1
+invalid_version() {
+  echo "invalid version (expected MAJOR.MINOR.PATCH[-PRERELEASE])" >&2
+  exit 2
+}
+# The character check also rejects a newline, which grep would read as a second line.
+case $VERSION in *[!0-9A-Za-z.-]*) invalid_version ;; esac
+printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' || invalid_version
 CHANGELOG=${2:-CHANGELOG.md}
 DOCS_URL="https://slayercode1.github.io/orvexOrm/docs"
 
-SECTION=$(awk -v heading="## [$VERSION]" '
-  index($0, heading) == 1 { found = 1; next }
+SECTION=$(HEADING="## [$VERSION]" awk '
+  index($0, ENVIRON["HEADING"]) == 1 { found = 1; next }
   found && /^## \[/ { exit }
   found { print }
 ' "$CHANGELOG")

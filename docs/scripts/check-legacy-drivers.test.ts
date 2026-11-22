@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { findLegacyDriverMentions, isLegacyMentionAllowed } from "./check-legacy-drivers";
+import { findLegacyDriverMentions, isLegacyMentionAllowed, LEGACY_COMPAT_MARKER } from "./check-legacy-drivers";
 
 describe("isLegacyMentionAllowed", () => {
   test("allows the migration guide in both locales", () => {
@@ -26,6 +26,22 @@ describe("findLegacyDriverMentions", () => {
     expect(findLegacyDriverMentions("docs/intro.md", text)).toEqual([
       "docs/intro.md:2: runs on OxMySQL",
       "docs/intro.md:4: or mysql-async too",
+    ]);
+  });
+
+  test("reports the other spellings of the 1.x connectors", () => {
+    const text = "mysql_async\nMySQL Async\nghmattimysql\n";
+    expect(findLegacyDriverMentions("docs/intro.md", text)).toEqual([
+      "docs/intro.md:1: mysql_async",
+      "docs/intro.md:2: MySQL Async",
+      "docs/intro.md:3: ghmattimysql",
+    ]);
+  });
+
+  test("accepts a line that carries the compatibility marker", () => {
+    const line = `Si ta chaîne vient d'oxmysql, elle est lue. ${LEGACY_COMPAT_MARKER}`;
+    expect(findLegacyDriverMentions("docs/installation.md", `${line}\nruns on oxmysql\n`)).toEqual([
+      "docs/installation.md:2: runs on oxmysql",
     ]);
   });
 

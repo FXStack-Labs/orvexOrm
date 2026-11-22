@@ -29,6 +29,12 @@ describe("parseManifestVersion", () => {
   test("throws when the manifest has no version line", () => {
     expect(() => parseManifestVersion("fx_version 'cerulean'\n")).toThrow(/version/);
   });
+
+  test("rejects a version that breaks the tag rule of release.yml (it is written into HTML)", () => {
+    expect(() => parseManifestVersion("version '2.0.0-<b>'\n")).toThrow(/MAJOR\.MINOR\.PATCH/);
+    expect(() => parseManifestVersion("version '2.0.0\"onload=x'\n")).toThrow(/MAJOR\.MINOR\.PATCH/);
+    expect(() => parseManifestVersion("version '2.0'\n")).toThrow(/MAJOR\.MINOR\.PATCH/);
+  });
 });
 
 describe("parseLatestStableVersion", () => {
@@ -56,6 +62,11 @@ describe("currentDocsLabel", () => {
     expect(currentDocsLabel("2.1.0-dev", "en")).toBe("2.1 (pre-release)");
   });
 
+  test("labels a patch pre-release with its full base version", () => {
+    expect(currentDocsLabel("2.0.1-dev", "fr")).toBe("2.0.1 (préversion)");
+    expect(currentDocsLabel("2.0.1-rc.1", "en")).toBe("2.0.1 (pre-release)");
+  });
+
   test("never labels a pre-release with the previous stable version", () => {
     expect(currentDocsLabel("2.0.0-rc.1", "fr")).not.toBe("1.3.0");
   });
@@ -72,6 +83,15 @@ describe("stableVersionsToKeep", () => {
   test("keeps the latest stable docs reachable while the manifest is a pre-release", () => {
     expect(stableVersionsToKeep("2.0.0-rc.1", "1.3.0", ["1.3.0"])).toEqual([]);
     expect(stableVersionsToKeep("2.0.0-rc.1", "1.3.0", [])).toEqual(["1.3.0"]);
+  });
+
+  test("asks for no snapshot during a pre-release of the same major version (ADR 0012)", () => {
+    expect(stableVersionsToKeep("2.0.1-dev", "2.0.0", ["1.3.0"])).toEqual([]);
+    expect(stableVersionsToKeep("2.1.0-rc.1", "2.0.0", ["1.3.0"])).toEqual([]);
+  });
+
+  test("asks for the stable snapshot again before the next major pre-release", () => {
+    expect(stableVersionsToKeep("3.0.0-rc.1", "2.0.0", ["1.3.0"])).toEqual(["2.0.0"]);
   });
 
   test("asks for nothing once the manifest is stable", () => {

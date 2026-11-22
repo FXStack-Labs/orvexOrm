@@ -324,6 +324,8 @@ The shipped driver is `OrvexDriver`: the default adapter is `OrvexAdapter.new(Or
 
 Returns the default adapter: the bundled driver's, or the one `ORM.setAdapter` put in its place. Its dialect is `adapter.dialect` (`quoteId`, `listTablesQuery`, `columnsQuery`...). The Studio uses it to speak the database's language. No query is sent.
 
+Read the adapter and its dialect, never modify them. To replace the adapter, use [`ORM.setAdapter`](#ormsetadapteradapter).
+
 ```lua
 local adapter = OrvexORM.getAdapter()
 print(adapter.dialect.name) -- "mysql" or "postgres"

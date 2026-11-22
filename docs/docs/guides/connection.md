@@ -11,7 +11,7 @@ OrvexORM 2.0 se connecte lui-même à la base, avec son propre pilote : il n'a b
 
 ## La chaîne de connexion
 
-Le pilote lit la convar `orvex_connection_string`. Si elle est vide, il lit `mysql_connection_string`, celle que la plupart des serveurs FiveM ont déjà : un serveur qui l'a déjà garde donc sa configuration.
+Le pilote lit la convar `orvex_connection_string`. Si elle est vide, il lit `mysql_connection_string`, celle que la plupart des serveurs FiveM ont déjà pour oxmysql ou mysql-async : un serveur qui l'a déjà garde donc sa configuration. {/* legacy-driver: compat 1.x */}
 
 ```cfg title="server.cfg"
 set orvex_connection_string "mysql://fivem:motdepasse@127.0.0.1/fivem"

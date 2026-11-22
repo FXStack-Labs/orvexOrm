@@ -11,7 +11,7 @@ OrvexORM 2.0 connects to the database by itself, with its own driver: it needs n
 
 ## The connection string
 
-The driver reads the `orvex_connection_string` convar. When it is empty, it reads `mysql_connection_string`, the one most FiveM servers already have: a server that already has it keeps its configuration.
+The driver reads the `orvex_connection_string` convar. When it is empty, it reads `mysql_connection_string`, the one most FiveM servers already have for oxmysql or mysql-async: a server that already has it keeps its configuration. {/* legacy-driver: compat 1.x */}
 
 ```cfg title="server.cfg"
 set orvex_connection_string "mysql://fivem:password@127.0.0.1/fivem"

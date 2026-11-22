@@ -5,8 +5,10 @@
  * i18n/en/docusaurus-plugin-content-docs/current must exist and contain the same
  * number of "##" and "###" headings. Headings inside fenced code blocks are ignored.
  * A translated version label, if any, must match the label orvex-version.ts derives
- * from fxmanifest.lua. While the manifest is a pre-release, the latest stable docs
- * must be kept as a version snapshot (docs/versions.json) with its English copy.
+ * from fxmanifest.lua. While the manifest is a pre-release of a new major version,
+ * the latest stable docs must be kept as a version snapshot (docs/versions.json)
+ * with its English copy (ADR 0012). Every snapshot must have the introduction page
+ * the pre-release announcement bar links to (onBrokenLinks does not check it).
  *
  * Usage: bun run check:i18n   (exits with 1 when a page drifts)
  */
@@ -27,6 +29,8 @@ const TRANSLATION_DIR = join(DOCS_ROOT, "i18n/en/docusaurus-plugin-content-docs/
 const EN_DOCS_DIR = join(DOCS_ROOT, "i18n/en/docusaurus-plugin-content-docs");
 const VERSION_LABELS_PATH = join(EN_DOCS_DIR, "current.json");
 const CHECKED_LEVELS = [2, 3] as const;
+/** Page of a frozen version that the pre-release announcement bar links to (docusaurus.config.ts). */
+const ANNOUNCED_PAGE = "introduction.md";
 
 type HeadingCounts = Record<(typeof CHECKED_LEVELS)[number], number>;
 
@@ -88,7 +92,12 @@ function describeMissingSnapshots(): string[] {
   const missingEnglish = snapshots
     .filter((version) => !existsSync(join(EN_DOCS_DIR, `version-${version}`)))
     .map((version) => `version ${version}: missing English copy (i18n/en/docusaurus-plugin-content-docs/version-${version})`);
-  return [...missingStable, ...missingEnglish];
+  const missingIntroduction = snapshots.flatMap((version) =>
+    [join(DOCS_ROOT, "versioned_docs", `version-${version}`), join(EN_DOCS_DIR, `version-${version}`)]
+      .filter((dir) => !existsSync(join(dir, ANNOUNCED_PAGE)))
+      .map((dir) => `${relative(DOCS_ROOT, dir)}: missing ${ANNOUNCED_PAGE} (linked by the announcement bar)`),
+  );
+  return [...missingStable, ...missingEnglish, ...missingIntroduction];
 }
 
 const pages = listMarkdownPages(SOURCE_DIR);

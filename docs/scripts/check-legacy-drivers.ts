@@ -1,7 +1,9 @@
 /**
  * Guard (ARGUS A-06): the 2.0 docs and homepage must not present OrvexORM as
- * running on oxmysql or mysql-async. Only the migration guide (both locales)
- * and the frozen 1.3.0 docs may name them.
+ * running on oxmysql, mysql-async or ghmattimysql. Only the migration guide (both
+ * locales) and the frozen 1.3.0 docs may name them freely. Elsewhere, a short
+ * compatibility sentence for 1.x users may name them when its line carries
+ * LEGACY_COMPAT_MARKER (an MDX comment, invisible on the page).
  *
  * Usage: bun run check:legacy   (exits with 1 when a page names them)
  */
@@ -10,7 +12,8 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DOCS_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const LEGACY_DRIVER = /oxmysql|mysql-async/i;
+const LEGACY_DRIVER = /oxmysql|mysql[-_ ]async|ghmattimysql/i;
+export const LEGACY_COMPAT_MARKER = "{/* legacy-driver: compat 1.x */}";
 const ALLOWED_PATHS = [
   /(^|\/)migration-2\.0\.mdx?$/,
   /^versioned_docs\/version-1\.3\.0\//,
@@ -26,7 +29,11 @@ export function isLegacyMentionAllowed(path: string): boolean {
 
 export function findLegacyDriverMentions(path: string, text: string): string[] {
   if (isLegacyMentionAllowed(path)) return [];
-  return text.split("\n").flatMap((line, index) => (LEGACY_DRIVER.test(line) ? [`${path}:${index + 1}: ${line.trim()}`] : []));
+  return text
+    .split("\n")
+    .flatMap((line, index) =>
+      LEGACY_DRIVER.test(line) && !line.includes(LEGACY_COMPAT_MARKER) ? [`${path}:${index + 1}: ${line.trim()}`] : [],
+    );
 }
 
 function listCheckedFiles(): string[] {
@@ -45,9 +52,9 @@ if (import.meta.main) {
   );
   if (problems.length > 0) {
     process.stderr.write(
-      `oxmysql / mysql-async named outside migration-2.0 and the 1.3.0 docs:\n${problems.join("\n")}\n`,
+      `oxmysql / mysql-async / ghmattimysql named outside migration-2.0, the 1.3.0 docs and marked compatibility lines:\n${problems.join("\n")}\n`,
     );
     process.exit(1);
   }
-  process.stdout.write("No oxmysql / mysql-async mention outside migration-2.0 and the 1.3.0 docs.\n");
+  process.stdout.write("No oxmysql / mysql-async / ghmattimysql mention outside migration-2.0, the 1.3.0 docs and marked compatibility lines.\n");
 }

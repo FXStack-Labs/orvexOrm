@@ -2,12 +2,16 @@
  * Versions shown by the docs. fxmanifest.lua is the single source of the version
  * (the release workflow checks the tag against it).
  *
+ * Policy: docs/adr/0012-versions-de-la-doc.md.
  * - Stable manifest ("2.0.0"): the current docs are labelled with that version.
- * - Pre-release manifest ("2.0.0-rc.1", "2.1.0-dev"): the current docs describe
- *   the coming version and are labelled "2.0 (préversion)" / "2.0 (pre-release)",
- *   never with the previous stable version. The docs of the latest stable
- *   release (first "## [X.Y.Z]" section of CHANGELOG.md) must stay reachable as a
- *   versioned snapshot (docs/versions.json), checked by stableVersionsToKeep.
+ * - Pre-release manifest: the current docs describe the coming version, never
+ *   labelled with the previous stable version. "2.0.0-rc.1" and "2.1.0-dev" give
+ *   "2.0 (préversion)" / "2.1 (pre-release)"; a patch pre-release ("2.0.1-dev")
+ *   keeps its full base version, "2.0.1 (préversion)".
+ * - Pre-release of a new major version: the docs of the latest stable release
+ *   (first "## [X.Y.Z]" section of CHANGELOG.md) must stay reachable as a
+ *   versioned snapshot (docs/versions.json), checked by stableVersionsToKeep. A
+ *   pre-release of the same major version needs no snapshot.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -22,17 +26,34 @@ const CHANGELOG_PATH = join(REPO_DIR, "CHANGELOG.md");
 const VERSIONS_PATH = join(DOCS_DIR, "versions.json");
 
 const MANIFEST_VERSION_LINE = /^version '([^']+)'$/m;
+/** Same rule as the tag check of .github/workflows/release.yml. */
+const RELEASE_VERSION = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.]+)?$/;
 const RELEASED_SECTION = /^## \[(\d+\.\d+\.\d+)\]/m;
-const MAJOR_MINOR = /^(\d+)\.(\d+)\./;
 
 const PRE_RELEASE_WORD: Record<DocsLocale, string> = {
   fr: "préversion",
   en: "pre-release",
 };
 
+interface VersionParts {
+  major: string;
+  minor: string;
+  patch: string;
+}
+
+function splitVersion(version: string): VersionParts {
+  const [, major, minor, patch] = version.match(RELEASE_VERSION) ?? [];
+  if (major === undefined || minor === undefined || patch === undefined) {
+    throw new Error(`Version ${JSON.stringify(version)} is not MAJOR.MINOR.PATCH[-PRERELEASE]`);
+  }
+  return { major, minor, patch };
+}
+
+/** The version is written into the HTML of every page: only a release.yml version passes. */
 export function parseManifestVersion(manifest: string): string {
   const version = manifest.match(MANIFEST_VERSION_LINE)?.[1];
   if (!version) throw new Error(`No "version '...'" line found in ${MANIFEST_PATH}`);
+  splitVersion(version);
   return version;
 }
 
@@ -47,19 +68,20 @@ export function isPreRelease(version: string): boolean {
 }
 
 export function currentDocsLabel(manifestVersion: string, locale: DocsLocale): string {
+  const { major, minor, patch } = splitVersion(manifestVersion);
   if (!isPreRelease(manifestVersion)) return manifestVersion;
-  const match = manifestVersion.match(MAJOR_MINOR);
-  if (!match) throw new Error(`Version ${manifestVersion} is not MAJOR.MINOR.PATCH[-PRERELEASE]`);
-  return `${match[1]}.${match[2]} (${PRE_RELEASE_WORD[locale]})`;
+  const base = patch === "0" ? `${major}.${minor}` : `${major}.${minor}.${patch}`;
+  return `${base} (${PRE_RELEASE_WORD[locale]})`;
 }
 
-/** Stable versions missing from docs/versions.json while the manifest is a pre-release. */
+/** Stable versions missing from docs/versions.json during a pre-release of a new major version. */
 export function stableVersionsToKeep(
   manifestVersion: string,
   latestStable: string,
   snapshots: readonly string[],
 ): string[] {
   if (!isPreRelease(manifestVersion)) return [];
+  if (splitVersion(manifestVersion).major === splitVersion(latestStable).major) return [];
   return snapshots.includes(latestStable) ? [] : [latestStable];
 }
 

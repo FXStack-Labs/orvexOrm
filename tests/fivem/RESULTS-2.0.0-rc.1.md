@@ -166,6 +166,26 @@ FXServer 38435, MySQL 8.4 local (`127.0.0.1:33084`), ressource `tests/fivem/big-
 
 Avec le nouveau défaut, la pire lecture acceptée reste sous un tick et demi. L'ancien défaut laissait passer une lecture qui gelait le serveur près de trois ticks. L'avertissement de 20 000 lignes est bien écrit, avec le nom de la ressource.
 
+### 4.6 Retour 2.0 → 1.3.0 (garde-fou d'A-21, revue G5)
+
+Essai de la procédure « Revenir à la 1.3.0 » du guide de migration (section 12), le 2026-11-22, sur le conteneur `mysql84` (MySQL 8.4.13, base vide `orvex_rbtrial`, utilisateur `orvex_native`, `127.0.0.1:33084`), avec FXServer 38435. Ressource d'essai : `tests/fivem/rollback-1.3.0/` (seules les API communes à la 1.3.0 et à la 2.0).
+
+1. **2.0** (arbre de travail, `set orvex_connection_string`) : `rbt_setup` applique `rbt_001_items` (lot 1), écrit deux lignes (`épée`, `bouclier`, avec un booléen et `timestamps`), puis `rbt_002_tags` (lot 2) et une ligne dans `rbt_tags`.
+2. **Bascule** : `orvexorm` remplacé par `git archive v1.3.0`, oxmysql 2.14.3 (release GitHub, sha256 de l'archive `f6db8f61…f7872`) ajouté, `set mysql_connection_string`, `ensure oxmysql` puis `ensure orvexorm`.
+3. **1.3.0** :
+
+| Commande | Résultat |
+|---|---|
+| `rbt_migrate` | 0 migration appliquée : l'historique de la 2.0 est repris sans conversion |
+| `rbt_check` | 2 migrations (lots 1 et 2), aucune ligne `batch <= 0`, les 2 lignes relues (booléens en `boolean`, dates en millisecondes) et la ligne de `rbt_tags` |
+| `rbt_write13` | création et mise à jour en 1.3.0 sur les données de la 2.0 |
+| `rbt_rollback` | 1 migration annulée (`rbt_002_tags`, le dernier lot) ; `rbt_items` et ses 3 lignes restent |
+| `rbt_migrate` | 1 migration réappliquée (`rbt_002_tags`, lot 2) |
+
+4. **Ligne `batch <= 0`** (cas du guide) : avec `rbt_002_tags` passée à `batch = -2`, la 1.3.0 la compte comme appliquée (`rbt_migrate` : 0) et ne l'annule jamais (deux `rbt_rollback` : 1 puis 0, la ligne reste). Le contrôle `SELECT … WHERE batch <= 0` avant de redescendre est donc nécessaire.
+
+Écart trouvé et corrigé dans le guide : les dates d'un modèle reviennent en millisecondes en 1.3.0, en chaîne en 2.0. Non essayé : MariaDB, mysql-async, une migration écrite avec une API 2.0 (`t:binary`, `schema:raw` par dialecte). Point 16 du registre fermé.
+
 ### 4.4 Arrêt
 
 Comme dans les runs précédents, FXServer finit par une erreur de segmentation au `quit`. C'est le défaut connu de l'artefact : il survient après l'arrêt des ressources, et les comptages pris après `quit` montrent toutes les connexions fermées.

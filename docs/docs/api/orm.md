@@ -324,6 +324,8 @@ Le pilote livré est `OrvexDriver` : l'adaptateur par défaut est `OrvexAdapter.
 
 Renvoie l'adaptateur par défaut : celui du pilote intégré, ou celui que `ORM.setAdapter` a mis à sa place. Son dialecte est dans `adapter.dialect` (`quoteId`, `listTablesQuery`, `columnsQuery`…). Le Studio l'utilise pour parler la langue de la base. Aucune requête n'est envoyée.
 
+L'adaptateur et son dialecte se lisent, ils ne se modifient pas. Pour changer d'adaptateur, passe par [`ORM.setAdapter`](#ormsetadapteradapter).
+
 ```lua
 local adapter = OrvexORM.getAdapter()
 print(adapter.dialect.name) -- "mysql" ou "postgres"

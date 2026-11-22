@@ -49,7 +49,7 @@ Point at your database in `server.cfg`, **before** `ensure orvexorm`:
 set orvex_connection_string "mysql://user:password@127.0.0.1/your_database_name"
 ```
 
-The start of the URL picks the database: `mysql://` (MySQL or MariaDB), `mariadb://` or `postgres://`. If you already have a `mysql_connection_string`, OrvexORM reads it when `orvex_connection_string` is missing: there is nothing to change.
+The start of the URL picks the database: `mysql://` (MySQL or MariaDB), `mariadb://` or `postgres://`. If you already have a `mysql_connection_string` (the one oxmysql or mysql-async read), OrvexORM reads it when `orvex_connection_string` is missing: there is nothing to change. {/* legacy-driver: compat 1.x */}
 
 ```cfg
 # XAMPP MariaDB, root user without a password

@@ -17,19 +17,23 @@ const IS_PRE_RELEASE = isPreRelease(ORVEX_VERSION);
 const STABLE_VERSION = readLatestStableVersion();
 const CURRENT_DOCS_LABEL = currentDocsLabel(ORVEX_VERSION, isEnglishBuild ? 'en' : 'fr');
 
-// While the manifest is a pre-release, the frozen docs of the stable release
-// (docs/versions.json) carry no "unmaintained" banner: they are the version to
-// run in production. The current docs describe the pre-release (ARGUS A-06).
+const BASE_URL = '/orvexOrm/';
+
+// Frozen docs of earlier releases (docs/versions.json, ADR 0012). They always carry the
+// "unmaintained" banner, pre-release or not: 1.3.0 gets no security fix (ARGUS G5). They are
+// kept out of search engines (noindex, so out of the sitemap too): the current docs reuse most
+// of their slugs and are the pages to index.
 const SNAPSHOT_VERSIONS = Object.fromEntries(
   readVersionSnapshots().map((version) => [
     version,
-    {label: version, banner: IS_PRE_RELEASE ? ('none' as const) : ('unmaintained' as const)},
+    {label: version, banner: 'unmaintained' as const, noIndex: true},
   ]),
 );
 
+const STABLE_DOCS_URL = `${BASE_URL}${isEnglishBuild ? 'en/' : ''}docs/${STABLE_VERSION}/introduction/`;
 const PRE_RELEASE_ANNOUNCEMENT = isEnglishBuild
-  ? `OrvexORM ${ORVEX_VERSION} is a pre-release. Running ${STABLE_VERSION} in production? Read the <a href="/orvexOrm/en/docs/${STABLE_VERSION}/introduction/">${STABLE_VERSION} documentation</a>.`
-  : `OrvexORM ${ORVEX_VERSION} est une préversion. Ton serveur tourne en ${STABLE_VERSION} ? Lis la <a href="/orvexOrm/docs/${STABLE_VERSION}/introduction/">documentation ${STABLE_VERSION}</a>.`;
+  ? `OrvexORM ${ORVEX_VERSION} is a pre-release. Latest stable version: ${STABLE_VERSION} (<a href="${STABLE_DOCS_URL}">documentation</a>).`
+  : `OrvexORM ${ORVEX_VERSION} est une préversion. Dernière version stable : ${STABLE_VERSION} (<a href="${STABLE_DOCS_URL}">documentation</a>).`;
 
 const LLMS_TXT_OPTIONS = isEnglishBuild
   ? {
@@ -50,9 +54,9 @@ const config: Config = {
 
   // Icons from the R1 identity kit (branding/GUIDELINES.md §9).
   headTags: [
-    {tagName: 'link', attributes: {rel: 'icon', href: '/orvexOrm/img/favicon.svg', type: 'image/svg+xml'}},
-    {tagName: 'link', attributes: {rel: 'apple-touch-icon', href: '/orvexOrm/img/apple-touch-icon.png'}},
-    {tagName: 'link', attributes: {rel: 'manifest', href: '/orvexOrm/img/site.webmanifest'}},
+    {tagName: 'link', attributes: {rel: 'icon', href: `${BASE_URL}img/favicon.svg`, type: 'image/svg+xml'}},
+    {tagName: 'link', attributes: {rel: 'apple-touch-icon', href: `${BASE_URL}img/apple-touch-icon.png`}},
+    {tagName: 'link', attributes: {rel: 'manifest', href: `${BASE_URL}img/site.webmanifest`}},
     {tagName: 'meta', attributes: {name: 'theme-color', content: '#0d1512'}},
   ],
 
@@ -62,7 +66,7 @@ const config: Config = {
   },
 
   url: 'https://slayercode1.github.io',
-  baseUrl: '/orvexOrm/',
+  baseUrl: BASE_URL,
   // GitHub Pages redirects /page to /page/: canonical, hreflang and sitemap URLs must match.
   trailingSlash: true,
 
