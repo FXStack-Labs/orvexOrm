@@ -10,7 +10,7 @@
 // ignoring or keeping the letter case, tracking rows); after rollback, the tables and
 // the tracking rows are gone.
 
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -161,18 +161,33 @@ function scenario(label: string, variant: Variant, dialect: Dialect, open: () =>
   });
 }
 
+/** Marks the table this run plants, so that only that one is dropped afterwards. */
+const PLANTED_MARK = "orvex-it: planted by migration.test.ts";
+const PLANT_FOREIGN_TRACKING_TABLE = `DO $$ BEGIN
+  IF to_regclass('public.orvex_migrations') IS NULL THEN
+    CREATE TABLE public.orvex_migrations (id int);
+    ALTER TABLE public.orvex_migrations OWNER TO postgres;
+    COMMENT ON TABLE public.orvex_migrations IS '${PLANTED_MARK}';
+  END IF;
+END $$`;
+const DROP_PLANTED_TRACKING_TABLE = `DO $$ BEGIN
+  IF obj_description(to_regclass('public.orvex_migrations'), 'pg_class') = '${PLANTED_MARK}' THEN
+    DROP TABLE public.orvex_migrations;
+  END IF;
+END $$`;
+
 describe("migration replay", () => {
   beforeAll(async () => {
     await assertServersUp();
     await assertPgServersUp();
     // The condition that once failed the run: an orvex_migrations table left in public by
     // another role (a FXServer check connected as postgres). The replay must not touch it.
-    for (const server of PG_SERVERS) {
-      runPgAsSuperuser(
-        server.service,
-        "CREATE TABLE IF NOT EXISTS public.orvex_migrations (id int); ALTER TABLE public.orvex_migrations OWNER TO postgres",
-      );
-    }
+    for (const server of PG_SERVERS) runPgAsSuperuser(server.service, PLANT_FOREIGN_TRACKING_TABLE);
+  });
+  // The planted table must not outlive the run: left in public, it would fail every later
+  // migrate() of orvex_scram on these shared servers (FXServer checks, manual checklist).
+  afterAll(() => {
+    for (const server of PG_SERVERS) runPgAsSuperuser(server.service, DROP_PLANTED_TRACKING_TABLE);
   });
   for (const server of SERVERS) {
     const variant: Variant = server.service === "mariadb104" ? "mariadb-10.4" : "mysql";
