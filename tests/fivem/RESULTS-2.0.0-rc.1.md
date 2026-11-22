@@ -233,3 +233,116 @@ e08b157 feat(driver): add the PostgreSQL driver (2.0 J5)
 - **Reste dans `postgres17`** : la table `orvex_migrations` du rôle `postgres` faisait échouer un test d'intégration (section 1.2). Elle a été supprimée de la base de test. Aucun défaut du code.
 - **Nom d'hôte distant** : testé par IP, faute de nom DNS dans le certificat de test (section 4.3).
 - **Non couvert ici** : les jobs GitHub encore jamais lancés (jambe Windows de `node22-smoke`, `driver-nightly.yml`), le soak de 24 h, et la checklist manuelle §6.5 sur XAMPP et Windows.
+
+## 7. Passage après les corrections ARGUS (23 novembre 2026)
+
+Nouveau passage complet après les corrections du rapport ARGUS (A-01 à A-29, groupes G1 à G5), sur `main` au commit `9e25d03`. Ce commit corrige un défaut de test trouvé pendant ce passage (section 7.3). Rien d'autre n'a changé dans le code.
+
+### 7.1 Bilan
+
+| # | Zone | Contrôle | Résultat |
+|---|---|---|---|
+| 1 | Pilote | `bun ci`, `bun run typecheck`, `bun run lint` (231 fichiers) | PASS |
+| 1 | Pilote | Tests unitaires, 3 passages de suite (1 336 tests, 77 fichiers, 0 échec) | PASS |
+| 1 | Pilote | Deux builds, même SHA-256, identique à `dist/` commité | PASS |
+| 1 | Pilote | Intégration (244 réussis, 6 ignorés, 0 échec) | PASS (voir 7.3) |
+| 1 | Pilote | Conformance (391 tests, 14 fichiers) | PASS |
+| 1 | Pilote | Reprise après redémarrage (`test:recovery`, 3 tests) | PASS |
+| 1 | Pilote | Smoke du bundle sous Node 22.23.1 (11 cas) | PASS |
+| 1 | Pilote | TLS par nom d'hôte sur le bridge Docker (`test:hostname`, 22 tests) | PASS |
+| 2 | Lua | 56 suites `tests/test_*.lua`, 3 passages de suite | PASS |
+| 2 | Lua | luacheck (0 avertissement, 0 erreur, 178 fichiers) | PASS |
+| 2 | Lua | `ORVEX_RELEASE_TAG=v2.0.0-rc.1 lua tests/test_release.lua` (65 contrôles) | PASS |
+| 3 | Docs | `bun ci`, `check:i18n` (24 pages), `typecheck`, `build` FR et EN | PASS |
+| 4 | FXServer | MySQL 8.4, local | PASS (18/18, deux fois) |
+| 4 | FXServer | MariaDB 10.4, local | PASS (18/18, deux fois) |
+| 4 | FXServer | PostgreSQL 17, local | PASS (18/18, deux fois), après la correction de 7.3 |
+| 4 | FXServer | MySQL 8.4 distant par IP, TLS exigé | PASS (18/18, deux fois, `tls=true`) |
+| 4 | FXServer | 20 `restart orvexorm` par base, connexions revenues à la base de départ | PASS |
+| 4 | FXServer | `orvexorm status`, API du Studio (200 avec jeton, 403 sans) | PASS |
+| 4 | FXServer | Aucun `SCRIPT ERROR` | PASS |
+| 5 | Soak | 30 min sur MySQL 8.4, 8 threads | PASS (0 erreur, voir 7.5) |
+
+Versions : Bun 1.4.5 sur le poste (la CI fixe 1.4.4), FXServer build 38435. Empreinte du bundle :
+
+```text
+4efc33ed7e1b55985ff20a3cde4472587d27fa40546d0629c2011abb3ce3dacb  dist/orvex-driver.js
+```
+
+Les 6 tests ignorés de l'intégration sont ceux du corpus, qui attendent `ORVEX_SQL_CORPUS`.
+
+### 7.2 Scénario FXServer
+
+`orvexorm` est installé par `rsync` de l'arbre de travail (sans `.git`, `node_modules`, `docs/build`, `driver/coverage`), avec la CA de test dans `certs/ca.pem`. La ressource consommatrice `orvex-final-consumer`, gardée hors du dépôt, charge l'ORM par `@orvexorm/lib/import.lua`. Le scénario `orvexfinal` compte 18 contrôles :
+
+1. `ORM.ready` : dialecte, moteur, version, TLS.
+2. `ORM.migrate()` applique 5 migrations, dont une table pivot à clé primaire composée `(player_id, role_id)` et une table `LONGBLOB` / `BYTEA` écrites par `schema:raw` par dialecte.
+3. CRUD : `create`, `find`, `update`, `delete`, `count`.
+4. Query builder : opérateur, `whereIn`, `ORM.op`, `orderByDesc`, `limit`, `paginate`, `sum`, `pluck`.
+5. Relations : `hasMany` et `belongsTo` chargées par `include` (`find`, `all`), puis `whereHas(...):count()`.
+6. `attach` et `detach` sur la table pivot composée : deux `attach` sans erreur (A-01), relecture à 2 lignes, un troisième `attach` en double renvoie `UNIQUE_VIOLATION`, un `detach` ramène la relecture et l'`include` à 1 ligne (cache du pivot invalidé).
+7. `upsert` sur une clé unique : une mise à jour et une insertion.
+8. Aller-retour `ORM.binary` d'1 Mio par un modèle, plus une valeur avec `\0`, `\255` et `\r\n`.
+9. `ORM.interactive` : commit (`lockForUpdate` et deux écritures), rollback sur erreur Lua, `TX_ABORTED` après une requête en échec.
+10. Codes d'erreur forcés : `UNIQUE_VIOLATION`, `UNDEFINED_TABLE`, `UNDEFINED_COLUMN`, `SYNTAX_ERROR`, `NOT_NULL_VIOLATION`.
+11. Pool au repos et aucune session ouverte.
+12. `ORM.rollback()` annule les 5 migrations, et la table n'existe plus.
+
+Déroulé de chaque run : scénario, `orvexorm status`, Studio (`set orvex_studio_token`, `orvexstudio`, puis `curl` depuis l'hôte), comptage, 20 `restart orvexorm` à 3 s d'écart, ping, comptage, scénario une seconde fois, `orvexorm status`, comptage, `quit`. Les connexions sont aussi comptées depuis le conteneur (`information_schema.PROCESSLIST` ou `pg_stat_activity`, filtrés sur l'utilisateur).
+
+| Base | Utilisateur | Scénario | 1 Mio écriture / lecture | Studio avec jeton / sans | Connexions : avant / départ / après 20 restarts / après ping / après 2e scénario / après `quit` |
+|---|---|---|---|---|---|
+| MySQL 8.4.13 | `orvex_sha2`, `127.0.0.1:33084` | 18/18 puis 18/18 | 299 / 103 ms | 200 / 403 | 0 / 1 / 1 / 1 / 1 / 0 |
+| MariaDB 10.4.34 | `orvex_native`, `127.0.0.1:33104` | 18/18 puis 18/18 | 263 / 106 ms | 200 / 403 | 0 / 1 / 1 / 1 / 1 / 0 |
+| PostgreSQL 17.10 | `orvex_scram`, `127.0.0.1:35417` | 18/18 puis 18/18 | 248 / 121 ms | 200 / 403 | 0 / 1 / 1 / 1 / 1 / 0 |
+| MySQL 8.4.13 distant | `orvex_tlsonly`, `10.213.84.84:3306`, `sslrootcert=certs/ca.pem` | 18/18 puis 18/18, `tls=true` | 311 / 114 ms | 200 / 403 | 0 / 1 / 1 / 1 / 1 / 0 |
+
+Chaque run affiche 21 fois `[OrvexORM] v2.0.0-rc.1 loaded — ready to use`. `orvexorm status` donne un pool `open=1, busy=0, waiting=0`, un disjoncteur fermé et, comme attendu, les seules erreurs forcées par le scénario. Les avertissements de la console sont ceux du scénario (rollbacks voulus, refus `FORBIDDEN` sans jeton) et la ligne connue `server thread hitch warning` au démarrage. FXServer finit toujours par son erreur de segmentation au `quit`, après l'arrêt des ressources (section 4.4).
+
+Le premier essai écrivait le Mio dans une colonne `t:binary` : MySQL a répondu `DATA_TOO_LONG`. C'est le comportement documenté (`t:binary` crée un `BLOB` MySQL, limité à 64 Kio), pas un défaut ; le scénario passe donc par une colonne `LONGBLOB`. La doc des migrations ne cite pas cette limite de 64 Kio : à préciser.
+
+Cas distant par nom d'hôte : depuis l'hôte, les noms `*.orvex-it.test` ne se résolvent pas (pas de modification de `/etc/hosts` possible), donc FXServer passe par l'IP du bridge, comme en 4.3. Le cas par nom réel est couvert au niveau du pilote par `bun run test:hostname`, qui tourne dans un conteneur sur le bridge où le DNS de Docker résout ces noms : 22 tests réussis (verify-full par nom, nom absent du certificat refusé, verify-ca accepté, `TLS_REQUIRED`, `TLS_UNAVAILABLE`).
+
+### 7.3 Défaut de test trouvé et corrigé
+
+Le premier run PostgreSQL 17 a échoué dès `ORM.migrate()` : `PERMISSION_DENIED: cannot add the resource column to orvex_migrations`. La table `public.orvex_migrations` appartenait au rôle `postgres`, et `orvex_scram` n'y avait aucun droit : la colonne `resource` ne lui était donc pas visible dans `information_schema.columns`, et l'`ALTER TABLE` était refusé.
+
+Cause : le garde-fou ajouté au commit `00dd712` dans `driver/tests/integration/migration.test.ts` crée cette table en `postgres` dans `beforeAll` pour reproduire l'ancien échec, et ne la supprimait jamais. Après chaque `bun run test:integration`, elle restait dans les bases de test partagées et cassait tout `migrate()` lancé ensuite en `orvex_scram` (FXServer, checklist manuelle). Sur `postgres14`, on trouvait bien la table `(id int)` plantée par le test ; sur `postgres17`, une table plus ancienne du même propriétaire.
+
+Correction (commit `9e25d03`) : le test ne crée la table que si elle n'existe pas, la marque d'un commentaire, et la supprime dans `afterAll` si elle porte encore cette marque. Une table créée par quelqu'un d'autre n'est pas touchée. Les deux restes ont été supprimés des bases de test, puis le test et toute l'intégration ont été relancés : 244 réussis, 0 échec, et plus aucune table `postgres` dans `public` ensuite. Le risque signalé en section 1.2 est ainsi traité des deux côtés : la relecture tourne dans son propre schéma, et le test ne laisse plus rien derrière lui.
+
+### 7.4 Ce qui n'a pas pu être fait ici
+
+- Le nom d'hôte distant dans FXServer : testé par IP, et par nom seulement au niveau du pilote (section 7.2).
+- La jambe Windows, le soak de 24 h et la checklist manuelle §6.5 sur XAMPP restent pour la bêta.
+
+### 7.5 Soak de 30 minutes
+
+FXServer sur MySQL 8.4 (`orvex_sha2`, local), commande `orvexsoak 30 8` de la même ressource : 8 threads en boucle, avec une pause de 5 à 25 ms entre deux opérations. Chaque opération est tirée au hasard : 50 % de lectures (`find`, `where >= … limit 20`), 30 % d'écritures (`create`, `update`, `delete`), 10 % de transactions interactives (`lockForUpdate` puis `update`, dont 1 sur 10 annulée exprès), 10 % de `paginate`. La table part de 1 000 lignes. `stats()` est lu chaque minute, et la mémoire du processus FXServer (`VmRSS`) ainsi que les connexions côté MySQL sont relevées chaque minute depuis l'hôte.
+
+| Instant | RSS FXServer | Lua de la ressource | Pool (open / busy / waiting) | Sessions | p50 / p95 / p99 / max (ms) | Requêtes cumulées | Erreurs |
+|---|---|---|---|---|---|---|---|
+| départ | 148 Mo | — | — / — / — | — | — | 0 | 0 |
+| 1 min | 228 Mo | 13,2 Mo | 8 / 0 / 0 | 0 | 4 / 8 / 20 / 48 | 11 765 | 0 |
+| 5 min | 229 Mo | 10,2 Mo | 8 / 0 / 0 | 0 | 4 / 8 / 14 / 50 | 60 048 | 0 |
+| 10 min | 235 Mo | 9,8 Mo | 8 / 0 / 0 | 0 | 4 / 10 / 18 / 38 | 121 177 | 0 |
+| 15 min | 227 Mo | 12,8 Mo | 8 / 0 / 0 | 0 | 4 / 8 / 17 / 34 | 182 398 | 0 |
+| 20 min | 230 Mo | 14,2 Mo | 8 / 0 / 0 | 0 | 4 / 8 / 16 / 34 | 243 766 | 0 |
+| 25 min | 227 Mo | 12,3 Mo | 8 / 0 / 0 | 0 | 4 / 8 / 14 / 30 | 305 101 | 0 |
+| 30 min | 238 Mo | 15,3 Mo | 8 / 0 / 0 | 0 | 4 / 9 / 16 / 36 | 366 450 | 0 |
+
+Les percentiles sont ceux de `stats().latency.queries.recent`, limités aux 4 096 derniers appels (environ 20 s à ce débit). Bilan sur 30 minutes :
+
+- 366 452 requêtes et 28 755 transactions interactives, soit environ 204 requêtes par seconde.
+- 0 erreur côté pilote (`errors: none`, `failures=0`) et 0 erreur Lua.
+- Latence : maximum de 66 ms pour une requête et de 58 ms pour l'ouverture d'une session interactive.
+- Pool stable à 8 connexions ouvertes, jamais d'attente, disjoncteur toujours fermé, aucune session restée ouverte.
+- RSS du processus entre 224 et 238 Mo après la première minute, sans tendance à la hausse. La mémoire Lua de la ressource oscille entre 7 et 17 Mo.
+- 8 connexions côté MySQL pendant la charge, 0 après `quit`.
+- Aucun `SCRIPT ERROR`.
+
+Ce soak de 30 minutes ne remplace pas celui de 24 h prévu pour la bêta.
+
+### 7.6 Arrêt des bases
+
+Après ce passage, `bash driver/tests/docker/down.sh` arrête seulement le projet compose `orvex-driver-it` (`docker compose -f driver/tests/docker/compose.yml down -v --remove-orphans`). Les conteneurs des autres projets ne sont pas touchés.
