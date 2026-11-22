@@ -125,9 +125,15 @@ Le numéro de version a une seule source : `version` dans `fxmanifest.lua`.
    - version corrective (`1.3.1`) pour des corrections seules.
 2. Mettre à jour `version` dans `fxmanifest.lua`.
 3. Renommer `## [Non publié]` en `## [X.Y.Z] - AAAA-MM-JJ` dans `CHANGELOG.md` et rouvrir une
-   section `## [Non publié]` vide au-dessus.
+   section `## [Non publié]` vide au-dessus. Pour une version stable qui suit des préversions
+   (`2.0.0` après `2.0.0-rc.N`), la section `## [X.Y.Z]` reprend tout le contenu des sections
+   `-rc.N` et de `[Non publié]`, fusionné sous les mêmes titres, et les sections `-rc.N` sont
+   retirées : la section stable doit se lire seule.
 4. Faire le commit sur `main` : `chore(release): X.Y.Z`.
 5. Poser le tag `vX.Y.Z` sur ce commit et le pousser.
 
 Le workflow `release.yml` refuse un tag qui ne pointe pas sur un commit de `main`, une version
-de `fxmanifest.lua` différente du tag, ou un `CHANGELOG.md` sans section `## [X.Y.Z]`.
+de `fxmanifest.lua` différente du tag, un `CHANGELOG.md` sans section `## [X.Y.Z]` datée, ou une
+section `## [Non publié]` qui n'est pas vide sur le commit tagué (`tests/test_release.lua`, lancé
+avec le nom du tag). Entre deux versions, y compris pendant une bêta, les nouvelles entrées vont
+dans `[Non publié]` sans toucher à la version du manifeste.

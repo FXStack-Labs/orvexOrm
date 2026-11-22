@@ -65,7 +65,11 @@ jobs:
       # Plan 2.0 §6.1: one pass. The SQL generation suites compare both dialects with
       # tests/golden/*.json inside the run (Dialects.each); the behaviour suites run on
       # MySQL, plus targeted PostgreSQL suites (test_model_postgres.lua...).
+      # On a tag run (release.yml calls this workflow), tests/test_release.lua also
+      # checks the tag against the manifest and that [Non publié] is empty.
       - name: Run test suites
+        env:
+          ORVEX_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
           shopt -s nullglob
           suites=(tests/test_*.lua)

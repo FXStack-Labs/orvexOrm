@@ -79,24 +79,38 @@ if version and not version:match(DEV_SUFFIX) then
     T.check(body ~= nil, ("CHANGELOG.md has the '## [%s]' section release.yml requires"):format(version))
     T.match(body, "^\n## %[[^%]]+%] %- %d%d%d%d%-%d%d%-%d%d\n", "the version section is dated")
     T.eq(sections[2], version, "the version section comes right after [Non publié]")
-    local unreleased = sectionBody(changelog, "Non publié") or ""
-    T.check(not unreleased:find("\n### ", 1, true), "[Non publié] is empty once its entries are released")
 end
+
+--- Between releases, [Non publié] collects new entries (CONTRIBUTING.md), so it may
+--- only be required empty on the tagged release commit itself: release.yml calls
+--- test.yml, which sets ORVEX_RELEASE_TAG to the tag name on a tag run only.
+local releaseTag = os.getenv("ORVEX_RELEASE_TAG") or ""
+if releaseTag ~= "" then
+    T.eq(releaseTag, "v" .. tostring(version), "the release tag matches the manifest version")
+    local unreleased = sectionBody(changelog, "Non publié") or ""
+    local entries = unreleased:gsub("^\n## %[[^%]]+%][^\n]*", ""):gsub("%s", "")
+    T.eq(entries, "", "[Non publié] has no content on a release tag (entries moved to the version section)")
+end
+local testWorkflow = readFile(".github/workflows/test.yml")
+T.check(testWorkflow:find("ORVEX_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}", 1, true)
+    ~= nil, "test.yml passes the tag name to this suite on a tag run only")
 
 T.section("docs label")
 
---- docs/scripts/orvex-version.ts: on a pre-release, the docs show the first
---- strict X.Y.Z section of the CHANGELOG, never a pre-release section.
-local firstStable
-for _, name in ipairs(sections) do
-    if name:match("^%d+%.%d+%.%d+$") then firstStable = name; break end
-end
-T.check(firstStable ~= nil, "the CHANGELOG has a stable release section for the docs label")
-if version and version:find("-", 1, true) then
-    T.check(firstStable ~= version, "a pre-release manifest does not label the docs with itself")
-else
-    T.eq(firstStable, version, "a stable manifest is the first stable CHANGELOG section")
-end
+--- docs/scripts/orvex-version.ts: a stable manifest labels the docs with itself; a
+--- pre-release manifest labels them with the first line of the whole CHANGELOG that
+--- matches RELEASED_SECTION (mirrored here), never with a pre-release section.
+local RELEASED_SECTION_TS = [[const RELEASED_SECTION = /^## \[(\d+\.\d+\.\d+)\]/m;]]
+local versionScript = readFile("docs/scripts/orvex-version.ts")
+T.check(versionScript:find(RELEASED_SECTION_TS, 1, true) ~= nil,
+    "orvex-version.ts still uses the RELEASED_SECTION rule mirrored by this suite")
+local latestReleased = ("\n" .. changelog):match("\n## %[(%d+%.%d+%.%d+)%]")
+T.check(latestReleased ~= nil, "the CHANGELOG has a stable release section for the docs label")
+local docsLabel = version
+if version and version:find("-", 1, true) then docsLabel = latestReleased end
+T.eq(docsLabel, latestReleased, "the docs label is the latest stable CHANGELOG section")
+T.match(sectionBody(changelog, tostring(docsLabel)) or "", "^\n## %[[^%]]+%] %- %d%d%d%d%-%d%d%-%d%d\n",
+    "the docs label names a dated, released section")
 
 T.section("driver bundle")
 
