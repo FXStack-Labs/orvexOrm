@@ -30,11 +30,16 @@ local NON_ATOMIC_REFUSED = "[OrvexORM] this driver has no :transaction(), so a t
     .. "Implement driver:transaction(queries), or accept partial commits explicitly with "
     .. "Adapter.new(driver, { allowNonAtomicTransactions = true })"
 
+--- Each adapter tags its cache keys with its own scope: two databases with the same
+--- tables never share cached rows through a shared cache.
+local lastCacheScope = 0
+
 ---@param driver OrvexDriver
 ---@param opts? OrvexAdapterOptions
 ---@return OrvexAdapter
 function Adapter.new(driver, opts)
     Helpers.ensure(driver, "Adapter requires a driver")
+    lastCacheScope = lastCacheScope + 1
     Helpers.ensure(driver.execute, "Driver must implement :execute()")
     Helpers.ensure(driver.scalar, "Driver must implement :scalar()")
     local dialect = opts and opts.dialect
@@ -42,6 +47,7 @@ function Adapter.new(driver, opts)
         driver = driver,
         allowNonAtomicTransactions = (opts and opts.allowNonAtomicTransactions) == true,
         dialect = dialect ~= nil and Dialect.resolve(dialect) or Dialect.forDriver(driver),
+        cacheScope = tostring(lastCacheScope),
     }, Adapter)
 end
 

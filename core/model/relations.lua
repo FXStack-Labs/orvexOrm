@@ -121,12 +121,24 @@ end
 function ModelRelations.installDefinitions(M, ctx, deferred)
     local relations, primaryKey = ctx.relations, ctx.primaryKey
 
+    --- A write on `parent` may change `child` through a foreign key action (the
+    --- migrations default to CASCADE): both models' caches learn it.
+    ---@param parent OrvexModel
+    ---@param child OrvexModel|string
+    local function cascades(parent, child)
+        local childTable = type(child) == "string" and child or child._tableName
+        for _, cache in ipairs({ parent._cache, type(child) == "table" and child._cache or nil }) do
+            if cache and cache.addDependent then cache:addDependent(parent._tableName, childTable) end
+        end
+    end
+
     ---@param name string
     ---@param relType OrvexRelationType
     ---@param relatedModel OrvexModel
     ---@param ropts? OrvexHasOneOpts|OrvexHasManyOpts
     local function defineLocal(name, relType, relatedModel, ropts)
         ropts = ropts or {}
+        cascades(M, relatedModel)
         relations[name] = {
             type       = relType,
             model      = relatedModel,
@@ -145,6 +157,7 @@ function ModelRelations.installDefinitions(M, ctx, deferred)
 
     function M.belongsTo(name, relatedModel, ropts)
         ropts = ropts or {}
+        cascades(relatedModel, M)
         relations[name] = {
             type       = Relations.BELONGS_TO,
             model      = relatedModel,
@@ -160,6 +173,8 @@ function ModelRelations.installDefinitions(M, ctx, deferred)
                 ("belongsToMany('%s') requires opts.%s"):format(tostring(name), option))
             Helpers.assertSafeIdentifier(ropts[option])
         end
+        cascades(M, ropts.pivot)
+        cascades(relatedModel, ropts.pivot)
         relations[name] = {
             type       = Relations.BELONGS_TO_MANY,
             model      = relatedModel,

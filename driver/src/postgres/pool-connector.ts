@@ -12,8 +12,10 @@ import { postgresConnectParams } from "./params";
 export function postgresOpener(
   config: DriverConfig,
   resourceDir: string,
+  onCancelFailure?: (reason: string) => void,
 ): (signal?: AbortSignal) => Promise<PostgresConnection> {
   const ca = lazyRootCert(resourceDir, config.tls);
   const scramCache: ScramCache = new Map();
-  return async (signal) => connectPostgres(postgresConnectParams(config, await ca(), scramCache), signal);
+  return async (signal) =>
+    connectPostgres(postgresConnectParams(config, await ca(), scramCache, onCancelFailure), signal);
 }

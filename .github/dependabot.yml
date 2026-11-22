@@ -54,7 +54,7 @@ updates:
       time: "06:00"
       timezone: Europe/Paris
     # Meme delai que pour bun : un tag d'action compromis est souvent retire
-    # avant, et les mineures et correctives se mergent sans relecture humaine.
+    # avant. Ces PR ne se mergent jamais seules : relecture humaine obligatoire.
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3

@@ -79,6 +79,14 @@ local function formTable(upper, code, forms)
     return nil
 end
 
+--- TRUNCATE a, b or TRUNCATE a CASCADE (PostgreSQL): more tables than the first one
+--- are emptied, so the caller flushes everything.
+---@param upper string
+---@return boolean
+local function truncatesSeveral(upper)
+    return string_find(upper, ",", 1, true) ~= nil or string_find(upper, "%f[%w]CASCADE%f[%W]") ~= nil
+end
+
 local SEMICOLON = 59
 
 --- `text` without its trailing whitespace and semicolons. A backward scan: an anchored
@@ -127,7 +135,10 @@ function WrittenTables.writtenTables(sql, rules)
     local upper = string_upper(code)
     local verb = Lexer.sqlVerb(code, rules)
     if verb == "WITH" then return not hasWriteWord(upper) and {} or nil end
+    -- EXPLAIN ANALYZE runs the statement it explains: a write there may change any table.
+    if verb == "EXPLAIN" then return not hasWriteWord(upper) and {} or nil end
     if Lexer.isReadVerb(verb) then return {} end
+    if verb == "TRUNCATE" and truncatesSeveral(upper) then return nil end
 
     local updated = updatedTable(upper, code, rules)
     if updated then return { updated } end

@@ -58,6 +58,8 @@ export type PgConnectParams = {
   readonly scramCache?: ScramCache | undefined;
   /** How long a timed-out query may take to stop after CancelRequest before the socket is destroyed. */
   readonly cancelGraceMs?: number | undefined;
+  /** Told when a CancelRequest could not be sent (a reason naming no SQL or value). */
+  readonly onCancelFailure?: ((reason: string) => void) | undefined;
 };
 
 /** Mutable state the channel hooks update for the whole life of the connection. */

@@ -198,6 +198,7 @@ Like every query, `OrvexORM.interactive` must run in a thread (`CreateThread`, a
 | No room for a session (quota) | `false`, then the `POOL_TIMEOUT` error |
 | The database refuses the `COMMIT` (`SERIALIZATION_FAILURE`...) | `false`, then the error; nothing is written |
 | Connection lost during the `COMMIT` | **raised** `COMMIT_UNKNOWN` error: nobody knows whether the data was written |
+| A statement commits the transaction by itself (DDL such as `ALTER TABLE` on MySQL and MariaDB) | **raised** `COMMIT_UNKNOWN` error: what ran before is written, even if `fn` caught the error; the rest of the session is refused |
 
 In the `false` cases, nothing was written. `COMMIT_UNKNOWN` is raised on purpose: before retrying, check in the database whether the write happened.
 

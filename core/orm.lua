@@ -66,6 +66,11 @@ function ORM.model(tableName, fields, opts)
     opts = opts or {}
     local adapter = opts.adapter or defaultAdapter
     local cache = opts.cache or globalCache
+    for _, dependent in ipairs(opts.invalidates or {}) do
+        Helpers.ensure(type(dependent) == "string",
+            ("[OrvexORM] ORM.model('%s'): opts.invalidates must list table names"):format(tostring(tableName)))
+        cache:addDependent(tableName, dependent)
+    end
     return ModelFactory.new(tableName, fields, adapter, opts, cache)
 end
 
@@ -99,7 +104,8 @@ end
 --- to the transaction (and `:lockForUpdate()` on its queries locks the rows read).
 --- Returns true and fn's value once committed, or false and the cause when nothing was
 --- written (Lua error in fn, failing query, no session slot, COMMIT refused). Raises
---- COMMIT_UNKNOWN when the outcome of the COMMIT is unknown. The session is rolled back
+--- COMMIT_UNKNOWN when the outcome of the COMMIT is unknown, or when a statement committed
+--- the transaction by itself (DDL on MySQL / MariaDB), even if fn caught that error. The session is rolled back
 --- by the driver past opts.timeoutMs (orvex_transaction_timeout at most, 30 s by default)
 --- and when the calling resource stops.
 ---@param fn fun(tx: OrvexInteractiveTx): any

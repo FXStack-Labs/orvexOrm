@@ -454,6 +454,19 @@ describe("parseConnectionString: warnings", () => {
     }
   });
 
+  test("accepts the local Windows named pipe spelling //./pipe/name", () => {
+    expect(parseConnectionString("user=root;socketPath=//./pipe/MySQL").endpoint).toEqual(
+      socket("//./pipe/MySQL", 3306),
+    );
+  });
+
+  test("accepts a single pipe name that holds dots or dashes", () => {
+    expect(parseConnectionString("user=root;socketPath=//./pipe/MySQL.8-4_a").endpoint).toEqual(
+      socket("//./pipe/MySQL.8-4_a", 3306),
+    );
+    expect(parseConnectionString("postgres://u:p@/db?host=//./pipe/pg").endpoint).toEqual(socket("//./pipe/pg", 5432));
+  });
+
   test("does not warn for a local host next to a socket path", () => {
     expect(parseConnectionString("user=root;host=localhost;socketPath=/tmp/mysql.sock").warnings).toEqual([]);
   });
@@ -502,6 +515,35 @@ const INVALID: ReadonlyArray<readonly [string, string, string]> = [
   ["mysql://root:pw@localhost/es?password=x", "CONFIG_INVALID", "password"],
   ["mysql://root:pw@localhost/es?host=db.lan", "CONFIG_INVALID", "host"],
   ["mysql://root:pw@localhost/es?socketPath=relative.sock", "CONFIG_INVALID", "socketPath"],
+  ["mysql://root:pw@localhost/es?socketPath=//10.0.0.5/pipe/MySQL", "CONFIG_INVALID", "remote"],
+  ["user=root;socketPath=//dbhost/pipe/MySQL", "CONFIG_INVALID", "remote"],
+  ["user=root;socketPath=///dbhost/pipe/MySQL", "CONFIG_INVALID", "remote"],
+  ["postgres://u:p@/db?host=//10.0.0.5/pipe/x", "CONFIG_INVALID", "remote"],
+  ["user=root;socketPath=/tmp/a\\b.sock", "CONFIG_INVALID", "socketPath"],
+  ["user=root;socketPath=//./pipe/../UNC/dbhost/pipe/MySQL", "CONFIG_INVALID", "named pipe"],
+  ["postgres://u:p@/db?host=//./pipe/../UNC/10.0.0.5/pipe/x", "CONFIG_INVALID", "named pipe"],
+  ["mysql://root:pw@localhost/es?socketPath=//./pipe/../UNC/dbhost/pipe/MySQL", "CONFIG_INVALID", "named pipe"],
+  ["mysql://root:pw@localhost/es?socketPath=//./pipe/%2e%2e/UNC/dbhost/pipe/MySQL", "CONFIG_INVALID", "named pipe"],
+  [
+    "mysql://root:pw@localhost/es?socketPath=//./pipe/%2E%2E%2FUNC%2Fdbhost%2Fpipe%2FMySQL",
+    "CONFIG_INVALID",
+    "named pipe",
+  ],
+  ["mysql://root:pw@localhost/es?socketPath=//./pipe/..%2FUNC%2Fdbhost%2Fpipe%2FMySQL", "CONFIG_INVALID", "named pipe"],
+  ["mysql://root:pw@localhost/es?socketPath=//./pipe/%252e%252e%252FUNC%252Fdbhost", "CONFIG_INVALID", "named pipe"],
+  ["user=root;socketPath=//./pipe/%2e%2e%2fUNC%2fdbhost%2fpipe%2fMySQL", "CONFIG_INVALID", "named pipe"],
+  ["user=root;socketPath=//./pipe/%5cUNC", "CONFIG_INVALID", "named pipe"],
+  ["user=root;socketPath=//./PIPE/../UNC/dbhost/pipe/MySQL", "CONFIG_INVALID", "named pipe"],
+  ["user=root;socketPath=//./Pipe/MySQL/../../UNC/dbhost/pipe/x", "CONFIG_INVALID", "named pipe"],
+  ["user=root;socketPath=//./pipe/MySQL/", "CONFIG_INVALID", "named pipe"],
+  ["user=root;socketPath=//./pipe/MySQL/..", "CONFIG_INVALID", "named pipe"],
+  ["user=root;socketPath=//./pipe/", "CONFIG_INVALID", "named pipe"],
+  ["user=root;socketPath=//./pipe//MySQL", "CONFIG_INVALID", "named pipe"],
+  ["user=root;socketPath=//./pipe/.", "CONFIG_INVALID", "named pipe"],
+  ["user=root;socketPath=//./pipe/..", "CONFIG_INVALID", "named pipe"],
+  ["user=root;socketPath=//./pipe/. .", "CONFIG_INVALID", "named pipe"],
+  ["user=root;socketPath=//./pipe/My%zzSQL", "CONFIG_INVALID", "named pipe"],
+  ["user=root;socketPath=//./pipe/../pipe/MySQL", "CONFIG_INVALID", "named pipe"],
   ["host=localhost;database=es", "CONFIG_INVALID", "user"],
   ["user=root;garbage;host=h", "CONFIG_INVALID", "'='"],
   ["user=root;uid=admin;host=h", "CONFIG_INVALID", "duplicate"],
@@ -538,6 +580,8 @@ describe("parseConnectionString: invalid strings", () => {
       `user=root;pwd=${SENTINEL};pwd=${SENTINEL};host=h`,
       `mysql://root:${SENTINEL}@db.lan/es@${SENTINEL}`,
       `user=root;${SENTINEL};host=h`,
+      `user=root;socketPath=//./pipe/../UNC/${SENTINEL}/pipe/x`,
+      `mysql://root:pw@localhost/es?socketPath=//./pipe/%2e%2e%2f${SENTINEL}`,
       `${SENTINEL}://root:${SENTINEL}@h/es`,
       SENTINEL,
     ];

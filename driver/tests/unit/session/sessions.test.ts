@@ -334,3 +334,25 @@ describe("resource stop", () => {
 function okRows() {
   return { rows: [], affectedRows: 0, changedRows: 0, insertId: null, warnings: 0 };
 }
+
+describe("a statement that ends the transaction (implicit commit, S5)", () => {
+  test("is COMMIT_UNKNOWN, aborts the session and refuses the next queries", async () => {
+    const { host, sessions } = setup();
+    const id = await open(sessions);
+    const connection = host.created[0];
+    if (connection === undefined) throw new Error("no connection");
+    connection.answer = (sql) => {
+      if (sql.startsWith("ALTER")) connection.holdsTransaction = false;
+      return { rows: [], affectedRows: 0, changedRows: 0, insertId: null, warnings: 0 };
+    };
+    await sessions.query("shop", id, "INSERT INTO t (a) VALUES (?)", [1], 1, undefined);
+    const error = await failure(sessions.query("shop", id, "ALTER TABLE t ADD c INT", [], 0, undefined));
+    expect(error.code).toBe("COMMIT_UNKNOWN");
+    expect(error.details.retryable).toBe(false);
+    expect((await failure(sessions.query("shop", id, "INSERT INTO t (a) VALUES (?)", [2], 1, undefined))).code).toBe(
+      "TX_ABORTED",
+    );
+    expect(connection.sql()).toEqual(["START TRANSACTION", "INSERT INTO t (a) VALUES (?)", "ALTER TABLE t ADD c INT"]);
+    expect(await sessions.rollback("shop", id)).toEqual({ alreadyClosed: false });
+  });
+});

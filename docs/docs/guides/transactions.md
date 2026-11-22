@@ -198,6 +198,7 @@ Comme toute requête, `OrvexORM.interactive` doit tourner dans un thread (`Creat
 | Pas de place pour une session (quota) | `false`, puis l'erreur `POOL_TIMEOUT` |
 | La base refuse le `COMMIT` (`SERIALIZATION_FAILURE`...) | `false`, puis l'erreur ; rien n'est écrit |
 | Connexion perdue pendant le `COMMIT` | erreur **levée** `COMMIT_UNKNOWN` : on ne sait pas si les données sont écrites |
+| Une requête valide la transaction d'elle-même (DDL comme `ALTER TABLE` sur MySQL et MariaDB) | erreur **levée** `COMMIT_UNKNOWN` : ce qui précède est écrit, même si `fn` a intercepté l'erreur ; la suite de la session est refusée |
 
 Dans les cas `false`, rien n'a été écrit. `COMMIT_UNKNOWN` est levé exprès : avant de recommencer, vérifie en base si l'écriture a eu lieu.
 

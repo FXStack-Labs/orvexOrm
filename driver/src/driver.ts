@@ -5,6 +5,7 @@
 // by every call that needs the database (ADR 0004).
 
 import { type BatchConnection, runBatch } from "./batch";
+import { CancelFailures } from "./cancel-failures";
 import type { ConfigResult, DriverConfig } from "./config/load";
 import { batchOptions, type QueryResult, queryResult } from "./driver-results";
 import type { Logger } from "./fivem/log";
@@ -65,7 +66,8 @@ export type DriverInfo = {
 export type DriverStats = {
   pool: PoolStats | null;
   sessions: SessionStats;
-  counters: Counters;
+  /** cancelFailures: timed-out queries whose server-side cancellation could not run. */
+  counters: Counters & { readonly cancelFailures: number };
   errors: Record<string, number>;
   resources: Record<string, number>;
   /** Per call kind; commit and rollback are not timed. */
@@ -88,12 +90,21 @@ type Openers = { readonly open: Connector<DriverConnection>; readonly canceller:
  * MySQL cancels a timed-out query through KILL QUERY on a side connection; PostgreSQL
  * connections send their own CancelRequest, so they need no canceller.
  */
-function openersFor(config: DriverConfig, resourceDir: string, counters: StatementCounters): Openers {
+function openersFor(
+  config: DriverConfig,
+  resourceDir: string,
+  counters: StatementCounters,
+  cancelFailures: CancelFailures,
+): Openers {
+  const report = (reason: string) => cancelFailures.report(reason);
   if (config.connection.dialect === "postgres") {
-    return { open: postgresOpener(config, resourceDir) as Connector<DriverConnection>, canceller: null };
+    return { open: postgresOpener(config, resourceDir, report) as Connector<DriverConnection>, canceller: null };
   }
   const mysql = mysqlOpeners(config, resourceDir, counters);
-  return { open: mysql.pooled as Connector<DriverConnection>, canceller: new KillSwitch(mysql.plain) };
+  return {
+    open: mysql.pooled as Connector<DriverConnection>,
+    canceller: new KillSwitch(mysql.plain, undefined, report),
+  };
 }
 
 export class Driver {
@@ -103,6 +114,7 @@ export class Driver {
   private readonly failure: DriverError | null = null;
   private readonly observer = new Observer();
   private readonly statementCounters = new StatementCounters();
+  private readonly cancelFailures: CancelFailures;
   private readonly warnedOwners = new Set<string>();
   private server: ServerFacts | null = null;
   private stopped = false;
@@ -111,12 +123,15 @@ export class Driver {
     private readonly config: ConfigResult,
     private readonly deps: DriverDeps,
   ) {
+    this.cancelFailures = new CancelFailures(deps.logger);
     if (!config.ok) {
       this.failure = config.error;
       return;
     }
     const openers =
-      deps.connector === undefined ? openersFor(config.config, deps.resourceDir ?? ".", this.statementCounters) : null;
+      deps.connector === undefined
+        ? openersFor(config.config, deps.resourceDir ?? ".", this.statementCounters, this.cancelFailures)
+        : null;
     const open = deps.connector ?? (openers?.open as Connector<DriverConnection>);
     this.canceller = deps.canceller ?? openers?.canceller ?? null;
     this.pool = this.createPool(config.config, open);
@@ -300,7 +315,7 @@ export class Driver {
     return {
       pool: this.pool?.stats() ?? null,
       sessions: this.sessions?.stats() ?? { open: 0, pinned: 0, waiting: 0, byResource: {} },
-      counters: this.observer.counters(),
+      counters: { ...this.observer.counters(), cancelFailures: this.cancelFailures.count },
       errors: this.observer.errorsByCode(),
       resources: this.observer.callsByResource(),
       latency: this.observer.latency(),

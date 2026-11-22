@@ -105,6 +105,15 @@ const aborted = () =>
 const rolledBackMeanwhile = () =>
   new DriverError("TX_ABORTED", "the session was rolled back while this query was running");
 
+function implicitCommit(): DriverError {
+  return new DriverError(
+    "COMMIT_UNKNOWN",
+    "the statement ended the transaction of the session (implicit commit, as DDL does on MySQL and MariaDB): " +
+      "what ran before it is written and cannot be rolled back; only rollback is accepted now",
+    { retryable: false },
+  );
+}
+
 function unexpected(error: unknown): DriverError {
   return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", "unexpected session error");
 }
@@ -174,6 +183,12 @@ export class SessionRegistry<C extends SessionConnection> {
     // interrupted it) is final.
     try {
       const result = await work;
+      // DDL, LOCK TABLES… commit implicitly on MySQL / MariaDB: the statements before it
+      // are written and the next ones would run in autocommit, out of any rollback.
+      if (session.status === "busy" && !session.connection.holdsTransaction) {
+        session.status = "failed";
+        throw implicitCommit();
+      }
       if (session.status === "busy") session.status = "open";
       return result;
     } catch (error) {

@@ -3,7 +3,7 @@
 // a transaction or a table lock open for the next caller. Transaction control is refused
 // (a batch is the transaction; an interactive session ends with its commit or rollback
 // exports, and refuses these statements too). Statements that change
-// the session (variables, current database, temporary tables, named or advisory locks,
+// the session (variables, user variables, current database, temporary tables, named or advisory locks,
 // LISTEN, cursors WITH HOLD) are allowed, but the connection is dropped after use instead of
 // going back to the pool. The lists cover MySQL / MariaDB and PostgreSQL spellings.
 // The guard does not know the dialect, so it reads the leading comments both ways and acts
@@ -55,9 +55,16 @@ const SELECT_INTO_TEMPORARY = /\binto\s+(?:(?:local|global)\s+)?temp(?:orary)?\b
 const EXECUTABLE_COMMENT = /^\/\*M?!\d*/;
 /** PREPARE TRANSACTION (two-phase commit) hands the transaction to the server. */
 const PREPARE_TRANSACTION = /^prepare\s+transaction\b/i;
+/** FLUSH TABLES … WITH READ LOCK / FOR EXPORT keep a lock on the connection after it. */
+const FLUSH_LOCK = /\bwith\s+read\s+lock\b|\bfor\s+export\b/i;
+/** MariaDB BACKUP STAGE / BACKUP LOCK hold a server-wide or table lock until released. */
+const BACKUP = "backup";
+/** A MySQL user variable assigned by a statement other than SET: @v := …, … INTO @v. */
+const USER_VARIABLE_ASSIGNMENT = /@(?:[A-Za-z0-9_$.]+|`[^`]*`|'[^']*'|"[^"]*")\s*:=|\binto\s+@/i;
 
 const POOL_UNSAFE =
-  "transaction control and table locks (START TRANSACTION, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, LOCK TABLES) " +
+  "transaction control and table locks (START TRANSACTION, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, LOCK TABLES, " +
+  "FLUSH TABLES WITH READ LOCK, BACKUP) " +
   "are not supported on the shared pool: send the statements together through batch, which runs them in one transaction";
 
 type Reading = "mysql" | "postgres";
@@ -117,11 +124,15 @@ function statementStarts(sql: string): string[] {
   return READINGS.map((reading) => sql.slice(firstTokenIndex(sql, reading)));
 }
 
+function holdsLock(statement: string): boolean {
+  const keyword = keywordAt(statement, 0);
+  if (TRANSACTION_CONTROL.has(keyword) || keyword === BACKUP) return true;
+  return PREPARE_TRANSACTION.test(statement) || (keyword === "flush" && FLUSH_LOCK.test(statement));
+}
+
 /** Refuses a statement that would leave a transaction or a lock on a pooled connection. */
 export function assertPoolSafe(sql: string): void {
-  const unsafe = statementStarts(sql).some(
-    (statement) => TRANSACTION_CONTROL.has(keywordAt(statement, 0)) || PREPARE_TRANSACTION.test(statement),
-  );
+  const unsafe = statementStarts(sql).some(holdsLock);
   if (unsafe) throw new DriverError("STATEMENT_UNSUPPORTED", POOL_UNSAFE);
 }
 
@@ -133,5 +144,5 @@ function startsSessionStatement(statement: string): boolean {
 /** True when the statement leaves state on the session: the connection must not be reused. */
 export function altersSession(sql: string): boolean {
   if (statementStarts(sql).some(startsSessionStatement)) return true;
-  return NAMED_LOCK.test(sql) || SELECT_INTO_TEMPORARY.test(sql);
+  return NAMED_LOCK.test(sql) || SELECT_INTO_TEMPORARY.test(sql) || USER_VARIABLE_ASSIGNMENT.test(sql);
 }

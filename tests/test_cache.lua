@@ -284,5 +284,57 @@ token = fresh:snapshot(pgSchemaKey)
 fresh:invalidateTable("users")
 check(not fresh:setIfFresh(pgSchemaKey, { "stale" }, token), 'a "public"."Users" entry is indexed under users')
 
+print("\n-- table detection reads the SQL, never the bound values (S3) --")
+local BUDGET_SECONDS = 0.05
+local function cost(fn)
+    local started = os.clock()
+    fn()
+    return os.clock() - started
+end
+local hostileValue = ("from a "):rep(9363)
+local hostileKey = Cache.makeKey("SELECT * FROM players WHERE name = ?", { hostileValue })
+local hostile = Cache.new()
+check(cost(function() hostile:snapshot(hostileKey) end) < BUDGET_SECONDS,
+    "a 64 KB value made of 'from a ' costs under 50 ms to snapshot")
+check(cost(function() hostile:set(hostileKey, { 1 }) end) < BUDGET_SECONDS,
+    "a 64 KB value made of 'from a ' costs under 50 ms to set")
+hostile:invalidateTable("a")
+check(isHit(hostile, hostileKey), "a table named in a bound value is not indexed")
+hostile:invalidateTable("players")
+check(not isHit(hostile, hostileKey), "the table of the SQL is still indexed")
+local hostileSql = "SELECT * FROM players WHERE " .. ("from a and "):rep(6000) .. "1 = 1"
+check(cost(function() hostile:snapshot(hostileSql) end) < BUDGET_SECONDS,
+    "a long SQL repeating FROM without a comma costs under 50 ms")
+local implicitJoin = Cache.new()
+implicitJoin:set("SELECT * FROM users u, bans b WHERE b.user_id = u.id", { 1 })
+implicitJoin:invalidateTable("bans")
+check(not isHit(implicitJoin, "SELECT * FROM users u, bans b WHERE b.user_id = u.id"),
+    "an implicit join is still indexed under every table")
+
+local scopedKey = Cache.makeKey("SELECT * FROM players WHERE name = ?", { "from evil" }, "7")
+local scoped = Cache.new()
+scoped:set(scopedKey, { 1 })
+scoped:invalidateTable("evil")
+check(isHit(scoped, scopedKey), "a scoped key reads its tables from the SQL only")
+scoped:invalidateTable("players")
+check(not isHit(scoped, scopedKey), "a scoped key is indexed under the SQL's table")
+check(Cache.makeKey("SELECT 1", {}, "7") ~= Cache.makeKey("SELECT 1", {}, "8"), "two scopes give two keys")
+check(not pcall(Cache.makeKey, "SELECT 1", {}, "a|b"), "a scope with a separator is refused")
+
+print("\n-- FROM ONLY, LATERAL and STRAIGHT_JOIN (S9) --")
+local readForms = Cache.new()
+local onlyKey = 'SELECT * FROM ONLY "bans" WHERE id = 1'
+readForms:set(onlyKey, { 1 })
+readForms:invalidateTable("bans")
+check(not isHit(readForms, onlyKey), "FROM ONLY t is indexed under t")
+local straightKey = "SELECT * FROM users STRAIGHT_JOIN mutes ON mutes.user_id = users.id"
+readForms:set(straightKey, { 1 })
+readForms:invalidateTable("mutes")
+check(not isHit(readForms, straightKey), "STRAIGHT_JOIN t is indexed under t")
+local lateralKey = "SELECT * FROM users JOIN LATERAL bans ON true"
+readForms:set(lateralKey, { 1 })
+readForms:invalidateTable("bans")
+check(not isHit(readForms, lateralKey), "JOIN LATERAL t is indexed under t")
+
 print(("\n== Results: %d passed, %d failed ==\n"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

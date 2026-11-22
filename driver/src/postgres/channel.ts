@@ -4,8 +4,9 @@
 // (plan §3.3): ParameterStatus goes to the onParameter hook, NoticeResponse to onNotice,
 // NotificationResponse is dropped. Between commands, an ErrorResponse (the server ending
 // the session: idle timeout, shutdown) is CONNECTION_LOST and anything else
-// PROTOCOL_ERROR; either way the socket is closed. Any socket or framing error fails the
-// channel for good.
+// PROTOCOL_ERROR; either way the socket is closed. Asynchronous messages are bounded per
+// command and per idle period (a flood fails the channel). Any socket or framing error fails
+// the channel for good.
 
 import type { Socket } from "node:net";
 import { DriverError } from "../protocol/envelope";
@@ -24,6 +25,15 @@ export type ChannelHooks = {
 
 /** Messages received ahead of the reads of the current command, at most. */
 const MAX_READY_BYTES = DEFAULT_MAX_MESSAGE_BYTES;
+/**
+ * Asynchronous messages (ParameterStatus, NoticeResponse, NotificationResponse) a connection
+ * may send between two commands: a few are legitimate (a reloaded setting), an endless
+ * stream would keep the event loop busy and the pool would keep reusing the connection.
+ */
+const MAX_IDLE_ASYNC_MESSAGES = 64;
+/** The same during one command (RAISE NOTICE in a loop is legitimate, up to a bound). */
+const MAX_COMMAND_ASYNC_MESSAGES = 100_000;
+const ASYNC_TYPES: ReadonlySet<string> = new Set(["S", "N", "A"]);
 
 function idleMessageError(message: BackendMessage): DriverError {
   if (message.type !== "E") return protocolError("unsolicited message from an idle connection");
@@ -42,6 +52,8 @@ export class PgChannel {
   private failure: DriverError | null = null;
   /** A command (the opening sequence included) is waiting for server messages. */
   private busy = true;
+  /** Asynchronous messages since the current command or idle period began. */
+  private asyncMessages = 0;
 
   constructor(
     private readonly framer: PgFramer,
@@ -78,7 +90,19 @@ export class PgChannel {
     return message.type === "A";
   }
 
+  private countAsync(message: BackendMessage): void {
+    if (!ASYNC_TYPES.has(message.type)) return;
+    this.asyncMessages += 1;
+    const limit = this.busy ? MAX_COMMAND_ASYNC_MESSAGES : MAX_IDLE_ASYNC_MESSAGES;
+    if (this.asyncMessages > limit) {
+      throw protocolError(
+        this.busy ? "too many asynchronous messages during one command" : "too many messages from an idle connection",
+      );
+    }
+  }
+
   private deliver(message: BackendMessage): void {
+    this.countAsync(message);
     if (this.absorb(message)) return;
     const waiter = this.waiter;
     this.waiter = null;
@@ -127,11 +151,13 @@ export class PgChannel {
       throw error;
     }
     this.busy = true;
+    this.asyncMessages = 0;
   }
 
   /** The command got its ReadyForQuery: the connection is idle until the next one. */
   endCommand(): void {
     this.busy = false;
+    this.asyncMessages = 0;
   }
 
   read(): Promise<BackendMessage> {

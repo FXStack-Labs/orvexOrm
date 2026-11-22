@@ -118,8 +118,9 @@ export class MysqlConnection {
   }
 
   /**
-   * MariaDB thread ids are 64-bit while the greeting carries 32: KILL QUERY with a truncated
-   * id could stop another client's query, so the real id is read once after connecting.
+   * The greeting id is read in clear before TLS starts (an on-path attacker can rewrite it)
+   * and MariaDB thread ids are 64-bit while the greeting carries 32: KILL QUERY with such an
+   * id could stop another client's query, so the real id is read once after authentication.
    */
   async readThreadId(): Promise<void> {
     const { rows } = await this.query(CONNECTION_ID_SQL);
@@ -219,10 +220,21 @@ export class MysqlConnection {
   }
 }
 
+async function readThreadIdOrClose(connection: MysqlConnection): Promise<void> {
+  try {
+    await connection.readThreadId();
+  } catch (error) {
+    connection.destroy();
+    throw error;
+  }
+}
+
 async function open(params: MysqlConnectParams, track: SocketTracker): Promise<MysqlConnection> {
   const established = await establish(params, track);
   const connection = new MysqlConnection(established, params.commandTimeoutMs ?? params.connectTimeoutMs, params);
-  if (connection.flavor === "mariadb") await connection.readThreadId();
+  // Over TLS the greeting (flavor included) is unauthenticated; in clear text an on-path
+  // attacker controls everything anyway, so only MariaDB's 64-bit ids need the read there.
+  if (connection.tls || connection.flavor === "mariadb") await readThreadIdOrClose(connection);
   return connection;
 }
 

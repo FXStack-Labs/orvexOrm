@@ -32,6 +32,7 @@ local Helpers = OrvexHelpers or require("utils.helpers")
 ---@field private _enabled boolean
 ---@field private _generations table<string, integer> bumped on each table invalidation
 ---@field private _epoch integer bumped on each flush or key invalidation
+---@field private _dependents table<string, table<string, true>> tables a write on the key table may also change
 local Cache = {}
 Cache.__index = Cache
 
@@ -45,10 +46,15 @@ local ANY_TABLE = "\0*"
 
 local TABLE_KEYWORDS = { "from", "join", "into", "update" }
 
---- A FROM followed by a comma before any parenthesis: an implicit join
+--- Keywords that may stand between FROM/JOIN and the table name (PostgreSQL
+--- FROM ONLY t, JOIN LATERAL t): skipped by the table scan.
+local TABLE_PREFIX_KEYWORDS = { "only", "lateral" }
+
+--- A FROM name followed by a comma before any parenthesis: an implicit join
 --- whose later tables the keyword scan cannot see. False positives
 --- (e.g. `LIMIT 10, 20`) only over-invalidate.
-local TABLE_LIST_PATTERN = "%f[%w_]from%s+[%w_$`\"%.]+[^,()]*,"
+local FROM_NAME_PATTERN = "%f[%w_]from%s+[%w_$`\"%.]+()"
+local LIST_DELIMITERS = "[,()]"
 
 local TYPE_TAGS = { string = "s", number = "n", boolean = "b" }
 
@@ -82,16 +88,23 @@ local function describeParams(sql, params)
     return table.concat(header, ","), values
 end
 
---- Builds a collision-free key: a header holding the SQL length and the
---- type and length of each parameter, then the readable `sql:p1:p2` body.
---- Returns nil when a parameter is a table, function or userdata: such
---- queries are not cacheable (their string form is an address).
+--- Builds a collision-free key: a header holding the optional `scope`
+--- (the adapter's: one database's rows are never served to another), the
+--- SQL length and the type and length of each parameter, then the readable
+--- `sql:p1:p2` body. Returns nil when a parameter is a table, function or
+--- userdata: such queries are not cacheable (their string form is an address).
 ---@param sql string
 ---@param params? any[]
+---@param scope? string letters and digits only
 ---@return string|nil
-function Cache.makeKey(sql, params)
+function Cache.makeKey(sql, params, scope)
     local header, values = describeParams(sql, params or {})
     if not header then return nil end
+    if scope ~= nil then
+        Helpers.ensure(tostring(scope):match("^[%w]+$"),
+            "[OrvexORM] Cache.makeKey: the scope must hold letters and digits only")
+        header = scope .. "#" .. header
+    end
     if #values == 0 then
         return header .. "|" .. sql
     end
@@ -107,10 +120,54 @@ local function bareTableName(identifier)
     return name:match("([^%.]+)$") or name
 end
 
+--- The SQL text of a key built by `makeKey` (its header starts with the SQL
+--- length), so bound values never feed the table scan; any other key whole.
+---@param key string
+---@return string
+local function sqlOfKey(key)
+    local header, bodyStart = key:match("^([%w,#]*)|()")
+    local length = header and (header:match("^%w+#(%d+)") or header:match("^(%d+)"))
+    if not length then return key end
+    return key:sub(bodyStart, bodyStart + tonumber(length) - 1)
+end
+
+--- True when some FROM name is followed by a comma before any parenthesis.
+--- Linear: the next delimiter is searched once and reused by the following
+--- FROMs that come before it.
+---@param lowered string
+---@return boolean
+local function hasTableList(lowered)
+    local delimiter, delimiterAt = nil, 0 ---@type string|nil, integer|false
+    for nameEnd in lowered:gmatch(FROM_NAME_PATTERN) do
+        if delimiterAt ~= false and delimiterAt < nameEnd then
+            delimiterAt = lowered:find(LIST_DELIMITERS, nameEnd) or false
+            delimiter = delimiterAt and lowered:sub(delimiterAt, delimiterAt)
+        end
+        if delimiter == "," then return true end
+        if delimiterAt == false then return false end
+    end
+    return false
+end
+
+--- `sql` lowered, with ONLY / LATERAL removed after FROM and JOIN, and every
+--- underscore-prefixed JOIN (STRAIGHT_JOIN) spaced out, so the keyword scan
+--- sees the table name.
+---@param sql string
+---@return string
+local function normalisedSql(sql)
+    local lowered = sql:lower():gsub("_join%f[^%w_]", " join")
+    for _, clause in ipairs({ "from", "join" }) do
+        for _, keyword in ipairs(TABLE_PREFIX_KEYWORDS) do
+            lowered = lowered:gsub("%f[%w_]" .. clause .. "%s+" .. keyword .. "%f[^%w_]", clause)
+        end
+    end
+    return lowered
+end
+
 ---@param key string
 ---@return string[]
 local function tablesReferencedBy(key)
-    local lowered, found, tables = key:lower(), {}, {}
+    local lowered, found, tables = normalisedSql(sqlOfKey(key)), {}, {}
     for _, keyword in ipairs(TABLE_KEYWORDS) do
         for identifier in lowered:gmatch("%f[%w_]" .. keyword .. "%s+([%w_$`\"%.]+)") do
             local name = bareTableName(identifier)
@@ -120,7 +177,7 @@ local function tablesReferencedBy(key)
             end
         end
     end
-    if #tables == 0 or lowered:find(TABLE_LIST_PATTERN) then
+    if #tables == 0 or hasTableList(lowered) then
         tables[#tables + 1] = ANY_TABLE
     end
     return tables
@@ -155,6 +212,7 @@ function Cache.new(opts)
     self._misses        = 0
     self._generations   = {}
     self._epoch         = 0
+    self._dependents    = {}
     self:_reset()
     return self
 end
@@ -316,8 +374,8 @@ function Cache:get(key)
     return entry.value, true
 end
 
---- Tables are detected from the FROM/JOIN/INTO/UPDATE clauses of the key
---- when `tables` is omitted. A result over the `maxRows` budget is not
+--- Tables are detected from the FROM/JOIN/INTO/UPDATE clauses of the key's
+--- SQL (never its bound values) when `tables` is omitted. A result over the `maxRows` budget is not
 --- cached, and drops any previous entry for the key.
 ---@param key string|nil nil (uncacheable query) is ignored
 ---@param value any
@@ -395,14 +453,41 @@ function Cache:invalidatePrefix(prefix)
     self:_removeAll(matching)
 end
 
+--- Records that a write on `parent` may also change `child` (a foreign key
+--- ON DELETE/UPDATE CASCADE or SET NULL, a trigger): invalidating `parent`
+--- then invalidates `child` too. Kept across flushes.
+---@param parent string
+---@param child string
+function Cache:addDependent(parent, child)
+    local parentName, childName = bareTableName(parent:lower()), bareTableName(child:lower())
+    if parentName == childName then return end
+    local children = self._dependents[parentName]
+    if not children then
+        children = {}
+        self._dependents[parentName] = children
+    end
+    children[childName] = true
+end
+
+---@private
+---@param name string normalised table name
+---@param seen table<string, true>
+function Cache:_invalidateWithDependents(name, seen)
+    if seen[name] then return end
+    seen[name] = true
+    self:_bumpGeneration(name)
+    self:_removeAll(self._byTable[name])
+    for child in pairs(self._dependents[name] or {}) do self:_invalidateWithDependents(child, seen) end
+end
+
 --- Purges entries reading `tableName` (exact name, JOINs and subqueries
---- included) and entries whose tables are unknown. A quoted or
---- schema-qualified name matches its bare table, like the index.
+--- included), entries of the tables that depend on it (`addDependent`) and
+--- entries whose tables are unknown. A quoted or schema-qualified name
+--- matches its bare table, like the index.
 ---@param tableName string e.g. users, `users`, db.users, `db`.`users`
 function Cache:invalidateTable(tableName)
-    self:_bumpGeneration(bareTableName(tableName:lower()))
+    self:_invalidateWithDependents(bareTableName(tableName:lower()), {})
     self:_bumpGeneration(ANY_TABLE)
-    self:_removeAll(self._byTable[bareTableName(tableName:lower())])
     self:_removeAll(self._byTable[ANY_TABLE])
 end
 

@@ -44,6 +44,13 @@ describe("assertPoolSafe", () => {
     "ABORT",
     "LOCK TABLE t IN ACCESS EXCLUSIVE MODE",
     "PREPARE TRANSACTION 'x'",
+    "FLUSH TABLES WITH READ LOCK",
+    "flush tables orvex_t with  read\nlock",
+    "FLUSH TABLES orvex_t FOR EXPORT",
+    "/*!40101 FLUSH */ TABLES WITH READ LOCK",
+    "BACKUP STAGE START",
+    "BACKUP LOCK orvex_t",
+    "/* x */ backup unlock",
   ])("refuses %p with STATEMENT_UNSUPPORTED", (sql) => {
     expect(codeOf(() => assertPoolSafe(sql))).toBe("STATEMENT_UNSUPPORTED");
   });
@@ -53,6 +60,9 @@ describe("assertPoolSafe", () => {
     "UPDATE t SET `lock` = 1",
     "INSERT INTO commits (id) VALUES (?)",
     "WITH x AS (SELECT 1) SELECT * FROM x",
+    "FLUSH PRIVILEGES",
+    "FLUSH TABLES orvex_t",
+    "SELECT * FROM backups",
   ])("accepts %p", (sql) => {
     expect(() => assertPoolSafe(sql)).not.toThrow();
   });
@@ -86,6 +96,11 @@ describe("altersSession", () => {
     "DISCARD ALL",
     "LISTEN chan",
     "DECLARE c CURSOR WITH HOLD FOR SELECT 1",
+    "SELECT @leak := 'x'",
+    "SELECT @`leak` := 1",
+    "SELECT 1 INTO @leak",
+    "SELECT a, b FROM t INTO @x, @y",
+    "SELECT 1 INTO\n  @leak",
   ])("%p changes the session", (sql) => {
     expect(altersSession(sql)).toBe(true);
   });
@@ -96,6 +111,8 @@ describe("altersSession", () => {
     "CREATE TABLE t (id INT)",
     "UPDATE t SET target = 1",
     "SELECT pg_advisory_xact_lock(1)",
+    "SELECT @@version",
+    "INSERT INTO t (a) VALUES (?)",
   ])("%p does not", (sql) => {
     expect(altersSession(sql)).toBe(false);
   });

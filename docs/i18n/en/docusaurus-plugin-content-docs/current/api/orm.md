@@ -46,6 +46,7 @@ Creates a new model linked to a database table.
 | `relations` | `function` | `nil` | `function(M) M.hasMany(...) end`, run by `Model.applyRelations()` |
 | `adapter` | `OrvexAdapter` | default adapter | Adapter of this model (another database, a test driver...) |
 | `cache` | `OrvexCache` | global cache | Cache of this model only (see [Cache](/docs/guides/cache#one-cache-per-model)) |
+| `invalidates` | `string[]` | `nil` | Other tables a write on this model can change (cascading foreign key, trigger): their cache is dropped with the model's (see [Cache](/docs/guides/cache#tables-changed-by-a-foreign-key)) |
 
 ### Available field types
 

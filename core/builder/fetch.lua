@@ -67,7 +67,7 @@ function Methods.fetchRows(cache, adapter, sql, params)
         return adapter:execute(sql, params) or {}, false
     end
 
-    local cacheKey = CacheLib.makeKey(sql, params)
+    local cacheKey = CacheLib.makeKey(sql, params, adapter.cacheScope)
     local cached, hit = cache:get(cacheKey)
     if hit then return cached or {}, true end
 

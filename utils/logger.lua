@@ -14,6 +14,11 @@ local REDACTED = "[REDACTED]"
 --- key, check constraint...), so no log line ever carries it (plan 2.0, J12).
 local DROPPED_KEYS = { dbmessage = true }
 local EXCERPT_LENGTH = 80
+--- Longest string a log line carries, in bytes, cut after masking: logged errors may hold
+--- caller data (a where value), and the line must stay cheap to build and print.
+local MAX_LOGGED_STRING = 2048
+--- Characters after the first letter of a URL scheme (RFC 3986).
+local SCHEME_CHAR = "[%w+.-]"
 
 --- "pwd" → "[Pp][Ww][Dd]": a Lua pattern that matches the word in any case.
 ---@param word string
@@ -76,15 +81,69 @@ local function maskValues(text, keyPattern, quoted)
     return table.concat(parts)
 end
 
+--- Start of the scheme that ends just before `separator` ("://"), not before `floor`:
+--- the first letter of the scheme characters run, nil when the run has no letter.
+---@param text string
+---@param separator integer
+---@param floor integer
+---@return integer?
+local function schemeStart(text, separator, floor)
+    local start = separator
+    while start > floor and text:sub(start - 1, start - 1):match(SCHEME_CHAR) do start = start - 1 end
+    local letter = text:find("%a", start)
+    if letter and letter < separator then return letter end
+    return nil
+end
+
+--- Masks the password of every scheme://user:password@ (mysql, mariadb, postgres...), the
+--- user possibly empty. The mask runs to the last '@' of the line, so a password holding
+--- '@' or spaces is masked whole. Linear in the length of `text`: plain searches only, no
+--- backtracking pattern (a long run of letters must not stall the server thread).
+---@param text string
+---@return string
+local function maskUrlPasswords(text)
+    local parts, from, cursor = {}, 1, 1
+    while true do
+        local separator = text:find("://", cursor, true)
+        if not separator then break end
+        local start = schemeStart(text, separator, from)
+        local userEnd = select(2, text:find("^[^:%s/@]*", separator + 3))
+        local colon = userEnd + 1
+        if start == nil or text:sub(colon, colon) ~= ":" then
+            cursor = separator + 3
+        else
+            local at = select(2, text:find("^[^\r\n]*@", colon + 1))
+            if at == nil then
+                -- No '@' left on this line: no later scheme of the line can match either.
+                local lineBreak = text:find("[\r\n]", colon + 1)
+                if not lineBreak then break end
+                cursor = lineBreak + 1
+            else
+                parts[#parts + 1] = text:sub(from, colon) .. REDACTED .. "@"
+                from, cursor = at + 1, at + 1
+            end
+        end
+    end
+    parts[#parts + 1] = text:sub(from)
+    return table.concat(parts)
+end
+
+--- `text` cut to MAX_LOGGED_STRING bytes on a UTF-8 boundary (on a byte when not UTF-8).
+---@param text string
+---@return string
+local function bounded(text)
+    if #text <= MAX_LOGGED_STRING then return text end
+    local cut = MAX_LOGGED_STRING
+    while cut > 1 and (text:byte(cut + 1) & 0xC0) == 0x80 do cut = cut - 1 end
+    return text:sub(1, cut) .. "..."
+end
+
 ---@param value string
 ---@return string
 local function sanitizeString(value)
     local clean = value:gsub("([?&][Tt][Oo][Kk][Ee][Nn]=)[^&%s]+", "%1" .. REDACTED)
     clean = clean:gsub("([Bb]earer%s+)[%w%._%-]+", "%1" .. REDACTED)
-    -- Any scheme://user:password@ (mysql, mariadb, postgres...), the user possibly empty.
-    -- The greedy match runs to the last '@' of the line, so a password holding '@' or
-    -- spaces is masked whole.
-    clean = clean:gsub("(%a[%w+.-]*://[^:%s/@]*:)[^\r\n]*(@)", "%1" .. REDACTED .. "%2")
+    clean = maskUrlPasswords(clean)
     for _, keyPattern in ipairs(PASSWORD_KEYS) do clean = maskValues(clean, keyPattern) end
     for _, literalPattern in ipairs(CREDENTIAL_LITERALS) do clean = maskValues(clean, literalPattern, true) end
     return clean
@@ -94,7 +153,7 @@ local function sanitize(value, key, seen)
     local normalized = key and tostring(key):lower():gsub("[^%w]", "")
     if normalized and DROPPED_KEYS[normalized] then return nil end
     if normalized and sensitiveKeys[normalized] then return REDACTED end
-    if type(value) == "string" then return sanitizeString(value) end
+    if type(value) == "string" then return bounded(sanitizeString(value)) end
     if type(value) ~= "table" then return value end
     seen = seen or {}
     if seen[value] then return "[CIRCULAR]" end

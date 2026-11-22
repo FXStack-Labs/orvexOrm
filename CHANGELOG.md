@@ -8,6 +8,72 @@ version mineure avec des changements cassants, fait exception.
 
 ## [Non publié]
 
+### Sécurité
+
+- **Cible de `KILL QUERY` lue après authentification.** L'identifiant de connexion du message
+  d'accueil MySQL circule en clair avant TLS : un intermédiaire pouvait le remplacer par celui
+  d'une autre session, et une requête expirée faisait alors arrêter la requête de cette autre
+  session. Avec TLS, le pilote lit désormais l'identifiant par `SELECT CONNECTION_ID()` une fois
+  authentifié, sur MySQL comme sur MariaDB. Si cette lecture échoue, la connexion n'est pas ouverte.
+  Une connexion TLS coûte donc un aller-retour de plus à l'ouverture.
+- **Journal à coût linéaire.** Le masquage des mots de passe dans les URL (`scheme://user:mdp@`)
+  prenait un temps quadratique sur une longue suite de lettres : une valeur envoyée par un client
+  et reprise dans une erreur journalisée (`findOrFail` dans `ORM.interactive`, par exemple)
+  pouvait bloquer le thread Lua plusieurs secondes. Le masquage est maintenant linéaire, et chaque
+  chaîne d'une ligne de journal est **coupée à 2 048 octets** (suivis de `...`) après masquage.
+- **Détection des tables du cache sur le SQL seul.** Le cache cherchait les tables lues dans sa
+  clé, paramètres compris, avec un motif quadratique : une valeur faite de `from a ` répétés
+  coûtait des secondes de CPU à chaque recherche avec le cache actif. Seul le texte SQL est
+  maintenant analysé, en temps linéaire. Une valeur liée n'ajoute plus de fausse table à l'index.
+- **Cache séparé par adaptateur.** Deux modèles du même nom sur deux bases (`opts.adapter`)
+  partageaient les entrées du cache global : la seconde base pouvait recevoir les lignes de la
+  première. Chaque adaptateur préfixe désormais ses clés. `Cache.makeKey(sql, params, scope?)`
+  accepte ce préfixe (lettres et chiffres).
+- **DDL dans une transaction interactive.** Sur MySQL et MariaDB, un `ALTER TABLE` ou un autre
+  ordre qui valide la transaction de lui-même écrivait ce qui le précédait, et les requêtes
+  suivantes partaient en autocommit, alors que `ORM.interactive` annonçait une annulation. La
+  session répond maintenant `COMMIT_UNKNOWN` (non rejouable) à cette requête et refuse la suite
+  (`TX_ABORTED`). `ORM.interactive` lève `COMMIT_UNKNOWN`, même si `fn` a intercepté l'erreur,
+  et invalide le cache des tables écrites.
+- **Verrous qui restaient sur une connexion du pool.** `FLUSH TABLES ... WITH READ LOCK`,
+  `FLUSH TABLES ... FOR EXPORT` et `BACKUP STAGE` / `BACKUP LOCK` (MariaDB) sont refusés
+  (`STATEMENT_UNSUPPORTED`) hors session comme dans une session ou un lot. Une variable utilisateur
+  affectée par une requête (`SELECT @v := ...`, `... INTO @v`) fait maintenant détruire la
+  connexion après usage, comme `SET`, pour ne pas fuiter vers une autre ressource.
+- **Socket distant refusé.** Un socket se connecte sans TLS : un chemin qui commence par `//`
+  (sous Windows, un canal nommé sur une autre machine, joint par SMB) ou qui contient `\` est
+  refusé (`CONFIG_INVALID`). Seul `//./pipe/<nom>`, le canal nommé local, est accepté sous cette
+  forme, avec un seul nom après `//./pipe/` : sans `/` ni `\`, ni `.` ou `..`, même encodés en `%`
+  (Windows réécrit `//./pipe/../UNC/hôte/...` en canal distant).
+- **Flux de messages PostgreSQL borné.** Une connexion inactive acceptait sans limite les
+  `NoticeResponse` et `ParameterStatus` du serveur, ce qui occupait la boucle d'événements de
+  FXServer. Au-delà de 64 messages de ce type entre deux commandes, ou de 100 000 pendant une
+  commande, la connexion est fermée (`PROTOCOL_ERROR`) et le pool en ouvre une autre.
+- **Annulations en échec visibles.** Un `KILL QUERY` refusé par le serveur, une connexion
+  d'annulation impossible à ouvrir, une file de `KILL` pleine ou un `CancelRequest` PostgreSQL
+  impossible à envoyer étaient ignorés en silence, alors que la requête expirée pouvait encore
+  aboutir. Ils sont comptés dans `stats().counters.cancelFailures` et signalés par un
+  avertissement, au plus une fois par minute, sans SQL ni valeur.
+- **Mises à jour de GitHub Actions relues à la main.** L'auto-merge de Dependabot ne fusionne plus
+  les mises à jour d'actions, même mineures : `release.yml` et `deploy-docs.yml` les exécutent avec
+  des jetons en écriture, sans que les tests ne les fassent tourner. Ces PR sont signalées sur
+  Discord pour relecture.
+
+### Corrections
+
+- **Cache et clés étrangères en cascade.** Écrire dans une table parente n'invalidait que cette
+  table : les lignes enfants supprimées ou modifiées par `ON DELETE CASCADE` ou `SET NULL` (le
+  défaut des migrations) restaient en cache jusqu'au TTL. Une relation `belongsTo`, `hasOne`,
+  `hasMany` ou `belongsToMany` déclare maintenant le lien : écrire dans le parent invalide aussi
+  l'enfant ou la table pivot. La nouvelle option `opts.invalidates = { "table", ... }` de
+  `ORM.model` couvre les liens sans modèle déclaré et les triggers. `Cache:addDependent(parent,
+  enfant)` fait la même chose pour un cache créé à la main. L'invalidation peut donc vider plus
+  d'entrées qu'avant.
+- **Tables écrites par du SQL brut.** `TRUNCATE a, b` et `TRUNCATE a CASCADE` n'invalidaient que
+  `a` : tout le cache est maintenant vidé. `EXPLAIN ANALYZE` d'une écriture, qui l'exécute, passait
+  pour une lecture : il vide aussi tout le cache. Côté lecture, `FROM ONLY t`, `JOIN LATERAL t` et
+  `STRAIGHT_JOIN t` sont indexés sous `t`.
+
 ## [2.0.0-rc.1] - 2026-11-22
 
 Première version candidate de la 2.0, publiée en préversion pour une période de test : à essayer

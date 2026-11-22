@@ -188,6 +188,28 @@ describe.each(FAMILIES)("$name", (family) => {
     idle(driver);
   });
 
+  test("DDL inside a session: MySQL/MariaDB report COMMIT_UNKNOWN, later writes are refused (S5)", async () => {
+    await reset([1, 100]);
+    const driver = startDriver(family.url);
+    const { sessionId } = await driver.begin("shop", undefined);
+    await driver.sessionQuery("shop", sessionId, `UPDATE ${TABLE} SET balance = 1 WHERE id = ?`, [1], 1, undefined);
+    const ddl = `CREATE TABLE IF NOT EXISTS ${TABLE}_ddl (id INT)`;
+    if (family.name.startsWith("postgres")) {
+      await driver.sessionQuery("shop", sessionId, ddl, [], 0, undefined);
+      await driver.rollback("shop", sessionId);
+      expect(await balance(1)).toBe(100);
+    } else {
+      const error = await failure(driver.sessionQuery("shop", sessionId, ddl, [], 0, undefined));
+      expect(error.code).toBe("COMMIT_UNKNOWN");
+      const next = `UPDATE ${TABLE} SET balance = 2 WHERE id = ?`;
+      expect((await failure(driver.sessionQuery("shop", sessionId, next, [1], 1, undefined))).code).toBe("TX_ABORTED");
+      await driver.rollback("shop", sessionId);
+      expect(await balance(1)).toBe(1);
+    }
+    await oracle.rows(`DROP TABLE IF EXISTS ${TABLE}_ddl`);
+    idle(driver);
+  });
+
   test("rollback writes nothing and is idempotent", async () => {
     await reset([1, 100]);
     const driver = startDriver(family.url);

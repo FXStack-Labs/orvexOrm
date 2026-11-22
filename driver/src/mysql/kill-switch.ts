@@ -2,7 +2,8 @@
 // Server-side cancellation of timed-out queries (plan §3.6): one side connection, opened on
 // first need and reused, runs KILL QUERY ? (the id bound, never written into the SQL).
 // Requests run one after the other; beyond maxPending the caller gets null and closes its
-// connection instead. A KILL never rejects: the caller's grace period decides.
+// connection instead. A KILL never rejects: the caller's grace period decides. Every KILL
+// that could not run is reported (the timed-out statement may still complete on the server).
 
 import type { BindValue } from "../fivem/params";
 import { DriverError } from "../protocol/envelope";
@@ -27,6 +28,14 @@ function isServerError(error: unknown): boolean {
   return error instanceof DriverError && error.details.dbCode !== undefined;
 }
 
+/** Told why a KILL could not run: a reason naming no SQL, value or server message. */
+export type CancelFailureReporter = (reason: string) => void;
+
+function describeFailure(error: unknown): string {
+  if (!(error instanceof DriverError)) return "unexpected error";
+  return error.details.dbCode === undefined ? error.code : `${error.code} (server error ${error.details.dbCode})`;
+}
+
 export class KillSwitch implements QueryCanceller {
   private target: KillTarget | null = null;
   private pending = 0;
@@ -35,10 +44,14 @@ export class KillSwitch implements QueryCanceller {
   constructor(
     private readonly open: () => Promise<KillTarget>,
     private readonly maxPending = DEFAULT_MAX_PENDING_KILLS,
+    private readonly report: CancelFailureReporter = () => undefined,
   ) {}
 
   cancel(connectionId: number): Promise<void> | null {
-    if (this.pending >= this.maxPending) return null;
+    if (this.pending >= this.maxPending) {
+      this.report("KILL queue full: the timed-out connection is closed instead");
+      return null;
+    }
     this.pending += 1;
     const run = this.queue
       .then(() => this.kill(connectionId))
@@ -53,23 +66,35 @@ export class KillSwitch implements QueryCanceller {
     const reused = this.target !== null;
     const target = await this.connection();
     if (target === null) return;
-    const failed = await this.tryKill(target, connectionId);
+    const failure = await this.tryKill(target, connectionId);
     // A reused side connection may have been closed by the server while idle: one fresh try.
-    if (failed && reused) {
+    if (failure !== null && reused) {
       const fresh = await this.connection();
-      if (fresh !== null) await this.tryKill(fresh, connectionId);
+      if (fresh !== null) {
+        const retried = await this.tryKill(fresh, connectionId);
+        if (retried !== null) this.report(`KILL QUERY failed: ${retried}`);
+      }
+      return;
     }
+    if (failure !== null) this.report(`KILL QUERY failed: ${failure}`);
   }
 
-  /** True when the side connection failed (it is then dropped). */
-  private async tryKill(target: KillTarget, connectionId: number): Promise<boolean> {
+  /**
+   * Null when the KILL ran (or the thread had already ended); else why it failed. A side
+   * connection failure drops it; a server refusal (no privilege...) is reported at once.
+   */
+  private async tryKill(target: KillTarget, connectionId: number): Promise<string | null> {
     try {
       await target.query(KILL_SQL, [connectionId], { timeoutMs: KILL_TIMEOUT_MS });
-      return false;
+      return null;
     } catch (error) {
-      if (isUnknownThread(error) || isServerError(error)) return false;
+      if (isUnknownThread(error)) return null;
+      if (isServerError(error)) {
+        this.report(`KILL QUERY refused: ${describeFailure(error)}`);
+        return null;
+      }
       this.drop(target);
-      return true;
+      return describeFailure(error);
     }
   }
 
@@ -78,7 +103,8 @@ export class KillSwitch implements QueryCanceller {
     try {
       this.target = await this.open();
       return this.target;
-    } catch {
+    } catch (error) {
+      this.report(`the KILL side connection could not open: ${describeFailure(error)}`);
       return null;
     }
   }

@@ -80,6 +80,22 @@ Les opérations qui invalident le cache :
 
 L'invalidation est **exacte** : écrire dans `users` ne vide que les entrées qui lisent `users` (y compris via une jointure ou une sous-requête), pas celles de `users_logs`. Elle ne coûte que le nombre d'entrées de cette table. Un nom qualifié ou entre backticks (`` `users` ``, `db.users`, `` `db`.`users` ``) correspond à la même table `users`. Une lecture avec une liste de tables séparées par des virgules (`FROM users, vehicles`) est invalidée par **toute** écriture, faute de pouvoir lister ses tables à coup sûr.
 
+### Tables modifiées par une clé étrangère
+
+Une clé étrangère `ON DELETE CASCADE` ou `SET NULL` (le défaut des migrations) ou un trigger modifie d'autres tables que celle écrite. L'ORM invalide ces tables quand il connaît le lien :
+
+- une relation `belongsTo` déclarée sur l'enfant, ou `hasOne` / `hasMany` sur le parent : écrire dans le parent vide aussi le cache de l'enfant ;
+- `belongsToMany` : écrire dans l'un des deux modèles vide aussi la table pivot ;
+- `opts.invalidates` : les autres tables qu'une écriture sur ce modèle peut changer.
+
+```lua
+local Character = OrvexORM.model("characters", { id = "auto" }, {
+    invalidates = { "character_logs" },  -- trigger ou clé étrangère sans modèle déclaré
+})
+```
+
+Chaque adaptateur a ses propres clés de cache : deux modèles du même nom sur deux bases (`opts.adapter`) ne partagent jamais leurs lignes.
+
 :::caution[Ce que le cache ne voit pas]
 Une écriture faite **hors de cette ressource** (autre ressource, autre script SQL, Studio, outil externe) n'invalide rien : les lectures peuvent rester périmées jusqu'au TTL. Les transactions et `raw` n'invalident que le cache **global** : un modèle avec son propre `opts.cache` doit être vidé à la main (`Model.flushCache()`).
 :::

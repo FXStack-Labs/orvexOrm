@@ -172,4 +172,30 @@ lines = {}
 Logger.slowQuery(accented, 300, 200)
 T.check(utf8.len(lines[1] or "") ~= nil, "the slow query line is valid UTF-8")
 
+T.section("logger: bounded cost on hostile strings (S2)")
+local BUDGET_SECONDS = 0.05
+local function timed(fn)
+    local started = os.clock()
+    fn()
+    return os.clock() - started
+end
+local letters = ("A"):rep(65536)
+T.check(timed(function() Logger.sanitize(letters) end) < BUDGET_SECONDS, "sanitizing 64 KB of letters takes under 50 ms")
+local schemes = ("a://b:"):rep(10923)
+T.check(timed(function() Logger.sanitize(schemes) end) < BUDGET_SECONDS, "sanitizing 64 KB of 'a://b:' takes under 50 ms")
+local lateAt = ("a://b:"):rep(10000) .. "@"
+T.check(timed(function() Logger.sanitize(lateAt) end) < BUDGET_SECONDS, "a single '@' at the end does not make it quadratic")
+T.check(timed(function() logLine("boom", { cause = letters }) end) < BUDGET_SECONDS, "logging a 64 KB cause takes under 50 ms")
+local longLine = logLine("boom", { cause = letters })
+T.check(#longLine < 8192, "a logged string is cut to a fixed length")
+T.check(contains(longLine, "AAAA..."), "a cut string ends with '...'")
+local hidden = ("x"):rep(5000) .. " mysql://root:" .. SECRET .. "@h/db"
+T.check(not contains(logLine("boom", { cause = hidden }), SECRET), "a password beyond the cut is masked before cutting")
+T.check(sanitized("a://b: x mysql://root:" .. SECRET .. "@h/db") == "a://b:[REDACTED]@h/db",
+    "the first scheme of a line still masks through its last '@'")
+T.check(sanitized("1://x:y@h") == "1://x:y@h", "a scheme must start with a letter")
+T.check(sanitized("9a+b://u:" .. SECRET .. "@h") == "9a+b://u:[REDACTED]@h", "the scheme starts at its first letter")
+T.check(sanitized("x://u:" .. SECRET .. "\nmysql://r@h") == "x://u:" .. SECRET .. "\nmysql://r@h",
+    "the mask stops at the line break")
+
 T.finish()

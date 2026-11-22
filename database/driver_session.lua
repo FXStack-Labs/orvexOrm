@@ -117,16 +117,21 @@ end
 ---@class OrvexSessionDriver: OrvexDriver
 ---@field _parent OrvexDriver
 ---@field _sessionId string
----@field _state { open: boolean } shared with the interactive transaction
+---@field _state { open: boolean, outcomeUnknown?: any } shared with the interactive transaction
 local SessionDriver = setmetatable({}, { __index = Driver })
 SessionDriver.__index = SessionDriver
 
 local FINISHED = "this interactive transaction is finished: use the tx only inside its ORM.interactive function"
 
 --- Every statement (run, execute, scalar) goes through the session.
+--- A COMMIT_UNKNOWN answer (a statement committed implicitly, as DDL does on MySQL) is
+--- kept in the state: the interactive transaction raises it even if fn caught it.
 function SessionDriver:run(sql, params, opts)
     if not self._state.open then raise("SESSION_NOT_FOUND", FINISHED) end
-    return self._parent:sessionQuery(self._sessionId, sql, params, opts)
+    local ok, result = pcall(self._parent.sessionQuery, self._parent, self._sessionId, sql, params, opts)
+    if ok then return result end
+    if Driver.errorCode(result) == "COMMIT_UNKNOWN" then self._state.outcomeUnknown = result end
+    error(result, 0)
 end
 
 --- A batch inside a transaction (createMany, nested writes): its queries run one after the

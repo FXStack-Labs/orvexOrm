@@ -80,6 +80,22 @@ Operations that invalidate the cache:
 
 Invalidation is **exact**: writing to `users` only drops the entries that read `users` (including through a join or a subquery), not those of `users_logs`. It only costs the number of entries of that table. A qualified or backticked name (`` `users` ``, `db.users`, `` `db`.`users` ``) matches the same `users` table. A read with a comma-separated table list (`FROM users, vehicles`) is invalidated by **any** write, since its tables cannot be listed reliably.
 
+### Tables changed by a foreign key
+
+A foreign key with `ON DELETE CASCADE` or `SET NULL` (the migrations' default) or a trigger changes other tables than the one written. The ORM invalidates those tables when it knows the link:
+
+- a `belongsTo` relation declared on the child, or `hasOne` / `hasMany` on the parent: writing to the parent also drops the child's cache;
+- `belongsToMany`: writing to either model also drops the pivot table;
+- `opts.invalidates`: the other tables a write on this model can change.
+
+```lua
+local Character = OrvexORM.model("characters", { id = "auto" }, {
+    invalidates = { "character_logs" },  -- trigger, or a foreign key with no declared model
+})
+```
+
+Each adapter has its own cache keys: two models of the same name on two databases (`opts.adapter`) never share their rows.
+
 :::caution[What the cache cannot see]
 A write made **outside this resource** (another resource, another SQL script, the Studio, an external tool) invalidates nothing: reads can stay stale until the TTL. Transactions and `raw` only invalidate the **global** cache: a model with its own `opts.cache` must be flushed by hand (`Model.flushCache()`).
 :::

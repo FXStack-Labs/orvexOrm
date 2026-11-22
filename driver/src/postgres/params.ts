@@ -28,6 +28,7 @@ export function postgresConnectParams(
   config: DriverConfig,
   ca: Buffer | undefined,
   scramCache?: ScramCache,
+  onCancelFailure?: (reason: string) => void,
 ): PgConnectParams {
   const { connection, options } = config;
   if (connection.dialect !== "postgres") {
@@ -45,5 +46,6 @@ export function postgresConnectParams(
     session: sessionSettings(config),
     allowCleartextPassword: options.allowCleartextPassword,
     scramCache,
+    onCancelFailure,
   };
 }

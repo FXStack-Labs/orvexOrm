@@ -207,6 +207,21 @@ pcall(ORM.interactive, function(tx) tx:query("UPDATE users SET money = 0", {}) e
 before = #Mock.log
 User.findAll({ id = 2 })
 T.eq(#Mock.log, before + 1, "COMMIT_UNKNOWN invalidates the written tables before raising")
+
+Mock.reset()
+User.findAll({ id = 3 })
+Mock.results[2] = DriverMock.failure("COMMIT_UNKNOWN", "the statement ended the transaction of the session")
+local implicit = caught(function()
+    ORM.interactive(function(tx)
+        tx:model(User).update({ money = 5 }, { id = 3 })
+        tx:query("ALTER TABLE users ADD c INT", {})
+    end)
+end)
+T.eq(Driver.errorCode(implicit), "COMMIT_UNKNOWN", "S5: an implicit commit inside the session is raised, not returned")
+T.eq(events(), "begin,rollback", "S5: the session is still rolled back")
+before = #Mock.log
+User.findAll({ id = 3 })
+T.eq(#Mock.log, before + 1, "S5: the writes before the implicit commit are invalidated")
 ORM.disableCache()
 
 -- ─── lockForUpdate ────────────────────────────────────────────────

@@ -46,6 +46,7 @@ Crée un nouveau modèle lié à une table de la base.
 | `relations` | `function` | `nil` | `function(M) M.hasMany(...) end`, exécutée par `Model.applyRelations()` |
 | `adapter` | `OrvexAdapter` | adaptateur par défaut | Adaptateur de ce modèle (autre base, driver de test...) |
 | `cache` | `OrvexCache` | cache global | Cache propre à ce modèle (voir [Cache](/docs/guides/cache#un-cache-par-modèle)) |
+| `invalidates` | `string[]` | `nil` | Autres tables qu'une écriture sur ce modèle peut changer (clé étrangère en cascade, trigger) : leur cache est vidé avec celui du modèle (voir [Cache](/docs/guides/cache#tables-modifiées-par-une-clé-étrangère)) |
 
 ### Types de champs disponibles
 

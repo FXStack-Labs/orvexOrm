@@ -3,10 +3,12 @@
 // backend's process id and secret key, on a connection of its own, under the same TLS
 // policy and peer check as the main one (the key is never sent in clear to a remote host).
 // The server answers nothing and closes the socket once it has handled the request.
-// Never rejects: the caller's grace period decides what happens to the connection.
+// Never rejects: the caller's grace period decides what happens to the connection. A
+// request that could not be sent is reported through onCancelFailure.
 
 import type { Socket } from "node:net";
 import { assertLoopbackPeer } from "../config/local-host";
+import { DriverError } from "../protocol/envelope";
 import { openSocket } from "../transport/socket";
 import { cancelRequest } from "./messages";
 import { negotiateTls } from "./ssl";
@@ -50,8 +52,11 @@ export async function sendCancel(params: PgConnectParams, target: CancelTarget):
   }, CANCEL_TIMEOUT_MS);
   try {
     await send(params, target, sockets);
-  } catch {
-    // Unreachable server or TLS refused: the grace period ends the original connection.
+  } catch (error) {
+    // Unreachable server or TLS refused: the grace period ends the original connection, but
+    // the statement may still complete on the server, so the failure is reported.
+    const code = error instanceof DriverError ? error.code : "unexpected error";
+    params.onCancelFailure?.(`the CancelRequest could not be sent: ${code}`);
   } finally {
     clearTimeout(timer);
     for (const socket of sockets) socket.destroy();

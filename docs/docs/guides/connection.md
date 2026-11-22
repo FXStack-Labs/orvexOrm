@@ -49,6 +49,8 @@ set orvex_connection_string "mysql://fivem:pw@localhost/fivem?socketPath=/var/ru
 set orvex_connection_string "postgres://fivem:pw@/fivem?host=/var/run/postgresql"
 ```
 
+Un socket ne passe jamais par TLS : il doit rester local. Sous Windows, un chemin qui commence par deux barres (`//serveur/pipe/MySQL`) vise une autre machine et il est refusé ; le canal nommé local s'écrit `//./pipe/MySQL`, avec un seul nom après `//./pipe/` : sans `/`, sans `\`, ni `.` ou `..`, même encodés en `%`. Sinon, Windows pourrait réécrire `//./pipe/../UNC/serveur/...` vers une autre machine.
+
 ### Forme clé=valeur
 
 La forme d'oxmysql reste acceptée, avec ses alias (`server`, `ip`, `hostname`, `uid`, `user id`, `pwd`, `pass`, `db`, `dbname`, `initial catalog`, `socket`...). Elle désigne toujours MySQL ou MariaDB :

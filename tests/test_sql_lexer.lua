@@ -141,6 +141,15 @@ local cases = {
         "a backslash in a string and a ; : NO_BACKSLASH_ESCAPES could end the string earlier" },
     { MY, [[UPDATE a SET x = 'C:\\dir']], "{a}", "a backslash without a ; is one statement" },
     { PG, [[UPDATE a SET x = E'\''; DELETE FROM b]], "nil", "PostgreSQL: a second statement is still seen" },
+    { PG, "TRUNCATE users, bans", "nil", "S9: TRUNCATE of several tables flushes" },
+    { PG, "TRUNCATE TABLE users, bans RESTART IDENTITY", "nil", "S9: TRUNCATE TABLE list flushes" },
+    { PG, "TRUNCATE users CASCADE", "nil", "S9: TRUNCATE CASCADE flushes" },
+    { PG, "TRUNCATE users RESTART IDENTITY", "{users}", "TRUNCATE RESTART IDENTITY of one table" },
+    { MY, "TRUNCATE TABLE users", "{users}" },
+    { PG, "EXPLAIN ANALYZE DELETE FROM bans", "nil", "S9: EXPLAIN ANALYZE of a write runs it" },
+    { PG, "EXPLAIN (ANALYZE) UPDATE bans SET a = 1", "nil", "S9: EXPLAIN (ANALYZE) of a write runs it" },
+    { MY, "EXPLAIN ANALYZE DELETE FROM bans", "nil", "S9: MySQL EXPLAIN ANALYZE of a write" },
+    { PG, "EXPLAIN SELECT * FROM users", "{}", "EXPLAIN of a read stays a read" },
 }
 for _, case in ipairs(cases) do
     local rules, sql, expected, label = case[1], case[2], case[3], case[4]

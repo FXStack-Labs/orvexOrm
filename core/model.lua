@@ -40,6 +40,7 @@ Model.HOOK_EVENTS = Hooks.EVENTS
 ---@field hooks? OrvexHookMap one function per event (see lib/types/orvexorm.d.lua)
 ---@field scopes? table<string, fun(builder: OrvexBuilder)>
 ---@field relations? fun(model: OrvexModel)
+---@field invalidates? string[] other tables a write on this model may change (FK cascade, trigger)
 
 ---@class OrvexModel
 ---@field _tableName string

@@ -192,4 +192,61 @@ local afterFlush = RaceItem.query():where({ id = 2 }):get()
 T.eq(afterFlush[1] and afterFlush[1].label, "new", "race: a flush during a read also discards its rows")
 ORM.disableCache()
 
+T.section("Cache: one model per database (S4)")
+local function rowsDriver(rows)
+    return {
+        execute = function() return rows end,
+        scalar = function() return 1 end,
+        run = function() return { rows = {}, affectedRows = 1 } end,
+    }
+end
+local adapterA = OrvexAdapter.new(rowsDriver({ { id = 1, name = "admin-from-db-A" } }), { dialect = "mysql" })
+local adapterB = OrvexAdapter.new(rowsDriver({ { id = 1, name = "guest-from-db-B" } }), { dialect = "mysql" })
+ORM.enableCache({ ttl = 60 })
+local UsersA = ORM.model("s4_users", { id = "auto", name = "string" }, { adapter = adapterA })
+local UsersB = ORM.model("s4_users", { id = "auto", name = "string" }, { adapter = adapterB })
+T.eq(UsersA.find({ id = 1 }).name, "admin-from-db-A", "the first database's row is read")
+T.eq(UsersB.find({ id = 1 }).name, "guest-from-db-B", "the same query on another adapter is not served the first database's row")
+T.eq(UsersA.find({ id = 1 }).name, "admin-from-db-A", "each adapter keeps its own cached rows")
+ORM.disableCache()
+
+T.section("Cache: hostile lookup values stay cheap (S3)")
+ORM.enableCache({ ttl = 60 })
+reset()
+local Players = ORM.model("s3_players", { id = "auto", name = "string" })
+local hostileName = ("from a "):rep(4681)
+local started = os.clock()
+Players.find({ name = hostileName })
+T.check(os.clock() - started < 0.05, "a model lookup with 32 KB of 'from a ' costs under 50 ms")
+ORM.disableCache()
+
+T.section("Cache: rows changed by a foreign key cascade (S8)")
+local function cascadeAdapter(state)
+    return OrvexAdapter.new({
+        execute = function(_, sql)
+            if sql:find("vehicles", 1, true) then return state.vehicles end
+            if sql:find("perms", 1, true) then return state.perms end
+            return {}
+        end,
+        scalar = function() return 1 end,
+        run = function(_, sql)
+            if sql:find("^DELETE FROM `s8_users`") then state.vehicles, state.perms = {}, {} end
+            return { rows = {}, affectedRows = 1 }
+        end,
+    }, { dialect = "mysql" })
+end
+ORM.enableCache({ ttl = 60 })
+local cascade = { vehicles = { { id = 10, owner = 1 } }, perms = { { id = 5, user_id = 1 } } }
+local cascadeDb = cascadeAdapter(cascade)
+local S8Users = ORM.model("s8_users", { id = "auto" }, { adapter = cascadeDb, invalidates = { "s8_perms" } })
+local S8Vehicles = ORM.model("s8_vehicles", { id = "auto", owner = "number" }, { adapter = cascadeDb })
+local S8Perms = ORM.model("s8_perms", { id = "auto", user_id = "number" }, { adapter = cascadeDb })
+S8Vehicles.belongsTo("ownerUser", S8Users, { foreignKey = "owner" })
+T.eq(#S8Vehicles.findAll({ owner = 1 }), 1, "the child row is cached")
+T.eq(#S8Perms.findAll({ user_id = 1 }), 1, "the other child row is cached")
+S8Users.delete({ id = 1 })
+T.eq(#S8Vehicles.findAll({ owner = 1 }), 0, "a parent write invalidates the tables that belong to it")
+T.eq(#S8Perms.findAll({ user_id = 1 }), 0, "opts.invalidates lists the tables a write also changes")
+ORM.disableCache()
+
 T.finish()

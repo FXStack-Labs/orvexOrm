@@ -167,4 +167,13 @@ local copiedDirs = release:match('\n%s*cp %-r ([^\n]-) "%$PACKAGE_DIR/"\n')
 T.eq(copiedDirs, table.concat(PACKAGED_DIRS, " "), "release.yml copies exactly core/, database/, utils/ and lib/")
 T.check(copiedDirs ~= nil and not copiedDirs:find("driver", 1, true), "release.yml does not ship driver/")
 
+T.section("dependabot auto-merge (S19)")
+local autoMerge = readFile(".github/workflows/dependabot-auto-merge.yml")
+local mergeJob = autoMerge:match("\n  merge:\n(.-)\n  %S") or ""
+local mergeCondition = mergeJob:match("\n    if: ([^\n]+)") or ""
+T.check(autoMerge:find("package-ecosystem: ${{ steps.metadata.outputs.package-ecosystem }}", 1, true) ~= nil,
+    "the metadata job exposes the package ecosystem")
+T.check(mergeCondition:find("needs.metadata.outputs.package-ecosystem != 'github_actions'", 1, true) ~= nil,
+    "GitHub Actions bumps are never merged without a human review")
+
 T.finish()

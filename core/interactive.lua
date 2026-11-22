@@ -183,6 +183,12 @@ function Interactive.run(adapter, cache, fn, opts)
     local outcome = table.pack(pcall(fn, tx))
     active[thread] = nil
     state.open = false
+    if state.outcomeUnknown ~= nil then
+        -- A statement ended the transaction (implicit commit): what ran before it is written.
+        rollBack(driver, sessionId)
+        tx:_invalidate()
+        error(state.outcomeUnknown, 0)
+    end
     if not outcome[1] then
         rollBack(driver, sessionId)
         Logger.warn("[OrvexORM] interactive transaction rolled back", { cause = tostring(outcome[2]) })

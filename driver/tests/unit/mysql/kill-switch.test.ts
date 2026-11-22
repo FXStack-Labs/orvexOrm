@@ -103,3 +103,56 @@ describe("KillSwitch", () => {
     expect(target.destroyed).toBe(true);
   });
 });
+
+describe("KillSwitch: failed cancellations are reported (S12)", () => {
+  test("a side connection that cannot open is reported", async () => {
+    const reasons: string[] = [];
+    const kill = new KillSwitch(
+      () => Promise.reject(new DriverError("CONNECT_FAILED", "refused")),
+      undefined,
+      (reason) => reasons.push(reason),
+    );
+    await kill.cancel(7);
+    expect(reasons).toEqual([expect.stringContaining("CONNECT_FAILED")]);
+  });
+
+  test("a KILL refused by the server is reported with its error number only", async () => {
+    const reasons: string[] = [];
+    const kill = new KillSwitch(
+      async () => fakeTarget([], () => Promise.reject(new DriverError("DB_ERROR", "secret text", { dbCode: 1095 }))),
+      undefined,
+      (reason) => reasons.push(reason),
+    );
+    await kill.cancel(7);
+    expect(reasons).toEqual([expect.stringContaining("1095")]);
+    expect(reasons[0]).not.toContain("secret text");
+  });
+
+  test("an unknown thread (the query already ended) is not a failure", async () => {
+    const reasons: string[] = [];
+    const kill = new KillSwitch(
+      async () => fakeTarget([], () => Promise.reject(new DriverError("DB_ERROR", "x", { dbCode: 1094 }))),
+      undefined,
+      (reason) => reasons.push(reason),
+    );
+    await kill.cancel(7);
+    await kill.cancel(8);
+    expect(reasons).toEqual([]);
+  });
+
+  test("a queue full of pending KILLs is reported", async () => {
+    const reasons: string[] = [];
+    let release: () => void = () => undefined;
+    const kill = new KillSwitch(
+      async () => fakeTarget([], () => new Promise<void>((resolve) => (release = resolve))),
+      1,
+      (reason) => reasons.push(reason),
+    );
+    const first = kill.cancel(1);
+    expect(kill.cancel(2)).toBeNull();
+    await Bun.sleep(5);
+    release();
+    await first;
+    expect(reasons).toEqual([expect.stringContaining("queue")]);
+  });
+});

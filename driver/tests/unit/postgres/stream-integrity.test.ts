@@ -226,3 +226,34 @@ describe("session parameters the decoder relies on", () => {
     expect(subject.parameter("server_version")).toBe("17.2");
   });
 });
+
+describe("asynchronous messages while idle (S15)", () => {
+  const IDLE_FLOOD = 5000;
+
+  test("a NoticeResponse flood on an idle connection closes it", async () => {
+    const subject = await open(async (client) => {
+      await Bun.sleep(10);
+      client.sendRaw(Buffer.concat(Array.from({ length: IDLE_FLOOD }, () => pg.notice("NOTICE"))));
+    });
+    for (let wait = 0; wait < 100 && subject.isOpen; wait += 1) await sleep(5);
+    expect(subject.isOpen).toBe(false);
+  });
+
+  test("a ParameterStatus flood on an idle connection closes it", async () => {
+    const subject = await open(async (client) => {
+      await Bun.sleep(10);
+      client.sendRaw(Buffer.concat(Array.from({ length: IDLE_FLOOD }, () => pg.parameter("application_name", "x"))));
+    });
+    for (let wait = 0; wait < 100 && subject.isOpen; wait += 1) await sleep(5);
+    expect(subject.isOpen).toBe(false);
+  });
+
+  test("a few asynchronous messages while idle are still absorbed", async () => {
+    const subject = await open(async (client) => {
+      await Bun.sleep(10);
+      client.sendRaw(Buffer.concat([pg.parameter("application_name", "x"), pg.notice("WARNING"), pg.notification()]));
+    });
+    await sleep(50);
+    expect(subject.isOpen).toBe(true);
+  });
+});

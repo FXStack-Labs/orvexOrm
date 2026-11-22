@@ -191,9 +191,41 @@ function checkHost(host, position, allowBareIPv6) {
     throw invalid(`host at position ${position} has invalid characters`);
   return host;
 }
+var LOCAL_PIPE_PREFIX = "//./pipe/";
+var MAX_PIPE_NAME_DECODES = 4;
+var DOTS_AND_SPACES_ONLY = /^[. ]*$/;
+function decodePipeName(name) {
+  let current = name;
+  for (let round = 0;round < MAX_PIPE_NAME_DECODES; round += 1) {
+    let decoded;
+    try {
+      decoded = decodeURIComponent(current);
+    } catch {
+      return null;
+    }
+    if (decoded === current)
+      return current;
+    current = decoded;
+  }
+  return null;
+}
+function isSinglePipeName(name) {
+  const decoded = decodePipeName(name);
+  if (decoded === null)
+    return false;
+  return !DOTS_AND_SPACES_ONLY.test(decoded) && !/[/\\]/.test(decoded);
+}
 function checkSocketPath(path, keyName, position) {
-  if (!path.startsWith("/")) {
+  if (!path.startsWith("/") || path.includes("\\")) {
     throw invalid(`key "${keyName}" at position ${position} must be an absolute path to a local socket`);
+  }
+  if (!path.startsWith("//"))
+    return path;
+  if (!path.startsWith(LOCAL_PIPE_PREFIX)) {
+    throw invalid(`key "${keyName}" at position ${position} names a remote machine (a UNC path): ` + `a socket must be local, use ${LOCAL_PIPE_PREFIX}<name> for a named pipe on this machine`);
+  }
+  if (!isSinglePipeName(path.slice(LOCAL_PIPE_PREFIX.length))) {
+    throw invalid(`key "${keyName}" at position ${position} must name a single local named pipe: ` + `${LOCAL_PIPE_PREFIX}<name>, with no "/", "\\", "." or ".." in the name, even percent-encoded`);
   }
   return path;
 }
@@ -1047,6 +1079,33 @@ async function runBatch(connection, queries, options) {
   return results;
 }
 
+// src/cancel-failures.ts
+var DEFAULT_WARN_INTERVAL_MS = 60000;
+
+class CancelFailures {
+  logger;
+  now;
+  warnIntervalMs;
+  total = 0;
+  lastWarnAt = null;
+  constructor(logger, now = () => performance.now(), warnIntervalMs = DEFAULT_WARN_INTERVAL_MS) {
+    this.logger = logger;
+    this.now = now;
+    this.warnIntervalMs = warnIntervalMs;
+  }
+  get count() {
+    return this.total;
+  }
+  report(reason) {
+    this.total += 1;
+    const at = this.now();
+    if (this.lastWarnAt !== null && at - this.lastWarnAt < this.warnIntervalMs)
+      return;
+    this.lastWarnAt = at;
+    this.logger.warn(`a timed-out query could not be cancelled on the server (${reason}): it may still complete, ` + `so its outcome is unknown; ${this.total} so far`);
+  }
+}
+
 // src/driver-results.ts
 function queryResult(result, durationMs, waitMs) {
   const shaped = {
@@ -1160,20 +1219,31 @@ function isUnknownThread(error) {
 function isServerError(error) {
   return error instanceof DriverError && error.details.dbCode !== undefined;
 }
+function describeFailure(error) {
+  if (!(error instanceof DriverError))
+    return "unexpected error";
+  return error.details.dbCode === undefined ? error.code : `${error.code} (server error ${error.details.dbCode})`;
+}
 
 class KillSwitch {
   open;
   maxPending;
+  report;
   target = null;
   pending = 0;
   queue = Promise.resolve();
-  constructor(open, maxPending = DEFAULT_MAX_PENDING_KILLS) {
+  constructor(open, maxPending = DEFAULT_MAX_PENDING_KILLS, report = () => {
+    return;
+  }) {
     this.open = open;
     this.maxPending = maxPending;
+    this.report = report;
   }
   cancel(connectionId) {
-    if (this.pending >= this.maxPending)
+    if (this.pending >= this.maxPending) {
+      this.report("KILL queue full: the timed-out connection is closed instead");
       return null;
+    }
     this.pending += 1;
     const run = this.queue.then(() => this.kill(connectionId)).finally(() => {
       this.pending -= 1;
@@ -1186,22 +1256,32 @@ class KillSwitch {
     const target = await this.connection();
     if (target === null)
       return;
-    const failed = await this.tryKill(target, connectionId);
-    if (failed && reused) {
+    const failure = await this.tryKill(target, connectionId);
+    if (failure !== null && reused) {
       const fresh = await this.connection();
-      if (fresh !== null)
-        await this.tryKill(fresh, connectionId);
+      if (fresh !== null) {
+        const retried = await this.tryKill(fresh, connectionId);
+        if (retried !== null)
+          this.report(`KILL QUERY failed: ${retried}`);
+      }
+      return;
     }
+    if (failure !== null)
+      this.report(`KILL QUERY failed: ${failure}`);
   }
   async tryKill(target, connectionId) {
     try {
       await target.query(KILL_SQL, [connectionId], { timeoutMs: KILL_TIMEOUT_MS });
-      return false;
+      return null;
     } catch (error) {
-      if (isUnknownThread(error) || isServerError(error))
-        return false;
+      if (isUnknownThread(error))
+        return null;
+      if (isServerError(error)) {
+        this.report(`KILL QUERY refused: ${describeFailure(error)}`);
+        return null;
+      }
       this.drop(target);
-      return true;
+      return describeFailure(error);
     }
   }
   async connection() {
@@ -1210,7 +1290,8 @@ class KillSwitch {
     try {
       this.target = await this.open();
       return this.target;
-    } catch {
+    } catch (error) {
+      this.report(`the KILL side connection could not open: ${describeFailure(error)}`);
       return null;
     }
   }
@@ -2499,7 +2580,10 @@ var NAMED_LOCK = /\b(?:get_lock|pg_(?:try_)?advisory_lock(?:_shared)?|set_config
 var SELECT_INTO_TEMPORARY = /\binto\s+(?:(?:local|global)\s+)?temp(?:orary)?\b/i;
 var EXECUTABLE_COMMENT = /^\/\*M?!\d*/;
 var PREPARE_TRANSACTION = /^prepare\s+transaction\b/i;
-var POOL_UNSAFE = "transaction control and table locks (START TRANSACTION, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, LOCK TABLES) " + "are not supported on the shared pool: send the statements together through batch, which runs them in one transaction";
+var FLUSH_LOCK = /\bwith\s+read\s+lock\b|\bfor\s+export\b/i;
+var BACKUP = "backup";
+var USER_VARIABLE_ASSIGNMENT = /@(?:[A-Za-z0-9_$.]+|`[^`]*`|'[^']*'|"[^"]*")\s*:=|\binto\s+@/i;
+var POOL_UNSAFE = "transaction control and table locks (START TRANSACTION, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, LOCK TABLES, " + "FLUSH TABLES WITH READ LOCK, BACKUP) " + "are not supported on the shared pool: send the statements together through batch, which runs them in one transaction";
 var READINGS = ["mysql", "postgres"];
 function lineCommentEnd2(sql, from, reading) {
   const terminator = reading === "postgres" ? /[\r\n]/g : /\n/g;
@@ -2548,8 +2632,14 @@ function leadingKeyword(sql) {
 function statementStarts(sql) {
   return READINGS.map((reading) => sql.slice(firstTokenIndex(sql, reading)));
 }
+function holdsLock(statement) {
+  const keyword = keywordAt(statement, 0);
+  if (TRANSACTION_CONTROL.has(keyword) || keyword === BACKUP)
+    return true;
+  return PREPARE_TRANSACTION.test(statement) || keyword === "flush" && FLUSH_LOCK.test(statement);
+}
 function assertPoolSafe(sql) {
-  const unsafe = statementStarts(sql).some((statement) => TRANSACTION_CONTROL.has(keywordAt(statement, 0)) || PREPARE_TRANSACTION.test(statement));
+  const unsafe = statementStarts(sql).some(holdsLock);
   if (unsafe)
     throw new DriverError("STATEMENT_UNSUPPORTED", POOL_UNSAFE);
 }
@@ -2560,7 +2650,7 @@ function startsSessionStatement(statement) {
 function altersSession(sql) {
   if (statementStarts(sql).some(startsSessionStatement))
     return true;
-  return NAMED_LOCK.test(sql) || SELECT_INTO_TEMPORARY.test(sql);
+  return NAMED_LOCK.test(sql) || SELECT_INTO_TEMPORARY.test(sql) || USER_VARIABLE_ASSIGNMENT.test(sql);
 }
 
 // src/mysql/ok-packet.ts
@@ -3711,11 +3801,19 @@ class MysqlConnection {
     this.cycle.markClosed();
   }
 }
+async function readThreadIdOrClose(connection) {
+  try {
+    await connection.readThreadId();
+  } catch (error) {
+    connection.destroy();
+    throw error;
+  }
+}
 async function open2(params, track) {
   const established = await establish(params, track);
   const connection = new MysqlConnection(established, params.commandTimeoutMs ?? params.connectTimeoutMs, params);
-  if (connection.flavor === "mariadb")
-    await connection.readThreadId();
+  if (connection.tls || connection.flavor === "mariadb")
+    await readThreadIdOrClose(connection);
   return connection;
 }
 function connectMysql(params, signal) {
@@ -4786,6 +4884,9 @@ class PgFramer {
 
 // src/postgres/channel.ts
 var MAX_READY_BYTES2 = DEFAULT_MAX_MESSAGE_BYTES;
+var MAX_IDLE_ASYNC_MESSAGES = 64;
+var MAX_COMMAND_ASYNC_MESSAGES = 1e5;
+var ASYNC_TYPES = new Set(["S", "N", "A"]);
 function idleMessageError(message2) {
   if (message2.type !== "E")
     return protocolError("unsolicited message from an idle connection");
@@ -4805,6 +4906,7 @@ class PgChannel {
   waiter = null;
   failure = null;
   busy = true;
+  asyncMessages = 0;
   constructor(framer, hooks) {
     this.framer = framer;
     this.hooks = hooks;
@@ -4835,7 +4937,17 @@ class PgChannel {
     }
     return message2.type === "A";
   }
+  countAsync(message2) {
+    if (!ASYNC_TYPES.has(message2.type))
+      return;
+    this.asyncMessages += 1;
+    const limit = this.busy ? MAX_COMMAND_ASYNC_MESSAGES : MAX_IDLE_ASYNC_MESSAGES;
+    if (this.asyncMessages > limit) {
+      throw protocolError(this.busy ? "too many asynchronous messages during one command" : "too many messages from an idle connection");
+    }
+  }
   deliver(message2) {
+    this.countAsync(message2);
     if (this.absorb(message2))
       return;
     const waiter = this.waiter;
@@ -4880,9 +4992,11 @@ class PgChannel {
       throw error;
     }
     this.busy = true;
+    this.asyncMessages = 0;
   }
   endCommand() {
     this.busy = false;
+    this.asyncMessages = 0;
   }
   read() {
     const next = this.ready.shift();
@@ -5146,7 +5260,10 @@ async function sendCancel(params, target) {
   }, CANCEL_TIMEOUT_MS);
   try {
     await send(params, target, sockets);
-  } catch {} finally {
+  } catch (error) {
+    const code = error instanceof DriverError ? error.code : "unexpected error";
+    params.onCancelFailure?.(`the CancelRequest could not be sent: ${code}`);
+  } finally {
     clearTimeout(timer);
     for (const socket of sockets)
       socket.destroy();
@@ -5612,7 +5729,7 @@ function sessionSettings(config) {
     isolationLevel
   };
 }
-function postgresConnectParams(config, ca, scramCache) {
+function postgresConnectParams(config, ca, scramCache, onCancelFailure) {
   const { connection, options } = config;
   if (connection.dialect !== "postgres") {
     throw new DriverError("INTERNAL_ERROR", "PostgreSQL connection parameters asked for another dialect");
@@ -5628,15 +5745,16 @@ function postgresConnectParams(config, ca, scramCache) {
     results: { timezone: options.timezone, maxRows: options.maxRows, maxResultBytes: options.maxResultBytes },
     session: sessionSettings(config),
     allowCleartextPassword: options.allowCleartextPassword,
-    scramCache
+    scramCache,
+    onCancelFailure
   };
 }
 
 // src/postgres/pool-connector.ts
-function postgresOpener(config, resourceDir) {
+function postgresOpener(config, resourceDir, onCancelFailure) {
   const ca = lazyRootCert(resourceDir, config.tls);
   const scramCache = new Map;
-  return async (signal) => connectPostgres(postgresConnectParams(config, await ca(), scramCache), signal);
+  return async (signal) => connectPostgres(postgresConnectParams(config, await ca(), scramCache, onCancelFailure), signal);
 }
 
 // src/request.ts
@@ -5919,6 +6037,9 @@ function sessionError(code, reason) {
 var busy = () => new DriverError("SESSION_BUSY", "the session is already running a call: run its queries one after the other");
 var aborted = () => new DriverError("TX_ABORTED", "the transaction is aborted after an error; only rollback is accepted");
 var rolledBackMeanwhile = () => new DriverError("TX_ABORTED", "the session was rolled back while this query was running");
+function implicitCommit2() {
+  return new DriverError("COMMIT_UNKNOWN", "the statement ended the transaction of the session (implicit commit, as DDL does on MySQL and MariaDB): " + "what ran before it is written and cannot be rolled back; only rollback is accepted now", { retryable: false });
+}
 function unexpected(error) {
   return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", "unexpected session error");
 }
@@ -5976,6 +6097,10 @@ class SessionRegistry {
     session.inflight = work;
     try {
       const result = await work;
+      if (session.status === "busy" && !session.connection.holdsTransaction) {
+        session.status = "failed";
+        throw implicitCommit2();
+      }
       if (session.status === "busy")
         session.status = "open";
       return result;
@@ -6181,12 +6306,16 @@ var DRIVER_VERSION = "2.0.0-rc.1";
 // src/driver.ts
 var POOL_RESERVE = 2;
 var LARGE_RESULT_ROWS = 1e4;
-function openersFor(config, resourceDir, counters) {
+function openersFor(config, resourceDir, counters, cancelFailures) {
+  const report = (reason) => cancelFailures.report(reason);
   if (config.connection.dialect === "postgres") {
-    return { open: postgresOpener(config, resourceDir), canceller: null };
+    return { open: postgresOpener(config, resourceDir, report), canceller: null };
   }
   const mysql = mysqlOpeners(config, resourceDir, counters);
-  return { open: mysql.pooled, canceller: new KillSwitch(mysql.plain) };
+  return {
+    open: mysql.pooled,
+    canceller: new KillSwitch(mysql.plain, undefined, report)
+  };
 }
 
 class Driver {
@@ -6198,17 +6327,19 @@ class Driver {
   failure = null;
   observer = new Observer;
   statementCounters = new StatementCounters;
+  cancelFailures;
   warnedOwners = new Set;
   server = null;
   stopped = false;
   constructor(config, deps) {
     this.config = config;
     this.deps = deps;
+    this.cancelFailures = new CancelFailures(deps.logger);
     if (!config.ok) {
       this.failure = config.error;
       return;
     }
-    const openers = deps.connector === undefined ? openersFor(config.config, deps.resourceDir ?? ".", this.statementCounters) : null;
+    const openers = deps.connector === undefined ? openersFor(config.config, deps.resourceDir ?? ".", this.statementCounters, this.cancelFailures) : null;
     const open4 = deps.connector ?? openers?.open;
     this.canceller = deps.canceller ?? openers?.canceller ?? null;
     this.pool = this.createPool(config.config, open4);
@@ -6338,7 +6469,7 @@ class Driver {
     return {
       pool: this.pool?.stats() ?? null,
       sessions: this.sessions?.stats() ?? { open: 0, pinned: 0, waiting: 0, byResource: {} },
-      counters: this.observer.counters(),
+      counters: { ...this.observer.counters(), cancelFailures: this.cancelFailures.count },
       errors: this.observer.errorsByCode(),
       resources: this.observer.callsByResource(),
       latency: this.observer.latency(),
