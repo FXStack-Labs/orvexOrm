@@ -30,6 +30,8 @@ L'erreur levée est une table Lua (`OrvexDbError`) :
 Le texte de la base peut recopier les valeurs d'une ligne (« Duplicate entry 'license:abc' »). Ne l'envoie jamais à un joueur. Le journal de l'ORM le retire de tout ce qu'il écrit, et le Studio ne le renvoie jamais au navigateur.
 
 N'envoie pas non plus `err.message` ni `tostring(err)` à un client (par exemple avec `TriggerClientEvent`) : envoie seulement `err.code`.
+
+C'est vrai aussi de l'erreur levée par `createMany` ou `createWith` et de celle que renvoie `ORM.transaction` en quatrième valeur : elles portent le `dbMessage` de la requête qui a échoué. Dans un journal, écris `tostring(err)` ou `err.code`, jamais toute la table (`json.encode(err)`). Le message de `createWith` cite aussi les clés des lignes créées (`table#clé`) : il est fait pour les journaux du serveur, pas pour les joueurs.
 :::
 
 ## Rattraper une erreur

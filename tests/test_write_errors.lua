@@ -2,7 +2,9 @@
 -- Typed errors of the multi-statement writes (ARGUS A-09, A-16): createMany split in
 -- several INSERTs and createWith keep the driver's OrvexDbError (err.code) instead of a
 -- string; createWith does not delete the rows it created when the outcome of the nested
--- transaction is unknown (COMMIT_UNKNOWN, DRIVER_UNRESPONSIVE, QUERY_TIMEOUT).
+-- transaction is unknown (COMMIT_UNKNOWN, DRIVER_UNRESPONSIVE, QUERY_TIMEOUT raised by the
+-- commit itself). A statement of the batch that fails, a timeout included, was rolled back:
+-- the created rows are removed.
 -- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_write_errors.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
@@ -71,6 +73,16 @@ Mock.batchResult = DriverMock.failure("FOREIGN_KEY_VIOLATION", "no such user", {
 err = errorOf(function() Users.createWith({ name = "a", posts = { { title = "p" } } }) end)
 T.eq(Driver.errorCode(err), "FOREIGN_KEY_VIOLATION", "the nested failure keeps err.code")
 T.eq(deleteCount(), 1, "the created parent is removed")
+T.match(tostring(err), "created rows removed", "the message says the created rows were removed")
+
+T.section("createWith compensates a statement timeout reported by the batch")
+
+reset()
+Mock.results[1] = 9
+Mock.batchResult = DriverMock.failure("QUERY_TIMEOUT", "statement timeout", { index = 1, retryable = true })
+err = errorOf(function() Users.createWith({ name = "c", posts = { { title = "p" } } }) end)
+T.eq(Driver.errorCode(err), "QUERY_TIMEOUT", "the timeout keeps its code")
+T.eq(deleteCount(), 1, "the batch was rolled back, so the created parent is removed")
 T.match(tostring(err), "created rows removed", "the message says the created rows were removed")
 
 for _, code in ipairs({ "COMMIT_UNKNOWN", "DRIVER_UNRESPONSIVE", "QUERY_TIMEOUT" }) do

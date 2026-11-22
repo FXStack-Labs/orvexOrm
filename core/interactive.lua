@@ -123,6 +123,8 @@ end
 ---@return OrvexModel
 function Tx:model(M)
     Helpers.ensure(type(M) == "table" and M._definition, "[OrvexORM] tx:model(M): M must be a model of ORM.model")
+    -- Already bound to this transaction (a value tx:model returned): nothing to bind.
+    if M._adapter == self._adapter then return M end
     Helpers.ensure(M._adapter == self._origin, OTHER_ADAPTER:format(tostring(M._tableName)))
     local bound = self._models[M]
     if not bound then

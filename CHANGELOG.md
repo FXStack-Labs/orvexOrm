@@ -75,11 +75,16 @@ version mineure avec des changements cassants, fait exception.
   lève elle aussi une `OrvexDbError` du même code, dont le message dit ce qu'il est advenu des
   lignes créées. Les messages de ces deux erreurs changent. `ORM.transaction` et
   `tx:commit()` renvoient en quatrième valeur l'erreur typée de la requête qui a échoué.
-- **Pas de compensation quand l'issue est inconnue dans `createWith`.** Si la transaction des
-  lignes imbriquées se termine par `COMMIT_UNKNOWN`, `DRIVER_UNRESPONSIVE` ou `QUERY_TIMEOUT`, ces
-  lignes ont peut-être été écrites : `createWith` ne supprime plus le parent (les enfants seraient
-  restés orphelins). Elle lève l'erreur typée, dont le message liste les lignes créées
-  (`table#clé`) à vérifier. `OrvexDriver.isOutcomeUnknown(err)` dit si une erreur est de ce type.
+- **Pas de compensation quand l'issue est inconnue dans `createWith`.** Si le `COMMIT` de la
+  transaction des lignes imbriquées lève `COMMIT_UNKNOWN`, `DRIVER_UNRESPONSIVE` ou un
+  `QUERY_TIMEOUT` survenu hors d'une requête du lot, ces lignes ont peut-être été écrites :
+  `createWith` ne supprime plus le parent (les enfants seraient restés orphelins). Elle lève
+  l'erreur typée, dont le message liste les lignes créées (`table#clé`) à vérifier.
+  `OrvexDriver.isOutcomeUnknown(err)` dit si une erreur est de ce type. Une requête du lot qui
+  dépasse son délai (`QUERY_TIMEOUT` avec `index`) a été annulée avec tout le lot : les lignes
+  créées sont supprimées, comme pour toute autre erreur.
+- **`tx:model` accepte un modèle déjà lié.** Passer à `tx:model` la valeur qu'il a renvoyée le
+  renvoie tel quel, au lieu de lever une erreur « another adapter » trompeuse.
 - **`tx:model` refuse un modèle d'un autre adaptateur.** Dans `ORM.interactive`, un modèle
   déclaré avec `opts.adapter`, ou avant un `ORM.setAdapter`, était lié à la session de
   l'adaptateur par défaut : ses écritures partaient dans la mauvaise base. `tx:model` lève

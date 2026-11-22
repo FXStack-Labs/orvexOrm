@@ -96,15 +96,29 @@ local function retypedError(err, message)
     return Driver.newError(err.code, message, err)
 end
 
---- Raises the failure of the nested transaction. An unknown outcome (COMMIT_UNKNOWN,
---- DRIVER_UNRESPONSIVE, QUERY_TIMEOUT) leaves the created rows in place: the nested rows
---- may have been committed, and deleting their parent would orphan them. Any other failure
---- removes the created rows first. A typed driver error keeps its code.
+--- Wraps an error raised by tx:commit itself. A failing statement that the batch reported
+--- (tx:commit returning false) was rolled back, so its outcome is known even for a timeout.
+local COMMIT_RAISED = {}
+
+---@param failure any what writeNested raised
+---@return any cause the error to report
+---@return boolean commitRaised true when tx:commit raised it
+local function unwrapFailure(failure)
+    if type(failure) == "table" and rawget(failure, COMMIT_RAISED) then return failure.cause, true end
+    return failure, false
+end
+
+--- Raises the failure of the nested transaction. An unknown outcome raised by the commit
+--- (COMMIT_UNKNOWN, DRIVER_UNRESPONSIVE, QUERY_TIMEOUT outside a batch statement) leaves the
+--- created rows in place: the nested rows may have been committed, and deleting their parent
+--- would orphan them. Any other failure, a statement the batch rolled back included, removes
+--- the created rows first. A typed driver error keeps its code.
 ---@param tableName string
----@param cause any
+---@param failure any what writeNested raised
 ---@param created { model: OrvexModel, key: any }[]
-local function raiseNestedFailure(tableName, cause, created)
-    if Driver.isOutcomeUnknown(cause) then
+local function raiseNestedFailure(tableName, failure, created)
+    local cause, commitRaised = unwrapFailure(failure)
+    if commitRaised and Driver.isOutcomeUnknown(cause) then
         error(retypedError(cause, ("createWith('%s'): the outcome of the nested rows is unknown (%s); "
             .. "these created rows were kept: %s"):format(tableName, cause.message, createdRowsText(created))), 0)
     end
@@ -226,7 +240,7 @@ function Nested.install(M, ctx)
         for _, entry in ipairs(touched) do
             entry.cache:invalidateTable(entry.table)
         end
-        if not ok then error(committed, 0) end
+        if not ok then error({ [COMMIT_RAISED] = true, cause = committed }, 0) end
         if not committed then error(err or ("transaction failed: " .. tostring(cause)), 0) end
         return childBatches
     end

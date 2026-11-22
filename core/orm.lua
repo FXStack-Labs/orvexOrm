@@ -82,12 +82,14 @@ end
 --- not covered: call `Model.flushCache()` on them.
 --- Without a function, returns the transaction to fill and `commit()`.
 --- With a function, returns what `commit()` returns: success, then
---- whether a failed commit still applied some queries, then the cause.
+--- whether a failed commit still applied some queries, then the cause,
+--- then the typed error of the failing statement (bundled driver).
 ---@param adapterOrFn fun(tx: OrvexTransaction)
 ---@param adapter? OrvexAdapter
 ---@return boolean success
 ---@return boolean partiallyCommitted
 ---@return string? cause
+---@return OrvexDbError? err the typed error of the failing statement (bundled driver)
 ---@overload fun(adapter?: OrvexAdapter): OrvexTransaction
 function ORM.transaction(adapterOrFn, adapter)
     if type(adapterOrFn) == "function" then

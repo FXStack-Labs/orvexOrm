@@ -30,6 +30,8 @@ The raised error is a Lua table (`OrvexDbError`):
 The database text may copy the values of a row ("Duplicate entry 'license:abc'"). Never send it to a player. The ORM log strips it from everything it writes, and the Studio never returns it to the browser.
 
 Do not send `err.message` or `tostring(err)` to a client either (with `TriggerClientEvent`, for example): send only `err.code`.
+
+The same goes for the error raised by `createMany` or `createWith` and for the one `ORM.transaction` returns as its fourth value: they carry the `dbMessage` of the failing statement. In a log, write `tostring(err)` or `err.code`, never the whole table (`json.encode(err)`). The `createWith` message also names the keys of the created rows (`table#key`): it is meant for the server logs, not for players.
 :::
 
 ## Catching an error

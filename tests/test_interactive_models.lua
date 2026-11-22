@@ -168,6 +168,14 @@ T.eq(#Mock.log, 0, "nothing is sent to the default database")
 T.eq(#otherDriver.sent, 0, "nothing is sent to the other database")
 
 Mock.reset()
+local rebound, same = ORM.interactive(function(tx)
+    local bound = tx:model(Account)
+    return tx:model(bound) == bound
+end)
+T.eq(rebound, true, "an already bound model can be passed to tx:model again")
+T.eq(same, true, "tx:model returns that bound model as-is")
+
+Mock.reset()
 local mixedOk = ORM.interactive(function(tx) tx:model(Mixed).create({ log_id = 1 }) end)
 T.eq(mixedOk, true, "a model whose relation targets another adapter can still be bound")
 T.eq(sessionOf(1), "session-1", "and it writes in the session")
