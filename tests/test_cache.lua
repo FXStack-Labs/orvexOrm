@@ -267,5 +267,22 @@ token = fresh:snapshot("custom", { "Vehicles" })
 fresh:invalidateTable("vehicles")
 check(not fresh:setIfFresh("custom", { "stale" }, token), "explicit snapshot tables are honoured")
 
+-- PostgreSQL quotes identifiers with double quotes (plan 2.0 risk R7): a quoted table,
+-- with or without its schema, is indexed under its bare name.
+local pgKey = 'SELECT * FROM "users" WHERE "id" = ?'
+token = fresh:snapshot(pgKey)
+fresh:invalidateTable("vehicles")
+check(fresh:setIfFresh(pgKey, { "rows" }, token), 'a "users" entry survives the invalidation of another table')
+token = fresh:snapshot(pgKey)
+fresh:invalidateTable('"public"."users"')
+check(not fresh:setIfFresh(pgKey, { "stale" }, token), 'invalidating "public"."users" makes the "users" entry stale')
+local pgSchemaKey = 'SELECT * FROM "public"."Users" JOIN "teams" ON "teams"."id" = "Users"."team_id"'
+token = fresh:snapshot(pgSchemaKey)
+fresh:invalidateTable("teams")
+check(not fresh:setIfFresh(pgSchemaKey, { "stale" }, token), "a quoted joined table is indexed too")
+token = fresh:snapshot(pgSchemaKey)
+fresh:invalidateTable("users")
+check(not fresh:setIfFresh(pgSchemaKey, { "stale" }, token), 'a "public"."Users" entry is indexed under users')
+
 print(("\n== Results: %d passed, %d failed ==\n"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

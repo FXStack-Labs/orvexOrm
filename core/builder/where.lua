@@ -10,7 +10,6 @@ local assertOp = Helpers.assertValidOperator
 local ensure   = Helpers.ensure
 local ensureBindable = Helpers.ensureBindable
 local ensureBindableParams = Helpers.ensureBindableParams
-local quoteId  = Helpers.quoteId
 local unqualified = Conditions.unqualified
 
 ---@class OrvexBuilderWhere
@@ -47,9 +46,10 @@ function Where.buildCondition(self, field, operator, value)
     ensure(type(operator) == "string", ("Invalid SQL operator: '%s'"):format(tostring(operator)))
     local op = operator:upper()
     assertOp(op)
-    local clause, params = Conditions.conditionSQL(field, op, value, Builder.MAX_IN_VALUES)
-    Builder.checkWhereType(unqualified(field), op, value, declaredType(self, field),
-        ("where('%s', '%s')"):format(field, op))
+    local fieldType = declaredType(self, field)
+    local target = { dialect = self._dialect, declaredType = fieldType, primaryKey = self._primaryKey }
+    local clause, params = Conditions.conditionSQL(target, field, op, value, Builder.MAX_IN_VALUES)
+    Builder.checkWhereType(unqualified(field), op, value, fieldType, ("where('%s', '%s')"):format(field, op))
     return clause, params
 end
 
@@ -161,7 +161,7 @@ local function addInSub(self, method, operator, column, subSQL, subParams)
     assertId(column)
     ensure(type(subSQL) == "string", ("%s('%s') requires a SQL string"):format(method, column))
     local params = ensureBindableParams(subParams or {}, ("%s('%s')"):format(method, column))
-    return andWhere(self, quoteId(column) .. " " .. operator .. " (" .. subSQL .. ")", params)
+    return andWhere(self, self._dialect:quoteId(column) .. " " .. operator .. " (" .. subSQL .. ")", params)
 end
 
 ---@param self OrvexBuilder
@@ -170,9 +170,11 @@ local function addBetween(self, operator, column, min, max)
     assertId(column)
     ensureBindable(min, ("%s('%s') min"):format(operator, column))
     ensureBindable(max, ("%s('%s') max"):format(operator, column))
-    Builder.checkWhereType(unqualified(column), operator, { min, max }, declaredType(self, column),
-        ("%s('%s')"):format(operator, column))
-    return andWhere(self, quoteId(column) .. " " .. operator .. " ? AND ?", { min, max })
+    local fieldType = declaredType(self, column)
+    Builder.checkWhereType(unqualified(column), operator, { min, max }, fieldType, ("%s('%s')"):format(operator, column))
+    local d = self._dialect
+    return andWhere(self, d:quoteId(column) .. " " .. operator .. " ? AND ?",
+        { d:normalizeParam(min, fieldType), d:normalizeParam(max, fieldType) })
 end
 
 --- Operators that compare two columns; IN, BETWEEN or IS would build
@@ -229,7 +231,8 @@ function Methods:whereColumn(first, operator, second)
     assertId(second)
     ensure(COLUMN_OPERATORS[operator],
         ("whereColumn(): '%s' is not a comparison operator (=, !=, <>, >, <, >=, <=)"):format(tostring(operator)))
-    return andWhere(self, quoteId(first) .. " " .. operator .. " " .. quoteId(second), {})
+    local d = self._dialect
+    return andWhere(self, d:quoteId(first) .. " " .. operator .. " " .. d:quoteId(second), {})
 end
 
 --- Escape hatch for conditions the builder cannot express.

@@ -5,6 +5,7 @@
 -- sql.lua (SQL assembly), fetch.lua (terminal reads), scan.lua (chunk, paginate).
 
 local Helpers    = OrvexHelpers or require("utils.helpers")
+local Dialect    = OrvexDialect or require("database.dialect")
 local Conditions = OrvexBuilderConditions or require("core.builder.conditions")
 local Where      = OrvexBuilderWhere or require("core.builder.where")
 local Clauses    = OrvexBuilderClauses or require("core.builder.clauses")
@@ -29,6 +30,7 @@ local assertId = Helpers.assertSafeIdentifier
 ---@field private _table string
 ---@field private _tableAlias? string FROM alias set by `_as`
 ---@field private _adapter OrvexAdapter
+---@field private _dialect OrvexDialect SQL dialect of the adapter (the default one without adapter)
 ---@field private _wrapFn? fun(row: table): OrvexInstance
 ---@field private _selects string
 ---@field private _distinct boolean
@@ -76,6 +78,7 @@ function Builder.new(tableName, adapter, wrapFn, cache, primaryKey, fields)
     local self = setmetatable({}, Builder)
     self._table     = tableName
     self._adapter   = adapter
+    self._dialect   = (type(adapter) == "table" and adapter.dialect) or Dialect.default()
     self._wrapFn    = wrapFn
     self._selects   = "*"
     self._distinct  = false

@@ -48,7 +48,7 @@ local TABLE_KEYWORDS = { "from", "join", "into", "update" }
 --- A FROM followed by a comma before any parenthesis: an implicit join
 --- whose later tables the keyword scan cannot see. False positives
 --- (e.g. `LIMIT 10, 20`) only over-invalidate.
-local TABLE_LIST_PATTERN = "%f[%w_]from%s+[%w_$`%.]+[^,()]*,"
+local TABLE_LIST_PATTERN = "%f[%w_]from%s+[%w_$`\"%.]+[^,()]*,"
 
 local TYPE_TAGS = { string = "s", number = "n", boolean = "b" }
 
@@ -100,10 +100,10 @@ end
 
 -- ─── Table index ───────────────────────────────────────────────────
 
----@param identifier string e.g. users, `users`, db.users, `db`.`users`
+---@param identifier string e.g. users, `users`, db.users, `db`.`users`, "public"."users"
 ---@return string
 local function bareTableName(identifier)
-    local name = identifier:gsub("`", "")
+    local name = identifier:gsub("[`\"]", "")
     return name:match("([^%.]+)$") or name
 end
 
@@ -112,7 +112,7 @@ end
 local function tablesReferencedBy(key)
     local lowered, found, tables = key:lower(), {}, {}
     for _, keyword in ipairs(TABLE_KEYWORDS) do
-        for identifier in lowered:gmatch("%f[%w_]" .. keyword .. "%s+([%w_$`%.]+)") do
+        for identifier in lowered:gmatch("%f[%w_]" .. keyword .. "%s+([%w_$`\"%.]+)") do
             local name = bareTableName(identifier)
             if name ~= "" and not found[name] then
                 found[name] = true

@@ -111,6 +111,12 @@ tx:delete("users", { identifier = "license:abc" })
 tx:upsert("users", { identifier = "license:abc", money = 2000 })
 ```
 
+Without a model there is no primary key to target. On PostgreSQL `conflict` is therefore required and names the conflict target; on MySQL and MariaDB any unique key triggers the update, and `conflict` only removes its columns from the update:
+
+```lua
+tx:upsert("users", { identifier = "license:abc", money = 2000 }, { conflict = { "identifier" } })
+```
+
 ### `tx:addRaw(sql, params)`
 
 For custom SQL queries (always with `?`, never string concatenation):

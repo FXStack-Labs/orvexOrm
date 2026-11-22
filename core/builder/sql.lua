@@ -2,15 +2,6 @@
 -- SQL assembly of the query builder: WHERE (constraints first), FROM and
 -- joins, GROUP BY / HAVING, paging, and the count / aggregate wrappers.
 
-local Helpers = OrvexHelpers or require("utils.helpers")
-
-local quoteId  = Helpers.quoteId
-local quoteColumnList = Helpers.quoteColumnList
-
---- MySQL has no "OFFSET without LIMIT": the documented idiom is the largest
---- BIGINT UNSIGNED value as LIMIT.
-local UNBOUNDED_LIMIT = "18446744073709551615"
-
 ---@class OrvexBuilderSQL
 ---@field methods table<string, function> installed on the Builder class
 local SQL = {}
@@ -68,8 +59,9 @@ end
 ---@return string sql starts with " FROM "
 ---@return any[] params
 function Methods:_buildBody()
-    local from = quoteId(self._table)
-    if self._tableAlias then from = from .. " AS " .. quoteId(self._tableAlias) end
+    local d = self._dialect
+    local from = d:quoteId(self._table)
+    if self._tableAlias then from = from .. " AS " .. d:quoteId(self._tableAlias) end
     local parts = { " FROM " .. from }
 
     for _, j in ipairs(self._joins) do
@@ -80,7 +72,7 @@ function Methods:_buildBody()
     parts[#parts + 1] = whereSQL
 
     if self._groupBy then
-        parts[#parts + 1] = " GROUP BY " .. quoteColumnList(self._groupBy)
+        parts[#parts + 1] = " GROUP BY " .. d:quoteColumnList(self._groupBy)
     end
 
     if self._having then
@@ -93,22 +85,13 @@ function Methods:_buildBody()
     return table.concat(parts), params
 end
 
+--- ORDER BY, then LIMIT / OFFSET in the dialect's form (MySQL has no OFFSET
+--- without LIMIT: the dialect writes its unbounded LIMIT).
 ---@private
 ---@return string
 function Methods:_buildPaging()
-    local parts = {}
-    if self._orderBy then
-        parts[#parts + 1] = " ORDER BY " .. self._orderBy
-    end
-    if self._limit then
-        parts[#parts + 1] = " LIMIT " .. self._limit
-    elseif self._offset then
-        parts[#parts + 1] = " LIMIT " .. UNBOUNDED_LIMIT
-    end
-    if self._offset then
-        parts[#parts + 1] = " OFFSET " .. self._offset
-    end
-    return table.concat(parts)
+    local order = self._orderBy and (" ORDER BY " .. self._orderBy) or ""
+    return order .. self._dialect:limitOffset(self._limit, self._offset)
 end
 
 ---@private
@@ -116,7 +99,7 @@ end
 ---@return string
 function Methods:_selectClause(selectExpr)
     local keyword = self._distinct and "SELECT DISTINCT " or "SELECT "
-    return keyword .. quoteColumnList(selectExpr)
+    return keyword .. self._dialect:quoteColumnList(selectExpr)
 end
 
 ---@private

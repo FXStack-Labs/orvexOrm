@@ -63,14 +63,15 @@ end
 --- plain identifiers: they often come from callers forwarding client input.
 ---@param selectOpt? string|string[]
 ---@param required string[] columns added when the select lacks them
+---@param d OrvexDialect
 ---@return string
-local function buildColumns(selectOpt, required)
+local function buildColumns(selectOpt, required, d)
     if not selectOpt then return "*" end
     local cols, seen = {}, {}
     local function add(column)
         if seen[column] then return end
         seen[column] = true
-        cols[#cols + 1] = Helpers.quoteId(column)
+        cols[#cols + 1] = d:quoteId(column)
     end
     for _, c in ipairs(selectEntries(selectOpt)) do
         Helpers.assertSafeIdentifier(c)
@@ -175,9 +176,10 @@ local function installCreate(M, ctx, execWrite)
         Hooks.fire(hooks, "beforeCreate", data)
 
         local row, encoded = prepareInsert(data)
-        -- A successful INSERT always reports a number (0 without
-        -- AUTO_INCREMENT): Write.execute raises on a nil result.
-        local insertId = Write.execute(ctx.adapter, ctx.cache, tableName, Query.insert(tableName, encoded))
+        -- The generated id: MySQL reports it (0, read as none, without AUTO_INCREMENT),
+        -- PostgreSQL returns the primary key column (RETURNING).
+        local q = ctx.query.insert(tableName, encoded, { returning = ctx.primaryKey })
+        local insertId = Write.insert(ctx.adapter, ctx.cache, tableName, q, ctx.primaryKey)
         if row[ctx.primaryKey] == nil then
             row[ctx.primaryKey] = insertId
         end
@@ -211,11 +213,11 @@ local function installCreate(M, ctx, execWrite)
     ---@param groups table[][] encoded rows, one slice per INSERT
     local function insertGroups(groups)
         if #groups == 1 then
-            execWrite(Query.insertMany(tableName, groups[1]))
+            execWrite(ctx.query.insertMany(tableName, groups[1]))
             return
         end
         local tx = Transaction.new(ctx.adapter, ctx.cache)
-        Write.queueInsertGroups(tx, tableName, groups)
+        Write.queueInsertGroups(tx, tableName, groups, ctx.query)
         ensure(tx:commit(), ("createMany('%s'): the transaction failed"):format(tableName))
     end
 
@@ -235,9 +237,18 @@ local function installCreate(M, ctx, execWrite)
         return true
     end
 
+    --- Inserts `data`, or updates the row it conflicts with (ADR 0008). The conflict
+    --- target is the primary key unless `opts.conflict` names other columns (a unique
+    --- key); its columns are never updated. MySQL reacts to any unique key whatever the
+    --- target; PostgreSQL requires the target's columns in `data`.
     ---@param data table<string, any>
+    ---@param opts? { conflict?: string[] }
     ---@return boolean
-    function M.upsert(data)
+    function M.upsert(data, opts)
+        ensure(opts == nil or type(opts) == "table", "upsert(data, opts): opts must be a table")
+        local conflict = opts and opts.conflict
+        ensure(conflict == nil or (type(conflict) == "table" and #conflict > 0),
+            "upsert(): opts.conflict must be a non-empty array of column names")
         Write.refuseManagedColumns(data, schema, "upsert")
         data = Helpers.shallowCopy(data)
         Hooks.fire(hooks, "beforeUpsert", data)
@@ -255,7 +266,7 @@ local function installCreate(M, ctx, execWrite)
             if next(updateFields) == nil then updateFields = nil end
         end
 
-        execWrite(Query.upsert(tableName, encoded, updateFields))
+        execWrite(ctx.query.upsert(tableName, encoded, updateFields, conflict))
         Hooks.fire(hooks, "afterUpsert", row)
         return true
     end
@@ -296,7 +307,7 @@ local function installUpdateDelete(M, ctx, execWrite)
         end
 
         local encoded = Serializer.encodeRow(data, schema.encodeSet)
-        local affected = execWrite(Query.update(tableName, encoded, where, liveRowsOnly(where)))
+        local affected = execWrite(ctx.query.update(tableName, encoded, where, liveRowsOnly(where)))
         Hooks.fire(hooks, "afterBulkUpdate", data, where, affected)
         return affected
     end
@@ -320,9 +331,9 @@ local function installUpdateDelete(M, ctx, execWrite)
         if ctx.softDelete then
             local data = Write.touchStamp(ctx.timestamps) or {}
             data.deleted_at = nowUtc()
-            return bulkDelete(where, Query.update(tableName, data, where, liveRowsOnly(where)))
+            return bulkDelete(where, ctx.query.update(tableName, data, where, liveRowsOnly(where)))
         end
-        return bulkDelete(where, Query.delete(tableName, where))
+        return bulkDelete(where, ctx.query.delete(tableName, where))
     end
 
     ---@param where table<string, any>
@@ -330,7 +341,7 @@ local function installUpdateDelete(M, ctx, execWrite)
     function M.forceDelete(where)
         requireWhere(where, "forceDelete")
         Write.checkWhereTypes(where, schema.allFields, tableName, "forceDelete")
-        return bulkDelete(where, Query.delete(tableName, where))
+        return bulkDelete(where, ctx.query.delete(tableName, where))
     end
 
     ---@param where table<string, any>
@@ -339,7 +350,7 @@ local function installUpdateDelete(M, ctx, execWrite)
         ensure(ctx.softDelete, "restore() requires soft delete to be enabled")
         requireWhere(where, "restore")
         Write.checkWhereTypes(where, schema.allFields, tableName, "restore")
-        return execWrite(Query.restore(tableName, where, Write.touchStamp(ctx.timestamps)))
+        return execWrite(ctx.query.restore(tableName, where, Write.touchStamp(ctx.timestamps)))
     end
 
     ---@param method "increment"|"decrement"
@@ -347,7 +358,7 @@ local function installUpdateDelete(M, ctx, execWrite)
     local function classAdjust(column, amount, where, method)
         requireWhere(where, method)
         Write.checkWhereTypes(where, schema.allFields, tableName, method)
-        return execWrite(Query[method](tableName, column, amount, where, liveRowsOnly(where),
+        return execWrite(ctx.query[method](tableName, column, amount, where, liveRowsOnly(where),
             Write.touchStamp(ctx.timestamps)))
     end
 
@@ -395,7 +406,8 @@ local function installFind(M, ctx)
     ---@param findOpts { select?: string[], include?: string[] }
     ---@return string
     local function columnsFor(findOpts)
-        return buildColumns(findOpts.select, requiredColumns(primaryKey, findOpts.include, ctx.relations))
+        return buildColumns(findOpts.select, requiredColumns(primaryKey, findOpts.include, ctx.relations),
+            ctx.query.dialect)
     end
 
     --- Operator values and soft delete filtering need the query builder;
@@ -422,7 +434,7 @@ local function installFind(M, ctx)
     ---@return table[] rows
     ---@return boolean shared true when the rows live in the cache
     local function selectRows(where, columns, limit)
-        local q = Query.select(tableName, where, columns, limit)
+        local q = ctx.query.select(tableName, where, columns, limit)
         return Builder.fetchRows(cache, ctx.adapter, q.sql, q.params)
     end
 

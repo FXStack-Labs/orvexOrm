@@ -50,6 +50,8 @@ function Validator.checkType(field, value, fieldType)
         return false, ("Field '%s': unknown type '%s'"):format(field, tostring(fieldType))
     end
     if value == nil or Helpers.isNull(value) then return true end
+    -- An ORM.binary() marker is the written form of a binary string (BLOB / bytea).
+    if fieldType == "string" and Helpers.isBinary(value) then return true end
     if type(value) ~= expected then
         return false, ("Field '%s': expected %s, got %s"):format(field, expected, type(value))
     end

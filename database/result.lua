@@ -13,9 +13,11 @@
 ---@field durationMs number|nil
 ---@field waitMs number|nil
 
+local Helpers = OrvexHelpers or require("utils.helpers")
+
 local Result = {}
 
-local BINARY_KEY = "__orvex_b64"
+local BINARY_KEY = Helpers.BINARY_KEY
 local ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local PAD = "="
 local INVALID_BASE64 = "[OrvexORM] invalid base64 value in a binary column"
@@ -90,8 +92,7 @@ end
 ---@param value any
 ---@return boolean
 function Result.isBinary(value)
-    if type(value) ~= "table" or type(value[BINARY_KEY]) ~= "string" then return false end
-    return next(value, (next(value))) == nil
+    return Helpers.isBinary(value)
 end
 
 -- ─── Rows ─────────────────────────────────────────────────────────

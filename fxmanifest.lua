@@ -34,6 +34,8 @@ server_scripts {
     'database/adapter.lua',
 
     'core/schema.lua',
+    'core/query/typed.lua',
+    'core/query/statements.lua',
     'core/query.lua',
     'core/builder/conditions.lua',
     'core/builder/where.lua',

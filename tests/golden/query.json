@@ -1,0 +1,102 @@
+{
+  "decrement": {
+    "mysql": "UPDATE `users` SET `money` = `money` - ? WHERE `id` = ?",
+    "postgres": "UPDATE \"users\" SET \"money\" = \"money\" - ? WHERE \"id\" = ?",
+    "params": [2, 3]
+  },
+  "delete.string": {
+    "mysql": "DELETE FROM `users` WHERE `name` = ?",
+    "postgres": "DELETE FROM \"users\" WHERE LOWER(\"name\") = LOWER(?)",
+    "params": ["Bob"]
+  },
+  "increment": {
+    "mysql": "UPDATE `users` SET `money` = `money` + ?, `updated_at` = ? WHERE `identifier` = ? AND `deleted_at` IS NULL",
+    "postgres": "UPDATE \"users\" SET \"money\" = \"money\" + ?, \"updated_at\" = ? WHERE LOWER(\"identifier\") = LOWER(?) AND \"deleted_at\" IS NULL",
+    "params": [5, "2026-01-01 00:00:00", "license:x"]
+  },
+  "insert.booleanFromInteger": {
+    "mysql": "INSERT INTO `users` (`name`, `vip`) VALUES (?, ?)",
+    "postgres": "INSERT INTO \"users\" (\"name\", \"vip\") VALUES (?, ?)",
+    "params": { "mysql": ["Bob", 1], "postgres": ["Bob", true] }
+  },
+  "insert.defaultValues": {
+    "mysql": "INSERT INTO `users` () VALUES ()",
+    "postgres": "INSERT INTO \"users\" DEFAULT VALUES RETURNING \"id\"",
+    "params": []
+  },
+  "insert.null": {
+    "mysql": "INSERT INTO `users` (`meta`, `name`) VALUES (NULL, ?)",
+    "postgres": "INSERT INTO \"users\" (\"meta\", \"name\") VALUES (NULL, ?)",
+    "params": ["Bob"]
+  },
+  "insert.returning": {
+    "mysql": "INSERT INTO `users` (`money`, `name`, `vip`) VALUES (?, ?, ?)",
+    "postgres": "INSERT INTO \"users\" (\"money\", \"name\", \"vip\") VALUES (?, ?, ?) RETURNING \"id\"",
+    "params": [5, "Bob", true]
+  },
+  "insertMany": {
+    "mysql": "INSERT INTO `users` (`name`, `vip`) VALUES (?, ?), (?, ?)",
+    "postgres": "INSERT INTO \"users\" (\"name\", \"vip\") VALUES (?, ?), (?, ?)",
+    "params": { "mysql": ["a", 0, "b", true], "postgres": ["a", false, "b", true] }
+  },
+  "restore": {
+    "mysql": "UPDATE `users` SET `deleted_at` = NULL, `updated_at` = ? WHERE `id` = ? AND `deleted_at` IS NOT NULL",
+    "postgres": "UPDATE \"users\" SET \"deleted_at\" = NULL, \"updated_at\" = ? WHERE \"id\" = ? AND \"deleted_at\" IS NOT NULL",
+    "params": ["2026-01-01 00:00:00", 3]
+  },
+  "select.columns": {
+    "mysql": "SELECT `id`, `name` FROM `users` WHERE `identifier` = ?",
+    "postgres": "SELECT \"id\", \"name\" FROM \"users\" WHERE LOWER(\"identifier\") = LOWER(?)",
+    "params": ["license:x"]
+  },
+  "select.typedWhere": {
+    "mysql": "SELECT * FROM `users` WHERE `id` = ? AND `name` = ? LIMIT 1",
+    "postgres": "SELECT * FROM \"users\" WHERE \"id\" = ? AND LOWER(\"name\") = LOWER(?) LIMIT 1",
+    "params": [3, "Bob"]
+  },
+  "select.booleanWhere": {
+    "mysql": "SELECT * FROM `users` WHERE `vip` = ?",
+    "postgres": "SELECT * FROM \"users\" WHERE \"vip\" = ?",
+    "params": { "mysql": [1], "postgres": [true] }
+  },
+  "select.untyped": {
+    "mysql": "SELECT * FROM `users` WHERE `name` = ?",
+    "postgres": "SELECT * FROM \"users\" WHERE \"name\" = ?",
+    "params": ["Bob"]
+  },
+  "selectJoin": {
+    "mysql": "SELECT `roles`.* FROM `roles` INNER JOIN `user_roles` ON `user_roles`.`role_id` = `roles`.`id` WHERE `user_roles`.`user_id` = ?",
+    "postgres": "SELECT \"roles\".* FROM \"roles\" INNER JOIN \"user_roles\" ON \"user_roles\".\"role_id\" = \"roles\".\"id\" WHERE \"user_roles\".\"user_id\" = ?",
+    "params": [1]
+  },
+  "update.softDelete": {
+    "mysql": "UPDATE `users` SET `name` = NULL, `vip` = ? WHERE `id` = ? AND `deleted_at` IS NULL",
+    "postgres": "UPDATE \"users\" SET \"name\" = NULL, \"vip\" = ? WHERE \"id\" = ? AND \"deleted_at\" IS NULL",
+    "params": { "mysql": [0, 3], "postgres": [false, 3] }
+  },
+  "update.stringWhere": {
+    "mysql": "UPDATE `users` SET `money` = ? WHERE `identifier` = ?",
+    "postgres": "UPDATE \"users\" SET \"money\" = ? WHERE LOWER(\"identifier\") = LOWER(?)",
+    "params": [1, "license:x"]
+  },
+  "upsert.conflictString": {
+    "mysql": "INSERT INTO `users` (`identifier`, `money`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `money` = VALUES(`money`)",
+    "postgres": "INSERT INTO \"users\" (\"identifier\", \"money\") VALUES (?, ?) ON CONFLICT ((LOWER(\"identifier\"))) DO UPDATE SET \"money\" = EXCLUDED.\"money\"",
+    "params": ["license:x", 5]
+  },
+  "upsert.nothingToUpdate": {
+    "mysql": "INSERT INTO `users` (`id`) VALUES (?) ON DUPLICATE KEY UPDATE `id` = `id`",
+    "postgres": "INSERT INTO \"users\" (\"id\") VALUES (?) ON CONFLICT (\"id\") DO NOTHING",
+    "params": [3]
+  },
+  "upsert.primaryKey": {
+    "mysql": "INSERT INTO `users` (`id`, `money`, `name`) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE `money` = VALUES(`money`), `name` = VALUES(`name`)",
+    "postgres": "INSERT INTO \"users\" (\"id\", \"money\", \"name\") VALUES (?, ?, ?) ON CONFLICT (\"id\") DO UPDATE SET \"money\" = EXCLUDED.\"money\", \"name\" = EXCLUDED.\"name\"",
+    "params": [3, 5, "Bob"]
+  },
+  "upsert.updateFields": {
+    "mysql": "INSERT INTO `users` (`created_at`, `id`, `name`) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE `name` = VALUES(`name`)",
+    "postgres": "INSERT INTO \"users\" (\"created_at\", \"id\", \"name\") VALUES (?, ?, ?) ON CONFLICT (\"id\") DO UPDATE SET \"name\" = EXCLUDED.\"name\"",
+    "params": ["2026-01-01 00:00:00", 3, "Bob"]
+  }
+}

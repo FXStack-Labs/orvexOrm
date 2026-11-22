@@ -22,9 +22,25 @@ version mineure avec des changements cassants, fait exception.
   `LOWER(col)`, et l'upsert la vise par cet index. Les noms d'index générés trop longs sont
   raccourcis avec un hachage plutôt que tronqués en silence par PostgreSQL. Sur
   MariaDB avant 10.5.2, renommer une colonne relit sa définition complète (collation,
-  commentaire, `ON UPDATE`) puis passe par `CHANGE COLUMN` ; une colonne générée est refusée. Chaque adapter porte son dialecte (`adapter.dialect`). Rien ne change encore pour
-  le SQL émis par les modèles, le builder et les migrations : le branchement arrive avec les
-  jalons suivants.
+  commentaire, `ON UPDATE`) puis passe par `CHANGE COLUMN` ; une colonne générée est refusée. Chaque adapter porte son dialecte (`adapter.dialect`).
+
+- **Travaux 2.0 en cours : modèles, builder, relations et transactions sur PostgreSQL.** Le
+  SQL des modèles, du query builder, des relations et de `ORM.transaction` est écrit dans le
+  dialecte de l'adapter (`Query.with(dialect)`). Sur PostgreSQL : identifiants entre `"…"`,
+  `INSERT … RETURNING` pour lire l'id généré, `DEFAULT VALUES` pour une ligne vide, `ILIKE`
+  pour `LIKE`, et `LOWER(col) = LOWER(?)` pour une égalité (`=`, `!=`, `IN`) sur une colonne
+  déclarée `string` hors clé primaire. Un `0` ou un `1` comparé à une colonne `boolean` part en
+  booléen. Les tris demandés gardent l'ordre des `NULL` de MySQL (`NULLS FIRST` en `ASC`,
+  `NULLS LAST` en `DESC`) ; les tris de pagination par clé n'en ont pas besoin et gardent leur
+  index. Le cache reconnaît les tables écrites `"table"` et `"schema"."table"`. Une valeur
+  `ORM.binary()` s'écrit dans un champ `string`. Le DDL (`Model.sync`, migrations,
+  introspection) reste MySQL jusqu'au jalon suivant. Le SQL produit par les suites de tests est
+  rejoué sur MySQL 8.0 et 8.4, MariaDB 10.4 et 11.4, PostgreSQL 14 et 17.
+
+- **`Model.upsert(data, { conflict = { "colonne" } })` et `tx:upsert(table, data, { conflict = … })`.**
+  La cible du conflit est la clé primaire par défaut ; `conflict` en nomme une autre (une clé
+  unique). Sur PostgreSQL, `tx:upsert` sans modèle exige `conflict`, et l'upsert d'un modèle
+  sans la clé primaire dans les données aussi : l'appel est refusé avec un message clair.
 
 - **Travaux 2.0 en cours : pilote PostgreSQL.** Une chaîne `postgres://` (ou `postgresql://`)
   passe désormais par le même pool et les mêmes exports (`query`, `batch`, `ping`, `info`,
@@ -164,6 +180,15 @@ version mineure avec des changements cassants, fait exception.
 
 ### Changements cassants
 
+- **L'upsert ne met plus à jour les colonnes de la cible du conflit.** `Model.upsert` ne réécrit
+  plus la clé primaire (`id = VALUES(id)` disparaît de `ON DUPLICATE KEY UPDATE`) : sur MySQL,
+  une ligne trouvée par une autre clé unique garde son id au lieu de prendre celui des données.
+- **Paramètres nommés refusés partout.** `ORM.raw`, `whereRaw`, `having`, `tx:addRaw` et les
+  sous-requêtes refusent des paramètres `{ ["@id"] = 1 }`, quel que soit le pilote, avec une
+  erreur qui renvoie au guide de migration : utiliser des `?` et un tableau.
+- **`Model.create` sans `AUTO_INCREMENT`.** Un id généré de `0` (table sans `AUTO_INCREMENT`,
+  clé primaire absente des données) est lu comme « pas d'id » : l'instance n'a plus `id = 0`.
+
 - **Travaux 2.0 en cours : FXServer 12913 ou plus récent et Node 22 requis.** Le manifeste déclare
   `node_version '22'` et `dependencies { '/server:12913' }`, et charge le bundle de pilote
   `dist/orvex-driver.js` en premier. Sur un runtime plus ancien, la ressource ne démarre pas ; si
@@ -276,6 +301,10 @@ version mineure avec des changements cassants, fait exception.
   may still be written` : la migration n'est pas lancée.
 
 ### Corrections
+
+- Avec le pilote intégré, une écriture de modèle lit le résultat complet de la requête : un
+  `create` sur une table sans `AUTO_INCREMENT` et un `upsert` ne lèvent plus « the driver
+  returned no result » faute d'id d'insertion.
 
 - Un `\'` dans un littéral MySQL ne coupe plus une liste de colonnes en deux, et un `;` ou un
   mot comme `UPDATE` écrit dans une chaîne ou un commentaire ne vide plus tout le cache. Le

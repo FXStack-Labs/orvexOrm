@@ -112,7 +112,20 @@ local function patch(global, module)
     if type(module) ~= "table" then return end
     if global == "OrvexQuery" then
         for name, value in pairs(module) do
-            if type(value) == "function" then wrap(module, name, "Query") end
+            if type(value) == "function" and name ~= "with" then wrap(module, name, "Query") end
+        end
+        -- Statements bound to a dialect (Query.with, plan J7) are recorded like the module's.
+        local with = rawget(module, "with")
+        if type(with) == "function" and not MARK[with] then
+            local wrapper = function(...)
+                local bound = with(...)
+                for name, value in pairs(bound) do
+                    if type(value) == "function" then wrap(bound, name, "Query") end
+                end
+                return bound
+            end
+            MARK[wrapper] = true
+            rawset(module, "with", wrapper)
         end
     elseif global == "OrvexBuilderSQL" and type(module.methods) == "table" then
         for _, name in ipairs({ "_buildSQL", "_buildAggregateSQL" }) do wrap(module.methods, name, "Builder") end

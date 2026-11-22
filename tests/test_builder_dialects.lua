@@ -1,0 +1,106 @@
+-- tests/test_builder_dialects.lua
+-- core/builder.lua on the adapter's dialect (plan 2.0 J7): golden SQL under MySQL and
+-- PostgreSQL (tests/golden/builder.json): quoting, LOWER equality on `string` columns,
+-- ILIKE, booleans, LIMIT / OFFSET, NULL ordering and the paging orders.
+-- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_builder_dialects.lua
+
+package.path = "./?/init.lua;./?.lua;" .. package.path
+
+local T = require("tests.support.harness")
+local Golden = require("tests.support.golden")
+local Dialect = require("database.dialect")
+local Helpers = require("utils.helpers")
+local Builder = require("core.builder")
+
+local USERS = {
+    id = "number", identifier = "string", name = "string", money = "number", vip = "boolean",
+    meta = "json", created_at = "datetime", updated_at = "datetime", deleted_at = "datetime",
+}
+
+--- Adapter double on `d` that records every statement; `rowsFor(n)` answers the n-th.
+---@param d OrvexDialect
+---@param rowsFor? fun(n: integer): table[]
+local function recorder(d, rowsFor)
+    local adapter = { dialect = d, log = {} }
+    function adapter:execute(sql, params)
+        self.log[#self.log + 1] = { sql = sql, params = params }
+        return rowsFor and rowsFor(#self.log) or {}
+    end
+    return adapter
+end
+
+---@param d OrvexDialect
+---@param adapter? table
+---@return OrvexBuilder
+local function users(d, adapter)
+    return Builder.new("users", adapter or recorder(d), nil, nil, "id", USERS)
+end
+
+--- SQL of the n-th statement a terminal method sent (the last one by default).
+---@param d OrvexDialect
+---@param run fun(b: OrvexBuilder)
+---@param n? integer
+---@param rowsFor? fun(n: integer): table[]
+local function sent(d, run, n, rowsFor)
+    local adapter = recorder(d, rowsFor)
+    run(users(d, adapter))
+    local entry = adapter.log[n or #adapter.log]
+    return entry.sql, entry.params
+end
+
+T.section("golden SQL (tests/golden/builder.json)")
+
+Golden.check(T, "builder", {
+    ["where.string"] = function(d) return users(d):where("name", "Bob"):toSQL() end,
+    ["where.primaryKey"] = function(d) return users(d):where({ id = 3 }):toSQL() end,
+    ["where.notEqualString"] = function(d) return users(d):where("name", "!=", "Bob"):toSQL() end,
+    ["where.greaterString"] = function(d) return users(d):where("name", ">", "M"):toSQL() end,
+    ["where.qualified"] = function(d) return users(d):where("users.name", "Bob"):toSQL() end,
+    ["where.undeclared"] = function(d) return users(d):where("nickname", "Bob"):toSQL() end,
+    ["whereIn.strings"] = function(d) return users(d):whereIn("name", { "a", "b" }):toSQL() end,
+    ["whereNotIn.numbers"] = function(d) return users(d):whereNotIn("money", { 1, 2 }):toSQL() end,
+    whereLike = function(d) return users(d):whereLike("name", "%bo%"):toSQL() end,
+    whereNotLike = function(d) return users(d):where({ name = Helpers.op("NOT LIKE", "a%") }):toSQL() end,
+    whereBetween = function(d) return users(d):whereBetween("money", 1, 10):toSQL() end,
+    whereNull = function(d) return users(d):whereNull("deleted_at"):toSQL() end,
+    whereColumn = function(d) return users(d):whereColumn("created_at", "<", "updated_at"):toSQL() end,
+    whereInSub = function(d)
+        return users(d):whereInSub("id", "SELECT user_id FROM profiles WHERE bio = ?", { "x" }):toSQL()
+    end,
+    orWhere = function(d) return users(d):where("money", ">", 5):orWhere("name", "Bob"):toSQL() end,
+    ["constraint.orWhere"] = function(d)
+        return users(d):constrain(function(q) q:whereNull("deleted_at") end)
+            :where("name", "a"):orWhere("name", "b"):toSQL()
+    end,
+    ["orderBy.ascPaging"] = function(d) return users(d):orderBy("name"):limit(10):offset(20):toSQL() end,
+    ["orderBy.desc"] = function(d) return users(d):orderByDesc("money"):toSQL() end,
+    offsetOnly = function(d) return users(d):offset(5):toSQL() end,
+    ["select.joins"] = function(d)
+        return users(d):select("users.name, profiles.bio"):leftJoin("profiles", "profiles.user_id", "users.id"):toSQL()
+    end,
+    ["groupBy.having"] = function(d)
+        return users(d):select("money, COUNT(*) AS n"):groupBy("money"):having("COUNT(*) > ?", 1):toSQL()
+    end,
+    ["distinct.select"] = function(d) return users(d):distinct():select("name"):toSQL() end,
+    ["count.distinct"] = function(d) return sent(d, function(b) b:distinct():count() end) end,
+    ["sum.booleanWhere"] = function(d) return sent(d, function(b) b:where("vip", 1):sum("money") end) end,
+    ["aggregate.groupBy"] = function(d) return sent(d, function(b) b:select("money"):groupBy("money"):max("money") end) end,
+    pluck = function(d) return sent(d, function(b) b:pluck("name") end) end,
+    exists = function(d) return sent(d, function(b) b:where("id", 3):exists() end) end,
+    ["first.ordered"] = function(d) return sent(d, function(b) b:orderBy("name"):first() end) end,
+    ["paginate.tieBreaker"] = function(d) return sent(d, function(b) b:orderBy("name"):paginate(2, 10) end) end,
+    ["paginate.noOrder"] = function(d) return sent(d, function(b) b:paginate(1, 10) end) end,
+    ["chunkById.nextPage"] = function(d)
+        local pages = { { { id = 1 }, { id = 2 } } }
+        return sent(d, function(b) b:chunkById(2, function() end) end, 2, function(n) return pages[n] or {} end)
+    end,
+    ["after.cursor"] = function(d) return users(d):after("money", 5):limit(10):toSQL() end,
+})
+
+T.section("dialect of the builder")
+
+T.eq(Builder.new("users", nil)._dialect.name, "mysql", "a builder without adapter speaks the default dialect")
+T.eq(users(Dialect.get("postgres"))._dialect.name, "postgres", "a builder speaks its adapter's dialect")
+T.eq(users(Dialect.get("postgres")):clone()._dialect.name, "postgres", "a clone keeps the dialect")
+
+T.finish()

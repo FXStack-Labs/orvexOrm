@@ -28,8 +28,9 @@ end
 ---@param tx OrvexTransaction
 ---@param targetTable string
 ---@param rows table[] encoded rows
-local function queueInserts(tx, targetTable, rows)
-    Write.queueInsertGroups(tx, targetTable, Query.insertBatches(rows))
+---@param query? OrvexBoundQuery statements of the target model (typed values)
+local function queueInserts(tx, targetTable, rows, query)
+    Write.queueInsertGroups(tx, targetTable, Query.insertBatches(rows), query)
 end
 
 --- The row was just created, so a DELETE that matches nothing (or that
@@ -37,7 +38,7 @@ end
 ---@param entry { model: OrvexModel, key: any }
 local function deleteCreated(entry)
     local model = entry.model
-    local q = Query.delete(model._tableName, { [model._primaryKey] = entry.key })
+    local q = model._query.delete(model._tableName, { [model._primaryKey] = entry.key })
     local affected = Write.run(model._adapter, model._cache, model._tableName, q)
     if affected == 0 then error("the DELETE matched no row", 0) end
 end
@@ -137,7 +138,7 @@ function Nested.install(M, ctx)
         end
         local childModel = rel.model
         rows = childModel._beforeBulkCreate(rows)
-        queueInserts(tx, childModel._tableName, childModel._prepareInsertRows(rows))
+        queueInserts(tx, childModel._tableName, childModel._prepareInsertRows(rows), childModel._query)
         return rows
     end
 

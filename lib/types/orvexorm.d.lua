@@ -125,7 +125,7 @@
 ---@field create fun(data: table<string, any>): OrvexInstance
 ---@field createMany fun(rows: table[]): boolean one multi-row INSERT (one per key set, in a transaction, when rows have different keys)
 ---@field createWith fun(data: table<string, any>): OrvexInstance creates the row and its nested hasOne / hasMany / belongsToMany rows; every relation-named key is a nested write, never pass unfiltered client data
----@field upsert fun(data: table<string, any>): boolean INSERT ... ON DUPLICATE KEY UPDATE; on a softDelete model, also sets deleted_at = NULL (revives a soft-deleted row)
+---@field upsert fun(data: table<string, any>, opts?: { conflict?: string[] }): boolean insert, or update the row on conflict; target: the primary key or opts.conflict, never updated; revives a soft-deleted row
 ---@field find fun(where?: OrvexWhere, opts?: OrvexFindOpts): OrvexInstance|nil first matching row (LIMIT 1)
 ---@field findAll fun(where?: OrvexWhere, opts?: OrvexFindOpts): OrvexInstance[]
 ---@field all fun(opts?: OrvexFindOpts): OrvexInstance[]

@@ -14,6 +14,7 @@
 -- hooks each method fires in hooks.lua.
 
 local SchemaLib      = OrvexSchema or require("core.schema")
+local Query          = OrvexQuery or require("core.query")
 local CacheLib       = OrvexCache or require("utils.cache")
 local Hooks          = OrvexModelHooks or require("core.model.hooks")
 local InstanceLib    = OrvexModelInstance or require("core.model.instance")
@@ -46,6 +47,7 @@ Model.HOOK_EVENTS = Hooks.EVENTS
 ---@field _primaryKey string
 ---@field _cache OrvexCache
 ---@field _softDelete boolean
+---@field _query OrvexBoundQuery statements of the adapter's dialect, typed by the fields
 ---@field _wrapRow fun(row: table): OrvexInstance
 ---@field _prepareInsertRows fun(rows: table[]): table[]
 ---@field _eagerLoad fun(instance: OrvexInstance, relationNames: string[])
@@ -61,20 +63,25 @@ Model.HOOK_EVENTS = Hooks.EVENTS
 local function newContext(tableName, fields, adapter, opts, cache)
     local softDelete = opts.softDelete or false
     local timestamps = opts.timestamps or false
+    local schema = SchemaLib.new(fields, {
+        timestamps = timestamps,
+        softDelete = softDelete,
+        allowManagedColumns = opts.allowManagedColumns,
+    })
+    local primaryKey = opts.primaryKey or "id"
     return {
         tableName  = tableName,
-        schema     = SchemaLib.new(fields, {
-            timestamps = timestamps,
-            softDelete = softDelete,
-            allowManagedColumns = opts.allowManagedColumns,
-        }),
+        schema     = schema,
         adapter    = adapter,
         cache      = cache or CacheLib.new({ enabled = false }),
-        primaryKey = opts.primaryKey or "id",
+        primaryKey = primaryKey,
         relations  = {},
         hooks      = {},
         softDelete = softDelete,
         timestamps = timestamps,
+        -- The adapter's dialect (plan 2.0 J7): its SQL, typed by the declared fields.
+        query      = Query.with(type(adapter) == "table" and adapter.dialect or nil,
+            { types = schema.allFields, primaryKey = primaryKey }),
     }
 end
 
@@ -98,6 +105,7 @@ function Model.new(tableName, fields, adapter, opts, cache)
         _primaryKey = ctx.primaryKey,
         _cache      = ctx.cache,
         _softDelete = ctx.softDelete,
+        _query      = ctx.query,
     }
     ---@diagnostic enable: missing-fields
 

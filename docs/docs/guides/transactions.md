@@ -111,6 +111,12 @@ tx:delete("users", { identifier = "license:abc" })
 tx:upsert("users", { identifier = "license:abc", money = 2000 })
 ```
 
+Sans modèle, il n'y a pas de clé primaire à viser. Sur PostgreSQL, `conflict` est donc obligatoire et nomme la cible du conflit ; sur MySQL et MariaDB, n'importe quelle clé unique déclenche la mise à jour, et `conflict` retire seulement ses colonnes de la mise à jour :
+
+```lua
+tx:upsert("users", { identifier = "license:abc", money = 2000 }, { conflict = { "identifier" } })
+```
+
 ### `tx:addRaw(sql, params)`
 
 Pour les requêtes SQL personnalisées (toujours avec des `?`, jamais de concaténation) :

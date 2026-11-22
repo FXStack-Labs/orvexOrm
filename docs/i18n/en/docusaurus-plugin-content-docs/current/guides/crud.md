@@ -71,11 +71,25 @@ User.upsert({
 })
 ```
 
-**Generated SQL:**
+**Generated SQL** (here `identifier` is the model's primary key):
 ```sql
+-- MySQL / MariaDB
 INSERT INTO users (identifier, money) VALUES (?, ?)
-ON DUPLICATE KEY UPDATE identifier = VALUES(identifier), money = VALUES(money)
+ON DUPLICATE KEY UPDATE money = VALUES(money)
+-- PostgreSQL
+INSERT INTO users (identifier, money) VALUES (?, ?)
+ON CONFLICT (identifier) DO UPDATE SET money = EXCLUDED.money
 ```
+
+The conflict is looked up on the primary key, whose columns are never updated. To target another unique key, pass it in `conflict`:
+
+```lua
+User.upsert({ steam_id = "steam:110000", money = 2000 }, { conflict = { "steam_id" } })
+```
+
+:::info[MySQL and PostgreSQL do not react the same way]
+On MySQL and MariaDB, `ON DUPLICATE KEY UPDATE` reacts to **any** unique key: `conflict` only removes its columns from the update there. On PostgreSQL only the target counts, and its columns must be part of the data: without the primary key in `data` and without `conflict`, the call is refused with a clear message.
+:::
 
 :::tip[When should I use upsert?]
 Use `upsert` when you want to save data without knowing whether the row already exists. It is perfect for auto-save systems.

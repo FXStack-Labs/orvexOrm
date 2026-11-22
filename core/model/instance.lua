@@ -46,6 +46,7 @@ local states = setmetatable({}, { __mode = "k" })
 ---@field _hooks table
 ---@field _softDelete boolean
 ---@field _timestamps boolean
+---@field _query OrvexBoundQuery statements of the model's dialect and columns
 local Instance = {}
 
 ---@param key any
@@ -141,7 +142,7 @@ function Instance:update(data)
 
     local encoded = Serializer.encodeRow(data, self._schema.encodeSet)
 
-    local affected = exec(self, Query.update(self._tableName, encoded, identityOf(self, "update")))
+    local affected = exec(self, self._query.update(self._tableName, encoded, identityOf(self, "update")))
 
     assignColumns(self, data)
     syncWhere(self, data)
@@ -161,10 +162,10 @@ function Instance:delete()
         -- An already trashed row keeps its original deletion date.
         local data = Write.touchStamp(self._timestamps) or {}
         data.deleted_at = Helpers.nowUtc()
-        affected = exec(self, Query.update(self._tableName, data, where, { "deleted_at" }))
+        affected = exec(self, self._query.update(self._tableName, data, where, { "deleted_at" }))
         if affected > 0 then assignColumns(self, data) end
     else
-        affected = exec(self, Query.delete(self._tableName, where))
+        affected = exec(self, self._query.delete(self._tableName, where))
     end
 
     Hooks.fire(self._hooks, "afterDelete", self)
@@ -175,7 +176,7 @@ end
 ---@return integer affected
 function Instance:forceDelete()
     Hooks.fire(self._hooks, "beforeDelete", self)
-    local affected = exec(self, Query.delete(self._tableName, identityOf(self, "forceDelete")))
+    local affected = exec(self, self._query.delete(self._tableName, identityOf(self, "forceDelete")))
     Hooks.fire(self._hooks, "afterDelete", self)
     return affected
 end
@@ -184,7 +185,7 @@ end
 function Instance:restore()
     ensure(self._softDelete, "restore() requires soft delete to be enabled")
     local stamp = Write.touchStamp(self._timestamps)
-    local affected = exec(self, Query.restore(self._tableName, identityOf(self, "restore"), stamp))
+    local affected = exec(self, self._query.restore(self._tableName, identityOf(self, "restore"), stamp))
     -- A live row is not touched by the restore: the instance keeps its stamp.
     if affected == 0 then return affected end
     self.deleted_at = nil
@@ -200,7 +201,7 @@ end
 local function adjustColumn(self, column, amount, op)
     local method = Query.adjustMethod(op)
     local stamp = Write.touchStamp(self._timestamps)
-    local q = Query[method](self._tableName, column, amount, identityOf(self, method), nil, stamp)
+    local q = self._query[method](self._tableName, column, amount, identityOf(self, method), nil, stamp)
     local affected = exec(self, q)
     if stamp then assignColumns(self, stamp) end
     local current = self:getAttribute(column)
@@ -350,7 +351,7 @@ end
 --- Reloads this instance's columns from the database.
 ---@return boolean found
 function Instance:refresh()
-    local q = Query.select(self._tableName, identityOf(self, "refresh"), "*")
+    local q = self._query.select(self._tableName, identityOf(self, "refresh"), "*")
     Logger.query(q.sql, q.params)
     local rows = self._adapter:execute(q.sql, q.params)
     local row = rows and rows[1]
@@ -394,6 +395,7 @@ end
 ---@field hooks table<string, function[]>
 ---@field softDelete boolean
 ---@field timestamps boolean
+---@field query OrvexBoundQuery statements of the adapter's dialect, typed by the model's fields
 
 --- Builds the metatable shared by every instance of one model.
 ---@param ctx OrvexInstanceContext
@@ -409,6 +411,7 @@ function InstanceLib.newClass(ctx)
         _hooks      = ctx.hooks,
         _softDelete = ctx.softDelete,
         _timestamps = ctx.timestamps,
+        _query      = ctx.query,
     }, { __index = Instance })
     return { __index = context, __newindex = assignField }
 end

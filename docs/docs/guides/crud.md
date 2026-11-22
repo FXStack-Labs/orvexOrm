@@ -71,11 +71,25 @@ User.upsert({
 })
 ```
 
-**SQL généré :**
+**SQL généré** (ici, `identifier` est la clé primaire du modèle) :
 ```sql
+-- MySQL / MariaDB
 INSERT INTO users (identifier, money) VALUES (?, ?)
-ON DUPLICATE KEY UPDATE identifier = VALUES(identifier), money = VALUES(money)
+ON DUPLICATE KEY UPDATE money = VALUES(money)
+-- PostgreSQL
+INSERT INTO users (identifier, money) VALUES (?, ?)
+ON CONFLICT (identifier) DO UPDATE SET money = EXCLUDED.money
 ```
+
+Le conflit est cherché sur la clé primaire, dont les colonnes ne sont jamais mises à jour. Pour viser une autre clé unique, passe-la dans `conflict` :
+
+```lua
+User.upsert({ steam_id = "steam:110000", money = 2000 }, { conflict = { "steam_id" } })
+```
+
+:::info[MySQL et PostgreSQL ne réagissent pas pareil]
+Sur MySQL et MariaDB, `ON DUPLICATE KEY UPDATE` réagit à **n'importe quelle** clé unique : `conflict` y retire seulement ses colonnes de la mise à jour. Sur PostgreSQL, seule la cible compte, et ses colonnes doivent faire partie des données : sans la clé primaire dans `data` ni `conflict`, l'appel est refusé avec un message clair.
+:::
 
 :::tip[Quand utiliser upsert ?]
 Utilise `upsert` quand tu ne sais pas si la ligne existe déjà. C'est le cas typique d'une sauvegarde automatique.

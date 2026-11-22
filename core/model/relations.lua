@@ -98,7 +98,7 @@ end
 local function loadThroughPivot(rel, keys)
     local lookupColumn = Relations.lookupColumn(rel)
     local selectExpr = ("%s.*, %s AS %s"):format(
-        rel.model._tableName, Helpers.quoteId(lookupColumn), PIVOT_KEY_ALIAS
+        rel.model._tableName, rel.model._query.dialect:quoteId(lookupColumn), PIVOT_KEY_ALIAS
     )
     local byKey = {}
     forEachKeyBatch(keys, function(batch)
@@ -305,7 +305,7 @@ function ModelRelations.installQueries(M, ctx)
             local sql, params = Relations.relatedQuery(rel)
                 :whereIn(lookupColumn, batch)
                 :groupBy(lookupColumn)
-                :_buildSQL(Helpers.quoteId(lookupColumn) .. " AS fk, COUNT(*) AS cnt")
+                :_buildSQL(rel.model._query.dialect:quoteId(lookupColumn) .. " AS fk, COUNT(*) AS cnt")
             Logger.query(sql, params)
             for _, row in ipairs(ctx.adapter:execute(sql, params) or {}) do
                 if row.fk ~= nil then

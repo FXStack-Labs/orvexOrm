@@ -6,6 +6,7 @@ local Helpers   = OrvexHelpers or require("utils.helpers")
 local Logger    = OrvexLogger or require("utils.logger")
 local Query     = OrvexQuery or require("core.query")
 local Builder   = OrvexBuilder or require("core.builder")
+local Dialect   = OrvexDialect or require("database.dialect")
 
 ---@class OrvexModelWrite
 local Write = {}
@@ -22,25 +23,55 @@ function Write.affectedRows(result)
     return 0
 end
 
---- Runs a write and returns the driver's result. The table's cache is
---- invalidated whatever the outcome: a driver error raised after the
---- server applied the statement (timeout, connection reset) must not
---- leave stale rows. A nil result means the driver swallowed the error
---- (oxmysql exports, mysql-async), so it raises too.
+--- Whether the adapter's driver answers with a full result and raises its errors
+--- (OrvexDriver:run): a write then never depends on the 1.x scalar() answer.
+---@param adapter OrvexAdapter
+---@return boolean
+local function hasFullResult(adapter)
+    return type(adapter.driver) == "table" and adapter.driver.run ~= nil and adapter.run ~= nil
+end
+
+--- Sends a write and returns its answer. The table's cache is invalidated whatever the
+--- outcome: a driver error raised after the server applied the statement (timeout,
+--- connection reset) must not leave stale rows. A 1.x driver answers through scalar();
+--- its nil answer means it swallowed the error (oxmysql exports, mysql-async), so it raises.
 ---@param adapter OrvexAdapter
 ---@param cache OrvexCache
 ---@param tableName string
 ---@param q OrvexQueryResult
----@return any result
-function Write.execute(adapter, cache, tableName, q)
+---@param opts? { insertIdColumn?: string }
+---@return any result an OrvexResult for a full-result driver, the scalar() answer otherwise
+local function send(adapter, cache, tableName, q, opts)
     Logger.query(q.sql, q.params)
-    local ok, result = pcall(adapter.scalar, adapter, q.sql, q.params)
+    local full = hasFullResult(adapter)
+    local ok, result
+    if full then
+        ok, result = pcall(adapter.run, adapter, q.sql, q.params, opts)
+    else
+        ok, result = pcall(adapter.scalar, adapter, q.sql, q.params)
+    end
     cache:invalidateTable(tableName)
     if not ok then error(result, 0) end
     if result == nil then
         error(("[OrvexORM] write on '%s' failed: the driver returned no result"):format(tableName), 0)
     end
     return result
+end
+
+--- Runs an INSERT and returns the generated id, nil when there is none (0 or no
+--- RETURNING row). On a dialect with RETURNING (PostgreSQL) the statement ends with the
+--- dialect's returningClause(primaryKey), and the driver reads the id from that column.
+---@param adapter OrvexAdapter
+---@param cache OrvexCache
+---@param tableName string
+---@param q OrvexQueryResult
+---@param primaryKey string
+---@return integer|string|nil insertId
+function Write.insert(adapter, cache, tableName, q, primaryKey)
+    local result = send(adapter, cache, tableName, q, { insertIdColumn = primaryKey })
+    if type(result) ~= "table" then result = { insertId = result } end
+    local d = adapter.dialect or Dialect.default()
+    return d:readInsertId(result, primaryKey)
 end
 
 --- Runs a write, invalidates the table's cache and returns the affected rows.
@@ -50,7 +81,7 @@ end
 ---@param q OrvexQueryResult
 ---@return integer affected
 function Write.run(adapter, cache, tableName, q)
-    return Write.affectedRows(Write.execute(adapter, cache, tableName, q))
+    return Write.affectedRows(send(adapter, cache, tableName, q))
 end
 
 --- `{ updated_at = now }` for the writes that do not go through update()
@@ -129,9 +160,11 @@ end
 ---@param tx OrvexTransaction
 ---@param tableName string
 ---@param groups table[][] encoded rows grouped by key set
-function Write.queueInsertGroups(tx, tableName, groups)
+---@param query? OrvexBoundQuery statements of the model (default: the untyped default dialect)
+function Write.queueInsertGroups(tx, tableName, groups, query)
+    local insertMany = (query or Query).insertMany
     for _, group in ipairs(groups) do
-        local q = Query.insertMany(tableName, group)
+        local q = insertMany(tableName, group)
         tx:addRaw(q.sql, q.params)
     end
 end

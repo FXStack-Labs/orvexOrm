@@ -1,0 +1,162 @@
+{
+  "after.cursor": {
+    "mysql": "SELECT * FROM `users` WHERE `money` > ? ORDER BY `money` ASC LIMIT 10",
+    "postgres": "SELECT * FROM \"users\" WHERE \"money\" > ? ORDER BY \"money\" ASC LIMIT 10",
+    "params": [5]
+  },
+  "aggregate.groupBy": {
+    "mysql": "SELECT MAX(`t`.`money`) AS val FROM (SELECT `money` FROM `users` GROUP BY `money`) AS t",
+    "postgres": "SELECT MAX(\"t\".\"money\") AS val FROM (SELECT \"money\" FROM \"users\" GROUP BY \"money\") AS t",
+    "params": []
+  },
+  "chunkById.nextPage": {
+    "mysql": "SELECT * FROM `users` WHERE `id` > ? ORDER BY `id` ASC LIMIT 2",
+    "postgres": "SELECT * FROM \"users\" WHERE \"id\" > ? ORDER BY \"id\" ASC LIMIT 2",
+    "params": [2]
+  },
+  "constraint.orWhere": {
+    "mysql": "SELECT * FROM `users` WHERE `deleted_at` IS NULL AND (`name` = ? OR `name` = ?)",
+    "postgres": "SELECT * FROM \"users\" WHERE \"deleted_at\" IS NULL AND (LOWER(\"name\") = LOWER(?) OR LOWER(\"name\") = LOWER(?))",
+    "params": ["a", "b"]
+  },
+  "count.distinct": {
+    "mysql": "SELECT COUNT(*) AS cnt FROM (SELECT DISTINCT `users`.* FROM `users`) AS t",
+    "postgres": "SELECT COUNT(*) AS cnt FROM (SELECT DISTINCT \"users\".* FROM \"users\") AS t",
+    "params": []
+  },
+  "distinct.select": {
+    "mysql": "SELECT DISTINCT `name` FROM `users`",
+    "postgres": "SELECT DISTINCT \"name\" FROM \"users\"",
+    "params": []
+  },
+  "exists": {
+    "mysql": "SELECT 1 FROM `users` WHERE `id` = ? LIMIT 1",
+    "postgres": "SELECT 1 FROM \"users\" WHERE \"id\" = ? LIMIT 1",
+    "params": [3]
+  },
+  "first.ordered": {
+    "mysql": "SELECT * FROM `users` ORDER BY `name` ASC LIMIT 1",
+    "postgres": "SELECT * FROM \"users\" ORDER BY \"name\" ASC NULLS FIRST LIMIT 1",
+    "params": []
+  },
+  "groupBy.having": {
+    "mysql": "SELECT `money`, COUNT(*) AS n FROM `users` GROUP BY `money` HAVING COUNT(*) > ?",
+    "postgres": "SELECT \"money\", COUNT(*) AS n FROM \"users\" GROUP BY \"money\" HAVING COUNT(*) > ?",
+    "params": [1]
+  },
+  "offsetOnly": {
+    "mysql": "SELECT * FROM `users` LIMIT 18446744073709551615 OFFSET 5",
+    "postgres": "SELECT * FROM \"users\" OFFSET 5",
+    "params": []
+  },
+  "orWhere": {
+    "mysql": "SELECT * FROM `users` WHERE `money` > ? OR `name` = ?",
+    "postgres": "SELECT * FROM \"users\" WHERE \"money\" > ? OR LOWER(\"name\") = LOWER(?)",
+    "params": [5, "Bob"]
+  },
+  "orderBy.ascPaging": {
+    "mysql": "SELECT * FROM `users` ORDER BY `name` ASC LIMIT 10 OFFSET 20",
+    "postgres": "SELECT * FROM \"users\" ORDER BY \"name\" ASC NULLS FIRST LIMIT 10 OFFSET 20",
+    "params": []
+  },
+  "orderBy.desc": {
+    "mysql": "SELECT * FROM `users` ORDER BY `money` DESC",
+    "postgres": "SELECT * FROM \"users\" ORDER BY \"money\" DESC NULLS LAST",
+    "params": []
+  },
+  "paginate.noOrder": {
+    "mysql": "SELECT * FROM `users` ORDER BY `users`.`id` ASC LIMIT 10 OFFSET 0",
+    "postgres": "SELECT * FROM \"users\" ORDER BY \"users\".\"id\" ASC LIMIT 10 OFFSET 0",
+    "params": []
+  },
+  "paginate.tieBreaker": {
+    "mysql": "SELECT * FROM `users` ORDER BY `name` ASC, `users`.`id` ASC LIMIT 10 OFFSET 10",
+    "postgres": "SELECT * FROM \"users\" ORDER BY \"name\" ASC NULLS FIRST, \"users\".\"id\" ASC LIMIT 10 OFFSET 10",
+    "params": []
+  },
+  "pluck": {
+    "mysql": "SELECT `name` FROM `users`",
+    "postgres": "SELECT \"name\" FROM \"users\"",
+    "params": []
+  },
+  "select.joins": {
+    "mysql": "SELECT `users`.`name`, `profiles`.`bio` FROM `users` LEFT JOIN `profiles` ON `profiles`.`user_id` = `users`.`id`",
+    "postgres": "SELECT \"users\".\"name\", \"profiles\".\"bio\" FROM \"users\" LEFT JOIN \"profiles\" ON \"profiles\".\"user_id\" = \"users\".\"id\"",
+    "params": []
+  },
+  "sum.booleanWhere": {
+    "mysql": "SELECT SUM(`money`) AS val FROM `users` WHERE `vip` = ?",
+    "postgres": "SELECT SUM(\"money\") AS val FROM \"users\" WHERE \"vip\" = ?",
+    "params": { "mysql": [1], "postgres": [true] }
+  },
+  "where.greaterString": {
+    "mysql": "SELECT * FROM `users` WHERE `name` > ?",
+    "postgres": "SELECT * FROM \"users\" WHERE \"name\" > ?",
+    "params": ["M"]
+  },
+  "where.notEqualString": {
+    "mysql": "SELECT * FROM `users` WHERE `name` != ?",
+    "postgres": "SELECT * FROM \"users\" WHERE LOWER(\"name\") != LOWER(?)",
+    "params": ["Bob"]
+  },
+  "where.primaryKey": {
+    "mysql": "SELECT * FROM `users` WHERE `id` = ?",
+    "postgres": "SELECT * FROM \"users\" WHERE \"id\" = ?",
+    "params": [3]
+  },
+  "where.qualified": {
+    "mysql": "SELECT * FROM `users` WHERE `users`.`name` = ?",
+    "postgres": "SELECT * FROM \"users\" WHERE LOWER(\"users\".\"name\") = LOWER(?)",
+    "params": ["Bob"]
+  },
+  "where.string": {
+    "mysql": "SELECT * FROM `users` WHERE `name` = ?",
+    "postgres": "SELECT * FROM \"users\" WHERE LOWER(\"name\") = LOWER(?)",
+    "params": ["Bob"]
+  },
+  "where.undeclared": {
+    "mysql": "SELECT * FROM `users` WHERE `nickname` = ?",
+    "postgres": "SELECT * FROM \"users\" WHERE \"nickname\" = ?",
+    "params": ["Bob"]
+  },
+  "whereBetween": {
+    "mysql": "SELECT * FROM `users` WHERE `money` BETWEEN ? AND ?",
+    "postgres": "SELECT * FROM \"users\" WHERE \"money\" BETWEEN ? AND ?",
+    "params": [1, 10]
+  },
+  "whereColumn": {
+    "mysql": "SELECT * FROM `users` WHERE `created_at` < `updated_at`",
+    "postgres": "SELECT * FROM \"users\" WHERE \"created_at\" < \"updated_at\"",
+    "params": []
+  },
+  "whereIn.strings": {
+    "mysql": "SELECT * FROM `users` WHERE `name` IN (?, ?)",
+    "postgres": "SELECT * FROM \"users\" WHERE LOWER(\"name\") IN (LOWER(?), LOWER(?))",
+    "params": ["a", "b"]
+  },
+  "whereInSub": {
+    "mysql": "SELECT * FROM `users` WHERE `id` IN (SELECT user_id FROM profiles WHERE bio = ?)",
+    "postgres": "SELECT * FROM \"users\" WHERE \"id\" IN (SELECT user_id FROM profiles WHERE bio = ?)",
+    "params": ["x"]
+  },
+  "whereLike": {
+    "mysql": "SELECT * FROM `users` WHERE `name` LIKE ? ESCAPE '!'",
+    "postgres": "SELECT * FROM \"users\" WHERE \"name\" ILIKE ? ESCAPE '!'",
+    "params": ["%bo%"]
+  },
+  "whereNotIn.numbers": {
+    "mysql": "SELECT * FROM `users` WHERE `money` NOT IN (?, ?)",
+    "postgres": "SELECT * FROM \"users\" WHERE \"money\" NOT IN (?, ?)",
+    "params": [1, 2]
+  },
+  "whereNotLike": {
+    "mysql": "SELECT * FROM `users` WHERE `name` NOT LIKE ? ESCAPE '!'",
+    "postgres": "SELECT * FROM \"users\" WHERE \"name\" NOT ILIKE ? ESCAPE '!'",
+    "params": ["a%"]
+  },
+  "whereNull": {
+    "mysql": "SELECT * FROM `users` WHERE `deleted_at` IS NULL",
+    "postgres": "SELECT * FROM \"users\" WHERE \"deleted_at\" IS NULL",
+    "params": []
+  }
+}

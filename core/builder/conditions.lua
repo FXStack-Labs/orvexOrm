@@ -4,10 +4,10 @@
 
 local Helpers   = OrvexHelpers or require("utils.helpers")
 local Validator = OrvexValidator or require("utils.validator")
+local Typed     = OrvexQueryTyped or require("core.query.typed")
 
 local ensure = Helpers.ensure
 local ensureBindable = Helpers.ensureBindable
-local quoteId = Helpers.quoteId
 
 ---@class OrvexBuilderConditions
 local Conditions = {}
@@ -142,11 +142,12 @@ local function bindableList(field, op, values)
     return list
 end
 
---- LIKE clause suffix naming the escape character of `Helpers.escapeLike`.
---- A literal '!' reads the same with or without NO_BACKSLASH_ESCAPES; a bound
---- backslash breaks drivers that format params client-side under that mode.
-local LIKE_ESCAPE_CLAUSE = " ESCAPE '" .. Helpers.LIKE_ESCAPE_CHAR .. "'"
+---@class OrvexConditionColumn
+---@field dialect OrvexDialect
+---@field declaredType? string declared type of the column, when known
+---@field primaryKey? string primary key of the builder's table (stays case-sensitive)
 
+---@param target OrvexConditionColumn
 ---@param column string quoted column
 ---@param field string
 ---@param op "IN"|"NOT IN"
@@ -154,39 +155,45 @@ local LIKE_ESCAPE_CLAUSE = " ESCAPE '" .. Helpers.LIKE_ESCAPE_CHAR .. "'"
 ---@param maxInValues integer current `Builder.MAX_IN_VALUES`
 ---@return string clause
 ---@return any[] params
-local function inSQL(column, field, op, value, maxInValues)
+local function inSQL(target, column, field, op, value, maxInValues)
     ensure(type(value) == "table" and #value > 0, op .. " requires a non-empty array")
     ensure(#value <= maxInValues,
         ("%s('%s') accepts at most %d values (Builder.MAX_IN_VALUES), got %d")
             :format(op, field, maxInValues, #value))
     local list = bindableList(field, op, value)
-    return column .. " " .. op .. " (" .. Helpers.placeholders(#list) .. ")", list
+    local folds = Typed.foldsCase(target.declaredType, Conditions.unqualified(field), target.primaryKey, op, list)
+    return Typed.inList(target.dialect, column, op, #list, folds), Typed.params(target.dialect, list, target.declaredType)
 end
 
---- SQL and params of `field op value`, the operator already validated.
+--- SQL and params of `field op value`, the operator already validated, in the dialect of
+--- `target`: LIKE is case-insensitive (ILIKE on PostgreSQL), equality on a declared
+--- `string` column too (ADR 0007), values normalised to the declared type.
+---@param target OrvexConditionColumn
 ---@param field string
 ---@param op string upper-case, valid operator
 ---@param value any
 ---@param maxInValues integer current `Builder.MAX_IN_VALUES`
 ---@return string clause
 ---@return any[] params
-function Conditions.conditionSQL(field, op, value, maxInValues)
-    local column = quoteId(field)
+function Conditions.conditionSQL(target, field, op, value, maxInValues)
+    local d = target.dialect
+    local column = d:quoteId(field)
 
     if op == "IN" or op == "NOT IN" then
-        return inSQL(column, field, op, value, maxInValues)
+        return inSQL(target, column, field, op, value, maxInValues)
     elseif op == "BETWEEN" then
         ensure(type(value) == "table" and #value == 2, "BETWEEN requires a table with 2 values")
-        return column .. " BETWEEN ? AND ?", bindableList(field, op, value)
+        return column .. " BETWEEN ? AND ?", Typed.params(d, bindableList(field, op, value), target.declaredType)
     elseif op == "IS" or op == "IS NOT" then
         ensure(value == "NULL", "IS/IS NOT only supports NULL (use whereNull / whereNotNull)")
         return column .. " " .. op .. " NULL", {}
     end
     ensureBindable(value, ("where('%s', '%s')"):format(field, op))
     if op == "LIKE" or op == "NOT LIKE" then
-        return column .. " " .. op .. " ?" .. LIKE_ESCAPE_CLAUSE, { value }
+        return d:likeClause(column, op == "NOT LIKE"), { value }
     end
-    return column .. " " .. op .. " ?", { value }
+    local folds = Typed.foldsCase(target.declaredType, Conditions.unqualified(field), target.primaryKey, op, value)
+    return Typed.comparison(d, column, op, folds), { Typed.param(d, value, target.declaredType) }
 end
 
 OrvexBuilderConditions = Conditions

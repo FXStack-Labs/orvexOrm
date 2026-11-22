@@ -1,7 +1,8 @@
 -- core/transaction.lua
--- Collects multiple queries and executes them atomically via MySQL.transaction.
--- When given a cache, it records the tables its queries write and
--- invalidates them once the commit succeeds (or partially commits).
+-- Collects multiple queries and executes them atomically through the adapter.
+-- Statements are written in the adapter's dialect. When given a cache, it records
+-- the tables its queries write and invalidates them once the commit succeeds (or
+-- partially commits).
 
 local Query   = OrvexQuery or require("core.query")
 local Logger  = OrvexLogger or require("utils.logger")
@@ -13,6 +14,7 @@ local Helpers = OrvexHelpers or require("utils.helpers")
 
 ---@class OrvexTransaction
 ---@field private _adapter OrvexAdapter
+---@field private _query OrvexBoundQuery statements of the adapter's dialect
 ---@field private _queries OrvexTransactionQuery[]
 ---@field private _cache? OrvexCache
 ---@field private _touched table<string, boolean> tables written by the queued queries
@@ -26,6 +28,7 @@ Transaction.__index = Transaction
 function Transaction.new(adapter, cache)
     local self = setmetatable({}, Transaction)
     self._adapter = adapter
+    self._query = Query.with(type(adapter) == "table" and adapter.dialect or nil)
     self._queries = {}
     self._cache = cache
     self._touched = {}
@@ -34,12 +37,14 @@ function Transaction.new(adapter, cache)
 end
 
 --- Invalidates what `sql` may have written: its tables, or the whole
---- cache when they cannot be told.
+--- cache when they cannot be told. The statement is read with the rules of
+--- `dialect` (`"ident"` and `$tag$` on PostgreSQL), the default one when nil.
 ---@param cache? OrvexCache
 ---@param sql string
-function Transaction.invalidateWritten(cache, sql)
+---@param dialect? OrvexDialect
+function Transaction.invalidateWritten(cache, sql, dialect)
     if not cache then return end
-    local tables = Query.writtenTables(sql)
+    local tables = Query.with(dialect).writtenTables(sql)
     if not tables then
         cache:flush()
         return
@@ -53,7 +58,7 @@ end
 ---@param sql string
 local function recordWrite(self, sql)
     if not self._cache then return end
-    local tables = Query.writtenTables(sql)
+    local tables = self._query.writtenTables(sql)
     if not tables then
         self._touchesUnknown = true
         return
@@ -102,7 +107,7 @@ end
 ---@param data table<string, any>
 ---@return OrvexTransaction
 function Transaction:insert(tableName, data)
-    local q = Query.insert(tableName, data)
+    local q = self._query.insert(tableName, data)
     return queue(self, q.sql, q.params)
 end
 
@@ -111,7 +116,7 @@ end
 ---@param where table<string, any>
 ---@return OrvexTransaction
 function Transaction:update(tableName, data, where)
-    local q = Query.update(tableName, data, where)
+    local q = self._query.update(tableName, data, where)
     return queue(self, q.sql, q.params)
 end
 
@@ -119,15 +124,19 @@ end
 ---@param where table<string, any>
 ---@return OrvexTransaction
 function Transaction:delete(tableName, where)
-    local q = Query.delete(tableName, where)
+    local q = self._query.delete(tableName, where)
     return queue(self, q.sql, q.params)
 end
 
+--- Without a model there is no primary key to target: on PostgreSQL `opts.conflict`
+--- names the conflict target and is required (ADR 0008); MySQL reacts to any unique
+--- key, the target columns are then left out of the update.
 ---@param tableName string
 ---@param data table<string, any>
+---@param opts? { conflict?: string[] }
 ---@return OrvexTransaction
-function Transaction:upsert(tableName, data)
-    local q = Query.upsert(tableName, data)
+function Transaction:upsert(tableName, data, opts)
+    local q = self._query.upsert(tableName, data, nil, opts and opts.conflict)
     return queue(self, q.sql, q.params)
 end
 

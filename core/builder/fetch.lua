@@ -8,7 +8,6 @@ local Logger     = OrvexLogger or require("utils.logger")
 local Conditions = OrvexBuilderConditions or require("core.builder.conditions")
 
 local assertId = Helpers.assertSafeIdentifier
-local quoteId  = Helpers.quoteId
 local unqualified = Conditions.unqualified
 
 ---@class OrvexBuilderFetch
@@ -35,9 +34,10 @@ end
 ---@return any
 local function aggregate(self, fn, column)
     assertId(column)
+    local d = self._dialect
     local sql, params = self:_buildAggregateSQL(
-        ("%s(%s) AS val"):format(fn, quoteId(column)),
-        ("%s(%s) AS val"):format(fn, quoteId("t." .. unqualified(column))))
+        ("%s(%s) AS val"):format(fn, d:quoteId(column)),
+        ("%s(%s) AS val"):format(fn, d:quoteId("t." .. unqualified(column))))
     local rows = self:_cachedExecute(sql, params)
     return rows[1] and rows[1].val
 end
@@ -164,7 +164,7 @@ end
 ---@return any[]
 function Methods:pluck(column)
     assertId(column)
-    local sql, params = self:_buildSQL(quoteId(column))
+    local sql, params = self:_buildSQL(self._dialect:quoteId(column))
     local rows = self:_cachedExecute(sql, params)
 
     local key = unqualified(column)

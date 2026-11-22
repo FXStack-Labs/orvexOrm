@@ -8,7 +8,6 @@ local Clauses    = OrvexBuilderClauses or require("core.builder.clauses")
 
 local assertId = Helpers.assertSafeIdentifier
 local ensure   = Helpers.ensure
-local quoteId  = Helpers.quoteId
 local toPositiveInteger = Conditions.toPositiveInteger
 local unqualified = Conditions.unqualified
 local setOrder = Clauses.setOrder
@@ -39,9 +38,9 @@ local function withStableOrder(self)
     if not pk or self:_reshapesRows() then return self end
     local qualifiedKey = self._table .. "." .. pk
     local column = self._orderColumn
-    if not column then return setOrder(self, qualifiedKey, "ASC") end
+    if not column then return setOrder(self, qualifiedKey, "ASC", true) end
     if column ~= pk and column ~= qualifiedKey then
-        self._orderBy = self._orderBy .. ", " .. quoteId(qualifiedKey) .. " " .. self._orderDirection
+        self._orderBy = self._orderBy .. ", " .. self._dialect:quoteId(qualifiedKey) .. " " .. self._orderDirection
     end
     return self
 end
@@ -111,7 +110,7 @@ local function keysetPage(self, column, lastKey, limit)
     if lastKey ~= nil then
         page:constrain(function(q) q:where(column, ">", lastKey) end)
     end
-    setOrder(page, column, "ASC")
+    setOrder(page, column, "ASC", true)
     page._limit = limit
     return page:get()
 end

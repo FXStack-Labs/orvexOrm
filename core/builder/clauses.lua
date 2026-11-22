@@ -9,7 +9,6 @@ local Where      = OrvexBuilderWhere or require("core.builder.where")
 local assertId = Helpers.assertSafeIdentifier
 local ensure   = Helpers.ensure
 local ensureBindable = Helpers.ensureBindable
-local quoteId  = Helpers.quoteId
 local toNonNegativeInteger = Conditions.toNonNegativeInteger
 local normalizeDirection = Conditions.normalizeDirection
 
@@ -18,14 +17,20 @@ local normalizeDirection = Conditions.normalizeDirection
 local Clauses = {}
 
 --- Sets the ORDER BY, remembering its column and direction for the paging
---- tie-breaker.
+--- tie-breaker. A caller's order puts NULL first in ASC and last in DESC on every
+--- dialect (MySQL's order, `NULLS FIRST / LAST` on PostgreSQL). A keyset order
+--- (`keyset`: cursors, chunkById, the primary key of a page) skips that clause: its
+--- column is filtered by `>` / `<` or is a key, so it holds no NULL, and the plain
+--- order keeps the column's index usable on PostgreSQL.
 ---@param self OrvexBuilder
 ---@param column string
 ---@param direction "ASC"|"DESC"
+---@param keyset? boolean
 ---@return OrvexBuilder
-function Clauses.setOrder(self, column, direction)
+function Clauses.setOrder(self, column, direction, keyset)
     assertId(column)
-    self._orderBy = quoteId(column) .. " " .. direction
+    local d = self._dialect
+    self._orderBy = d:quoteId(column) .. " " .. direction .. (keyset and "" or d:orderNulls(direction))
     self._orderColumn = column
     self._orderDirection = direction
     return self
@@ -39,8 +44,9 @@ local function addJoin(self, kind, joinTable, col1, col2)
     assertId(joinTable)
     assertId(col1)
     assertId(col2)
+    local d = self._dialect
     self._joins[#self._joins + 1] = ("%s JOIN %s ON %s = %s"):format(
-        kind, quoteId(joinTable), quoteId(col1), quoteId(col2)
+        kind, d:quoteId(joinTable), d:quoteId(col1), d:quoteId(col2)
     )
     return self
 end
@@ -55,7 +61,7 @@ local function addCursor(self, method, column, value, direction, ascendingOp, de
     local clause, params = Where.buildCondition(self, column, op, value)
     -- A constraint, like chunkById's key: an orWhere cannot bypass it.
     self:constrain(function(q) Where.andWhere(q, clause, params) end)
-    return setOrder(self, column, direction)
+    return setOrder(self, column, direction, true)
 end
 
 -- ─── Chainable methods ────────────────────────────────────────────

@@ -286,10 +286,36 @@ function Helpers.ensureBindable(value, label)
     Helpers.raise(("%s: the value must be %s, got %s"):format(label, expected, type(value)))
 end
 
---- Raises unless every value of a raw statement's params is bindable and
---- the positional ones have no nil hole: `{ 1, nil, 3 }` would leave more
---- placeholders than bound values and shift every later parameter. Named
---- params (`{ ["@id"] = 1 }`) are checked too.
+-- ─── Binary values ─────────────────────────────────────────────────
+
+--- Key of the ORM.binary() marker: `{ __orvex_b64 = "<base64>" }` (database/result.lua).
+--- Raw bytes do not survive the FiveM bridge, so binary values travel as base64.
+Helpers.BINARY_KEY = "__orvex_b64"
+
+--- Whether `value` is an ORM.binary() marker: a table holding only the base64 text.
+---@param value any
+---@return boolean
+function Helpers.isBinary(value)
+    if type(value) ~= "table" or type(value[Helpers.BINARY_KEY]) ~= "string" then return false end
+    return next(value, (next(value))) == nil
+end
+
+--- Raises unless `value` can be written: a bindable value or an ORM.binary() marker.
+---@param value any
+---@param label string
+function Helpers.ensureWritable(value, label)
+    if Helpers.isBinary(value) then return end
+    Helpers.ensureBindable(value, label)
+end
+
+--- Named parameters were an oxmysql feature; the driver only binds `?` (plan 2.0 §8.7).
+Helpers.NAMED_PARAMS_REFUSED = "named parameters (@name) are not supported in OrvexORM 2.0: "
+    .. "use ? placeholders and a params array (see the 2.0 migration guide)"
+
+--- Raises unless every value of a raw statement's params is bindable (or an
+--- ORM.binary() marker) and the params form an array without nil hole:
+--- `{ 1, nil, 3 }` would leave more placeholders than bound values and shift
+--- every later parameter. Named params (`{ ["@id"] = 1 }`) are refused.
 ---@param params any
 ---@param label string what the params belong to, e.g. "whereRaw()"
 ---@return any[] params
@@ -298,11 +324,10 @@ function Helpers.ensureBindableParams(params, label)
         ("%s: params must be a table, got %s"):format(label, type(params)))
     local count, highest = 0, 0
     for key, value in pairs(params) do
-        Helpers.ensureBindable(value, ("%s param %s"):format(label, tostring(key)))
-        if math.type(key) == "integer" then
-            count = count + 1
-            if key > highest then highest = key end
-        end
+        Helpers.ensure(math.type(key) == "integer" and key >= 1, ("%s: %s"):format(label, Helpers.NAMED_PARAMS_REFUSED))
+        Helpers.ensureWritable(value, ("%s param %s"):format(label, tostring(key)))
+        count = count + 1
+        if key > highest then highest = key end
     end
     Helpers.ensure(count == highest, ("%s: the params array has a nil hole"):format(label))
     return params

@@ -67,7 +67,9 @@ end
 ---@return OrvexBuilder
 function Relations.relatedQuery(rel, alias)
     local related = rel.model
-    local b = Builder.new(related._tableName, related._adapter, nil, nil)
+    -- The related model's fields type the conditions (LOWER() on a string column on
+    -- PostgreSQL, values checked against their column) as they do in Model.query().
+    local b = Builder.new(related._tableName, related._adapter, nil, nil, related._primaryKey, related._schema.allFields)
     if alias then b:_as(alias) end
     local relatedName = alias or related._tableName
 
@@ -182,7 +184,8 @@ end
 ---@param relatedInstance OrvexInstance|table
 ---@return boolean
 function Relations.attach(instance, rel, relatedInstance)
-    runPivotWrite(rel, Query.insert(rel.pivot, pivotKeys(instance, rel, relatedInstance, "attach")), "attach")
+    local query = Query.with(rel.model._adapter.dialect)
+    runPivotWrite(rel, query.insert(rel.pivot, pivotKeys(instance, rel, relatedInstance, "attach")), "attach")
     return true
 end
 
@@ -191,7 +194,8 @@ end
 ---@param relatedInstance OrvexInstance|table
 ---@return boolean
 function Relations.detach(instance, rel, relatedInstance)
-    runPivotWrite(rel, Query.delete(rel.pivot, pivotKeys(instance, rel, relatedInstance, "detach")), "detach")
+    local query = Query.with(rel.model._adapter.dialect)
+    runPivotWrite(rel, query.delete(rel.pivot, pivotKeys(instance, rel, relatedInstance, "detach")), "detach")
     return true
 end
 

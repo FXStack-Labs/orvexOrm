@@ -50,3 +50,4 @@ docs/.dockerignore
 
 # Local publishing drafts
 POST_CFX.md
+tests/.sql_corpus.jsonl
