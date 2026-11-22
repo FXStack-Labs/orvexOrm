@@ -1,7 +1,7 @@
 -- database/result.lua
 -- Normalized query result (plan §2.4 QueryResult) and the binary marker of the bridge.
 -- Raw bytes do not survive the Lua <-> JS bridge (spike S1): binary values travel as
--- { __orvex_b64 = "<base64>" }, encoded and decoded here in pure Lua. Only a marker built
+-- { __orvex_b64 = "<base64>" }, encoded and decoded here in pure Lua (block codec, A-08). Only a marker built
 -- here is written by the core (utils/bound_values.lua); decoding reads the wire shape.
 
 ---@class OrvexResult
@@ -22,60 +22,110 @@ local BINARY_KEY = BoundValues.BINARY_KEY
 local ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local PAD = "="
 local INVALID_BASE64 = "[OrvexORM] invalid base64 value in a binary column"
+-- One block: 768 bytes <-> 1024 characters, read with one string.byte call and written with one
+-- string.char call. Larger blocks were slower under LuaGLM (FXServer) and Lua 5.4 alike (A-08).
+local BYTES_PER_BLOCK = 768
+local CHARS_PER_BLOCK = 1024
+-- The last group, the only one where padding is allowed: "xx==", "xxx=" or "xxxx".
+local LAST_GROUP = "^[A-Za-z0-9+/][A-Za-z0-9+/]([A-Za-z0-9+/=])([A-Za-z0-9+/=])$"
 
----@type table<string, integer>
+local byte, char, concat, unpack = string.byte, string.char, table.concat, table.unpack
+
+---@type table<integer, integer> 6-bit value -> byte code of its base64 character
+local CODE = {}
+---@type table<integer, integer> byte code of a base64 character -> its 6-bit value
 local SEXTET = {}
-for index = 1, #ALPHABET do SEXTET[ALPHABET:sub(index, index)] = index - 1 end
+for index = 1, #ALPHABET do
+    CODE[index - 1] = ALPHABET:byte(index)
+    SEXTET[ALPHABET:byte(index)] = index - 1
+end
 
 -- ─── Base64 ───────────────────────────────────────────────────────
+
+--- Appends to `out` the characters of the complete 3-byte groups of bytes[first..last], one
+--- string per block.
+---@param out string[]
+---@param bytes string
+---@param first integer
+---@param last integer
+local function encodeGroups(out, bytes, first, last)
+    local codes = {}
+    for blockStart = first, last, BYTES_PER_BLOCK do
+        local block = { byte(bytes, blockStart, math.min(blockStart + BYTES_PER_BLOCK - 1, last)) }
+        local m = 0
+        for k = 1, #block, 3 do
+            local word = (block[k] << 16) | (block[k + 1] << 8) | block[k + 2]
+            codes[m + 1], codes[m + 2] = CODE[word >> 18], CODE[(word >> 12) & 0x3F]
+            codes[m + 3], codes[m + 4] = CODE[(word >> 6) & 0x3F], CODE[word & 0x3F]
+            m = m + 4
+        end
+        out[#out + 1] = char(unpack(codes, 1, m))
+    end
+end
 
 ---@param bytes string
 ---@return string
 function Result.base64Encode(bytes)
+    local length = #bytes
+    local whole = length - length % 3
     local out = {}
-    for i = 1, #bytes, 3 do
-        local a, b, c = bytes:byte(i, i + 2)
-        local word = (a << 16) | ((b or 0) << 8) | (c or 0)
-        local chars = {}
-        for shift = 18, 0, -6 do
-            local index = ((word >> shift) & 0x3F) + 1
-            chars[#chars + 1] = ALPHABET:sub(index, index)
-        end
-        if not b then chars[3], chars[4] = PAD, PAD elseif not c then chars[4] = PAD end
-        out[#out + 1] = table.concat(chars)
+    encodeGroups(out, bytes, 1, whole)
+    local a, b = byte(bytes, whole + 1, length)
+    if b then
+        local word = (a << 16) | (b << 8)
+        out[#out + 1] = char(CODE[word >> 18], CODE[(word >> 12) & 0x3F], CODE[(word >> 6) & 0x3F]) .. PAD
+    elseif a then
+        out[#out + 1] = char(CODE[a >> 2], CODE[(a & 0x03) << 4]) .. PAD .. PAD
     end
-    return table.concat(out)
+    return concat(out)
 end
 
+--- Appends to `out` the bytes of the complete groups of text[first..last], one string per
+--- block. A character outside the alphabet (padding included) raises INVALID_BASE64.
+---@param out string[]
 ---@param text string
----@param i integer position of a 4-character group
----@return integer word, integer padding
-local function readGroup(text, i)
-    local word, padding = 0, 0
-    for offset = 0, 3 do
-        local char = text:sub(i + offset, i + offset)
-        local value = SEXTET[char]
-        if char == PAD and i + 3 == #text and offset >= 2 then
-            padding, value = padding + 1, 0
-        elseif value == nil or padding > 0 then
-            error(INVALID_BASE64, 0)
+---@param first integer
+---@param last integer
+local function decodeGroups(out, text, first, last)
+    local decoded = {}
+    for blockStart = first, last, CHARS_PER_BLOCK do
+        local block = { byte(text, blockStart, math.min(blockStart + CHARS_PER_BLOCK - 1, last)) }
+        local m = 0
+        for k = 1, #block, 4 do
+            local s1, s2 = SEXTET[block[k]], SEXTET[block[k + 1]]
+            local s3, s4 = SEXTET[block[k + 2]], SEXTET[block[k + 3]]
+            if not (s1 and s2 and s3 and s4) then error(INVALID_BASE64, 0) end
+            local word = (s1 << 18) | (s2 << 12) | (s3 << 6) | s4
+            decoded[m + 1], decoded[m + 2], decoded[m + 3] = word >> 16, (word >> 8) & 0xFF, word & 0xFF
+            m = m + 3
         end
-        word = (word << 6) | value
+        out[#out + 1] = char(unpack(decoded, 1, m))
     end
-    return word, padding
+end
+
+--- Bytes of the last group: "xx==" gives 1, "xxx=" 2, "xxxx" 3. Padding elsewhere is refused.
+---@param text string
+---@return string
+local function decodeLastGroup(text)
+    local third, fourth = text:match(LAST_GROUP, #text - 3)
+    if not third or (third == PAD and fourth ~= PAD) then error(INVALID_BASE64, 0) end
+    local c1, c2, c3, c4 = byte(text, #text - 3, #text)
+    local word = (SEXTET[c1] << 18) | (SEXTET[c2] << 12) | ((SEXTET[c3] or 0) << 6) | (SEXTET[c4] or 0)
+    local group = char(word >> 16, (word >> 8) & 0xFF, word & 0xFF)
+    local padding = (third == PAD and 1 or 0) + (fourth == PAD and 1 or 0)
+    return group:sub(1, 3 - padding)
 end
 
 ---@param text string
 ---@return string
 function Result.base64Decode(text)
-    if #text % 4 ~= 0 then error(INVALID_BASE64, 0) end
+    local length = #text
+    if length % 4 ~= 0 then error(INVALID_BASE64, 0) end
+    if length == 0 then return "" end
     local out = {}
-    for i = 1, #text, 4 do
-        local word, padding = readGroup(text, i)
-        local group = string.char((word >> 16) & 0xFF, (word >> 8) & 0xFF, word & 0xFF)
-        out[#out + 1] = group:sub(1, 3 - padding)
-    end
-    return table.concat(out)
+    decodeGroups(out, text, 1, length - 4)
+    out[#out + 1] = decodeLastGroup(text)
+    return concat(out)
 end
 
 -- ─── Binary marker ────────────────────────────────────────────────

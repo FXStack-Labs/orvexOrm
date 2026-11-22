@@ -195,6 +195,8 @@ OrvexORM.rawExec("UPDATE avatars SET image = ? WHERE owner = ?", { OrvexORM.bina
 
 Only a value created by `ORM.binary` in your resource is read as binary: a table of the same shape coming from a client is refused.
 
+Encoding and decoding run in Lua, on the main thread: count about 40 ms per MiB on write and 55 ms per MiB on read. An avatar of a few hundred KiB goes through without a noticeable hitch; beyond a few MiB, keep the file out of the database and store only its path.
+
 ---
 
 ## `ORM.enableCache(opts?)`

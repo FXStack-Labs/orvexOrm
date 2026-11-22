@@ -158,6 +158,11 @@ version mineure avec des changements cassants, fait exception.
 - **Gros résultats : avertissement répété.** L'avertissement au-delà de 10 000 lignes n'était
   écrit qu'une fois par ressource, pour toute la vie du serveur. Il revient au plus une fois par
   minute et par ressource, avec le nombre de gros résultats non signalés depuis le précédent.
+- **Colonnes binaires 3 à 9 fois plus rapides en Lua.** Le base64 de `ORM.binary` et des
+  `BLOB`/`bytea` lus traitait un caractère à la fois : sous FXServer, 1 Mio coûtait environ
+  350 ms à l'écriture et 140 ms à la lecture sur le thread principal. Le codage passe par des
+  tables précalculées et des blocs de 768 octets : environ 40 ms et 55 ms pour 1 Mio. Le texte
+  produit et les valeurs refusées ne changent pas.
 
 ### Ajouts
 
