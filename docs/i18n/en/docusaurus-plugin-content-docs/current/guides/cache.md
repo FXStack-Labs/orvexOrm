@@ -98,6 +98,8 @@ Each adapter has its own cache keys: two models of the same name on two database
 
 :::caution[What the cache cannot see]
 A write made **outside this resource** (another resource, another SQL script, the Studio, an external tool) invalidates nothing: reads can stay stale until the TTL. Transactions and `raw` only invalidate the **global** cache: a model with its own `opts.cache` must be flushed by hand (`Model.flushCache()`).
+
+A `SELECT` stays a read for the ORM, even when it calls a function that writes: `OrvexORM.raw("SELECT add_money(?, ?)", { id, 100 })` invalidates nothing, and `User.find` can return the old balance until the TTL. After such a call, flush the cache of the tables involved (`User.flushCache()`, or `OrvexORM.flushCache()`).
 :::
 
 ## Managing the cache manually

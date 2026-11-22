@@ -61,6 +61,36 @@ version mineure avec des changements cassants, fait exception.
 
 ### Corrections
 
+- **`attach()` ne lève plus après avoir écrit la ligne pivot.** Sur une table pivot sans
+  `AUTO_INCREMENT` (clé primaire composite, le cas du guide des relations), le pilote 2.0 ne
+  renvoie pas d'identifiant : `attach()` levait « the driver returned no result » alors que la
+  ligne était écrite, et le cache du pivot restait périmé. Sur PostgreSQL, chaque `attach()`
+  échouait ainsi. `attach()` et `detach()` passent maintenant par le résultat complet du pilote,
+  renvoient `true` et invalident le cache du pivot même quand le pilote lève. Seul un pilote 1.x
+  qui renvoie `nil` fait encore échouer l'appel.
+- **Code d'erreur conservé par `createMany` et `createWith`.** Des lignes aux colonnes
+  différentes partent en plusieurs `INSERT` dans une transaction : un doublon y levait une chaîne
+  sans `err.code`, alors que le même doublon dans un seul `INSERT` donnait `UNIQUE_VIOLATION`.
+  `createMany` lève maintenant l'`OrvexDbError` du pilote (avec `code` et `index`). `createWith`
+  lève elle aussi une `OrvexDbError` du même code, dont le message dit ce qu'il est advenu des
+  lignes créées. Les messages de ces deux erreurs changent. `ORM.transaction` et
+  `tx:commit()` renvoient en quatrième valeur l'erreur typée de la requête qui a échoué.
+- **Pas de compensation quand l'issue est inconnue dans `createWith`.** Si la transaction des
+  lignes imbriquées se termine par `COMMIT_UNKNOWN`, `DRIVER_UNRESPONSIVE` ou `QUERY_TIMEOUT`, ces
+  lignes ont peut-être été écrites : `createWith` ne supprime plus le parent (les enfants seraient
+  restés orphelins). Elle lève l'erreur typée, dont le message liste les lignes créées
+  (`table#clé`) à vérifier. `OrvexDriver.isOutcomeUnknown(err)` dit si une erreur est de ce type.
+- **`tx:model` refuse un modèle d'un autre adaptateur.** Dans `ORM.interactive`, un modèle
+  déclaré avec `opts.adapter`, ou avant un `ORM.setAdapter`, était lié à la session de
+  l'adaptateur par défaut : ses écritures partaient dans la mauvaise base. `tx:model` lève
+  maintenant une erreur (la transaction renvoie `false`). Une relation vers un tel modèle ne
+  bloque pas la liaison, mais l'utiliser dans la transaction lève la même erreur.
+- **Requêtes du pool dans `ORM.interactive`.** Un modèle non lié, `ORM.raw` ou `ORM.transaction`
+  appelés dans `fn` partent hors de la transaction. En mode debug, l'ORM émet maintenant un
+  avertissement pour chacune de ces requêtes ; le guide des transactions explique le piège
+  (écriture déjà validée, attente des verrous de la transaction).
+- **Cache et fonctions qui écrivent.** Le guide du cache signale qu'un `SELECT` qui appelle une
+  fonction d'écriture (`SELECT add_money(?, ?)`) n'invalide rien, et conseille `flushCache()`.
 - **Cache et clés étrangères en cascade.** Écrire dans une table parente n'invalidait que cette
   table : les lignes enfants supprimées ou modifiées par `ON DELETE CASCADE` ou `SET NULL` (le
   défaut des migrations) restaient en cache jusqu'au TTL. Une relation `belongsTo`, `hasOne`,

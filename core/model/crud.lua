@@ -219,7 +219,10 @@ local function installCreate(M, ctx, execWrite)
         end
         local tx = Transaction.new(ctx.adapter, ctx.cache)
         Write.queueInsertGroups(tx, tableName, groups, ctx.query)
-        ensure(tx:commit(), ("createMany('%s'): the transaction failed"):format(tableName))
+        local committed, _, cause, err = tx:commit()
+        if committed then return end
+        if err ~= nil then error(err, 0) end
+        Helpers.raise(("createMany('%s'): the transaction failed: %s"):format(tableName, tostring(cause)))
     end
 
     --- Inserts every row in one multi-row INSERT (one per key set, in a

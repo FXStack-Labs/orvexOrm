@@ -33,13 +33,7 @@ end
 
 --- Errors after which a statement may still have been applied by the server (or still
 --- be running): it is neither retried nor taken as not applied.
-local OUTCOME_UNKNOWN = { QUERY_TIMEOUT = true, COMMIT_UNKNOWN = true, DRIVER_UNRESPONSIVE = true }
-
----@param err any
----@return boolean
-local function outcomeUnknown(err)
-    return Driver.isQueryTimeout(err) or OUTCOME_UNKNOWN[Driver.errorCode(err)] == true
-end
+local outcomeUnknown = Driver.isOutcomeUnknown
 
 --- Sends a write. A custom driver that swallows the error and returns nil fails too.
 ---@param adapter OrvexAdapter

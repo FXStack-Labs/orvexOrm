@@ -91,7 +91,7 @@
 --- failing statement the transaction is aborted: every later statement raises TX_ABORTED.
 ---@class OrvexInteractiveTx
 ---@field query fun(self: OrvexInteractiveTx, sql: string, params?: any[], opts?: OrvexRunOptions): OrvexResult runs one statement in the transaction (bound params, never interpolate)
----@field model fun(self: OrvexInteractiveTx, model: OrvexModel): OrvexModel the model bound to the transaction (statements in the session, no cache reads, `query():lockForUpdate()` allowed); related models keep their own adapter
+---@field model fun(self: OrvexInteractiveTx, model: OrvexModel): OrvexModel the model bound to the transaction (statements in the session, no cache reads, `query():lockForUpdate()` allowed); refuses a model of another adapter
 ---@field isOpen fun(self: OrvexInteractiveTx): boolean
 
 --- Error raised by the bundled driver: `tostring(err)` is `"[OrvexORM] CODE: message"`.

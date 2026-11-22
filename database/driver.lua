@@ -93,6 +93,16 @@ function Driver.isQueryTimeout(err)
     return Driver.errorCode(err) == "QUERY_TIMEOUT"
 end
 
+--- Errors after which a statement may still have been applied by the server (or still
+--- be running): it is neither retried nor compensated, nor taken as not applied.
+local OUTCOME_UNKNOWN = { QUERY_TIMEOUT = true, COMMIT_UNKNOWN = true, DRIVER_UNRESPONSIVE = true }
+
+---@param err any
+---@return boolean
+function Driver.isOutcomeUnknown(err)
+    return OUTCOME_UNKNOWN[Driver.errorCode(err)] == true
+end
+
 Driver.binary = Result.binary
 
 -- ─── Params on the wire ───────────────────────────────────────────
@@ -326,14 +336,15 @@ function Driver:batch(queries)
 end
 
 --- Adapter contract kept from 1.x: a failing query returns false and its cause (nothing
---- is committed); any other failure (COMMIT_UNKNOWN, connection) is raised.
+--- is committed), then its typed error; any other failure (COMMIT_UNKNOWN, connection)
+--- is raised.
 ---@param queries OrvexTransactionQuery[]
----@return boolean success, boolean partiallyCommitted, string? cause
+---@return boolean success, boolean partiallyCommitted, string? cause, OrvexDbError? err
 function Driver:transaction(queries)
     local ok, err = pcall(self.batch, self, queries)
     if ok then return true, false end
     if getmetatable(err) == DbError and err.index then
-        return false, false, ("query %d failed: %s: %s"):format(err.index, err.code, err.message)
+        return false, false, ("query %d failed: %s: %s"):format(err.index, err.code, err.message), err
     end
     error(err, 0)
 end

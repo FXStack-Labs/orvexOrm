@@ -13,6 +13,7 @@ Un export JS qui renvoie une promesse est attendu côté Lua par `Citizen.Await`
 - Paramètres : nombre explicite `n` ; le pilote accepte un tableau ou une map indexée à 1. Côté Lua, les entiers hors ±2^53 sont envoyés en chaîne.
 - Côté Lua, `database/driver.lua` lève une table avec `__tostring` → `"[OrvexORM] CODE: message"` ; `OrvexDriver.errorCode(err)` et `isQueryTimeout(err)` restent. Un chien de garde (repris de `watchAwait`) répond `DRIVER_UNRESPONSIVE` si le pilote ne répond pas à temps ; « No such export » devient `DRIVER_NOT_LOADED`.
 - Codes d'erreur stables, listés dans le plan (§2.4) ; `retryable` est informatif, le pilote ne rejoue jamais une requête.
+- Amendement (revue ARGUS A-09 et A-16, 2026-11-22) : les écritures en plusieurs requêtes gardent l'erreur typée. `OrvexDriver:transaction` (donc `Adapter:transaction`, `tx:commit()` et `ORM.transaction`) renvoie en quatrième valeur l'`OrvexDbError` de la requête qui a échoué ; `createMany` et `createWith` lèvent une `OrvexDbError` du même code. `OrvexDriver.isOutcomeUnknown(err)` reconnaît `QUERY_TIMEOUT`, `COMMIT_UNKNOWN` et `DRIVER_UNRESPONSIVE` : après ces erreurs, rien n'est compensé ni rejoué.
 
 ## Conséquences
 

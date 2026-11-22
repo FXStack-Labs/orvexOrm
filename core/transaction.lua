@@ -157,11 +157,12 @@ end
 ---@return boolean success
 ---@return boolean partiallyCommitted true when a failed commit still applied some queries
 ---@return string? cause why the commit failed, when the adapter tells it
+---@return OrvexDbError? err the typed error of the failing statement (bundled driver)
 function Transaction:commit()
     if #self._queries == 0 then
         return true, false
     end
-    local ok, success, partiallyCommitted, cause = pcall(self._adapter.transaction, self._adapter, self._queries)
+    local ok, success, partiallyCommitted, cause, err = pcall(self._adapter.transaction, self._adapter, self._queries)
     if not ok then
         invalidateTouched(self)
         error(success, 0)
@@ -172,7 +173,7 @@ function Transaction:commit()
         Logger.warn("[OrvexORM] transaction commit failed",
             { cause = tostring(cause), partiallyCommitted = partiallyCommitted })
     end
-    return success, partiallyCommitted, cause
+    return success, partiallyCommitted, cause, err
 end
 
 OrvexTransaction = Transaction

@@ -166,35 +166,25 @@ local function pivotKeys(instance, rel, relatedInstance, method)
     }
 end
 
---- A nil result means a custom driver swallowed the error: the pivot write failed.
----@param rel OrvexRelationDef
----@param q OrvexQueryResult
----@param method string
-local function runPivotWrite(rel, q, method)
-    local result = rel.model._adapter:scalar(q.sql, q.params)
-    if result == nil then
-        error(("[OrvexORM] %s() on '%s' failed: the driver returned no result"):format(method, rel.pivot), 0)
-    end
-end
-
+--- The pivot INSERT of attach(). It is sent like any write (core/model/write.lua): a pivot
+--- without AUTO_INCREMENT answers no insert id, which is not a failure.
 ---@param instance OrvexInstance
 ---@param rel OrvexRelationDef
 ---@param relatedInstance OrvexInstance|table
----@return boolean
-function Relations.attach(instance, rel, relatedInstance)
+---@return OrvexQueryResult
+function Relations.attachQuery(instance, rel, relatedInstance)
     local query = Query.with(rel.model._adapter.dialect)
-    runPivotWrite(rel, query.insert(rel.pivot, pivotKeys(instance, rel, relatedInstance, "attach")), "attach")
-    return true
+    return query.insert(rel.pivot, pivotKeys(instance, rel, relatedInstance, "attach"))
 end
 
+--- The pivot DELETE of detach().
 ---@param instance OrvexInstance
 ---@param rel OrvexRelationDef
 ---@param relatedInstance OrvexInstance|table
----@return boolean
-function Relations.detach(instance, rel, relatedInstance)
+---@return OrvexQueryResult
+function Relations.detachQuery(instance, rel, relatedInstance)
     local query = Query.with(rel.model._adapter.dialect)
-    runPivotWrite(rel, query.delete(rel.pivot, pivotKeys(instance, rel, relatedInstance, "detach")), "detach")
-    return true
+    return query.delete(rel.pivot, pivotKeys(instance, rel, relatedInstance, "detach"))
 end
 
 OrvexRelations = Relations

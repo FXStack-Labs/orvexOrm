@@ -131,13 +131,14 @@ Params are checked like those of `ORM.raw`: each value must be a string, a boole
 
 ### `tx:commit()` → `boolean`
 
-Executes all the queries at once and returns three values:
+Executes all the queries at once and returns four values:
 
 1. `success` (`boolean`): `true` if the driver applied everything, `false` otherwise;
 2. `partiallyCommitted` (`boolean`): `true` when a failed commit still applied some of the queries. This only happens in non-atomic mode (adapter created with `allowNonAtomicTransactions`);
-3. `cause` (`string?`): why the commit failed, when the adapter knows it, for example `query 2 failed: UNIQUE_VIOLATION: duplicate value on constraint users_pkey`.
+3. `cause` (`string?`): why the commit failed, when the adapter knows it, for example `query 2 failed: UNIQUE_VIOLATION: duplicate value on constraint users_pkey`;
+4. `err` (`OrvexDbError?`): with the bundled driver, the typed error of the failing query, to compare `err.code` (and read `err.index`) rather than the text of `cause`.
 
-An empty transaction returns `true, false` without sending anything. A failure whose cause is known is also logged as a warning (`[OrvexORM] transaction commit failed`). The first value is unchanged: code that only reads `success` keeps working. `OrvexORM.transaction(fn)` returns the same three values.
+An empty transaction returns `true, false` without sending anything. A failure whose cause is known is also logged as a warning (`[OrvexORM] transaction commit failed`). The first value is unchanged: code that only reads `success` keeps working. `OrvexORM.transaction(fn)` returns the same four values.
 
 ```lua
 local success, partial, cause = OrvexORM.transaction(function(tx) ... end)
@@ -200,13 +201,21 @@ Like every query, `OrvexORM.interactive` must run in a thread (`CreateThread`, a
 | Connection lost during the `COMMIT` | **raised** `COMMIT_UNKNOWN` error: nobody knows whether the data was written |
 | A statement commits the transaction by itself (DDL such as `ALTER TABLE` on MySQL and MariaDB) | **raised** `COMMIT_UNKNOWN` error: what ran before is written, even if `fn` caught the error; the rest of the session is refused |
 
-In the `false` cases, nothing was written. `COMMIT_UNKNOWN` is raised on purpose: before retrying, check in the database whether the write happened.
+In the `false` cases, nothing was written through `tx`. `COMMIT_UNKNOWN` is raised on purpose: before retrying, check in the database whether the write happened.
+
+:::caution[Everything goes through `tx`]
+Inside `fn`, only the statements of `tx:query` and of the models returned by `tx:model` are part of the transaction. An unbound model (`Account.update(...)`), `OrvexORM.raw` or `OrvexORM.transaction` run on another connection of the pool: they are committed at once and are not rolled back if the transaction fails. Worse, if they touch a row the transaction locked (`lockForUpdate`), they wait for that lock until `orvex_transaction_timeout` (30 s by default); the session is then rolled back and `OrvexORM.interactive` returns `false`, although their write is done.
+
+In debug mode (`OrvexORM.debug(true)`), the ORM reports each of these statements with a warning "statement sent on the pool from inside ORM.interactive".
+:::
 
 ### The `tx` methods
 
 - `tx:query(sql, params, opts)` runs a query in the transaction and returns the full result (`rows`, `affectedRows`, `insertId`). Values **always** go through `?` params, never into the SQL text.
 - `tx:model(Model)` returns the model bound to the transaction: same fields, hooks, scopes and relations (including those added after `ORM.model` with `Model.beforeCreate(...)`, `Model.scope(...)` or `Model.hasMany(...)`), but its queries run on the reserved connection and never read the cache. Its queries accept `lockForUpdate()`. A hook or scope added on the bound model stays on it: the original model does not change.
 - `tx:isOpen()` tells whether the transaction is still running.
+
+`tx:model` refuses a model declared on another adapter (`opts.adapter`), or before an `OrvexORM.setAdapter`: its statements would reach the transaction's database instead of its own. A relation to such a model stays declared, but using it inside the transaction (`include`, `whereHas`) raises the same error.
 
 `lockForUpdate()` adds `FOR UPDATE` to the query. It is only accepted on a model obtained with `tx:model`: outside a transaction the lock would be released at the end of the query, so the call raises an error. It is refused with `distinct`, `groupBy` and `having`, and with an outer join (`leftJoin`, `rightJoin`): PostgreSQL does not lock the nullable side of an outer join, MySQL does, and the same call must behave the same on all three databases. `count`, `sum`, `avg`, `min` and `max` of a locked query also raise an error, because an aggregate locks no row: lock the rows with `get` or `first`, then count them.
 

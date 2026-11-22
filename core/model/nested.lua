@@ -7,6 +7,7 @@ local Helpers     = OrvexHelpers or require("utils.helpers")
 local Relations   = OrvexRelations or require("core.relations")
 local Transaction = OrvexTransaction or require("core.transaction")
 local Write       = OrvexModelWrite or require("core.model.write")
+local Driver      = OrvexDriver or require("database.driver")
 
 local ensure = Helpers.ensure
 
@@ -74,6 +75,42 @@ local function nestedFailureMessage(tableName, cause, leftovers)
     end
     return ("[OrvexORM] createWith('%s'): nested rows were not written: %s; these created rows could not be removed: %s")
         :format(tableName, tostring(cause), table.concat(leftovers, "; "))
+end
+
+---@param created { model: OrvexModel, key: any }[]
+---@return string `table#key` of every created row, comma separated
+local function createdRowsText(created)
+    local names = {}
+    for _, entry in ipairs(created) do
+        names[#names + 1] = ("%s#%s"):format(entry.model._tableName, tostring(entry.key))
+    end
+    return table.concat(names, ", ")
+end
+
+--- The driver error with the same code and fields and a message that tells what
+--- happened to the created rows, so the caller still compares err.code.
+---@param err OrvexDbError
+---@param message string
+---@return OrvexDbError
+local function retypedError(err, message)
+    return Driver.newError(err.code, message, err)
+end
+
+--- Raises the failure of the nested transaction. An unknown outcome (COMMIT_UNKNOWN,
+--- DRIVER_UNRESPONSIVE, QUERY_TIMEOUT) leaves the created rows in place: the nested rows
+--- may have been committed, and deleting their parent would orphan them. Any other failure
+--- removes the created rows first. A typed driver error keeps its code.
+---@param tableName string
+---@param cause any
+---@param created { model: OrvexModel, key: any }[]
+local function raiseNestedFailure(tableName, cause, created)
+    if Driver.isOutcomeUnknown(cause) then
+        error(retypedError(cause, ("createWith('%s'): the outcome of the nested rows is unknown (%s); "
+            .. "these created rows were kept: %s"):format(tableName, cause.message, createdRowsText(created))), 0)
+    end
+    local message = nestedFailureMessage(tableName, cause, removeCreated(created))
+    if Driver.errorCode(cause) ~= nil then error(retypedError(cause, (message:gsub("^%[OrvexORM%] ", ""))), 0) end
+    error(message, 3)
 end
 
 -- ─── Installation ──────────────────────────────────────────────────
@@ -185,12 +222,12 @@ function Nested.install(M, ctx)
             end
         end
 
-        local ok, committed = pcall(tx.commit, tx)
+        local ok, committed, _, cause, err = pcall(tx.commit, tx)
         for _, entry in ipairs(touched) do
             entry.cache:invalidateTable(entry.table)
         end
         if not ok then error(committed, 0) end
-        ensure(committed, "transaction failed")
+        if not committed then error(err or ("transaction failed: " .. tostring(cause)), 0) end
         return childBatches
     end
 
@@ -211,9 +248,7 @@ function Nested.install(M, ctx)
         local created = { { model = M, key = instance[primaryKey] } }
 
         local ok, result = pcall(writeNested, instance, nestedData, created)
-        if not ok then
-            error(nestedFailureMessage(ctx.tableName, result, removeCreated(created)), 2)
-        end
+        if not ok then raiseNestedFailure(ctx.tableName, result, created) end
         -- Fired once everything is committed: a failing hook must not
         -- trigger the compensation of rows that are already written.
         for _, batch in ipairs(result) do

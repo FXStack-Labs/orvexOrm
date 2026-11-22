@@ -18,6 +18,7 @@ Statut : accepté (2026-11-21)
 - Perte de connexion pendant `COMMIT` → `COMMIT_UNKNOWN`, levé côté Lua. Après une session avortée sur MySQL : `COM_RESET_CONNECTION` et vidage du cache de requêtes préparées.
   > **Écart en attente de validation (plan 2.0, J10, écart 1).** L'implémentation envoie `ROLLBACK` puis rend la connexion au pool, ou la détruit si une instruction a modifié la session ou si le `ROLLBACK` échoue ; elle n'envoie pas `COM_RESET_CONNECTION`. Ce point sera amendé ici une fois l'écart validé par le mainteneur.
 - Le cache Lua est invalidé après le commit, pour les tables écrites.
+- Amendement (revue ARGUS A-04 et A-05, 2026-11-22) : `tx:model(M)` refuse un modèle dont l'adaptateur n'est pas celui de la transaction ; une relation vers un tel modèle lève à l'usage. Les requêtes du pool envoyées depuis le thread d'une transaction interactive ouverte (modèle non lié, `ORM.raw`, `ORM.transaction`) restent permises, hors transaction, et sont signalées par un avertissement en mode debug.
 
 ## Conséquences
 

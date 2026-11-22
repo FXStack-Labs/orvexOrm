@@ -229,9 +229,9 @@ end
 ---@return boolean
 function Instance:attach(name, relatedInstance)
     local rel = pivotRelation(self, name, "attach")
-    local result = Relations.attach(self, rel, relatedInstance)
-    self._cache:invalidateTable(rel.pivot)
-    return result
+    local q = Relations.attachQuery(self, rel, relatedInstance)
+    Write.run(rel.model._adapter, self._cache, rel.pivot, q)
+    return true
 end
 
 ---@param name string
@@ -239,9 +239,9 @@ end
 ---@return boolean
 function Instance:detach(name, relatedInstance)
     local rel = pivotRelation(self, name, "detach")
-    local result = Relations.detach(self, rel, relatedInstance)
-    self._cache:invalidateTable(rel.pivot)
-    return result
+    local q = Relations.detachQuery(self, rel, relatedInstance)
+    Write.run(rel.model._adapter, self._cache, rel.pivot, q)
+    return true
 end
 
 -- ─── Reload ───────────────────────────────────────────────────────

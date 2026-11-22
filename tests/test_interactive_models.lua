@@ -147,4 +147,80 @@ ORM.interactive(function(tx)
 end)
 T.match(Mock.log[1].sql, "INNER JOIN .* FOR UPDATE$", "an inner join still locks")
 
+-- ─── Models of another adapter (ARGUS A-04) ───────────────────────
+
+T.section("tx:model refuses a model of another adapter")
+
+local Adapter = require("database.adapter")
+local otherDriver = { sent = {} }
+function otherDriver:execute(sql) self.sent[#self.sent + 1] = sql; return {} end
+function otherDriver:scalar(sql) self.sent[#self.sent + 1] = sql; return 1 end
+local otherAdapter = Adapter.new(otherDriver)
+local Logs = ORM.model("logs", { id = "number", text = "string" }, { adapter = otherAdapter })
+local Mixed = ORM.model("mixed", { id = "number", log_id = "number" })
+Mixed.belongsTo("log", Logs, { foreignKey = "log_id" })
+
+Mock.reset()
+local refused, cause = ORM.interactive(function(tx) tx:model(Logs).create({ text = "x" }) end)
+T.eq(refused, false, "binding a model of another adapter fails the transaction")
+T.match(tostring(cause), "another adapter", "the cause names the other adapter")
+T.eq(#Mock.log, 0, "nothing is sent to the default database")
+T.eq(#otherDriver.sent, 0, "nothing is sent to the other database")
+
+Mock.reset()
+local mixedOk = ORM.interactive(function(tx) tx:model(Mixed).create({ log_id = 1 }) end)
+T.eq(mixedOk, true, "a model whose relation targets another adapter can still be bound")
+T.eq(sessionOf(1), "session-1", "and it writes in the session")
+
+Mock.reset()
+Mock.results[1] = { { id = 4, log_id = 1 } }
+refused, cause = ORM.interactive(function(tx) tx:model(Mixed).findAll({ id = 4 }, { include = { "log" } }) end)
+T.eq(refused, false, "using the relation to the other adapter in the transaction fails")
+T.match(tostring(cause), "another adapter", "with the same cause")
+
+Mock.reset()
+T.eq(ORM.interactive(function(tx) tx:model(Account).create({ owner = "Z", balance = 1 }) end), true,
+    "a model of the default adapter still works")
+
+-- ─── Pool statements inside fn (ARGUS A-05) ───────────────────────
+
+T.section("a pool statement inside ORM.interactive warns in debug mode")
+
+local Logger = require("utils.logger")
+local warnings = {}
+Logger.setSink(function(_, event)
+    if event.level == "warn" then warnings[#warnings + 1] = event end
+end)
+
+local function poolWarnings()
+    local found = {}
+    for _, event in ipairs(warnings) do
+        if tostring(event.message):find("outside the interactive transaction", 1, true) then found[#found + 1] = event end
+    end
+    return found
+end
+
+Logger.setEnabled(true)
+Mock.reset()
+ORM.interactive(function(tx)
+    tx:model(Account).create({ owner = "A", balance = 1 })
+    Account.update({ balance = 2 }, { id = 1 })
+end)
+T.eq(#poolWarnings(), 1, "the unbound model's UPDATE is reported")
+T.match(poolWarnings()[1] and poolWarnings()[1].sql or "", "UPDATE", "the warning quotes the statement")
+T.eq(sessionOf(2), nil, "the statement still ran on the pool (unchanged behaviour)")
+
+warnings = {}
+Mock.reset()
+ORM.interactive(function(tx) tx:model(Account).create({ owner = "A", balance = 1 }) end)
+Account.update({ balance = 2 }, { id = 1 })
+T.eq(#poolWarnings(), 0, "no warning for bound models nor after the transaction")
+
+warnings = {}
+Logger.setEnabled(false)
+Mock.reset()
+ORM.interactive(function() Account.update({ balance = 2 }, { id = 1 }) end)
+T.eq(#poolWarnings(), 0, "no warning outside debug mode")
+Logger.setSink(nil)
+
 T.finish()

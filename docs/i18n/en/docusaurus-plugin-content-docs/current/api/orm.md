@@ -116,7 +116,7 @@ local success = tx:commit()
 
 ### Return
 
-- Callback mode: `boolean, boolean, string?` — `success` (`true` if the transaction succeeded), `partiallyCommitted` (`true` if a failed non-atomic commit applied some of the queries) and `cause` (why it failed, when the adapter knows it). A failing query gives `false`; a database outage or a `COMMIT_UNKNOWN` raises a typed error (see [commit](/docs/guides/transactions#txcommit--boolean)).
+- Callback mode: `boolean, boolean, string?, OrvexDbError?` — `success` (`true` if the transaction succeeded), `partiallyCommitted` (`true` if a failed non-atomic commit applied some of the queries), `cause` (why it failed, when the adapter knows it) and `err` (the typed error of the failing query, with the bundled driver). A failing query gives `false`; a database outage or a `COMMIT_UNKNOWN` raises a typed error (see [commit](/docs/guides/transactions#txcommit--boolean)).
 - Builder mode: `OrvexTransaction` — A transaction object with the `insert`, `update`, `delete`, `upsert`, `addRaw`, `getQueries`, `commit` methods
 
 After a successful commit, the global cache is invalidated for every table written.

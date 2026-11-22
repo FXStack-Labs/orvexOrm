@@ -206,6 +206,9 @@ local function emit(level, message, context)
 end
 
 function Logger.setEnabled(enabled) Logger._enabled = enabled end
+--- Whether debug mode is on (statements are logged).
+---@return boolean
+function Logger.isEnabled() return Logger._enabled == true end
 function Logger.setSink(sink) Logger._sink = sink end
 function Logger.sanitize(value) return sanitize(value) end
 

@@ -131,13 +131,14 @@ Les paramètres sont contrôlés comme ceux d'`ORM.raw` : chaque valeur doit êt
 
 ### `tx:commit()` → `boolean`
 
-Exécute toutes les requêtes d'un coup et retourne trois valeurs :
+Exécute toutes les requêtes d'un coup et retourne quatre valeurs :
 
 1. `success` (`boolean`) : `true` si le driver a tout appliqué, `false` sinon ;
 2. `partiallyCommitted` (`boolean`) : `true` quand un commit en échec a quand même appliqué une partie des requêtes. Cela n'arrive qu'en mode non atomique (adaptateur créé avec `allowNonAtomicTransactions`) ;
-3. `cause` (`string?`) : la raison de l'échec quand l'adaptateur la connaît, par exemple `query 2 failed: UNIQUE_VIOLATION: duplicate value on constraint users_pkey`.
+3. `cause` (`string?`) : la raison de l'échec quand l'adaptateur la connaît, par exemple `query 2 failed: UNIQUE_VIOLATION: duplicate value on constraint users_pkey` ;
+4. `err` (`OrvexDbError?`) : avec le pilote intégré, l'erreur typée de la requête qui a échoué, pour comparer `err.code` (et lire `err.index`) plutôt que le texte de `cause`.
 
-Une transaction vide retourne `true, false` sans rien envoyer. Un échec dont la cause est connue est aussi écrit dans les logs, en avertissement (`[OrvexORM] transaction commit failed`). La première valeur ne change pas : un code qui ne lit que `success` continue de fonctionner. `OrvexORM.transaction(fn)` renvoie les mêmes trois valeurs.
+Une transaction vide retourne `true, false` sans rien envoyer. Un échec dont la cause est connue est aussi écrit dans les logs, en avertissement (`[OrvexORM] transaction commit failed`). La première valeur ne change pas : un code qui ne lit que `success` continue de fonctionner. `OrvexORM.transaction(fn)` renvoie les mêmes quatre valeurs.
 
 ```lua
 local success, partial, cause = OrvexORM.transaction(function(tx) ... end)
@@ -200,13 +201,21 @@ Comme toute requête, `OrvexORM.interactive` doit tourner dans un thread (`Creat
 | Connexion perdue pendant le `COMMIT` | erreur **levée** `COMMIT_UNKNOWN` : on ne sait pas si les données sont écrites |
 | Une requête valide la transaction d'elle-même (DDL comme `ALTER TABLE` sur MySQL et MariaDB) | erreur **levée** `COMMIT_UNKNOWN` : ce qui précède est écrit, même si `fn` a intercepté l'erreur ; la suite de la session est refusée |
 
-Dans les cas `false`, rien n'a été écrit. `COMMIT_UNKNOWN` est levé exprès : avant de recommencer, vérifie en base si l'écriture a eu lieu.
+Dans les cas `false`, rien n'a été écrit par `tx`. `COMMIT_UNKNOWN` est levé exprès : avant de recommencer, vérifie en base si l'écriture a eu lieu.
+
+:::caution[Tout passe par `tx`]
+Dans `fn`, seules les requêtes de `tx:query` et des modèles obtenus par `tx:model` font partie de la transaction. Un modèle non lié (`Account.update(...)`), `OrvexORM.raw` ou `OrvexORM.transaction` partent sur une autre connexion du pool : ils sont validés tout de suite et ne sont pas annulés si la transaction échoue. Pire, s'ils touchent une ligne que la transaction a verrouillée (`lockForUpdate`), ils attendent ce verrou jusqu'à `orvex_transaction_timeout` (30 s par défaut), puis la session est annulée et `OrvexORM.interactive` renvoie `false`, alors que leur écriture est faite.
+
+En mode debug (`OrvexORM.debug(true)`), l'ORM signale chacune de ces requêtes par un avertissement « statement sent on the pool from inside ORM.interactive ».
+:::
 
 ### Les méthodes de `tx`
 
 - `tx:query(sql, params, opts)` exécute une requête dans la transaction et renvoie le résultat complet (`rows`, `affectedRows`, `insertId`). Les valeurs passent **toujours** par les paramètres `?`, jamais dans le texte SQL.
 - `tx:model(Model)` renvoie le modèle lié à la transaction : mêmes champs, hooks, scopes et relations (y compris ceux ajoutés après `ORM.model`, avec `Model.beforeCreate(...)`, `Model.scope(...)` ou `Model.hasMany(...)`), mais ses requêtes partent sur la connexion réservée et ne lisent jamais le cache. Ses requêtes acceptent `lockForUpdate()`. Un hook ou un scope ajouté sur le modèle lié reste sur lui : le modèle d'origine ne change pas.
 - `tx:isOpen()` indique si la transaction est encore en cours.
+
+`tx:model` refuse un modèle déclaré sur un autre adaptateur (`opts.adapter`), ou avant un `OrvexORM.setAdapter` : ses requêtes partiraient dans la base de la transaction et non dans la sienne. Une relation vers un tel modèle reste déclarée, mais l'utiliser dans la transaction (`include`, `whereHas`) lève la même erreur.
 
 `lockForUpdate()` ajoute `FOR UPDATE` à la requête. Il n'est accepté que sur un modèle obtenu par `tx:model` : hors transaction, le verrou serait relâché à la fin de la requête, et l'appel lève une erreur. Il est refusé avec `distinct`, `groupBy` et `having`, et avec une jointure externe (`leftJoin`, `rightJoin`) : PostgreSQL ne verrouille pas le côté facultatif d'une jointure externe, MySQL si, et le même appel doit se comporter pareil sur les trois bases. `count`, `sum`, `avg`, `min` et `max` d'une requête verrouillée lèvent aussi une erreur, car un agrégat ne verrouille aucune ligne : verrouille les lignes avec `get` ou `first`, puis compte-les.
 

@@ -24,6 +24,8 @@ local NEEDS_SESSIONS = "[OrvexORM] ORM.interactive needs a driver with sessions 
     .. "such as the bundled OrvexDriver"
 local COMMIT_UNANSWERED = "the driver did not answer the COMMIT: the transaction may or may not have been written; "
     .. "check before retrying"
+local OTHER_ADAPTER = "[OrvexORM] tx:model(M): '%s' belongs to another adapter than this transaction's: "
+    .. "its statements cannot run in this session (open an ORM.interactive on its adapter)"
 --- Failures the caller must see as errors, not as a rolled back transaction.
 local RAISED_AT_BEGIN = { THREAD_REQUIRED = true, PARAMS_INVALID = true }
 
@@ -66,6 +68,7 @@ end
 
 ---@class OrvexInteractiveTx
 ---@field private _adapter OrvexAdapter bound to the session
+---@field private _origin OrvexAdapter the adapter the transaction was opened on
 ---@field private _state { open: boolean }
 ---@field private _recorders table<table, OrvexTxCache>
 ---@field private _cache? OrvexCache cache of tx:query writes
@@ -107,15 +110,28 @@ end
 --- The model `M` bound to this transaction: same fields, hooks, scopes and relations, its
 --- statements in the session, no cache reads. Its related models (include, whereHas) are
 --- bound to the transaction too.
+--- Stand-in of a related model of another adapter: binding the source model works, using
+--- that relation inside the transaction raises.
+---@param related OrvexModel
+---@return table
+local function refusedRelated(related)
+    local message = OTHER_ADAPTER:format(tostring(related._tableName))
+    return setmetatable({}, { __index = function() error(message, 2) end })
+end
+
 ---@param M OrvexModel
 ---@return OrvexModel
 function Tx:model(M)
     Helpers.ensure(type(M) == "table" and M._definition, "[OrvexORM] tx:model(M): M must be a model of ORM.model")
+    Helpers.ensure(M._adapter == self._origin, OTHER_ADAPTER:format(tostring(M._tableName)))
     local bound = self._models[M]
     if not bound then
         bound = ModelFactory.bind(M, self._adapter, recorderFor(self, M._cache))
         self._models[M] = bound
-        ModelFactory.bindRelations(bound, function(related) return self:model(related) end)
+        ModelFactory.bindRelations(bound, function(related)
+            if related._adapter ~= self._origin then return refusedRelated(related) end
+            return self:model(related)
+        end)
     end
     return bound
 end
@@ -177,11 +193,15 @@ function Interactive.run(adapter, cache, fn, opts)
     local state = { open = true }
     local bound = Adapter.new(driver:session(sessionId, state), { dialect = adapter.dialect })
     bound.interactive = true
-    local tx = setmetatable({ _adapter = bound, _state = state, _recorders = {}, _cache = cache, _models = {} }, Tx)
+    local tx = setmetatable({
+        _adapter = bound, _origin = adapter, _state = state, _recorders = {}, _cache = cache, _models = {},
+    }, Tx)
 
     active[thread] = true
+    Adapter.markInteractiveThread(thread, true)
     local outcome = table.pack(pcall(fn, tx))
     active[thread] = nil
+    Adapter.markInteractiveThread(thread, false)
     state.open = false
     if state.outcomeUnknown ~= nil then
         -- A statement ended the transaction (implicit commit): what ran before it is written.

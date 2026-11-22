@@ -116,7 +116,7 @@ local success = tx:commit()
 
 ### Retour
 
-- Mode callback : `boolean, boolean, string?` — `success` (`true` si la transaction a réussi), `partiallyCommitted` (`true` si un commit non atomique en échec a appliqué une partie des requêtes) et `cause` (la raison de l'échec, quand l'adaptateur la connaît). Une requête en échec donne `false` ; une panne de la base ou un `COMMIT_UNKNOWN` lève une erreur typée (voir [commit](/docs/guides/transactions#txcommit--boolean)).
+- Mode callback : `boolean, boolean, string?, OrvexDbError?` — `success` (`true` si la transaction a réussi), `partiallyCommitted` (`true` si un commit non atomique en échec a appliqué une partie des requêtes), `cause` (la raison de l'échec, quand l'adaptateur la connaît) et `err` (l'erreur typée de la requête en échec, avec le pilote intégré). Une requête en échec donne `false` ; une panne de la base ou un `COMMIT_UNKNOWN` lève une erreur typée (voir [commit](/docs/guides/transactions#txcommit--boolean)).
 - Mode builder : `OrvexTransaction` — Un objet transaction avec les méthodes `insert`, `update`, `delete`, `upsert`, `addRaw`, `getQueries`, `commit`
 
 Après un commit réussi, le cache global est invalidé pour chaque table écrite.

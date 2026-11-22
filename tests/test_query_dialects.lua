@@ -14,6 +14,7 @@ local Helpers = require("utils.helpers")
 local Result = require("database.result")
 local Query = require("core.query")
 local Transaction = require("core.transaction")
+local Relations = require("core.relations")
 
 local NULL = Helpers.NULL
 local STAMP = "2026-01-01 00:00:00"
@@ -29,6 +30,15 @@ local function typed(d) return Query.with(d, COLUMNS) end
 
 ---@param q OrvexQueryResult
 local function unpackQuery(q) return q.sql, q.params end
+
+--- users.belongsToMany(roles) through the composite-key pivot user_roles (user_id, role_id).
+---@param d OrvexDialect
+local function rolesPivot(d)
+    return {
+        model = { _adapter = { dialect = d }, _primaryKey = "id" },
+        pivot = "user_roles", localKey = "id", foreignKey = "user_id", otherKey = "role_id",
+    }
+end
 
 -- ─── Golden SQL ───
 
@@ -56,6 +66,12 @@ Golden.check(T, "query", {
     end,
     ["update.stringWhere"] = function(d)
         return unpackQuery(typed(d).update("users", { money = 1 }, { identifier = "license:x" }))
+    end,
+    ["pivot.attach"] = function(d)
+        return unpackQuery(Relations.attachQuery({ id = 3 }, rolesPivot(d), { id = 2 }))
+    end,
+    ["pivot.detach"] = function(d)
+        return unpackQuery(Relations.detachQuery({ id = 3 }, rolesPivot(d), { id = 2 }))
     end,
     ["delete.string"] = function(d) return unpackQuery(typed(d).delete("users", { name = "Bob" })) end,
     restore = function(d) return unpackQuery(typed(d).restore("users", { id = 3 }, { updated_at = STAMP })) end,

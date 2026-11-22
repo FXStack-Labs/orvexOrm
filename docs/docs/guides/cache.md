@@ -98,6 +98,8 @@ Chaque adaptateur a ses propres clés de cache : deux modèles du même nom sur 
 
 :::caution[Ce que le cache ne voit pas]
 Une écriture faite **hors de cette ressource** (autre ressource, autre script SQL, Studio, outil externe) n'invalide rien : les lectures peuvent rester périmées jusqu'au TTL. Les transactions et `raw` n'invalident que le cache **global** : un modèle avec son propre `opts.cache` doit être vidé à la main (`Model.flushCache()`).
+
+Un `SELECT` reste une lecture pour l'ORM, même quand il appelle une fonction qui écrit : `OrvexORM.raw("SELECT add_money(?, ?)", { id, 100 })` n'invalide rien, et `User.find` peut renvoyer l'ancien solde jusqu'au TTL. Après un tel appel, vide le cache des tables concernées (`User.flushCache()`, ou `OrvexORM.flushCache()`).
 :::
 
 ## Gérer le cache manuellement

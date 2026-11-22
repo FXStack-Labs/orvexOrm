@@ -30,6 +30,31 @@ local NON_ATOMIC_REFUSED = "[OrvexORM] this driver has no :transaction(), so a t
     .. "Implement driver:transaction(queries), or accept partial commits explicitly with "
     .. "Adapter.new(driver, { allowNonAtomicTransactions = true })"
 
+--- Threads running an ORM.interactive function (core/interactive.lua marks them): a pool
+--- statement sent from one of them runs outside that transaction.
+local interactiveThreads = setmetatable({}, { __mode = "k" })
+
+local OUTSIDE_SESSION = "[OrvexORM] statement sent on the pool from inside ORM.interactive: it runs outside "
+    .. "the interactive transaction (use tx:model(M) or tx:query)"
+
+---@param thread thread
+---@param active boolean
+function Adapter.markInteractiveThread(thread, active)
+    interactiveThreads[thread] = active or nil
+end
+
+--- Debug mode only: warns when a pool statement leaves from a thread whose interactive
+--- transaction is open. It may wait on the transaction's locks, and it is not rolled back.
+---@param adapter OrvexAdapter
+---@param sql string
+local function warnOutsideSession(adapter, sql)
+    if adapter.interactive or not Logger.isEnabled() then return end
+    local thread = coroutine.running()
+    if thread and interactiveThreads[thread] then
+        Logger.warn(OUTSIDE_SESSION, { sql = Logger.excerpt(sql) })
+    end
+end
+
 --- Each adapter tags its cache keys with its own scope: two databases with the same
 --- tables never share cached rows through a shared cache.
 local lastCacheScope = 0
@@ -143,6 +168,7 @@ end
 function Adapter:run(query, params, opts)
     Helpers.ensure(self.driver.run, RUN_REQUIRED)
     Logger.query(query, params)
+    warnOutsideSession(self, query)
     return timed(query, nil, self.driver.run, self.driver, query, params, opts)
 end
 
@@ -151,6 +177,7 @@ end
 ---@return table[]
 function Adapter:execute(query, params)
     Logger.query(query, params)
+    warnOutsideSession(self, query)
     return timed(query, nil, self.driver.execute, self.driver, query, params)
 end
 
@@ -159,6 +186,7 @@ end
 ---@return any
 function Adapter:scalar(query, params)
     Logger.query(query, params)
+    warnOutsideSession(self, query)
     return timed(query, nil, self.driver.scalar, self.driver, query, params)
 end
 
@@ -171,6 +199,7 @@ end
 ---@return boolean success
 ---@return boolean partiallyCommitted false on success or when nothing was committed
 ---@return string? cause the failing query index and driver error (OrvexDriver, non-atomic fallback)
+---@return OrvexDbError? err the typed error of the failing query (OrvexDriver)
 function Adapter:transaction(queries)
     -- Refused here, before timed(): the error points at the caller whatever the convar.
     if not self.driver.transaction and not self.allowNonAtomicTransactions then
@@ -178,6 +207,7 @@ function Adapter:transaction(queries)
     end
     for _, q in ipairs(queries) do Logger.query(q.query, q.values) end
     local first = queries[1]
+    warnOutsideSession(self, first and first.query or "")
     return timed(first and first.query or "", #queries, self._transaction, self, queries)
 end
 
@@ -185,10 +215,11 @@ end
 ---@return boolean success
 ---@return boolean partiallyCommitted
 ---@return string? cause
+---@return OrvexDbError? err the typed error of the failing statement (OrvexDriver)
 function Adapter:_transaction(queries)
     if self.driver.transaction then
-        local success, partiallyCommitted, cause = self.driver:transaction(queries)
-        return success, partiallyCommitted == true, cause
+        local success, partiallyCommitted, cause, err = self.driver:transaction(queries)
+        return success, partiallyCommitted == true, cause, err
     end
     for index, q in ipairs(queries) do
         local ok, err = pcall(self.driver.scalar, self.driver, q.query, q.values)

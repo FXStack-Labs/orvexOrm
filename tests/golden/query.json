@@ -39,6 +39,16 @@
     "postgres": "INSERT INTO \"users\" (\"name\", \"vip\") VALUES (?, ?), (?, ?)",
     "params": { "mysql": ["a", 0, "b", true], "postgres": ["a", false, "b", true] }
   },
+  "pivot.attach": {
+    "mysql": "INSERT INTO `user_roles` (`role_id`, `user_id`) VALUES (?, ?)",
+    "postgres": "INSERT INTO \"user_roles\" (\"role_id\", \"user_id\") VALUES (?, ?)",
+    "params": [2, 3]
+  },
+  "pivot.detach": {
+    "mysql": "DELETE FROM `user_roles` WHERE `role_id` = ? AND `user_id` = ?",
+    "postgres": "DELETE FROM \"user_roles\" WHERE \"role_id\" = ? AND \"user_id\" = ?",
+    "params": [2, 3]
+  },
   "restore": {
     "mysql": "UPDATE `users` SET `deleted_at` = NULL, `updated_at` = ? WHERE `id` = ? AND `deleted_at` IS NOT NULL",
     "postgres": "UPDATE \"users\" SET \"deleted_at\" = NULL, \"updated_at\" = ? WHERE \"id\" = ? AND \"deleted_at\" IS NOT NULL",
