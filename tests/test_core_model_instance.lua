@@ -142,6 +142,37 @@ local loaded = Task.find({ id = 8 })
 assertEq(type(loaded.update), "function", "found instances keep their methods")
 assertEq(loaded:toTable().update, "x", "found instances keep the column value")
 
+-- ─── Columns module used before install ───────────────────────────
+
+print("\n== instance_columns before install ==")
+
+--- Loads a fresh copy of the module, as a caller that requires it alone would.
+local function freshColumns()
+    local savedGlobal = OrvexModelInstanceColumns
+    local savedLoaded = package.loaded["core.model.instance_columns"]
+    OrvexModelInstanceColumns = nil
+    package.loaded["core.model.instance_columns"] = nil
+    local fresh = require("core.model.instance_columns")
+    OrvexModelInstanceColumns = savedGlobal
+    package.loaded["core.model.instance_columns"] = savedLoaded
+    return fresh
+end
+
+local Fresh = freshColumns()
+local ctx = { tableName = "t", schema = {}, primaryKey = "id", relations = {}, hooks = {} }
+local _, newClassErr = attempt(function() return Fresh.newClass(ctx) end)
+assertEq(newClassErr ~= nil and newClassErr:find("install() must run before newClass/wrap", 1, true) ~= nil, true,
+    "newClass refuses to run before install")
+local _, wrapErr = attempt(function() return Fresh.wrap({ id = 1, update = "x" }, { __index = { _schema = {}, _primaryKey = "id" } }) end)
+assertEq(wrapErr ~= nil and wrapErr:find("install() must run before newClass/wrap", 1, true) ~= nil, true,
+    "wrap refuses to run before install")
+
+Fresh.install({ update = function() return "method" end })
+local FreshClass = Fresh.newClass(ctx)
+local freshRow = Fresh.wrap({ id = 3, update = "weekly" }, FreshClass)
+assertEq(freshRow:update(), "method", "after install, 'update' resolves to the method")
+assertEq(freshRow:getAttribute("update"), "weekly", "after install, the 'update' column goes to getAttribute")
+
 -- ─── Shared time format ────────────────────────────────────────────
 
 print("\n== nowUtc ==")

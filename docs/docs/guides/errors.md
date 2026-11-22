@@ -16,7 +16,7 @@ L'erreur levée est une table Lua (`OrvexDbError`) :
 | Champ | Contenu |
 |---|---|
 | `code` | Code stable : `UNIQUE_VIOLATION`, `QUERY_TIMEOUT`, `TLS_REQUIRED`... |
-| `message` | Message en anglais, qui ne contient jamais de valeur |
+| `message` | Message en anglais. Il ne contient jamais de paramètre lié, mais celui d'un `QUERY_TIMEOUT` cite les 80 premiers caractères du SQL : un littéral écrit dans du SQL brut peut y apparaître |
 | `retryable` | `true` si recommencer plus tard peut réussir (indicatif : l'ORM ne recommence jamais seul) |
 | `sqlState` | Code SQLSTATE de la base, quand il y en a un |
 | `dbCode` | Numéro d'erreur MySQL ou MariaDB |
@@ -28,6 +28,8 @@ L'erreur levée est une table Lua (`OrvexDbError`) :
 
 :::danger[`dbMessage` peut contenir des données]
 Le texte de la base peut recopier les valeurs d'une ligne (« Duplicate entry 'license:abc' »). Ne l'envoie jamais à un joueur. Le journal de l'ORM le retire de tout ce qu'il écrit, et le Studio ne le renvoie jamais au navigateur.
+
+N'envoie pas non plus `err.message` ni `tostring(err)` à un client (par exemple avec `TriggerClientEvent`) : envoie seulement `err.code`.
 :::
 
 ## Rattraper une erreur

@@ -91,7 +91,7 @@ Si ton serveur démarre avec `TLS_REQUIRED`, `TLS_UNAVAILABLE` ou `TLS_CERT_INVA
 
 Pour écrire du binaire, enveloppe la valeur : `OrvexORM.binary(octets)`. Un entier Lua hors de ±2^53 (Discord, Steam64) part en chaîne.
 
-Les modèles relisent toujours les dates en chaîne `"AAAA-MM-JJ HH:MM:SS"` (voir le point 9). Pour écrire les dates sans décalage horaire, ajoute `timezone=utc` à la chaîne de connexion.
+Les modèles relisent toujours les dates en chaîne `"AAAA-MM-JJ HH:MM:SS"` (voir le point 9). Pour qu'un modèle relise une date telle qu'elle est en base, garde l'option `timezone=local`, la valeur par défaut. L'option `timezone` change seulement la façon dont une date sans fuseau devient des millisecondes, et sur PostgreSQL le `TimeZone` de la session (donc `NOW()` et les `timestamptz`). Avec `timezone=utc` sur une machine qui n'est pas en UTC, chaque date d'un modèle reviendrait décalée du fuseau de la machine, et ce décalage serait écrit en base au prochain enregistrement.
 
 ## 6. Résultats et erreurs
 

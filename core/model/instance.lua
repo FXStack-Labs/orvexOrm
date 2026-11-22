@@ -24,6 +24,7 @@ local states = Columns.states
 ---@class OrvexModelInstanceLib
 local InstanceLib = {}
 
+--- Private fields of OrvexInstance; the public methods are declared in lib/types/orvexorm.d.lua.
 ---@class OrvexInstance
 ---@field [string] any
 ---@field _tableName string
@@ -36,8 +37,6 @@ local InstanceLib = {}
 ---@field _softDelete boolean
 ---@field _timestamps boolean
 ---@field _query OrvexBoundQuery statements of the adapter's dialect, typed by the model's fields
----@field getAttribute fun(self: OrvexInstance, name: string): any reads a column, including one named like an instance method
----@field toTable fun(self: OrvexInstance): table<string, any> plain copy of the columns, safe to json.encode or send to a client
 local Instance = {}
 
 InstanceLib.isInstance = Columns.isInstance

@@ -32,6 +32,13 @@ local methods = {}
 ---@type table<string, true>
 local METHOD_NAMES = {}
 
+local NOT_INSTALLED = "[OrvexORM] instance_columns: install() must run before newClass/wrap"
+
+--- Without the method names, method-named columns would silently shadow the methods.
+local function ensureInstalled()
+    Helpers.ensure(next(METHOD_NAMES) ~= nil, NOT_INSTALLED)
+end
+
 ---@param key any
 ---@return boolean
 local function isMethodName(key)
@@ -176,6 +183,7 @@ end
 ---@param ctx OrvexInstanceContext
 ---@return table class
 function Columns.newClass(ctx)
+    ensureInstalled()
     local context = setmetatable({
         _tableName  = ctx.tableName,
         _schema     = ctx.schema,
@@ -197,6 +205,7 @@ end
 ---@param class table from `Columns.newClass`
 ---@return OrvexInstance
 function Columns.wrap(row, class)
+    ensureInstalled()
     local context = class.__index
     Columns.decodeRow(row, context._schema)
     local primaryKey = context._primaryKey

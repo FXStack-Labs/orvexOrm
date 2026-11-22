@@ -98,7 +98,7 @@
 --- Compare `err.code`, never the text. `dbMessage` is the raw server text: never show it to players.
 ---@class OrvexDbError
 ---@field code string stable code (UNIQUE_VIOLATION, QUERY_TIMEOUT, DRIVER_NOT_LOADED...)
----@field message string never contains a value
+---@field message string never contains a bound param; a QUERY_TIMEOUT message quotes the first 80 characters of the SQL, so an inline literal of raw SQL can appear (send only `code` to a client)
 ---@field dbMessage? string
 ---@field sqlState? string
 ---@field dbCode? integer
@@ -130,6 +130,25 @@
 --- Where of the class-level writes, findOrCreate and updateOrCreate: equality
 --- only. An ORM.op marker, a table, NaN or infinity raises.
 ---@alias OrvexEqualityWhere table<string, string|number|boolean>
+
+-- ─── Instance ──────────────────────────────────────────────────────
+
+--- A row returned by a model: its columns are plain fields. A column named
+--- like a method below (update, get, delete...) is read with getAttribute.
+---@class OrvexInstance
+---@field [string] any
+---@field update fun(self: OrvexInstance, data: table<string, OrvexWriteValue>): integer matched rows
+---@field delete fun(self: OrvexInstance): integer soft delete on a softDelete model
+---@field forceDelete fun(self: OrvexInstance): integer
+---@field restore fun(self: OrvexInstance): integer clears deleted_at on a softDelete model
+---@field increment fun(self: OrvexInstance, column: string, amount?: number): integer amount defaults to 1
+---@field decrement fun(self: OrvexInstance, column: string, amount?: number): integer amount defaults to 1
+---@field get fun(self: OrvexInstance, name: string): OrvexInstance|OrvexInstance[]|nil loads a relation
+---@field attach fun(self: OrvexInstance, name: string, related: OrvexInstance|table): boolean adds a belongsToMany pivot row
+---@field detach fun(self: OrvexInstance, name: string, related: OrvexInstance|table): boolean removes a belongsToMany pivot row
+---@field refresh fun(self: OrvexInstance): boolean reloads the columns; false when the row is gone
+---@field getAttribute fun(self: OrvexInstance, name: string): any reads a column, including one named like an instance method
+---@field toTable fun(self: OrvexInstance): table<string, any> plain copy of the columns, safe to json.encode or send to a client
 
 -- ─── Model class ───────────────────────────────────────────────────
 -- Write data maps columns to OrvexWriteValue. Write methods return the number of rows the driver reports as affected

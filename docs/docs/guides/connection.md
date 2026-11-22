@@ -73,7 +73,7 @@ Les options se placent après `?` dans une URL, ou comme des clés de plus dans 
 | `maxWaiting` | 1 000 | Requêtes en attente d'une connexion, au-delà `POOL_BUSY` |
 | `maxRows` | 50 000 | Lignes d'un résultat, au-delà `RESULT_TOO_LARGE` |
 | `maxResultBytes` | 128 Mio | Taille d'un résultat (1 Mio à 1 Gio) |
-| `timezone` | `local` | Fuseau des dates sans fuseau : `local`, `utc` ou un décalage comme `+02:00` |
+| `timezone` | `local` | Fuseau des dates sans fuseau : `local`, `utc` ou un décalage comme `+02:00`. Garde `local` avec les modèles, qui relisent les dates dans ce fuseau |
 | `allowCleartextPassword` | `false` | Mot de passe en clair, seulement sur un TLS vérifié |
 
 Les options d'oxmysql ou de mysql2 qui n'ont plus d'effet (`multipleStatements`, `charset`, `namedPlaceholders`, `supportBigNumbers`, `dateStrings`, `waitForConnections`...) sont ignorées avec un avertissement au démarrage. Une option inconnue l'est aussi, sans que son texte soit recopié dans le journal.
@@ -99,7 +99,7 @@ Vers un hôte distant, il n'y a jamais de repli en clair :
 - si la chaîne demande le clair (`sslmode=disable`, `allow` ou `prefer`), elle échoue en `TLS_REQUIRED` ;
 - si le certificat ne se vérifie pas, elle échoue en `TLS_CERT_INVALID`.
 
-TLS 1.2 au minimum. En local, TLS reste possible si tu le demandes avec un `sslmode`.
+TLS 1.2 au minimum. En local, TLS reste possible si tu le demandes avec un `sslmode`, sauf sur un socket local : il n'est jamais chiffré, donc le pilote ignore le `sslmode` et l'écrit en avertissement dans le journal.
 
 ### Les modes
 

@@ -147,7 +147,7 @@ end
 ```
 
 :::caution[A failure can also raise an error]
-A failing query of the batch gives `false`. An outage that prevents the transaction itself raises a [typed error](/docs/guides/errors): unreachable database (`CONNECT_FAILED`), saturated pool (`POOL_TIMEOUT`), timeout (`QUERY_TIMEOUT`), or connection lost during the `COMMIT` (`COMMIT_UNKNOWN`: nobody knows whether the data is written). If you always need a boolean, wrap the call in `pcall`:
+A failing query of the batch gives `false`, with the cause `query N failed: CODE: message`. A timeout or a connection lost during a query of the batch gives `false` too, with `query N failed: QUERY_TIMEOUT: ...` or `query N failed: CONNECTION_LOST: ...`. Only an outage that prevents the transaction itself raises a [typed error](/docs/guides/errors): unreachable database or open breaker (`CONNECT_FAILED`), saturated pool before the batch starts (`POOL_TIMEOUT`, `POOL_BUSY`), connection lost during the `COMMIT` (`COMMIT_UNKNOWN`: nobody knows whether the data is written) or a driver that no longer answers (`DRIVER_UNRESPONSIVE`). If you always need a boolean, wrap the call in `pcall`:
 
 ```lua
 local ok, result = pcall(OrvexORM.transaction, function(tx) ... end)

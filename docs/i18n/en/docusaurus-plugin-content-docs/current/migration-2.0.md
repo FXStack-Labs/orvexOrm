@@ -91,7 +91,7 @@ If your server starts with `TLS_REQUIRED`, `TLS_UNAVAILABLE` or `TLS_CERT_INVALI
 
 To write binary, wrap the value: `OrvexORM.binary(bytes)`. A Lua integer outside ±2^53 (Discord, Steam64) is sent as a string.
 
-Models still read dates back as `"YYYY-MM-DD HH:MM:SS"` strings (see point 9). To write dates without a time shift, add `timezone=utc` to the connection string.
+Models still read dates back as `"YYYY-MM-DD HH:MM:SS"` strings (see point 9). For a model to read a date back as it is stored, keep the `timezone=local` option, the default. The `timezone` option only changes how a date without a time zone becomes milliseconds, and on PostgreSQL the session `TimeZone` (so `NOW()` and `timestamptz` values). With `timezone=utc` on a machine that is not in UTC, every model date would come back shifted by the machine's offset, and that shift would be written to the database on the next save.
 
 ## 6. Results and errors
 

@@ -16,7 +16,7 @@ The raised error is a Lua table (`OrvexDbError`):
 | Field | Content |
 |---|---|
 | `code` | Stable code: `UNIQUE_VIOLATION`, `QUERY_TIMEOUT`, `TLS_REQUIRED`... |
-| `message` | English message, which never holds a value |
+| `message` | English message. It never holds a bound param, but a `QUERY_TIMEOUT` message quotes the first 80 characters of the SQL: a literal written inline in raw SQL can show up there |
 | `retryable` | `true` when trying again later may succeed (informative: the ORM never retries by itself) |
 | `sqlState` | SQLSTATE code of the database, when there is one |
 | `dbCode` | MySQL or MariaDB error number |
@@ -28,6 +28,8 @@ The raised error is a Lua table (`OrvexDbError`):
 
 :::danger[`dbMessage` may hold data]
 The database text may copy the values of a row ("Duplicate entry 'license:abc'"). Never send it to a player. The ORM log strips it from everything it writes, and the Studio never returns it to the browser.
+
+Do not send `err.message` or `tostring(err)` to a client either (with `TriggerClientEvent`, for example): send only `err.code`.
 :::
 
 ## Catching an error

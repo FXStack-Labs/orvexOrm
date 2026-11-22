@@ -147,7 +147,7 @@ end
 ```
 
 :::caution[Un échec peut aussi lever une erreur]
-Une requête du lot qui échoue donne `false`. Une panne qui empêche la transaction elle-même lève une [erreur typée](/docs/guides/errors) : base injoignable (`CONNECT_FAILED`), pool saturé (`POOL_TIMEOUT`), délai dépassé (`QUERY_TIMEOUT`), ou connexion perdue pendant le `COMMIT` (`COMMIT_UNKNOWN` : on ne sait pas si les données sont écrites). Si tu dois toujours obtenir un booléen, entoure l'appel d'un `pcall` :
+Une requête du lot qui échoue donne `false`, avec la cause `query N failed: CODE: message`. Un délai dépassé ou une connexion perdue pendant une requête du lot donne aussi `false`, avec `query N failed: QUERY_TIMEOUT: ...` ou `query N failed: CONNECTION_LOST: ...`. Seule une panne qui empêche la transaction elle-même lève une [erreur typée](/docs/guides/errors) : base injoignable ou disjoncteur ouvert (`CONNECT_FAILED`), pool saturé avant le début du lot (`POOL_TIMEOUT`, `POOL_BUSY`), connexion perdue pendant le `COMMIT` (`COMMIT_UNKNOWN` : on ne sait pas si les données sont écrites) ou pilote qui ne répond plus (`DRIVER_UNRESPONSIVE`). Si tu dois toujours obtenir un booléen, entoure l'appel d'un `pcall` :
 
 ```lua
 local ok, result = pcall(OrvexORM.transaction, function(tx) ... end)

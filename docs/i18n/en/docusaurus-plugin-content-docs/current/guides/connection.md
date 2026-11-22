@@ -73,7 +73,7 @@ Options go after `?` in a URL, or as extra keys in the key=value form.
 | `maxWaiting` | 1,000 | Requests waiting for a connection, then `POOL_BUSY` |
 | `maxRows` | 50,000 | Rows in a result, then `RESULT_TOO_LARGE` |
 | `maxResultBytes` | 128 MiB | Size of a result (1 MiB to 1 GiB) |
-| `timezone` | `local` | Time zone of dates without one: `local`, `utc` or an offset such as `+02:00` |
+| `timezone` | `local` | Time zone of dates without one: `local`, `utc` or an offset such as `+02:00`. Keep `local` with models, which read dates back in that time zone |
 | `allowCleartextPassword` | `false` | Cleartext password, only over verified TLS |
 
 The oxmysql or mysql2 options that no longer have an effect (`multipleStatements`, `charset`, `namedPlaceholders`, `supportBigNumbers`, `dateStrings`, `waitForConnections`...) are ignored with a warning at startup. An unknown option is ignored too, and its text is never copied into the log.
@@ -99,7 +99,7 @@ Towards a remote host, there is never a fallback to clear text:
 - when the string asks for clear text (`sslmode=disable`, `allow` or `prefer`), it fails with `TLS_REQUIRED`;
 - when the certificate does not verify, it fails with `TLS_CERT_INVALID`.
 
-TLS 1.2 at least. On a local host, TLS stays possible when you ask for it with an `sslmode`.
+TLS 1.2 at least. On a local host, TLS stays possible when you ask for it with an `sslmode`, except on a local socket: a socket is never encrypted, so the driver ignores the `sslmode` and writes a warning to the log.
 
 ### The modes
 

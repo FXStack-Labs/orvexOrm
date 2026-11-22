@@ -22,6 +22,9 @@ il reprend chacun des changements cassants ci-dessous.
   Installation, introduction, premiers pas, transactions, query builder, migrations et référence de
   l'API (`ORM.ready`, `ORM.dialect`, `ORM.serverInfo`, `ORM.interactive`, `ORM.binary`,
   `lockForUpdate`) décrivent le pilote intégré. Le README donne les temps du banc Lua de la 2.0.
+  Les types LuaLS (`lib/types/orvexorm.d.lua`) déclarent enfin la classe `OrvexInstance` et ses
+  méthodes (`update`, `delete`, `get`, `refresh`, `getAttribute`, `toTable`...), que les
+  annotations citaient sans la définir.
 - **Journal des requêtes lentes.** La convar `orvex_slow_query_ms` (désactivée par défaut, `0`)
   fait journaliser en avertissement toute requête qui dure au moins ce nombre de millisecondes :
   les 80 premiers caractères du SQL, espaces regroupés, la durée et le seuil, jamais les
@@ -495,7 +498,7 @@ il reprend chacun des changements cassants ci-dessous.
   gagnant a abouti.
 - **Migrations : un délai dépassé garde la ligne de suivi.** Un `up` qui dépasse
   `orvex_query_timeout` ne supprime plus sa réservation, car la base peut encore exécuter le DDL ; il
-  lève `[OrvexORM] migration '<nom>' timed out and may still be running on the MySQL server ...`.
+  lève `[OrvexORM] migration '<nom>' timed out and may still be running on the database server ...`.
   Une réservation dont l'`INSERT` expire lève `the reservation of migration '<nom>' timed out and
   may still be written` : la migration n'est pas lancée.
 

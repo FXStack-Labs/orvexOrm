@@ -271,7 +271,7 @@ local MyDriver = {}
 MyDriver.__index = MyDriver
 
 function MyDriver:execute(sql, params)   -- lignes d'une lecture
-    print("[sql] " .. sql)
+    print("[sql] " .. OrvexLogger.excerpt(sql)) -- 80 caractères, mots de passe masqués
     return inner:execute(sql, params)
 end
 
