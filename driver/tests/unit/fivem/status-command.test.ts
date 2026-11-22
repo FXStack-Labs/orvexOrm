@@ -18,7 +18,7 @@ afterEach(() => {
   driver = undefined;
 });
 
-function subject() {
+function subject(invoker: () => string | null = () => null) {
   const connector = fakeDriverConnector();
   connector.handler = () => OK_RESULT;
   driver = new Driver(
@@ -27,7 +27,7 @@ function subject() {
   );
   driver.start();
   const printed: string[] = [];
-  return { driver, printed, run: statusCommand(driver, (line) => printed.push(line)) };
+  return { driver, printed, run: statusCommand(driver, (line) => printed.push(line), invoker) };
 }
 
 describe("orvexorm status", () => {
@@ -56,6 +56,18 @@ describe("orvexorm status", () => {
     const { printed, run } = subject();
     run(CONSOLE, ["reset"]);
     expect(printed.join("\n")).toContain("reset");
+  });
+
+  test("reset names the resource that ran it (ExecuteCommand also runs with source 0)", () => {
+    const { printed, run } = subject(() => "res_other");
+    run(CONSOLE, ["reset"]);
+    expect(printed.join("\n")).toContain("by resource res_other");
+  });
+
+  test("reset typed in the console says so", () => {
+    const { printed, run } = subject(() => null);
+    run(CONSOLE, ["reset"]);
+    expect(printed.join("\n")).toContain("from the console");
   });
 
   test("a player (source > 0) gets nothing", () => {

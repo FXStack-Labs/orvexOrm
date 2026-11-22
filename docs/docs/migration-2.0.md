@@ -91,13 +91,14 @@ Si ton serveur démarre avec `TLS_REQUIRED`, `TLS_UNAVAILABLE` ou `TLS_CERT_INVA
 
 Pour écrire du binaire, enveloppe la valeur : `OrvexORM.binary(octets)`. Un entier Lua hors de ±2^53 (Discord, Steam64) part en chaîne.
 
-Les modèles relisent toujours les dates en chaîne `"AAAA-MM-JJ HH:MM:SS"` (voir le point 9). Pour qu'un modèle relise une date telle qu'elle est en base, garde l'option `timezone=local`, la valeur par défaut. L'option `timezone` change seulement la façon dont une date sans fuseau devient des millisecondes, et sur PostgreSQL le `TimeZone` de la session (donc `NOW()` et les `timestamptz`). Avec `timezone=utc` sur une machine qui n'est pas en UTC, chaque date d'un modèle reviendrait décalée du fuseau de la machine, et ce décalage serait écrit en base au prochain enregistrement.
+Les modèles relisent toujours les dates en chaîne `"AAAA-MM-JJ HH:MM:SS"` (voir le point 9). Pour qu'un modèle relise une date telle qu'elle est en base, garde l'option `timezone=local`, la valeur par défaut. L'option `timezone` change seulement la façon dont une date sans fuseau devient des millisecondes, et le fuseau de la session : `TimeZone` sur PostgreSQL (donc `NOW()` et les `timestamptz`), `time_zone` sur MySQL et MariaDB (donc `NOW()`, `CURRENT_TIMESTAMP` et les colonnes `DATETIME` en `DEFAULT CURRENT_TIMESTAMP`, qui passent à l'heure UTC avec `timezone=utc`). Avec `timezone=utc` sur une machine qui n'est pas en UTC, chaque date d'un modèle reviendrait décalée du fuseau de la machine, et ce décalage serait écrit en base au prochain enregistrement.
 
 ## 6. Résultats et erreurs
 
 - **`update` et `delete` comptent les lignes trouvées**, plus les lignes modifiées : `User.update({ money = 100 }, where)` renvoie `1` même si `money` valait déjà `100`. Un code qui testait `== 0` pour savoir si la valeur avait changé doit relire la ligne. `ORM.raw` renvoie `changedRows` sur MySQL et MariaDB pour ce cas.
 - **`insertId = 0` devient `nil`** : sur une table sans `AUTO_INCREMENT`, un `create` sans la clé primaire donne une instance sans id. Un `update` ou un `delete` sur cette instance lève `<méthode>(): the instance has no 'id' value` : fournis la clé dans les données.
 - **Les erreurs sont levées**, plus renvoyées en `nil`. Une erreur du pilote est une table avec un `code` stable ; `tostring(err)` donne `[OrvexORM] CODE: message`. Compare `err.code` (ou `OrvexDriver.errorCode(err)`), jamais le texte. Voir [Codes d'erreur](/docs/guides/errors).
+- **Un résultat de plus de 10 000 lignes lève `RESULT_TOO_LARGE`** (option `maxRows`). oxmysql n'avait pas de limite. Pagine les grosses lectures (`paginate`, `chunkById`), ou relève `maxRows` dans la chaîne de connexion si une lecture en a vraiment besoin.
 - `OrvexORM.transaction` garde son retour `(success, partiallyCommitted, cause)`, et `partiallyCommitted` vaut toujours `false` : le pilote est atomique. La cause prend la forme `query N failed: CODE: message`.
 
 ## 7. SQL brut

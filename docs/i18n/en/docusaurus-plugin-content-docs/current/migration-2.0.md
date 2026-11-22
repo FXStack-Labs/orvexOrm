@@ -91,13 +91,14 @@ If your server starts with `TLS_REQUIRED`, `TLS_UNAVAILABLE` or `TLS_CERT_INVALI
 
 To write binary, wrap the value: `OrvexORM.binary(bytes)`. A Lua integer outside ±2^53 (Discord, Steam64) is sent as a string.
 
-Models still read dates back as `"YYYY-MM-DD HH:MM:SS"` strings (see point 9). For a model to read a date back as it is stored, keep the `timezone=local` option, the default. The `timezone` option only changes how a date without a time zone becomes milliseconds, and on PostgreSQL the session `TimeZone` (so `NOW()` and `timestamptz` values). With `timezone=utc` on a machine that is not in UTC, every model date would come back shifted by the machine's offset, and that shift would be written to the database on the next save.
+Models still read dates back as `"YYYY-MM-DD HH:MM:SS"` strings (see point 9). For a model to read a date back as it is stored, keep the `timezone=local` option, the default. The `timezone` option only changes how a date without a time zone becomes milliseconds, and the session time zone: `TimeZone` on PostgreSQL (so `NOW()` and `timestamptz` values), `time_zone` on MySQL and MariaDB (so `NOW()`, `CURRENT_TIMESTAMP` and `DATETIME` columns with `DEFAULT CURRENT_TIMESTAMP`, which switch to UTC time with `timezone=utc`). With `timezone=utc` on a machine that is not in UTC, every model date would come back shifted by the machine's offset, and that shift would be written to the database on the next save.
 
 ## 6. Results and errors
 
 - **`update` and `delete` count matched rows**, no longer changed rows: `User.update({ money = 100 }, where)` returns `1` even if `money` was already `100`. Code that tested `== 0` to know whether the value changed must read the row again. `ORM.raw` returns `changedRows` on MySQL and MariaDB for that case.
 - **`insertId = 0` becomes `nil`**: on a table without `AUTO_INCREMENT`, a `create` without the primary key gives an instance without an id. An `update` or `delete` on that instance raises `<method>(): the instance has no 'id' value`: provide the key in the data.
 - **Errors are raised**, no longer returned as `nil`. A driver error is a table with a stable `code`; `tostring(err)` gives `[OrvexORM] CODE: message`. Compare `err.code` (or `OrvexDriver.errorCode(err)`), never the text. See [Error codes](/docs/guides/errors).
+- **A result of more than 10,000 rows raises `RESULT_TOO_LARGE`** (`maxRows` option). oxmysql had no limit. Paginate large reads (`paginate`, `chunkById`), or raise `maxRows` in the connection string if a read really needs it.
 - `OrvexORM.transaction` keeps its `(success, partiallyCommitted, cause)` return, and `partiallyCommitted` is always `false`: the driver is atomic. The cause reads `query N failed: CODE: message`.
 
 ## 7. Raw SQL

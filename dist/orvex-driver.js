@@ -661,7 +661,7 @@ var DEFAULT_OPTIONS = {
   connectTimeoutMs: 1e4,
   acquireTimeoutMs: 1e4,
   maxWaiting: 1000,
-  maxRows: 50000,
+  maxRows: 1e4,
   maxResultBytes: 128 * MIB,
   timezone: "local",
   allowCleartextPassword: false,
@@ -2548,8 +2548,181 @@ class PlaceholderRewriter {
   }
 }
 
-// src/statement-guard.ts
+// src/statement-code.ts
+var EXECUTABLE_COMMENT = /^\/\*M?!\d*/;
+var LEXINGS = [
+  { mysql: true, backslash: "escape", doubleQuoteString: true },
+  { mysql: true, backslash: "literal", doubleQuoteString: true },
+  { mysql: true, backslash: "escape", doubleQuoteString: false },
+  { mysql: true, backslash: "literal", doubleQuoteString: false },
+  { mysql: false, backslash: "prefixed", doubleQuoteString: false },
+  { mysql: false, backslash: "escape", doubleQuoteString: false }
+];
 var WORD_CHAR = /[A-Za-z0-9_$]/;
+var DOLLAR_TAG = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/;
+var UESCAPE = /^\s*uescape\s*'([^'])'/i;
+var MYSQL_DASH_COMMENT = /^--(?:[\s\x00-\x1f]|$)/;
+var HEX4 = /^[0-9A-Fa-f]{4}/;
+var HEX6 = /^[0-9A-Fa-f]{6}/;
+var BLANK = " ";
+function isWordChar(char) {
+  return char !== undefined && WORD_CHAR.test(char);
+}
+function startsWord(sql, index) {
+  return !isWordChar(sql[index - 1]);
+}
+function lineEnd(sql, from, terminators) {
+  for (let index = from;index < sql.length; index += 1) {
+    if (terminators.test(sql[index]))
+      return index + 1;
+  }
+  return sql.length;
+}
+function literalEnd(sql, start, quote, escapes) {
+  let index = start + 1;
+  while (index < sql.length) {
+    const char = sql[index];
+    if (escapes && char === "\\")
+      index += 2;
+    else if (char !== quote)
+      index += 1;
+    else if (sql[index + 1] === quote)
+      index += 2;
+    else
+      return index + 1;
+  }
+  return sql.length;
+}
+function quotedIdentifier(sql, start, quote) {
+  let text = "";
+  let index = start + 1;
+  while (index < sql.length) {
+    const char = sql[index];
+    if (char !== quote) {
+      text += char;
+      index += 1;
+    } else if (sql[index + 1] === quote) {
+      text += quote;
+      index += 2;
+    } else
+      return { text, end: index + 1 };
+  }
+  return { text, end: sql.length };
+}
+function decodeUnicodeEscapes(text, escapeChar) {
+  let decoded = "";
+  let index = 0;
+  while (index < text.length) {
+    const char = text[index];
+    const rest = text.slice(index + 1);
+    if (char !== escapeChar) {
+      decoded += char;
+      index += 1;
+    } else if (rest.startsWith(escapeChar)) {
+      decoded += escapeChar;
+      index += 2;
+    } else if (rest.startsWith("+") && HEX6.test(rest.slice(1))) {
+      decoded += String.fromCodePoint(Number.parseInt(rest.slice(1, 7), 16));
+      index += 8;
+    } else if (HEX4.test(rest)) {
+      decoded += String.fromCodePoint(Number.parseInt(rest.slice(0, 4), 16));
+      index += 5;
+    } else {
+      decoded += char;
+      index += 1;
+    }
+  }
+  return decoded;
+}
+function postgresIdentifier(sql, start) {
+  const identifier = quotedIdentifier(sql, start, '"');
+  const unicode = sql.slice(start - 2, start).toLowerCase() === "u&" && startsWord(sql, start - 2);
+  if (!unicode)
+    return identifier;
+  const clause = UESCAPE.exec(sql.slice(identifier.end));
+  const escapeChar = clause === null ? "\\" : clause[1];
+  const end = clause === null ? identifier.end : identifier.end + clause[0].length;
+  return { text: decodeUnicodeEscapes(identifier.text, escapeChar), end };
+}
+function comment(sql, index, lexing) {
+  if (lexing.mysql) {
+    if (sql[index] === "#" || MYSQL_DASH_COMMENT.test(sql.slice(index, index + 3))) {
+      return { end: lineEnd(sql, index, /\n/), executable: false };
+    }
+    if (!sql.startsWith("/*", index))
+      return null;
+    const opener = EXECUTABLE_COMMENT.exec(sql.slice(index, index + 16));
+    if (opener !== null)
+      return { end: index + opener[0].length, executable: true };
+    const close = sql.indexOf("*/", index + 2);
+    return { end: close === -1 ? sql.length : close + 2, executable: false };
+  }
+  if (sql.startsWith("--", index))
+    return { end: lineEnd(sql, index, /[\r\n]/), executable: false };
+  if (sql.startsWith("/*", index))
+    return { end: blockCommentEnd(sql, index), executable: false };
+  return null;
+}
+function quoted(sql, index, lexing) {
+  const char = sql[index];
+  if (char === "'") {
+    const prefixed = /[Ee]/.test(sql[index - 1] ?? "") && startsWord(sql, index - 1);
+    const escapes = lexing.backslash === "escape" || lexing.backslash === "prefixed" && prefixed;
+    return { text: BLANK, end: literalEnd(sql, index, "'", escapes) };
+  }
+  if (char === '"') {
+    if (lexing.doubleQuoteString) {
+      return { text: BLANK, end: literalEnd(sql, index, '"', lexing.backslash === "escape") };
+    }
+    return lexing.mysql ? quotedIdentifier(sql, index, '"') : postgresIdentifier(sql, index);
+  }
+  if (char === "`" && lexing.mysql)
+    return quotedIdentifier(sql, index, "`");
+  if (char === "$" && !lexing.mysql && startsWord(sql, index)) {
+    const tag = DOLLAR_TAG.exec(sql.slice(index));
+    if (tag === null)
+      return null;
+    const close = sql.indexOf(tag[0], index + tag[0].length);
+    return { text: BLANK, end: close === -1 ? sql.length : close + tag[0].length };
+  }
+  return null;
+}
+function codeText(sql, lexing) {
+  let code = "";
+  let index = 0;
+  let openExecutable = 0;
+  while (index < sql.length) {
+    if (openExecutable > 0 && sql.startsWith("*/", index)) {
+      openExecutable -= 1;
+      code += BLANK;
+      index += 2;
+      continue;
+    }
+    const found = comment(sql, index, lexing);
+    if (found !== null) {
+      if (found.executable)
+        openExecutable += 1;
+      code += BLANK;
+      index = found.end;
+      continue;
+    }
+    const token = quoted(sql, index, lexing);
+    if (token !== null) {
+      code += token.text;
+      index = token.end;
+      continue;
+    }
+    code += sql[index];
+    index += 1;
+  }
+  return code;
+}
+function codeReadings(sql) {
+  return [...new Set(LEXINGS.map((lexing) => codeText(sql, lexing)))];
+}
+
+// src/statement-guard.ts
+var WORD_CHAR2 = /[A-Za-z0-9_$]/;
 var TRANSACTION_CONTROL = new Set([
   "start",
   "begin",
@@ -2578,7 +2751,6 @@ var SESSION_STATEMENTS = new Set([
 var TEMPORARY_TABLE = /^create\s+(?:or\s+replace\s+)?(?:(?:global|local)\s+)?temp(?:orary)?\b/i;
 var NAMED_LOCK = /\b(?:get_lock|pg_(?:try_)?advisory_lock(?:_shared)?|set_config)\s*\(/i;
 var SELECT_INTO_TEMPORARY = /\binto\s+(?:(?:local|global)\s+)?temp(?:orary)?\b/i;
-var EXECUTABLE_COMMENT = /^\/\*M?!\d*/;
 var PREPARE_TRANSACTION = /^prepare\s+transaction\b/i;
 var FLUSH_LOCK = /\bwith\s+read\s+lock\b|\bfor\s+export\b/i;
 var BACKUP = "backup";
@@ -2622,7 +2794,7 @@ function firstTokenIndex(sql, reading) {
 }
 function keywordAt(sql, start) {
   let end = start;
-  while (end < sql.length && WORD_CHAR.test(sql[end]))
+  while (end < sql.length && WORD_CHAR2.test(sql[end]))
     end += 1;
   return sql.slice(start, end).toLowerCase();
 }
@@ -2653,7 +2825,7 @@ var IDENTIFIER_QUOTE = /["`]/g;
 function lockReadings(sql) {
   const withoutBlocks = sql.replace(BLOCK_COMMENT, " ");
   const unquoted = withoutBlocks.replace(IDENTIFIER_QUOTE, "");
-  return [sql, withoutBlocks, unquoted, unquoted.replace(LINE_COMMENT, " ")];
+  return [sql, withoutBlocks, unquoted, unquoted.replace(LINE_COMMENT, " "), ...codeReadings(sql)];
 }
 function altersSession(sql) {
   if (statementStarts(sql).some(startsSessionStatement))
@@ -3853,13 +4025,35 @@ function sessionTimeZone(timezone) {
     throw new DriverError("CONFIG_INVALID", "timezone must be local, utc or +HH:MM");
   return zone;
 }
+var UNKNOWN_TIME_ZONE = 1298;
+var ACCEPTED_OFFSETS = {
+  mysql: "-13:59..+14:00",
+  mariadb: "-12:59..+13:00"
+};
+function refusedTimeZone(error, flavor) {
+  return new DriverError("CONFIG_INVALID", `the database server refuses the timezone option of the connection string: ${flavor === "mariadb" ? "MariaDB" : "MySQL"} ` + `accepts an offset in ${ACCEPTED_OFFSETS[flavor]}; use timezone=local or an accepted offset`, {
+    dbCode: UNKNOWN_TIME_ZONE,
+    retryable: false,
+    ...error.details.sqlState === undefined ? {} : { sqlState: error.details.sqlState }
+  });
+}
+async function setSessionTimeZone(connection, zone) {
+  try {
+    await connection.query(`SET time_zone = '${zone}'`);
+  } catch (error) {
+    if (error instanceof DriverError && error.details.dbCode === UNKNOWN_TIME_ZONE) {
+      throw refusedTimeZone(error, connection.flavor);
+    }
+    throw error;
+  }
+}
 async function setupSessionOrClose(connection, params) {
   try {
     if (connection.tls || connection.flavor === "mariadb")
       await connection.readThreadId();
     const zone = sessionTimeZone(params.results?.timezone ?? "local");
     if (zone !== null)
-      await connection.query(`SET time_zone = '${zone}'`);
+      await setSessionTimeZone(connection, zone);
   } catch (error) {
     connection.destroy();
     throw error;
@@ -3935,8 +4129,32 @@ function percentile(sorted, rank) {
   const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(rank / 100 * sorted.length) - 1));
   return Math.round(sorted[index]);
 }
+
+class SampleRing {
+  capacity;
+  slots = [];
+  next = 0;
+  constructor(capacity) {
+    this.capacity = capacity;
+  }
+  push(sample) {
+    if (this.slots.length < this.capacity)
+      this.slots.push(sample);
+    else
+      this.slots[this.next] = sample;
+    this.next = (this.next + 1) % this.capacity;
+  }
+  values() {
+    return [...this.slots];
+  }
+}
 function emptySamples() {
-  return { queries: [], batches: [], pings: [], sessions: [] };
+  return {
+    queries: new SampleRing(RECENT_SAMPLES),
+    batches: new SampleRing(RECENT_SAMPLES),
+    pings: new SampleRing(RECENT_SAMPLES),
+    sessions: new SampleRing(RECENT_SAMPLES)
+  };
 }
 
 class Observer {
@@ -3982,14 +4200,11 @@ class Observer {
       peakMs: Math.max(peakMs, elapsedMs)
     };
     this.timing = { ...this.timing, [kind]: updated };
-    const kept = this.samples[kind];
-    if (kept.length >= RECENT_SAMPLES)
-      kept.shift();
-    kept.push({ at: this.now(), ms: elapsedMs });
+    this.samples[kind].push({ at: this.now(), ms: elapsedMs });
   }
   recent(kind) {
     const since = this.now() - RECENT_WINDOW_MS;
-    const sorted = this.samples[kind].filter((sample) => sample.at >= since).map((sample) => sample.ms).sort((a, b) => a - b);
+    const sorted = this.samples[kind].values().filter((sample) => sample.at >= since).map((sample) => sample.ms).sort((a, b) => a - b);
     return {
       windowMs: RECENT_WINDOW_MS,
       count: sorted.length,
@@ -4040,7 +4255,8 @@ var DEFAULT_BREAKER_SETTINGS = {
   threshold: 3,
   baseDelayMs: 1000,
   maxDelayMs: 30000,
-  longDelayMs: 300000
+  longDelayMs: 300000,
+  serverStateDelayMs: 120000
 };
 var MS_PER_SECOND = 1000;
 var PERMANENT_CODES = new Set([
@@ -4124,7 +4340,8 @@ class Breaker {
     const { baseDelayMs, maxDelayMs, longDelayMs } = this.settings;
     if (isPermanentFailure(error))
       return longDelayMs;
-    const full = Math.min(maxDelayMs, baseDelayMs * 2 ** (this.count - 1));
+    const cap = PERMANENT_CODES.has(error.code) ? this.settings.serverStateDelayMs ?? maxDelayMs : maxDelayMs;
+    const full = Math.min(cap, baseDelayMs * 2 ** (this.count - 1));
     return Math.round(full * (0.5 + this.random() * 0.5));
   }
 }
@@ -6652,11 +6869,11 @@ class Driver {
     const now = this.now();
     const previous = this.largeWarnings.get(owner);
     if (previous !== undefined && now - previous.warnedAt < LARGE_RESULT_WARN_INTERVAL_MS) {
-      this.largeWarnings = new Map(this.largeWarnings).set(owner, { ...previous, unreported: previous.unreported + 1 });
+      this.largeWarnings.set(owner, { ...previous, unreported: previous.unreported + 1 });
       return;
     }
     const since = previous === undefined || previous.unreported === 0 ? "" : `, ${previous.unreported} more since the last warning`;
-    this.largeWarnings = new Map(this.largeWarnings).set(owner, { warnedAt: now, unreported: 0 });
+    this.largeWarnings.set(owner, { warnedAt: now, unreported: 0 });
     this.deps.logger.warn(`resource ${owner} received ${rows} rows from one query or batch${since}; ` + "paginate large reads (at most one warning a minute per resource, all counted in stats().largeResults)");
   }
 }
@@ -6828,7 +7045,10 @@ function statusLines(driver) {
     stats.statements === null ? "  statements: n/a" : `  statements: ${pairs(scalars(stats.statements))}`
   ];
 }
-function statusCommand(driver, print) {
+function resetOrigin(invoker) {
+  return invoker === null || invoker === "" ? "from the console" : `by resource ${invoker}`;
+}
+function statusCommand(driver, print, invokingResource = () => null) {
   return (source, args) => {
     if (source !== CONSOLE_SOURCE)
       return;
@@ -6840,7 +7060,7 @@ function statusCommand(driver, print) {
     }
     if (sub === "reset") {
       driver.resetPeaks();
-      print("latency peaks and recent window reset");
+      print(`latency peaks and recent window reset (${resetOrigin(invokingResource())})`);
       return;
     }
     print(USAGE);
@@ -6855,6 +7075,6 @@ var driver = new Driver(config, { logger: consoleLogger, resourceDir: GetResourc
 registerExports(fivemExports, driver);
 reportConfig(config, consoleLogger);
 driver.start();
-RegisterCommand(STATUS_COMMAND, statusCommand(driver, (line) => consoleLogger.warn(line)), true);
+RegisterCommand(STATUS_COMMAND, statusCommand(driver, (line) => consoleLogger.warn(line), () => GetInvokingResource()), true);
 on("onResourceStop", onResourceStop(driver, resourceName, () => GetInvokingResource()));
 })();

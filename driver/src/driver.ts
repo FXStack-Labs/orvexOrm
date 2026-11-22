@@ -125,7 +125,8 @@ export class Driver {
   private readonly now: () => number;
   private readonly statementCounters = new StatementCounters();
   private readonly cancelFailures: CancelFailures;
-  private largeWarnings = new Map<string, LargeResultWarnings>();
+  /** Updated in place on the call path, never handed out (same policy as observe.ts). */
+  private readonly largeWarnings = new Map<string, LargeResultWarnings>();
   private server: ServerFacts | null = null;
   private stopped = false;
 
@@ -402,12 +403,12 @@ export class Driver {
     const now = this.now();
     const previous = this.largeWarnings.get(owner);
     if (previous !== undefined && now - previous.warnedAt < LARGE_RESULT_WARN_INTERVAL_MS) {
-      this.largeWarnings = new Map(this.largeWarnings).set(owner, { ...previous, unreported: previous.unreported + 1 });
+      this.largeWarnings.set(owner, { ...previous, unreported: previous.unreported + 1 });
       return;
     }
     const since =
       previous === undefined || previous.unreported === 0 ? "" : `, ${previous.unreported} more since the last warning`;
-    this.largeWarnings = new Map(this.largeWarnings).set(owner, { warnedAt: now, unreported: 0 });
+    this.largeWarnings.set(owner, { warnedAt: now, unreported: 0 });
     this.deps.logger.warn(
       `resource ${owner} received ${rows} rows from one query or batch${since}; ` +
         "paginate large reads (at most one warning a minute per resource, all counted in stats().largeResults)",

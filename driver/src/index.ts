@@ -30,7 +30,11 @@ driver.start();
 // handler itself ignores any source but the console.
 RegisterCommand(
   STATUS_COMMAND,
-  statusCommand(driver, (line) => consoleLogger.warn(line)),
+  statusCommand(
+    driver,
+    (line) => consoleLogger.warn(line),
+    () => GetInvokingResource(),
+  ),
   true,
 );
 

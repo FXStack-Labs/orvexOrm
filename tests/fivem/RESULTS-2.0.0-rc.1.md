@@ -151,6 +151,21 @@ Aucun `SCRIPT ERROR` dans ces trois runs.
 
 Limite : la consigne demandait un nom d'hôte non local. Sans droits `sudo`, impossible d'ajouter un nom dans `/etc/hosts`, et le certificat de test ne nomme que `localhost` et des IP. Le test passe donc par une adresse IP distante. Un vrai nom DNS reste à vérifier avec un certificat qui le porte (checklist manuelle §6.5).
 
+### 4.5 Banc `big(n)` (garde-fou d'A-18, revue G2)
+
+FXServer 38435, MySQL 8.4 local (`127.0.0.1:33084`), ressource `tests/fivem/big-bench` (`orvexbig 1000 5000 10000 10001`) : lecture de `n` lignes étroites (`id`, chaîne de 10 caractères, entier) par `ORM.raw`, avec un thread `Wait(0)` qui mesure le tick le plus long pendant l'appel. Serveur sans joueur : un tick à vide dure environ 52 ms.
+
+| `n` | `maxRows` | Durée de l'appel | Tick le plus long | Mémoire Lua |
+|---|---|---|---|---|
+| 1 000 | 10 000 (défaut) | 29 ms | 54 ms | +0,4 Mo |
+| 5 000 | 10 000 (défaut) | 45 ms | 52 ms | +1,8 Mo |
+| 10 000 | 10 000 (défaut) | 46 à 81 ms | 53 à 80 ms | +3,4 Mo |
+| 10 001 | 10 000 (défaut) | `RESULT_TOO_LARGE` | 52 ms | 0 |
+| 20 000 | 50 000 | 69 ms | 74 ms | +7,0 Mo |
+| 50 000 | 50 000 | 147 ms | 146 ms | +16,8 Mo |
+
+Avec le nouveau défaut, la pire lecture acceptée reste sous un tick et demi. L'ancien défaut laissait passer une lecture qui gelait le serveur près de trois ticks. L'avertissement de 20 000 lignes est bien écrit, avec le nom de la ressource.
+
 ### 4.4 Arrêt
 
 Comme dans les runs précédents, FXServer finit par une erreur de segmentation au `quit`. C'est le défaut connu de l'artefact : il survient après l'arrêt des ressources, et les comptages pris après `quit` montrent toutes les connexions fermées.

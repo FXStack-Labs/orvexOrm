@@ -73,9 +73,9 @@ Options go after `?` in a URL, or as extra keys in the key=value form.
 | `connectTimeout` (ms) or `connect_timeout` (s) | 10,000 ms | Time to open a connection |
 | `acquireTimeout` (ms) | 10,000 | Wait for a free pooled connection, then `POOL_TIMEOUT` |
 | `maxWaiting` | 1,000 | Requests waiting for a connection, then `POOL_BUSY` |
-| `maxRows` | 50,000 | Rows in a result, then `RESULT_TOO_LARGE` |
+| `maxRows` | 10,000 | Rows in a result, then `RESULT_TOO_LARGE` (1 to 10,000,000) |
 | `maxResultBytes` | 128 MiB | Size of a result (1 MiB to 1 GiB) |
-| `timezone` | `local` | Time zone of dates without one: `local`, `utc` or an offset such as `+02:00`. With `utc` or an offset, the driver also sets the session time zone (`SET time_zone` on MySQL and MariaDB, `TimeZone` on PostgreSQL). Keep `local` with models, which read dates back in that time zone |
+| `timezone` | `local` | Time zone of dates without one: `local`, `utc` or an offset such as `+02:00`. With `utc` or an offset, the driver also sets the session time zone (`SET time_zone` on MySQL and MariaDB, `TimeZone` on PostgreSQL). MariaDB accepts an offset from `-12:59` to `+13:00`, MySQL from `-13:59` to `+14:00`; beyond that, opening fails with `CONFIG_INVALID`. Keep `local` with models, which read dates back in that time zone |
 | `allowCleartextPassword` | `false` | Cleartext password, only over verified TLS |
 
 The oxmysql or mysql2 options that no longer have an effect (`multipleStatements`, `charset`, `namedPlaceholders`, `supportBigNumbers`, `dateStrings`, `waitForConnections`...) are ignored with a warning at startup. An unknown option is ignored too, and its text is never copied into the log.
@@ -84,8 +84,12 @@ The oxmysql or mysql2 options that no longer have an effect (`multipleStatements
 `maxResultBytes` applies to each result. In the worst case the driver holds `poolSize × maxResultBytes` in memory. On a machine short of memory, lower one of the two values.
 :::
 
+:::caution[Session time zone and server functions]
+With `timezone=utc` or an offset, the session time zone also applies to `NOW()`, `CURRENT_TIMESTAMP`, `CURDATE()` and `DATETIME` columns with `DEFAULT CURRENT_TIMESTAMP`: on a MySQL or MariaDB server that is not on UTC, they give the UTC time (or the offset's), no longer the server's local time. `DATETIME` rows written before this setting stay in local time: one column can then hold two time zones. If you switch to `timezone=utc` on such a server, check these columns, or keep `local`.
+:::
+
 :::caution[Large results and hitches]
-A result reaches Lua in one block, on the server's main thread. On FXServer, 50,000 narrow rows cost 290 ms and 34 MB more (spike S1 measurement): every player feels it. Paginate reads with `limit` and `offset` (or `paginate`) instead of reading everything at once. Above 10,000 rows in one result or batch, the driver logs a warning naming the resource, at most once a minute per resource. Every large result is counted in `stats().largeResults`, even when the warning is not repeated.
+A result reaches Lua in one block, on the server's main thread. On FXServer, 50,000 narrow rows cost 290 ms and 34 MB more (spike S1 measurement): every player feels it. That is why `maxRows` defaults to 10,000. Paginate reads with `limit` and `offset` (or `paginate`) instead of reading everything at once. If you raise `maxRows`, above 10,000 rows in one result or batch, the driver logs a warning naming the resource, at most once a minute per resource. Every large result is counted in `stats().largeResults`, even when the warning is not repeated.
 :::
 
 ## TLS
@@ -131,7 +135,7 @@ The path is relative to the `orvexorm` resource folder; an absolute path or one 
 `sslmode=require` encrypts without verifying: a server in the middle could read the traffic and downgrade the authentication (md5, or none at all on PostgreSQL). The driver writes a warning to the log. Prefer `verify-ca`.
 
 :::caution[MySQL 8, `caching_sha2_password` and `require`]
-The driver never sends the password over unverified TLS. Yet MySQL 8 asks for that password on the first connection of a `caching_sha2_password` user (the MySQL 8 default) after every server restart or `FLUSH PRIVILEGES`. With `sslmode=require` towards a remote host, the connection then fails with `AUTH_UNSUPPORTED` until another client fills that cache. This refusal depends on the server state: the pool retries with its short delay (30 s at most) and recovers by itself once the cache is filled. The lasting fix: `sslmode=verify-ca` with `sslrootcert`.
+The driver never sends the password over unverified TLS. Yet MySQL 8 asks for that password on the first connection of a `caching_sha2_password` user (the MySQL 8 default) after every server restart or `FLUSH PRIVILEGES`. With `sslmode=require` towards a remote host, the connection then fails with `AUTH_UNSUPPORTED` until another client fills that cache. This refusal depends on the server state: the pool retries with a doubling delay, 2 min at most, and recovers by itself once the cache is filled. The lasting fix: `sslmode=verify-ca` with `sslrootcert`.
 :::
 
 ### Enabling TLS on the server
@@ -245,7 +249,7 @@ Neither SQL nor parameters appear in it.
 
 ### The `orvexorm` console command
 
-From the server console (txAdmin included), `orvexorm status` prints `info()` and `stats()` in a few lines: version, pool state, counters, errors per code, large results per resource and the percentiles of the last minute. Nothing about the host, the user, the password or the database, no SQL and no parameter. `orvexorm reset` clears the `peakMs` values and the recent window, to measure after a spike. The command is restricted, and a player who types it gets nothing.
+From the server console (txAdmin included), `orvexorm status` prints `info()` and `stats()` in a few lines: version, pool state, counters, errors per code, large results per resource and the percentiles of the last minute. Nothing about the host, the user, the password or the database, no SQL and no parameter. `orvexorm reset` clears the `peakMs` values and the recent window, to measure after a spike. The command is restricted, and a player who types it gets nothing. Another server resource can still run it through `ExecuteCommand`, which the driver cannot tell apart from the console: the line `orvexorm reset` writes therefore names the resource that ran it (or says it came from the console), so an unexpected reset shows in the log.
 
 ## Operations and incidents
 
@@ -254,8 +258,9 @@ During an incident, type `orvexorm status` in the console first, then follow the
 ### Every request fails
 
 - `ready false` and an open `breaker`, with `errors` in `CONNECT_FAILED` or `CONNECT_TIMEOUT`: the database is unreachable. Check that it runs and that the firewall lets the traffic through. The pool recovers by itself when it comes back.
+- `CONFIG_INVALID` naming the `timezone` option: the server refuses that offset (range in the message). Pick an accepted offset or `local`, then `restart orvexorm`.
 - `AUTH_FAILED` or `TLS_*`: the password or TLS needs fixing. The pool waits 5 min between two attempts: after the fix, `restart orvexorm` saves the wait.
-- `AUTH_UNSUPPORTED` right after a MySQL restart, with `sslmode=require`: see [TLS](#tls). Recovery is automatic within 30 s after another client's next connection.
+- `AUTH_UNSUPPORTED` right after a MySQL restart, with `sslmode=require`: see [TLS](#tls). Recovery is automatic within 2 min after another client's next connection. Each refused attempt drops the connection in the middle of authentication, and a MySQL server with its host cache on may count it toward `max_connect_errors` (100 by default): if the cache stays empty for hours, the FXServer host ends up blocked, even after recovery, until a `FLUSH HOSTS` (or `TRUNCATE performance_schema.host_cache`). The real fix remains `sslmode=verify-ca` or `verify-full`.
 
 ### Requests wait
 

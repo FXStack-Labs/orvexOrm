@@ -2,7 +2,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { Logger } from "../../../src/fivem/log";
-import { Breaker, isPermanentFailure } from "../../../src/pool/breaker";
+import { Breaker, DEFAULT_BREAKER_SETTINGS, isPermanentFailure } from "../../../src/pool/breaker";
 import { DriverError } from "../../../src/protocol/envelope";
 
 function recordingLogger(): Logger & { lines: string[] } {
@@ -136,12 +136,21 @@ describe("Breaker: a refusal that depends on the server state (A-07)", () => {
     expect(isPermanentFailure(new DriverError("AUTH_UNSUPPORTED", "plugin"))).toBe(true);
   });
 
-  test("it follows the transient backoff, capped at maxDelayMs (30 s), not the long delay", () => {
-    const subject = breaker();
-    const delays = Array.from({ length: 8 }, (_, i) => subject.recordFailure(EMPTY_CACHE, i));
+  test("it follows the doubling backoff, capped at serverStateDelayMs (120 s), not the long delay (G2)", () => {
+    // Each refused attempt drops the connection during authentication, which a server with
+    // its host cache on may count toward max_connect_errors: 30 s would block the host in
+    // about 50 minutes, 120 s keeps it beyond 3 hours while the cache stays empty.
+    const subject = new Breaker({ ...DEFAULT_BREAKER_SETTINGS, random: () => 1 }, recordingLogger());
+    const delays = Array.from({ length: 10 }, (_, i) => subject.recordFailure(EMPTY_CACHE, i));
     expect(subject.permanent).toBe(false);
-    expect(Math.max(...delays)).toBe(30_000);
+    expect(Math.max(...delays)).toBe(120_000);
     expect(subject.state).toBe("open");
+  });
+
+  test("an ordinary transient failure keeps the 30 s cap", () => {
+    const subject = breaker();
+    const delays = Array.from({ length: 10 }, (_, i) => subject.recordFailure(REFUSED, i));
+    expect(Math.max(...delays)).toBe(30_000);
   });
 
   test("while open, the fail-fast error is retryable CONNECT_FAILED naming the last code", () => {

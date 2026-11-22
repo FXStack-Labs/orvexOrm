@@ -8,6 +8,14 @@ version mineure avec des changements cassants, fait exception.
 
 ## [Non publié]
 
+### Changements cassants
+
+- **`maxRows` vaut 10 000 par défaut** (50 000 avant). Un résultat arrive en Lua d'un bloc sur le
+  thread principal : 50 000 lignes y coûtaient 290 ms de saccade (spike S1). Un résultat de plus
+  de 10 000 lignes lève maintenant `RESULT_TOO_LARGE`. Pagine ces lectures, ou relève `maxRows`
+  dans la chaîne de connexion (jusqu'à 10 000 000). L'avertissement au-delà de 10 000 lignes
+  reste actif quand `maxRows` est relevé.
+
 ### Sécurité
 
 - **Cible de `KILL QUERY` lue après authentification.** L'identifiant de connexion du message
@@ -118,7 +126,9 @@ version mineure avec des changements cassants, fait exception.
   d'authentification `caching_sha2_password` sur un TLS non vérifié (cache du serveur vide après
   un redémarrage ou `FLUSH PRIVILEGES`) ouvrait le disjoncteur pour 5 min. Ce refus garde le code
   `AUTH_UNSUPPORTED`, mais il est maintenant rejouable (`retryable = true`) : le pool réessaie
-  avec son délai court (30 s au plus) et repart seul dès qu'un autre client a rempli le cache.
+  avec un délai qui double, plafonné à 2 min (et non 30 s comme une panne réseau : chaque refus
+  coupe la connexion en pleine authentification, ce qu'un MySQL au cache d'hôtes actif peut
+  compter dans `max_connect_errors`), et repart seul dès qu'un autre client a rempli le cache.
   Pendant l'attente, l'erreur rapide du disjoncteur est `CONNECT_FAILED` rejouable, comme pour
   une panne réseau. Le mot de passe n'est toujours jamais envoyé sur un TLS non vérifié (ADR 0003).
 - **`timezone=utc` sur MySQL et MariaDB.** Le pilote relisait les `TIMESTAMP` en UTC sans régler
@@ -126,10 +136,23 @@ version mineure avec des changements cassants, fait exception.
   décalées. Avec `timezone=utc` ou un décalage (`+02:00`), chaque connexion envoie maintenant
   `SET time_zone` à son ouverture, comme le pilote envoie déjà `TimeZone` à PostgreSQL. Avec
   `local` (le défaut), rien ne change (ADR 0007).
+  - Ce réglage vaut aussi pour les fonctions du serveur : `NOW()`, `CURRENT_TIMESTAMP`,
+    `CURDATE()` et les colonnes `DATETIME` en `DEFAULT CURRENT_TIMESTAMP` donnent désormais
+    l'heure UTC (ou celle du décalage), et non plus l'heure locale du serveur.
+  - **Migration** : si tu utilises `timezone=utc` sur un serveur MySQL ou MariaDB qui n'est pas en
+    UTC, les lignes `DATETIME` écrites avant la mise à jour restent en heure locale. Vérifie ces
+    colonnes : une même colonne peut mêler les deux fuseaux. Avec `local`, rien à faire.
+  - Un décalage que le serveur refuse (MariaDB n'accepte que `-12:59..+13:00`, MySQL
+    `-13:59..+14:00` : `+14:00` sur MariaDB, par exemple) faisait échouer chaque ouverture de
+    connexion, et le pool réessayait sans fin. L'ouverture échoue maintenant en `CONFIG_INVALID`,
+    avec la plage acceptée dans le message, et `ORM.ready` s'arrête tout de suite.
 - **Verrous de session cachés par un commentaire ou des guillemets.** `GET_LOCK/**/(`,
   `"pg_advisory_lock"(1)` ou `pg_advisory_lock /* x */ (1)` échappaient à la garde : la connexion
   revenait au pool avec le verrou. Ces formes ferment maintenant la connexion après usage, comme
-  la forme simple (ADR 0006).
+  la forme simple (ADR 0006). La garde lit aussi le code sans ses chaînes ni ses commentaires :
+  une ouverture de commentaire dans une chaîne (`SELECT '/*', pg_advisory_lock/**/(1)`), les
+  commentaires imbriqués de PostgreSQL, les commentaires exécutables de MySQL et MariaDB
+  (`/*!GET_LOCK*/('l', 0)`) et les identifiants `U&"…"` ne cachent plus un verrou.
 - **Octets en trop dans une ligne PostgreSQL.** Une ligne `DataRow` suivie d'octets en trop était
   acceptée ; elle donne maintenant `PROTOCOL_ERROR`, comme sur MySQL.
 - **Gros résultats : avertissement répété.** L'avertissement au-delà de 10 000 lignes n'était
@@ -140,15 +163,16 @@ version mineure avec des changements cassants, fait exception.
 
 - **`stats().largeResults`** : nombre de résultats (ou de lots) de plus de 10 000 lignes, par
   ressource, et leur total dans `counters.largeResults`. Le guide de connexion donne le coût
-  mesuré d'un gros résultat sur FXServer et conseille la pagination. `maxRows` garde sa valeur
-  par défaut (50 000).
+  mesuré d'un gros résultat sur FXServer et conseille la pagination.
 - **Latence récente dans `stats()`** : chaque type d'appel de `latency` ajoute `peakMs` (l'appel
   le plus lent depuis le démarrage ou la dernière remise à zéro) et `recent` (`p50Ms`, `p95Ms`,
   `p99Ms`, `maxMs` et `count` sur la dernière minute). `count`, `totalMs` et `maxMs` ne changent
   pas.
 - **Commande console `orvexorm`** : `orvexorm status` affiche `info()` et `stats()` sans hôte,
   identifiants, SQL ni paramètre ; `orvexorm reset` remet à zéro les pics et la fenêtre récente.
-  Commande restreinte, réservée à la console du serveur. Le guide de connexion ajoute une
+  Commande restreinte, réservée à la console du serveur. Une autre ressource peut la lancer par
+  `ExecuteCommand` sans que le pilote la distingue de la console : `orvexorm reset` écrit donc le
+  nom de la ressource qui l'a lancée. Le guide de connexion ajoute une
   procédure d'incident (symptôme, lecture de `orvexorm status`, action).
 - **Budget mémoire du cache** : chaque cache est aussi borné en taille, 64 Mio par défaut
   (option `maxBytes` d'`OrvexCache.new`), estimés à partir des lignes. Au-delà, les entrées les

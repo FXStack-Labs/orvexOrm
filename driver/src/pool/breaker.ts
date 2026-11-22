@@ -1,10 +1,13 @@
 // driver/src/pool/breaker.ts
 // Circuit breaker of the pool (plan §3.5): after `threshold` consecutive failed connection
 // attempts, or at once for a failure that retrying cannot fix (credentials, TLS,
-// configuration), requests fail fast until the next attempt is due. A failure of those codes
-// marked retryable (it depends on the server state) counts as transient. The delay doubles with
-// each failure, with jitter; permanent failures wait longDelayMs so the server's
-// max_connect_errors is never reached. One log line per change of state.
+// configuration), requests fail fast until the next attempt is due. The delay doubles with
+// each failure, with jitter, up to maxDelayMs; permanent failures wait longDelayMs. A failure
+// of those codes marked retryable (it depends on the server state: caching_sha2_password full
+// authentication refused while the server cache is empty, A-07) doubles too, but up to
+// serverStateDelayMs: each such attempt drops the connection during authentication, which a
+// MySQL server with its host cache on may count toward max_connect_errors (G2 review), so it
+// retries less often than an unreachable server. One log line per change of state.
 
 import type { Logger } from "../fivem/log";
 import { DriverError, type ErrorCode } from "../protocol/envelope";
@@ -14,6 +17,8 @@ export type BreakerSettings = {
   readonly baseDelayMs: number;
   readonly maxDelayMs: number;
   readonly longDelayMs: number;
+  /** Cap of a retryable failure of a permanent code; maxDelayMs when absent. */
+  readonly serverStateDelayMs?: number;
   /** Uniform in [0, 1); Math.random by default. */
   readonly random?: () => number;
 };
@@ -23,6 +28,7 @@ export const DEFAULT_BREAKER_SETTINGS: BreakerSettings = {
   baseDelayMs: 1000,
   maxDelayMs: 30_000,
   longDelayMs: 300_000,
+  serverStateDelayMs: 120_000,
 };
 
 export type BreakerState = "closed" | "open";
@@ -142,7 +148,8 @@ export class Breaker {
   private delayFor(error: DriverError): number {
     const { baseDelayMs, maxDelayMs, longDelayMs } = this.settings;
     if (isPermanentFailure(error)) return longDelayMs;
-    const full = Math.min(maxDelayMs, baseDelayMs * 2 ** (this.count - 1));
+    const cap = PERMANENT_CODES.has(error.code) ? (this.settings.serverStateDelayMs ?? maxDelayMs) : maxDelayMs;
+    const full = Math.min(cap, baseDelayMs * 2 ** (this.count - 1));
     return Math.round(full * (0.5 + this.random() * 0.5));
   }
 }

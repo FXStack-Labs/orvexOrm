@@ -12,6 +12,7 @@
 
 import { DriverError } from "./protocol/envelope";
 import { blockCommentEnd } from "./protocol/placeholders";
+import { codeReadings, EXECUTABLE_COMMENT } from "./statement-code";
 
 const WORD_CHAR = /[A-Za-z0-9_$]/;
 
@@ -51,8 +52,6 @@ const TEMPORARY_TABLE = /^create\s+(?:or\s+replace\s+)?(?:(?:global|local)\s+)?t
 const NAMED_LOCK = /\b(?:get_lock|pg_(?:try_)?advisory_lock(?:_shared)?|set_config)\s*\(/i;
 /** SELECT … INTO TEMP t creates a session temporary table (PostgreSQL). */
 const SELECT_INTO_TEMPORARY = /\binto\s+(?:(?:local|global)\s+)?temp(?:orary)?\b/i;
-/** /*! or /*M! with an optional version: MySQL and MariaDB run the content. */
-const EXECUTABLE_COMMENT = /^\/\*M?!\d*/;
 /** PREPARE TRANSACTION (two-phase commit) hands the transaction to the server. */
 const PREPARE_TRANSACTION = /^prepare\s+transaction\b/i;
 /** FLUSH TABLES … WITH READ LOCK / FOR EXPORT keep a lock on the connection after it. */
@@ -146,16 +145,19 @@ const LINE_COMMENT = /(?:--|#)[^\r\n]*/g;
 const IDENTIFIER_QUOTE = /["`]/g;
 
 /**
- * The text the function-call patterns read (A-15): as written, then without block comments
- * (GET_LOCK followed by an empty comment), without identifier quotes ("pg_advisory_lock"(1)) and without line
- * comments. Each step only adds a reading, so a comment marker inside a string literal
- * cannot hide a call that an earlier reading still sees. A false positive only drops the
+ * The text the function-call patterns read (A-15 and its G2 review). The quick readings work
+ * on the raw text: as written, then without block comments (GET_LOCK followed by an empty
+ * comment), without identifier quotes ("pg_advisory_lock"(1)) and without line comments. They
+ * miss a comment opener inside a string literal ('/*' swallows the name up to the next close),
+ * PostgreSQL nested comments, executable comments (/*!GET_LOCK*\/) and U&"…" names: the
+ * code readings (statement-code.ts) cover those by lexing literals and comments the way each
+ * server does. Each reading only adds true answers; a false positive only drops the
  * connection after use.
  */
 function lockReadings(sql: string): string[] {
   const withoutBlocks = sql.replace(BLOCK_COMMENT, " ");
   const unquoted = withoutBlocks.replace(IDENTIFIER_QUOTE, "");
-  return [sql, withoutBlocks, unquoted, unquoted.replace(LINE_COMMENT, " ")];
+  return [sql, withoutBlocks, unquoted, unquoted.replace(LINE_COMMENT, " "), ...codeReadings(sql)];
 }
 
 /** True when the statement leaves state on the session: the connection must not be reused. */

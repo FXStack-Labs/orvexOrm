@@ -41,7 +41,7 @@ export const DEFAULT_OPTIONS: DriverOptions = {
   connectTimeoutMs: 10_000,
   acquireTimeoutMs: 10_000,
   maxWaiting: 1000,
-  maxRows: 50_000,
+  maxRows: 10_000,
   maxResultBytes: 128 * MIB,
   timezone: "local",
   allowCleartextPassword: false,

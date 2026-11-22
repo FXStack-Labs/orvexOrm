@@ -73,9 +73,9 @@ Les options se placent après `?` dans une URL, ou comme des clés de plus dans 
 | `connectTimeout` (ms) ou `connect_timeout` (s) | 10 000 ms | Délai d'ouverture d'une connexion |
 | `acquireTimeout` (ms) | 10 000 | Attente d'une connexion libre du pool, au-delà `POOL_TIMEOUT` |
 | `maxWaiting` | 1 000 | Requêtes en attente d'une connexion, au-delà `POOL_BUSY` |
-| `maxRows` | 50 000 | Lignes d'un résultat, au-delà `RESULT_TOO_LARGE` |
+| `maxRows` | 10 000 | Lignes d'un résultat, au-delà `RESULT_TOO_LARGE` (1 à 10 000 000) |
 | `maxResultBytes` | 128 Mio | Taille d'un résultat (1 Mio à 1 Gio) |
-| `timezone` | `local` | Fuseau des dates sans fuseau : `local`, `utc` ou un décalage comme `+02:00`. Avec `utc` ou un décalage, le pilote règle aussi le fuseau de la session (`SET time_zone` sur MySQL et MariaDB, `TimeZone` sur PostgreSQL). Garde `local` avec les modèles, qui relisent les dates dans ce fuseau |
+| `timezone` | `local` | Fuseau des dates sans fuseau : `local`, `utc` ou un décalage comme `+02:00`. Avec `utc` ou un décalage, le pilote règle aussi le fuseau de la session (`SET time_zone` sur MySQL et MariaDB, `TimeZone` sur PostgreSQL). MariaDB accepte un décalage de `-12:59` à `+13:00`, MySQL de `-13:59` à `+14:00` ; au-delà, l'ouverture échoue en `CONFIG_INVALID`. Garde `local` avec les modèles, qui relisent les dates dans ce fuseau |
 | `allowCleartextPassword` | `false` | Mot de passe en clair, seulement sur un TLS vérifié |
 
 Les options d'oxmysql ou de mysql2 qui n'ont plus d'effet (`multipleStatements`, `charset`, `namedPlaceholders`, `supportBigNumbers`, `dateStrings`, `waitForConnections`...) sont ignorées avec un avertissement au démarrage. Une option inconnue l'est aussi, sans que son texte soit recopié dans le journal.
@@ -84,8 +84,12 @@ Les options d'oxmysql ou de mysql2 qui n'ont plus d'effet (`multipleStatements`,
 `maxResultBytes` vaut pour chaque résultat. Dans le pire cas, le pilote garde en mémoire `poolSize × maxResultBytes`. Sur une machine juste en mémoire, baisse l'une des deux valeurs.
 :::
 
+:::caution[Fuseau de session et fonctions du serveur]
+Avec `timezone=utc` ou un décalage, le fuseau de la session vaut aussi pour `NOW()`, `CURRENT_TIMESTAMP`, `CURDATE()` et les colonnes `DATETIME` en `DEFAULT CURRENT_TIMESTAMP` : sur un serveur MySQL ou MariaDB qui n'est pas en UTC, elles donnent l'heure UTC (ou celle du décalage), et non plus l'heure locale du serveur. Les lignes `DATETIME` écrites avant ce réglage restent en heure locale : une même colonne peut alors mêler deux fuseaux. Si tu passes à `timezone=utc` sur un tel serveur, vérifie ces colonnes, ou garde `local`.
+:::
+
 :::caution[Gros résultats et saccades]
-Un résultat arrive en Lua d'un seul bloc, sur le thread principal du serveur. Sur FXServer, 50 000 lignes étroites ont coûté 290 ms et 34 Mo de plus (mesure du spike S1) : tous les joueurs le ressentent. Pagine les lectures avec `limit` et `offset` (ou `paginate`) au lieu de tout lire d'un coup. Au-delà de 10 000 lignes dans un résultat ou un lot, le pilote écrit un avertissement qui nomme la ressource, au plus une fois par minute et par ressource. Chaque gros résultat est compté dans `stats().largeResults`, même quand l'avertissement n'est pas répété.
+Un résultat arrive en Lua d'un seul bloc, sur le thread principal du serveur. Sur FXServer, 50 000 lignes étroites ont coûté 290 ms et 34 Mo de plus (mesure du spike S1) : tous les joueurs le ressentent. C'est pourquoi `maxRows` vaut 10 000 par défaut. Pagine les lectures avec `limit` et `offset` (ou `paginate`) au lieu de tout lire d'un coup. Si tu relèves `maxRows`, au-delà de 10 000 lignes dans un résultat ou un lot, le pilote écrit un avertissement qui nomme la ressource, au plus une fois par minute et par ressource. Chaque gros résultat est compté dans `stats().largeResults`, même quand l'avertissement n'est pas répété.
 :::
 
 ## TLS
@@ -131,7 +135,7 @@ Le chemin est relatif au dossier de la ressource `orvexorm` ; un chemin absolu o
 `sslmode=require` chiffre sans vérifier : un serveur intercalé pourrait lire le trafic et faire baisser l'authentification (md5, voire aucune sur PostgreSQL). Le pilote l'écrit en avertissement dans le journal. Préfère `verify-ca`.
 
 :::caution[MySQL 8, `caching_sha2_password` et `require`]
-Le pilote n'envoie jamais le mot de passe sur un TLS non vérifié. Or MySQL 8 demande ce mot de passe à la première connexion d'un utilisateur `caching_sha2_password` (le défaut de MySQL 8) après chaque redémarrage du serveur ou `FLUSH PRIVILEGES`. Avec `sslmode=require` vers un hôte distant, la connexion échoue alors en `AUTH_UNSUPPORTED` jusqu'à ce qu'un autre client remplisse ce cache. Ce refus dépend de l'état du serveur : le pool réessaie avec son délai court (30 s au plus) et repart seul dès que le cache est rempli. La correction durable : `sslmode=verify-ca` avec `sslrootcert`.
+Le pilote n'envoie jamais le mot de passe sur un TLS non vérifié. Or MySQL 8 demande ce mot de passe à la première connexion d'un utilisateur `caching_sha2_password` (le défaut de MySQL 8) après chaque redémarrage du serveur ou `FLUSH PRIVILEGES`. Avec `sslmode=require` vers un hôte distant, la connexion échoue alors en `AUTH_UNSUPPORTED` jusqu'à ce qu'un autre client remplisse ce cache. Ce refus dépend de l'état du serveur : le pool réessaie avec un délai qui double, 2 min au plus et repart seul dès que le cache est rempli. La correction durable : `sslmode=verify-ca` avec `sslrootcert`.
 :::
 
 ### Activer TLS sur le serveur
@@ -245,7 +249,7 @@ Ni le SQL ni les paramètres n'y figurent.
 
 ### La commande console `orvexorm`
 
-Depuis la console du serveur (txAdmin compris), `orvexorm status` affiche `info()` et `stats()` en quelques lignes : version, état du pool, compteurs, erreurs par code, gros résultats par ressource et percentiles de la dernière minute. Rien sur l'hôte, l'utilisateur, le mot de passe ou la base, ni SQL ni paramètre. `orvexorm reset` remet à zéro les `peakMs` et la fenêtre récente, pour mesurer après un pic. La commande est restreinte, et un joueur qui la tape ne reçoit rien.
+Depuis la console du serveur (txAdmin compris), `orvexorm status` affiche `info()` et `stats()` en quelques lignes : version, état du pool, compteurs, erreurs par code, gros résultats par ressource et percentiles de la dernière minute. Rien sur l'hôte, l'utilisateur, le mot de passe ou la base, ni SQL ni paramètre. `orvexorm reset` remet à zéro les `peakMs` et la fenêtre récente, pour mesurer après un pic. La commande est restreinte, et un joueur qui la tape ne reçoit rien. Une autre ressource du serveur peut en revanche la lancer par `ExecuteCommand`, que le pilote ne distingue pas de la console : la ligne écrite par `orvexorm reset` nomme donc la ressource qui l'a lancée (ou indique la console), pour qu'une remise à zéro inattendue se voie dans le journal.
 
 ## Exploitation et incident
 
@@ -254,8 +258,9 @@ Pendant un incident, tape d'abord `orvexorm status` dans la console, puis suis l
 ### Toutes les requêtes échouent
 
 - `ready false` et `breaker` ouvert, avec `errors` en `CONNECT_FAILED` ou `CONNECT_TIMEOUT` : la base est injoignable. Vérifie qu'elle tourne et que le pare-feu laisse passer. Le pool repart seul quand elle revient.
+- `CONFIG_INVALID` qui cite l'option `timezone` : le serveur refuse ce décalage (plage dans le message). Choisis un décalage accepté ou `local`, puis `restart orvexorm`.
 - `AUTH_FAILED` ou `TLS_*` : le mot de passe ou TLS est à corriger. Le pool attend 5 min entre deux tentatives : après la correction, `restart orvexorm` évite d'attendre.
-- `AUTH_UNSUPPORTED` juste après un redémarrage de MySQL, avec `sslmode=require` : voir [TLS](#tls). La reprise est automatique en 30 s au plus après la prochaine connexion d'un autre client.
+- `AUTH_UNSUPPORTED` juste après un redémarrage de MySQL, avec `sslmode=require` : voir [TLS](#tls). La reprise est automatique en 2 min au plus après la prochaine connexion d'un autre client. Chaque tentative refusée coupe la connexion en pleine authentification, et un MySQL dont le cache d'hôtes est actif peut la compter dans `max_connect_errors` (100 par défaut) : si le cache reste vide plusieurs heures, l'hôte de FXServer finit bloqué, même après la reprise, jusqu'à un `FLUSH HOSTS` (ou `TRUNCATE performance_schema.host_cache`). La vraie correction reste `sslmode=verify-ca` ou `verify-full`.
 
 ### Les requêtes attendent
 

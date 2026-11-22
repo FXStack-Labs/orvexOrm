@@ -240,13 +240,55 @@ export function sessionTimeZone(timezone: Timezone): string | null {
   return zone;
 }
 
+/** ER_UNKNOWN_TIME_ZONE: the server refuses the offset. */
+const UNKNOWN_TIME_ZONE = 1298;
+/** Offsets each flavor accepts for time_zone (MySQL 8.0.19 and later; MariaDB 10.4 and later). */
+const ACCEPTED_OFFSETS: Readonly<Record<Flavor, string>> = {
+  mysql: "-13:59..+14:00",
+  mariadb: "-12:59..+13:00",
+};
+
+/**
+ * The offset the server refused, as a configuration error: CONFIG_INVALID is permanent for the
+ * breaker, so the pool stops at once with the reason instead of retrying a SET that cannot
+ * succeed (G2 review of A-14).
+ */
+export function refusedTimeZone(error: DriverError, flavor: Flavor): DriverError {
+  return new DriverError(
+    "CONFIG_INVALID",
+    `the database server refuses the timezone option of the connection string: ${flavor === "mariadb" ? "MariaDB" : "MySQL"} ` +
+      `accepts an offset in ${ACCEPTED_OFFSETS[flavor]}; use timezone=local or an accepted offset`,
+    {
+      dbCode: UNKNOWN_TIME_ZONE,
+      retryable: false,
+      ...(error.details.sqlState === undefined ? {} : { sqlState: error.details.sqlState }),
+    },
+  );
+}
+
+/**
+ * The zone goes in as a literal, not a bound param: the value is checked against a fixed
+ * pattern first (sessionTimeZone), and the text protocol keeps it out of the statement cache
+ * (ADR 0007, exception to the bound-param rule).
+ */
+async function setSessionTimeZone(connection: MysqlConnection, zone: string): Promise<void> {
+  try {
+    await connection.query(`SET time_zone = '${zone}'`);
+  } catch (error) {
+    if (error instanceof DriverError && error.details.dbCode === UNKNOWN_TIME_ZONE) {
+      throw refusedTimeZone(error, connection.flavor);
+    }
+    throw error;
+  }
+}
+
 async function setupSessionOrClose(connection: MysqlConnection, params: MysqlConnectParams): Promise<void> {
   try {
     // Over TLS the greeting (flavor included) is unauthenticated; in clear text an on-path
     // attacker controls everything anyway, so only MariaDB's 64-bit ids need the read there.
     if (connection.tls || connection.flavor === "mariadb") await connection.readThreadId();
     const zone = sessionTimeZone(params.results?.timezone ?? "local");
-    if (zone !== null) await connection.query(`SET time_zone = '${zone}'`);
+    if (zone !== null) await setSessionTimeZone(connection, zone);
   } catch (error) {
     connection.destroy();
     throw error;

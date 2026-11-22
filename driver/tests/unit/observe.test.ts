@@ -3,7 +3,7 @@
 // waiting for a lease never shows up as query time; commit and rollback are not timed.
 
 import { describe, expect, test } from "bun:test";
-import { Observer } from "../../src/observe";
+import { Observer, SampleRing } from "../../src/observe";
 import { DriverError } from "../../src/protocol/envelope";
 
 /** Clock that `run` advances by `ms` before answering. */
@@ -92,5 +92,25 @@ describe("Observer latency", () => {
     for (const kind of ["queries", "batches", "pings", "sessions"] as const) {
       expect(latency[kind]).toMatchObject({ count: 0, totalMs: 0, maxMs: 0, peakMs: 0 });
     }
+  });
+});
+
+describe("SampleRing (G2 review)", () => {
+  test("keeps the latest `capacity` samples, overwriting the oldest in place", () => {
+    const ring = new SampleRing(3);
+    for (let ms = 1; ms <= 5; ms += 1) ring.push({ at: ms, ms });
+    expect(
+      ring
+        .values()
+        .map((sample) => sample.ms)
+        .sort(),
+    ).toEqual([3, 4, 5]);
+  });
+
+  test("values() is a copy: changing it does not touch the ring", () => {
+    const ring = new SampleRing(2);
+    ring.push({ at: 0, ms: 1 });
+    ring.values().pop();
+    expect(ring.values()).toHaveLength(1);
   });
 });

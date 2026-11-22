@@ -188,3 +188,33 @@ describe("named locks hidden by comments or quoted names (A-15)", () => {
     },
   );
 });
+
+describe("named locks hidden by literals, executable comments or escaped names (G2)", () => {
+  test.each([
+    // A block-comment opener inside a string literal must not swallow the call.
+    "SELECT '/*', pg_advisory_lock/**/(1)",
+    "SELECT '/*' AS a, GET_LOCK/**/('x', 1)",
+    "SELECT \"/*\" AS a, GET_LOCK/**/('x', 1)",
+    "SELECT E'\\'/*', pg_advisory_lock/**/(1)",
+    "SELECT $$/*$$, pg_advisory_lock/**/(1)",
+    "SELECT $t$ /* $t$, pg_advisory_lock/**/(1)",
+    // PostgreSQL nests block comments.
+    "SELECT pg_advisory_lock/* /* */ */(1)",
+    // MySQL and MariaDB run the content of an executable comment.
+    "SELECT /*!GET_LOCK*/('l', 0)",
+    "SELECT /*M!GET_LOCK*/('l', 0)",
+    "SELECT /*!50700GET_LOCK*/('l', 0)",
+    "SELECT /*!pg_advisory_lock*/(1)",
+    // PostgreSQL Unicode-escaped identifiers.
+    'SELECT U&"pg_\\0061dvisory_lock"(42)',
+    'SELECT u&"pg_advisory\\005flock"(1)',
+    'SELECT U&"pg_\\+000061dvisory_lock"(1)',
+    "SELECT U&\"pg_!0061dvisory_lock\" UESCAPE '!'(1)",
+  ])("%p changes the session", (sql) => {
+    expect(altersSession(sql)).toBe(true);
+  });
+
+  test.each(['SELECT U&"d\\0061ta" FROM t', "SELECT 1--1, 2"])("%p does not", (sql) => {
+    expect(altersSession(sql)).toBe(false);
+  });
+});

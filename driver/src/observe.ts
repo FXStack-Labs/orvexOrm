@@ -3,6 +3,9 @@
 // above the large-result threshold by resource, and the time the calls took per kind (pool
 // wait included): totals since the start, plus percentiles over the last minute and a peak
 // the console command can reset (A-19). Never any SQL text, param or server message.
+// Mutation policy: this runs on every call, so the per-call state (the counter maps and the
+// sample rings) is updated in place, O(1), and never leaves the class: every reader gets a
+// fresh copy (counters(), errorsByCode(), latency()...). driver.ts follows the same rule.
 
 import { DriverError, type ErrorCode } from "./protocol/envelope";
 
@@ -53,7 +56,7 @@ const RECENT_SAMPLES = 4096;
 const CALL_KINDS: readonly CallKind[] = ["queries", "batches", "pings", "sessions"];
 
 type Totals = { readonly count: number; readonly totalMs: number; readonly maxMs: number; readonly peakMs: number };
-type Sample = { readonly at: number; readonly ms: number };
+export type Sample = { readonly at: number; readonly ms: number };
 
 const NO_CALL: Totals = { count: 0, totalMs: 0, maxMs: 0, peakMs: 0 };
 
@@ -64,8 +67,32 @@ function percentile(sorted: readonly number[], rank: number): number {
   return Math.round(sorted[index] as number);
 }
 
-function emptySamples(): Record<CallKind, Sample[]> {
-  return { queries: [], batches: [], pings: [], sessions: [] };
+/** The latest `capacity` samples: a fixed array and a write index, O(1) per sample. */
+export class SampleRing {
+  private readonly slots: Sample[] = [];
+  private next = 0;
+
+  constructor(private readonly capacity: number) {}
+
+  push(sample: Sample): void {
+    if (this.slots.length < this.capacity) this.slots.push(sample);
+    else this.slots[this.next] = sample;
+    this.next = (this.next + 1) % this.capacity;
+  }
+
+  /** A copy of the samples, in no particular order. */
+  values(): Sample[] {
+    return [...this.slots];
+  }
+}
+
+function emptySamples(): Record<CallKind, SampleRing> {
+  return {
+    queries: new SampleRing(RECENT_SAMPLES),
+    batches: new SampleRing(RECENT_SAMPLES),
+    pings: new SampleRing(RECENT_SAMPLES),
+    sessions: new SampleRing(RECENT_SAMPLES),
+  };
 }
 
 export class Observer {
@@ -79,7 +106,7 @@ export class Observer {
     pings: NO_CALL,
     sessions: NO_CALL,
   };
-  /** Ring buffers of the latest durations, oldest first. */
+  /** Ring buffers of the latest durations. */
   private samples = emptySamples();
 
   constructor(private readonly now: () => number = () => performance.now()) {}
@@ -110,14 +137,13 @@ export class Observer {
       peakMs: Math.max(peakMs, elapsedMs),
     };
     this.timing = { ...this.timing, [kind]: updated };
-    const kept = this.samples[kind];
-    if (kept.length >= RECENT_SAMPLES) kept.shift();
-    kept.push({ at: this.now(), ms: elapsedMs });
+    this.samples[kind].push({ at: this.now(), ms: elapsedMs });
   }
 
   private recent(kind: CallKind): RecentLatency {
     const since = this.now() - RECENT_WINDOW_MS;
     const sorted = this.samples[kind]
+      .values()
       .filter((sample) => sample.at >= since)
       .map((sample) => sample.ms)
       .sort((a, b) => a - b);

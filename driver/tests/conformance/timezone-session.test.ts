@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { MysqlConnection } from "../../src/mysql/connection";
 import { DOCKER_DIR, type Server } from "../integration/servers";
-import { assertServersUp, type Oracle, openDriver, openOracle, SERVERS, setup } from "./support";
+import { assertServersUp, errorOf, type Oracle, openDriver, openOracle, SERVERS, setup } from "./support";
 
 beforeAll(assertServersUp);
 
@@ -86,5 +86,30 @@ describe.each(SERVERS)("$service, server time_zone -05:00", (server) => {
 
   test("timezone=local: the session keeps the server time_zone (oxmysql behaviour)", async () => {
     expect(await sessionZone(opened[2] as MysqlConnection)).toBe(SERVER_TIME_ZONE);
+  });
+});
+
+// G2 review of A-14: MariaDB accepts -12:59..+13:00 and MySQL 8.0.19+ -13:59..+14:00. An
+// offset the server refuses (ER 1298) must stop the pool with CONFIG_INVALID, which the
+// breaker treats as permanent, instead of failing every opening as a retryable DB_ERROR.
+describe.each(SERVERS)("$service, an offset the server refuses", (server) => {
+  const refused = server.flavor === "mariadb" ? ["+14:00", "+13:45", "-13:00"] : ["-14:00", "+14:30"];
+  const accepted = server.flavor === "mariadb" ? ["+13:00", "-12:59"] : ["+14:00", "-13:59"];
+
+  test.each(refused)("timezone=%s: CONFIG_INVALID naming the option and the range", async (zone) => {
+    const error = await errorOf(openDriver(server, `timezone=${encodeURIComponent(zone)}`));
+    expect(error.code).toBe("CONFIG_INVALID");
+    expect(error.message).toContain("timezone");
+    expect(error.message).toContain(server.flavor === "mariadb" ? "-12:59..+13:00" : "-13:59..+14:00");
+    expect(error.details.dbCode).toBe(1298);
+  });
+
+  test.each(accepted)("timezone=%s opens", async (zone) => {
+    const connection = await openDriver(server, `timezone=${encodeURIComponent(zone)}`);
+    try {
+      expect((await connection.query("SELECT @@session.time_zone AS tz")).rows[0]?.tz).toBe(zone);
+    } finally {
+      connection.close();
+    }
   });
 });

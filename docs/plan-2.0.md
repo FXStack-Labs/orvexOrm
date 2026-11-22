@@ -257,7 +257,7 @@ Décodage directement en valeurs transportables (pas de passe `toWire` sur le ch
 
 ### 3.7 Limites mémoire et event loop
 
-- `maxRows` (50 000 par défaut, `RESULT_TOO_LARGE` au-delà) et `maxResultBytes`, avertissement au-delà de 10 000 lignes. Dès J4.
+- `maxRows` (10 000 par défaut depuis la revue G2 d'ARGUS A-18, 50 000 avant ; `RESULT_TOO_LARGE` au-delà) et `maxResultBytes`, avertissement au-delà de 10 000 lignes. Dès J4.
 - Cible : lag de l'event loop p99 < 5 ms et max < 50 ms sous charge, mesuré aussi **pendant la résolution** (encodage msgpack) des gros résultats.
 
 ---
@@ -660,7 +660,7 @@ Retenues par défaut (proposition du plan, modifiables avant le jalon indiqué) 
 
 8. **API interactive** : `ORM.interactive(fn, opts)`, retour `(ok, valueOrCause)` (avant J10).
 9. **Égalité insensible à la casse sur PG** : colonnes déclarées `string` uniquement, avec index `LOWER` généré (avant J7).
-10. **Valeurs par défaut** : `poolSize` 10, `maxRows` 50 000, 2 sessions interactives par ressource, `orvex_boot_wait_ms` 60 s (avant J4).
+10. **Valeurs par défaut** : `poolSize` 10, `maxRows` 10 000 (50 000 avant la revue G2 d'A-18), 2 sessions interactives par ressource, `orvex_boot_wait_ms` 60 s (avant J4).
 11. **FXServer en CI** : pas de clé de licence en secret ; checklist manuelle `tests/fivem/CHECKLIST.md` à chaque RC (avant J12).
 
 Hypothèses techniques levées par les spikes (pas des décisions) : forme msgpack des tables à trous et des int64 (S1) ; `GetInvokingResource()` depuis `orvexorm` (S1) ; arrêt des dépendantes au `stop orvexorm` (S1) ; DECIMAL en chaîne chez mysql2 (J3) ; errnos MariaDB 4025 et MySQL 3572 (J3) ; `VALUES()` toujours accepté par MySQL 8.4/9.x dans `ON DUPLICATE KEY UPDATE` (J7) ; enchaînement PREPARE/EXECUTE MariaDB (J12) ; reproductibilité de `bun build` (J0).

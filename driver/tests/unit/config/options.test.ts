@@ -34,7 +34,7 @@ describe("resolveOptions: defaults", () => {
     expect(options).toEqual(DEFAULT_OPTIONS);
     expect(options).toMatchObject({
       poolSize: 10,
-      maxRows: 50_000,
+      maxRows: 10_000,
       timezone: "local",
       allowCleartextPassword: false,
       sslmode: undefined,

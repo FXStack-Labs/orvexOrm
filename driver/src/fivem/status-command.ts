@@ -3,7 +3,9 @@
 // lines for an incident (txAdmin console included), `orvexorm reset` clears the latency
 // peaks and the recent window. Server console only (source 0). It prints what info() and
 // stats() expose and nothing else: never the host, the user, the password, the database,
-// any SQL text or param.
+// any SQL text or param. ExecuteCommand from another server resource also runs with source 0,
+// so the console cannot be told apart from it: `reset` names the invoking resource in its
+// line, so a reset the operator did not make shows in the log (G2 review).
 
 import type { Driver } from "../driver";
 import type { Latency } from "../observe";
@@ -57,7 +59,16 @@ function statusLines(driver: Driver): string[] {
   ];
 }
 
-export function statusCommand(driver: Driver, print: (line: string) => void): CommandHandler {
+/** "by resource x" or "from the console". */
+function resetOrigin(invoker: string | null): string {
+  return invoker === null || invoker === "" ? "from the console" : `by resource ${invoker}`;
+}
+
+export function statusCommand(
+  driver: Driver,
+  print: (line: string) => void,
+  invokingResource: () => string | null = () => null,
+): CommandHandler {
   return (source, args) => {
     if (source !== CONSOLE_SOURCE) return;
     const sub = args[0] ?? "status";
@@ -67,7 +78,7 @@ export function statusCommand(driver: Driver, print: (line: string) => void): Co
     }
     if (sub === "reset") {
       driver.resetPeaks();
-      print("latency peaks and recent window reset");
+      print(`latency peaks and recent window reset (${resetOrigin(invokingResource())})`);
       return;
     }
     print(USAGE);
