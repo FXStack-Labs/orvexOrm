@@ -15,6 +15,7 @@ local Querying = {}
 --- built-in method is replaced by that method.
 ---@param M OrvexModel
 ---@param initial? table<string, fun(builder: OrvexBuilder)> `opts.scopes`
+---@return table<string, fun(builder: OrvexBuilder)> scopes the model's scope registry
 function Querying.installScopes(M, initial)
     local scopes = {} ---@type table<string, function>
 
@@ -44,6 +45,7 @@ function Querying.installScopes(M, initial)
             M.scope(name, fn)
         end
     end
+    return scopes
 end
 
 --- Builder filtered by `where`. An omitted where means no filter; an

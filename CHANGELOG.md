@@ -153,20 +153,26 @@ version mineure avec des changements cassants, fait exception.
   Retour : `true` et la valeur renvoyée par la fonction, ou `false` et la cause quand rien n'est
   écrit (erreur Lua, requête en échec, quota atteint, `COMMIT` refusé par la base). Une connexion
   perdue pendant le `COMMIT` lève `COMMIT_UNKNOWN`. `tx:query(sql, params)` exécute une requête,
-  `tx:model(Model)` donne le modèle lié à la transaction (sans lecture du cache), et
-  `query():lockForUpdate()` verrouille les lignes lues (`FOR UPDATE`), seulement dans une
-  transaction interactive. Options : `isolation`, `readOnly`, `timeoutMs`. Après une erreur, la
+  `tx:model(Model)` donne le modèle lié à la transaction (sans lecture du cache), avec les hooks,
+  scopes et relations du modèle d'origine, y compris ceux ajoutés après `ORM.model` ; ses
+  `include` lisent aussi dans la transaction. `query():lockForUpdate()` verrouille les lignes
+  lues (`FOR UPDATE`), seulement dans une transaction interactive ; il est refusé avec
+  `distinct`, `groupBy`, `having`, une jointure externe et les agrégats (`count`, `sum`…). Options : `isolation`, `readOnly`, `timeoutMs`. Après une erreur, la
   transaction est avortée sur les trois bases (`TX_ABORTED`). Limites : `orvex_transaction_timeout`
   (30 s par défaut, 300 s au plus), au-delà de quoi le pilote interrompt la requête en cours et
   annule (`SESSION_EXPIRED`) ; 2 transactions ouvertes par ressource et `poolSize - 2` en tout
-  (sinon `POOL_TIMEOUT`, avec la liste des sessions ouvertes) ; une requête à la fois
+  (sinon `POOL_TIMEOUT`, avec les sessions ouvertes par la ressource appelante) ; une ressource
+  qui attend sur son propre quota ne bloque pas les autres, et elle a au plus `maxWaiting`
+  transactions en attente (au-delà, `POOL_BUSY`) ; une requête à la fois
   (`SESSION_BUSY`) ; une ressource ne peut pas toucher la transaction d'une autre
   (`SESSION_FOREIGN`). À l'arrêt d'une ressource, ses transactions sont annulées et leurs
-  verrous libérés tout de suite. Le cache est invalidé pour les tables écrites après le commit.
+  verrous libérés tout de suite ; un `onResourceStop` déclenché par une autre ressource avec
+  `TriggerEvent` est ignoré, par le pilote comme par la bibliothèque Lua. Le cache est invalidé pour les tables écrites après le commit.
   Côté pilote, nouveaux exports `begin`, `sessionQuery`, `commit` et `rollback` (idempotent) ;
   `stats()` compte les sessions par ressource et `info().limits` donne
-  `transactionTimeoutMs`. La réponse d'un export à une ressource arrêtée entre-temps n'est plus
-  envoyée (FXServer journalisait une promesse rejetée).
+  `transactionTimeoutMs`. La réponse d'un export à une ressource en cours d'arrêt ou arrêtée
+  entre-temps n'est plus envoyée (FXServer journalisait une promesse rejetée) ;
+  `stats().bridge.droppedAnswers` compte ces réponses.
 - **Travaux 2.0 en cours : configuration du pilote.** Le pilote lit sa chaîne de connexion dans
   la convar `orvex_connection_string`, ou à défaut dans `mysql_connection_string`. Il accepte les
   URL `mysql://`, `mariadb://`, `postgres://` et `postgresql://` (identifiants en encodage pourcent,

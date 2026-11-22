@@ -3,7 +3,7 @@
 // read synchronously at entry and the result is always an envelope (ADR 0010).
 
 import type { Driver } from "./driver";
-import { type BridgeExport, wrap } from "./fivem/bridge";
+import { type BridgeExport, droppedAnswers, wrap } from "./fivem/bridge";
 import type { ExportHandler, FiveMExports } from "./fivem/natives";
 
 /** Single source for the export names, also used by the Node version guard of the bundle. */
@@ -37,7 +37,7 @@ function buildHandlers(driver: Driver): Readonly<Record<ExportName, AnyExport>> 
     commit: wrap((context, sessionId: unknown) => driver.commit(context.owner, sessionId)),
     rollback: wrap((context, sessionId: unknown) => driver.rollback(context.owner, sessionId)),
     info: wrap(() => driver.info()),
-    stats: wrap(() => driver.stats()),
+    stats: wrap(() => ({ ...driver.stats(), bridge: { droppedAnswers: droppedAnswers() } })),
     ping: wrap(() => driver.ping()),
   };
 }

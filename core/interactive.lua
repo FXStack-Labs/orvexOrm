@@ -105,8 +105,8 @@ function Tx:query(sql, params, opts)
 end
 
 --- The model `M` bound to this transaction: same fields, hooks, scopes and relations, its
---- statements in the session, no cache reads. Related models (eager loading) keep their own
---- adapter: bind them too when their reads must see this transaction.
+--- statements in the session, no cache reads. Its related models (include, whereHas) are
+--- bound to the transaction too.
 ---@param M OrvexModel
 ---@return OrvexModel
 function Tx:model(M)
@@ -115,6 +115,7 @@ function Tx:model(M)
     if not bound then
         bound = ModelFactory.bind(M, self._adapter, recorderFor(self, M._cache))
         self._models[M] = bound
+        ModelFactory.bindRelations(bound, function(related) return self:model(related) end)
     end
     return bound
 end

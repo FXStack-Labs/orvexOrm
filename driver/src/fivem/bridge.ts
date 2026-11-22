@@ -1,8 +1,9 @@
 // driver/src/fivem/bridge.ts
 // Wraps export handlers so no throw or rejection ever crosses the Lua bridge (ADR 0010).
-// The answer of a caller that stopped while it waited is dropped: FXServer would call its
-// function reference, which is gone, and log an unhandled rejection (seen in J10, a
-// consumer stopped during an interactive session query).
+// The answer of a caller that is stopping or stopped is dropped: FXServer would call its
+// function reference, which is gone, and log "Error in nested ref call" (seen in J10, a
+// consumer stopped during an interactive session query). The dropped promise never settles,
+// so FXServer keeps that call's state: stats().bridge.droppedAnswers counts them.
 
 import { DriverError, type Envelope, type Failure, fail, ok } from "../protocol/envelope";
 
@@ -42,7 +43,16 @@ function scheduleTick(resource: string): void {
   }
 }
 
-const GONE_STATES: ReadonlySet<string> = new Set(["stopping", "stopped", "missing", "uninitialized"]);
+// Only a stop proves the caller's reference is going away; any other state ("uninitialized",
+// "missing"...) proves nothing, so that caller gets its answer.
+const GONE_STATES: ReadonlySet<string> = new Set(["stopping", "stopped"]);
+
+let dropCount = 0;
+
+/** Answers dropped because their caller had stopped, since the driver loaded. */
+export function droppedAnswers(): number {
+  return dropCount;
+}
 
 /** Best effort: when the native fails, the caller is taken as still there. */
 function callerGone(owner: string): boolean {
@@ -65,8 +75,11 @@ async function settle<T>(pending: PromiseLike<T>, resource: string, owner: strin
   } catch (error) {
     envelope = toFailure(error);
   }
-  if (callerGone(owner)) return dropped();
   scheduleTick(resource);
+  if (callerGone(owner)) {
+    dropCount += 1;
+    return dropped();
+  }
   return envelope;
 }
 

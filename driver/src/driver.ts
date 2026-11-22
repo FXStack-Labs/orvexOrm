@@ -126,6 +126,7 @@ export class Driver {
         total: options.poolSize - POOL_RESERVE,
         perResource: settings.sessionsPerResource,
         acquireTimeoutMs: options.acquireTimeoutMs,
+        maxWaiting: options.maxWaiting,
         transactionTimeoutMs: settings.transactionTimeoutMs,
         queryTimeoutMs: settings.queryTimeoutMs,
       },

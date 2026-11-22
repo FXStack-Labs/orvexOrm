@@ -1,7 +1,7 @@
 // driver/tests/unit/bridge.test.ts
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { wrap } from "../../src/fivem/bridge";
+import { droppedAnswers, wrap } from "../../src/fivem/bridge";
 import { DriverError } from "../../src/protocol/envelope";
 import { CURRENT_RESOURCE, type FiveMShim, installFiveMShim } from "../support/fivem-shim";
 
@@ -150,10 +150,26 @@ describe("wrap: caller stopped before the answer", () => {
     expect(outcome).toBe("never settled");
   });
 
-  test("a caller still started gets its answer", async () => {
-    shim.setInvokingResource("shop");
-    shim.setResourceState("shop", "started");
-    const exported = wrap(async () => "done");
-    expect(await exported()).toEqual({ ok: true, value: "done" });
+  test("a caller still started or starting gets its answer", async () => {
+    for (const state of ["started", "starting", "uninitialized", "missing"]) {
+      shim.setInvokingResource("shop");
+      shim.setResourceState("shop", state);
+      const exported = wrap(async () => "done");
+      expect(await exported()).toEqual({ ok: true, value: "done" });
+    }
+  });
+
+  test("a dropped answer still schedules the tick and is counted", async () => {
+    shim.setInvokingResource("bank");
+    const before = droppedAnswers();
+    const ticks = shim.scheduledTicks.length;
+    let finish: () => void = () => undefined;
+    const exported = wrap(() => new Promise<string>((resolve) => (finish = () => resolve("late"))));
+    const pending = exported() as Promise<unknown>;
+    shim.setResourceState("bank", "stopping");
+    finish();
+    await Promise.race([pending, Bun.sleep(20)]);
+    expect(shim.scheduledTicks.length).toBe(ticks + 1);
+    expect(droppedAnswers()).toBe(before + 1);
   });
 });

@@ -5,8 +5,8 @@
 // session is aborted on every database: queries and commit answer TX_ABORTED, only rollback
 // is accepted. A hard time limit interrupts the running query, rolls back and leaves a
 // tombstone (SESSION_EXPIRED). Quotas: at most `perResource` sessions per resource and
-// `total` (poolSize - 2) in all; a begin beyond waits for a slot, then POOL_TIMEOUT names the
-// open sessions. A stopping consumer resource gets its sessions rolled back at once.
+// `total` (poolSize - 2) in all; a begin beyond waits for a slot, then POOL_TIMEOUT describes
+// the caller's open sessions. A stopping consumer resource gets its sessions rolled back at once.
 
 import { randomUUID } from "node:crypto";
 import type { Logger } from "../fivem/log";
@@ -32,6 +32,8 @@ export type SessionLimits = {
   readonly total: number;
   readonly perResource: number;
   readonly acquireTimeoutMs: number;
+  /** Begins one resource may have waiting for a slot. */
+  readonly maxWaiting: number;
   readonly transactionTimeoutMs: number;
   /** 0: no per-query limit, the session time limit still applies. */
   readonly queryTimeoutMs: number;
@@ -68,11 +70,15 @@ type Session<C> = {
   /** Set when the time limit or the owner's stop ended the session. */
   endedBy: EndReason | null;
   inflight: Promise<unknown> | null;
+  /** The ROLLBACK under way (rollback, time limit, owner stopped): later callers await it. */
+  closing: Promise<void> | null;
   timer: ReturnType<typeof setTimeout> | undefined;
 };
 
 /** Grace for ROLLBACK and COMMIT when queries have no time limit (orvex_query_timeout = 0). */
 const STATEMENT_TIMEOUT_MS = 30_000;
+/** COMMIT and ROLLBACK of a session get the time it has left plus this grace, at most. */
+const END_GRACE_MS = 5_000;
 
 const IN_SESSION =
   "transaction control and table locks (COMMIT, ROLLBACK, SAVEPOINT, LOCK TABLES...) are not allowed inside " +
@@ -110,12 +116,14 @@ export class SessionRegistry<C extends SessionConnection> {
   private readonly now: () => number;
   /** Bumped when a resource stops: a begin still opening for it is undone. */
   private readonly stops = new Map<string, number>();
+  /** Connections taken from the pool and not given back yet (sessions, begins, rollbacks). */
+  private readonly pinned = new Set<C>();
   private closed = false;
 
   constructor(private readonly host: SessionHost<C>) {
     this.now = host.now ?? Date.now;
     this.tombstones = new Tombstones(this.now);
-    this.slots = new SlotQueue(host.limits, () => this.describeOpen());
+    this.slots = new SlotQueue(host.limits, (owner) => this.describeOwn(owner));
   }
 
   // ─── Exports ───
@@ -133,6 +141,7 @@ export class SessionRegistry<C extends SessionConnection> {
       throw unexpected(error);
     }
     const { connection } = lease;
+    this.pinned.add(connection);
     try {
       await begin(connection, this.statementOptions(), startStatements(this.host.dialect, options));
     } catch (error) {
@@ -161,13 +170,15 @@ export class SessionRegistry<C extends SessionConnection> {
     session.status = "busy";
     const work = this.run(session, rawSql, rawParams, rawCount, rawOptions);
     session.inflight = work;
+    // Only a query still "busy" moves the session on: "closing" (a rollback or the time limit
+    // interrupted it) is final.
     try {
       const result = await work;
-      if (session.endedBy === null) session.status = "open";
+      if (session.status === "busy") session.status = "open";
       return result;
     } catch (error) {
       if (session.endedBy !== null) throw sessionError("SESSION_EXPIRED", session.endedBy);
-      session.status = "failed";
+      if (session.status === "busy") session.status = "failed";
       throw unexpected(error);
     } finally {
       session.inflight = null;
@@ -180,7 +191,7 @@ export class SessionRegistry<C extends SessionConnection> {
     if (session.status === "failed") throw aborted();
     session.status = "closing";
     try {
-      await commit(session.connection, this.statementOptions());
+      await commit(session.connection, this.statementOptions(session));
     } finally {
       this.end(session, "closed");
     }
@@ -196,10 +207,14 @@ export class SessionRegistry<C extends SessionConnection> {
       return { alreadyClosed: true };
     }
     if (session.owner !== owner) throw sessionError("SESSION_FOREIGN");
-    if (session.status === "closing") throw busy();
+    if (session.closing !== null) {
+      await session.closing;
+      return { alreadyClosed: true };
+    }
+    if (session.status === "closing") throw busy(); // COMMIT under way
     session.status = "closing";
-    await this.rollBack(session);
-    this.end(session, "closed");
+    session.closing = this.rollBack(session).then(() => this.end(session, "closed"));
+    await session.closing;
     return { alreadyClosed: false };
   }
 
@@ -222,13 +237,14 @@ export class SessionRegistry<C extends SessionConnection> {
       this.host.release(session.connection);
     }
     this.active.clear();
+    this.pinned.clear();
     this.tombstones.clear();
   }
 
   stats(): SessionStats {
     const byResource: Record<string, number> = {};
     for (const session of this.active.values()) byResource[session.owner] = (byResource[session.owner] ?? 0) + 1;
-    return { open: this.active.size, pinned: this.active.size, waiting: this.slots.waiting, byResource };
+    return { open: this.active.size, pinned: this.pinned.size, waiting: this.slots.waiting, byResource };
   }
 
   // ─── Helpers ───
@@ -237,9 +253,12 @@ export class SessionRegistry<C extends SessionConnection> {
     if (this.closed) throw closedError();
   }
 
-  private statementOptions() {
+  /** With a session, COMMIT and ROLLBACK never outlive its time limit by more than END_GRACE_MS. */
+  private statementOptions(session?: Session<C>) {
     const { queryTimeoutMs } = this.host.limits;
-    return { timeoutMs: queryTimeoutMs > 0 ? queryTimeoutMs : STATEMENT_TIMEOUT_MS, canceller: this.host.canceller };
+    const base = queryTimeoutMs > 0 ? queryTimeoutMs : STATEMENT_TIMEOUT_MS;
+    const left = session === undefined ? base : Math.max(0, Math.floor(session.deadline - performance.now()));
+    return { timeoutMs: Math.min(base, left + END_GRACE_MS), canceller: this.host.canceller };
   }
 
   private register(owner: string, connection: C, timeoutMs: number): Session<C> {
@@ -254,6 +273,7 @@ export class SessionRegistry<C extends SessionConnection> {
       discard: false,
       endedBy: null,
       inflight: null,
+      closing: null,
       timer: undefined,
     };
     const timer = setTimeout(() => this.terminate(session, "expired"), timeoutMs);
@@ -311,7 +331,7 @@ export class SessionRegistry<C extends SessionConnection> {
     session.status = "closing";
     if (running !== null) session.connection.interrupt?.(sessionError("SESSION_EXPIRED", reason));
     this.forget(session, reason);
-    void (async () => {
+    session.closing = (async () => {
       if (running !== null) await running.catch(() => undefined);
       await this.rollBack(session);
       this.giveBack(session.connection, session.owner, session.discard);
@@ -323,7 +343,7 @@ export class SessionRegistry<C extends SessionConnection> {
     const { connection } = session;
     if (session.inflight !== null) connection.interrupt?.(rolledBackMeanwhile());
     if (connection.state === "cancelling" || connection.state === "busy") await connection.idle();
-    await abort(connection, this.statementOptions());
+    await abort(connection, this.statementOptions(session));
   }
 
   /** Ends a session whose connection is idle (or destroyed): it goes back to the pool. */
@@ -341,19 +361,18 @@ export class SessionRegistry<C extends SessionConnection> {
 
   private giveBack(connection: C, owner: string, discard: boolean): void {
     if (discard) connection.destroy();
+    this.pinned.delete(connection);
     this.host.release(connection);
     this.slots.free(owner);
   }
 
-  private describeOpen(): string {
+  /** The caller's own open sessions and their ages, for its POOL_TIMEOUT. */
+  private describeOwn(owner: string): string {
     const now = this.now();
-    const byOwner = new Map<string, number[]>();
-    for (const session of this.active.values()) {
-      const ages = byOwner.get(session.owner) ?? [];
-      byOwner.set(session.owner, [...ages, Math.round((now - session.startedAt) / 1000)]);
-    }
-    const parts = [...byOwner].map(([owner, ages]) => `${owner}: ${ages.length} (open for ${ages.join(", ")} s)`);
-    return parts.length === 0 ? "none" : parts.join("; ");
+    const ages = [...this.active.values()]
+      .filter((session) => session.owner === owner)
+      .map((session) => Math.round((now - session.startedAt) / 1000));
+    return ages.length === 0 ? "none" : `${owner}: ${ages.length} (open for ${ages.join(", ")} s)`;
   }
 }
 

@@ -10,6 +10,7 @@ import { registerExports } from "./exports";
 import { readConvar } from "./fivem/convars";
 import { consoleLogger } from "./fivem/log";
 import type { FiveMExports } from "./fivem/natives";
+import { onResourceStop } from "./fivem/resource-stop";
 
 // Read through globalThis: a bare `exports` could be bound to a CommonJS module object.
 const fivemExports = (globalThis as unknown as { exports: FiveMExports }).exports;
@@ -24,7 +25,8 @@ reportConfig(config, consoleLogger);
 driver.start();
 
 // The stop of orvexorm tears everything down; the stop of a consumer rolls back its sessions.
-on("onResourceStop", (resource: unknown) => {
-  if (resource === resourceName) driver.shutdown();
-  else if (typeof resource === "string") driver.releaseOwner(resource);
-});
+// Only the event FXServer raises itself counts: any resource can raise it with TriggerEvent.
+on(
+  "onResourceStop",
+  onResourceStop(driver, resourceName, () => GetInvokingResource()),
+);

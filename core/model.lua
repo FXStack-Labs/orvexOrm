@@ -54,14 +54,21 @@ Model.HOOK_EVENTS = Hooks.EVENTS
 ---@field _eagerLoadMany fun(instances: OrvexInstance[], relationNames: string[])
 ---@field _pendingRelations? fun(model: OrvexModel)
 ---@field _definition { tableName: string, fields: table, opts: OrvexModelOpts } what Model.bind rebuilds from
+---@field _registries OrvexModelRegistries live hooks, scopes and relations, copied by Model.bind
+
+---@class OrvexModelRegistries
+---@field hooks table<string, function[]>
+---@field scopes table<string, fun(builder: OrvexBuilder)>
+---@field relations table<string, OrvexRelationDef>
 
 ---@param tableName string
 ---@param fields table<string, OrvexFieldType>
 ---@param adapter OrvexAdapter
 ---@param opts? OrvexModelOpts
 ---@param cache? OrvexCache
+---@param inherited? OrvexModelRegistries copies of another model's registries (Model.bind)
 ---@return OrvexInstanceContext
-local function newContext(tableName, fields, adapter, opts, cache)
+local function newContext(tableName, fields, adapter, opts, cache, inherited)
     local softDelete = opts.softDelete or false
     local timestamps = opts.timestamps or false
     local schema = SchemaLib.new(fields, {
@@ -76,8 +83,8 @@ local function newContext(tableName, fields, adapter, opts, cache)
         adapter    = adapter,
         cache      = cache or CacheLib.new({ enabled = false }),
         primaryKey = primaryKey,
-        relations  = {},
-        hooks      = {},
+        relations  = inherited and inherited.relations or {},
+        hooks      = inherited and inherited.hooks or {},
         softDelete = softDelete,
         timestamps = timestamps,
         -- The adapter's dialect (plan 2.0 J7), read at each use: useServer() may replace
@@ -92,10 +99,11 @@ end
 ---@param adapter OrvexAdapter
 ---@param opts? OrvexModelOpts
 ---@param cache? OrvexCache
+---@param inherited? OrvexModelRegistries internal: the registries Model.bind copied
 ---@return OrvexModel
-function Model.new(tableName, fields, adapter, opts, cache)
+function Model.new(tableName, fields, adapter, opts, cache, inherited)
     opts = opts or {}
-    local ctx = newContext(tableName, fields, adapter, opts, cache)
+    local ctx = newContext(tableName, fields, adapter, opts, cache, inherited)
 
     -- The public methods are installed below (declared in lib/types/orvexorm.d.lua).
     ---@diagnostic disable: missing-fields
@@ -119,9 +127,12 @@ function Model.new(tableName, fields, adapter, opts, cache)
 
     -- Order matters for user-named scopes: they are installed first, so a
     -- scope named like a built-in method is replaced by that method.
-    Hooks.install(M, ctx.hooks, opts.hooks)
-    Querying.installScopes(M, opts.scopes)
-    ModelRelations.installDefinitions(M, ctx, opts.relations)
+    -- A bound model gets the source's registries as they are now: opts.hooks, opts.scopes and
+    -- opts.relations are already in them.
+    Hooks.install(M, ctx.hooks, not inherited and opts.hooks or nil)
+    local scopes = Querying.installScopes(M, inherited and inherited.scopes or opts.scopes)
+    ModelRelations.installDefinitions(M, ctx, not inherited and opts.relations or nil)
+    M._registries = { hooks = ctx.hooks, scopes = scopes, relations = ctx.relations }
     Crud.install(M, ctx)
     ModelRelations.installQueries(M, ctx)
     Nested.install(M, ctx)
@@ -130,15 +141,52 @@ function Model.new(tableName, fields, adapter, opts, cache)
     return M
 end
 
+---@param t table
+---@return table
+local function shallowCopy(t)
+    local copy = {}
+    for k, v in pairs(t) do copy[k] = v end
+    return copy
+end
+
+--- Copies of the source's registries: what is registered on the bound model stays there.
+---@param registries OrvexModelRegistries
+---@return OrvexModelRegistries
+local function copyRegistries(registries)
+    local hooks, relations = {}, {}
+    for event, list in pairs(registries.hooks) do hooks[event] = shallowCopy(list) end
+    for name, rel in pairs(registries.relations) do relations[name] = shallowCopy(rel) end
+    return { hooks = hooks, scopes = shallowCopy(registries.scopes), relations = relations }
+end
+
 --- The same model on another adapter and cache: an interactive transaction binds a model
---- to its session this way (tx:model). Hooks, scopes and relations are declared again.
+--- to its session this way (tx:model). The bound model gets the hooks, scopes and relations
+--- the source has now, including those added after ORM.model; a pending `opts.relations`
+--- callback is applied to the source first. Hooks or scopes added on the bound model stay
+--- on it. Related models keep their own adapter until Model.bindRelations replaces them.
 ---@param M OrvexModel
 ---@param adapter OrvexAdapter
 ---@param cache OrvexCache|table
 ---@return OrvexModel
 function Model.bind(M, adapter, cache)
+    if M._pendingRelations then M.applyRelations() end
     local definition = M._definition
-    return Model.new(definition.tableName, definition.fields, adapter, definition.opts, cache)
+    return Model.new(definition.tableName, definition.fields, adapter, definition.opts, cache,
+        copyRegistries(M._registries))
+end
+
+--- Points every relation of a bound model at `bindRelated(relatedModel)` (an include then
+--- reads where the bound model does). Separate from Model.bind so a caller can register the
+--- bound model first: relations between models form cycles.
+---@param bound OrvexModel
+---@param bindRelated fun(model: OrvexModel): OrvexModel
+function Model.bindRelations(bound, bindRelated)
+    local relations = bound._registries.relations
+    for name, rel in pairs(relations) do
+        local copy = shallowCopy(rel)
+        copy.model = bindRelated(rel.model)
+        relations[name] = copy
+    end
 end
 
 OrvexModelFactory = Model

@@ -115,7 +115,20 @@ function Methods:_buildSQL(selectExpr)
     -- PostgreSQL refuses FOR UPDATE over DISTINCT, GROUP BY and HAVING: no lock on reshaped rows.
     Helpers.ensure(not self:_reshapesRows(), "[OrvexORM] lockForUpdate(): FOR UPDATE cannot lock rows "
         .. "reshaped by distinct, groupBy or having")
+    -- PostgreSQL also refuses it on the nullable side of an outer join, MySQL accepts it:
+    -- refused on every dialect so one builder call behaves the same everywhere.
+    Helpers.ensure(not self:_hasOuterJoin(), "[OrvexORM] lockForUpdate(): FOR UPDATE cannot be combined "
+        .. "with an outer join (leftJoin, rightJoin): lock the rows with an inner join or a query of their own")
     return sql .. " FOR UPDATE", params
+end
+
+---@private
+---@return boolean
+function Methods:_hasOuterJoin()
+    for _, j in ipairs(self._joins) do
+        if j:find("^LEFT ") or j:find("^RIGHT ") then return true end
+    end
+    return false
 end
 
 --- A model query wraps every row as an instance of its own table, keyed by
@@ -159,6 +172,9 @@ end
 ---@return string sql
 ---@return any[] params
 function Methods:_buildAggregateSQL(directExpr, derivedExpr)
+    -- An aggregate returns no row to lock: refusing beats running it without the lock.
+    Helpers.ensure(not self._lock, "[OrvexORM] lockForUpdate(): count, sum, avg, min and max take no lock; "
+        .. "lock the rows with get/first, then count them")
     local body, params = self:_buildBody()
     if not self:_reshapesRows() then
         return "SELECT " .. directExpr .. body, params

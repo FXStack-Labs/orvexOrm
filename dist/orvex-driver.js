@@ -5736,14 +5736,14 @@ var import_node_crypto6 = require("node:crypto");
 // src/session/slots.ts
 class SlotQueue {
   limits;
-  describeOpen;
+  describeOwn;
   held = new Map;
   count = 0;
   queue = [];
   closedWith = null;
-  constructor(limits, describeOpen) {
+  constructor(limits, describeOwn) {
     this.limits = limits;
-    this.describeOpen = describeOpen;
+    this.describeOwn = describeOwn;
   }
   get waiting() {
     return this.queue.length;
@@ -5754,9 +5754,12 @@ class SlotQueue {
     if (this.limits.total <= 0) {
       return Promise.reject(new DriverError("POOL_BUSY", "interactive transactions need a pool of at least 3 connections (poolSize - 2 sessions at most): raise poolSize"));
     }
-    if (this.queue.length === 0 && this.fits(owner)) {
+    if (this.fits(owner)) {
       this.take(owner);
       return Promise.resolve();
+    }
+    if (this.waitingOf(owner) >= this.limits.maxWaiting) {
+      return Promise.reject(new DriverError("POOL_BUSY", `resource ${owner} already has ${this.limits.maxWaiting} interactive transactions waiting for a slot`, { retryable: true }));
     }
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -5804,6 +5807,9 @@ class SlotQueue {
     for (const waiter of waiting)
       waiter.fail(error);
   }
+  waitingOf(owner) {
+    return this.queue.reduce((sum, entry) => sum + (entry.owner === owner ? 1 : 0), 0);
+  }
   fits(owner) {
     return this.count < this.limits.total && (this.held.get(owner) ?? 0) < this.limits.perResource;
   }
@@ -5821,7 +5827,7 @@ class SlotQueue {
     }
   }
   quotaError(owner) {
-    return new DriverError("POOL_TIMEOUT", `no interactive session slot became free within ${this.limits.acquireTimeoutMs} ms for resource ${owner} ` + `(at most ${this.limits.perResource} per resource, ${this.limits.total} in all); open sessions: ` + this.describeOpen(), { retryable: true });
+    return new DriverError("POOL_TIMEOUT", `no interactive session slot became free within ${this.limits.acquireTimeoutMs} ms for resource ${owner} ` + `(at most ${this.limits.perResource} per resource, ${this.limits.total} in all); its open sessions: ` + `${this.describeOwn(owner)}; ${this.count} of ${this.limits.total} sessions open in all`, { retryable: true });
   }
 }
 
@@ -5862,6 +5868,7 @@ class Tombstones {
 
 // src/session/sessions.ts
 var STATEMENT_TIMEOUT_MS = 30000;
+var END_GRACE_MS = 5000;
 var IN_SESSION = "transaction control and table locks (COMMIT, ROLLBACK, SAVEPOINT, LOCK TABLES...) are not allowed inside " + "an interactive session: end it with commit or rollback";
 function sessionError(code, reason) {
   if (code === "SESSION_FOREIGN")
@@ -5885,12 +5892,13 @@ class SessionRegistry {
   slots;
   now;
   stops = new Map;
+  pinned = new Set;
   closed = false;
   constructor(host) {
     this.host = host;
     this.now = host.now ?? Date.now;
     this.tombstones = new Tombstones(this.now);
-    this.slots = new SlotQueue(host.limits, () => this.describeOpen());
+    this.slots = new SlotQueue(host.limits, (owner) => this.describeOwn(owner));
   }
   async begin(owner, rawOptions) {
     this.assertOpen();
@@ -5905,6 +5913,7 @@ class SessionRegistry {
       throw unexpected(error);
     }
     const { connection } = lease;
+    this.pinned.add(connection);
     try {
       await begin(connection, this.statementOptions(), startStatements(this.host.dialect, options));
     } catch (error) {
@@ -5929,13 +5938,14 @@ class SessionRegistry {
     session.inflight = work;
     try {
       const result = await work;
-      if (session.endedBy === null)
+      if (session.status === "busy")
         session.status = "open";
       return result;
     } catch (error) {
       if (session.endedBy !== null)
         throw sessionError("SESSION_EXPIRED", session.endedBy);
-      session.status = "failed";
+      if (session.status === "busy")
+        session.status = "failed";
       throw unexpected(error);
     } finally {
       session.inflight = null;
@@ -5949,7 +5959,7 @@ class SessionRegistry {
       throw aborted();
     session.status = "closing";
     try {
-      await commit(session.connection, this.statementOptions());
+      await commit(session.connection, this.statementOptions(session));
     } finally {
       this.end(session, "closed");
     }
@@ -5967,11 +5977,15 @@ class SessionRegistry {
     }
     if (session.owner !== owner)
       throw sessionError("SESSION_FOREIGN");
+    if (session.closing !== null) {
+      await session.closing;
+      return { alreadyClosed: true };
+    }
     if (session.status === "closing")
       throw busy();
     session.status = "closing";
-    await this.rollBack(session);
-    this.end(session, "closed");
+    session.closing = this.rollBack(session).then(() => this.end(session, "closed"));
+    await session.closing;
     return { alreadyClosed: false };
   }
   releaseOwner(owner) {
@@ -5991,21 +6005,24 @@ class SessionRegistry {
       this.host.release(session.connection);
     }
     this.active.clear();
+    this.pinned.clear();
     this.tombstones.clear();
   }
   stats() {
     const byResource = {};
     for (const session of this.active.values())
       byResource[session.owner] = (byResource[session.owner] ?? 0) + 1;
-    return { open: this.active.size, pinned: this.active.size, waiting: this.slots.waiting, byResource };
+    return { open: this.active.size, pinned: this.pinned.size, waiting: this.slots.waiting, byResource };
   }
   assertOpen() {
     if (this.closed)
       throw closedError();
   }
-  statementOptions() {
+  statementOptions(session) {
     const { queryTimeoutMs } = this.host.limits;
-    return { timeoutMs: queryTimeoutMs > 0 ? queryTimeoutMs : STATEMENT_TIMEOUT_MS, canceller: this.host.canceller };
+    const base = queryTimeoutMs > 0 ? queryTimeoutMs : STATEMENT_TIMEOUT_MS;
+    const left = session === undefined ? base : Math.max(0, Math.floor(session.deadline - performance.now()));
+    return { timeoutMs: Math.min(base, left + END_GRACE_MS), canceller: this.host.canceller };
   }
   register(owner, connection, timeoutMs) {
     const startedAt = this.now();
@@ -6019,6 +6036,7 @@ class SessionRegistry {
       discard: false,
       endedBy: null,
       inflight: null,
+      closing: null,
       timer: undefined
     };
     const timer = setTimeout(() => this.terminate(session, "expired"), timeoutMs);
@@ -6074,7 +6092,7 @@ class SessionRegistry {
     if (running !== null)
       session.connection.interrupt?.(sessionError("SESSION_EXPIRED", reason));
     this.forget(session, reason);
-    (async () => {
+    session.closing = (async () => {
       if (running !== null)
         await running.catch(() => {
           return;
@@ -6089,7 +6107,7 @@ class SessionRegistry {
       connection.interrupt?.(rolledBackMeanwhile());
     if (connection.state === "cancelling" || connection.state === "busy")
       await connection.idle();
-    await abort(connection, this.statementOptions());
+    await abort(connection, this.statementOptions(session));
   }
   end(session, reason) {
     if (this.active.get(session.id) !== session)
@@ -6105,18 +6123,14 @@ class SessionRegistry {
   giveBack(connection, owner, discard) {
     if (discard)
       connection.destroy();
+    this.pinned.delete(connection);
     this.host.release(connection);
     this.slots.free(owner);
   }
-  describeOpen() {
+  describeOwn(owner) {
     const now = this.now();
-    const byOwner = new Map;
-    for (const session of this.active.values()) {
-      const ages = byOwner.get(session.owner) ?? [];
-      byOwner.set(session.owner, [...ages, Math.round((now - session.startedAt) / 1000)]);
-    }
-    const parts = [...byOwner].map(([owner, ages]) => `${owner}: ${ages.length} (open for ${ages.join(", ")} s)`);
-    return parts.length === 0 ? "none" : parts.join("; ");
+    const ages = [...this.active.values()].filter((session) => session.owner === owner).map((session) => Math.round((now - session.startedAt) / 1000));
+    return ages.length === 0 ? "none" : `${owner}: ${ages.length} (open for ${ages.join(", ")} s)`;
   }
 }
 function closedError() {
@@ -6171,6 +6185,7 @@ class Driver {
         total: options.poolSize - POOL_RESERVE,
         perResource: settings.sessionsPerResource,
         acquireTimeoutMs: options.acquireTimeoutMs,
+        maxWaiting: options.maxWaiting,
         transactionTimeoutMs: settings.transactionTimeoutMs,
         queryTimeoutMs: settings.queryTimeoutMs
       },
@@ -6353,7 +6368,11 @@ function scheduleTick(resource) {
     ScheduleResourceTick(resource);
   } catch {}
 }
-var GONE_STATES = new Set(["stopping", "stopped", "missing", "uninitialized"]);
+var GONE_STATES = new Set(["stopping", "stopped"]);
+var dropCount = 0;
+function droppedAnswers() {
+  return dropCount;
+}
 function callerGone(owner) {
   try {
     return GONE_STATES.has(GetResourceState(owner));
@@ -6373,9 +6392,11 @@ async function settle(pending, resource, owner) {
   } catch (error) {
     envelope = toFailure(error);
   }
-  if (callerGone(owner))
-    return dropped();
   scheduleTick(resource);
+  if (callerGone(owner)) {
+    dropCount += 1;
+    return dropped();
+  }
   return envelope;
 }
 function wrap(handler) {
@@ -6411,7 +6432,7 @@ function buildHandlers(driver) {
     commit: wrap((context, sessionId) => driver.commit(context.owner, sessionId)),
     rollback: wrap((context, sessionId) => driver.rollback(context.owner, sessionId)),
     info: wrap(() => driver.info()),
-    stats: wrap(() => driver.stats()),
+    stats: wrap(() => ({ ...driver.stats(), bridge: { droppedAnswers: droppedAnswers() } })),
     ping: wrap(() => driver.ping())
   };
 }
@@ -6438,6 +6459,30 @@ var consoleLogger = {
   }
 };
 
+// src/fivem/resource-stop.ts
+function invokerOf(readInvoking) {
+  try {
+    return readInvoking();
+  } catch {
+    return;
+  }
+}
+function onResourceStop(driver, self, readInvoking) {
+  return (resource) => {
+    if (typeof resource !== "string")
+      return;
+    const invoker = invokerOf(readInvoking);
+    const raisedByFxServer = invoker === null || invoker === "";
+    if (resource === self) {
+      if (raisedByFxServer || invoker === undefined)
+        driver.shutdown();
+      return;
+    }
+    if (raisedByFxServer)
+      driver.releaseOwner(resource);
+  };
+}
+
 // src/index.ts
 var fivemExports = globalThis.exports;
 var resourceName = GetCurrentResourceName();
@@ -6446,10 +6491,5 @@ var driver = new Driver(config, { logger: consoleLogger, resourceDir: GetResourc
 registerExports(fivemExports, driver);
 reportConfig(config, consoleLogger);
 driver.start();
-on("onResourceStop", (resource) => {
-  if (resource === resourceName)
-    driver.shutdown();
-  else if (typeof resource === "string")
-    driver.releaseOwner(resource);
-});
+on("onResourceStop", onResourceStop(driver, resourceName, () => GetInvokingResource()));
 })();

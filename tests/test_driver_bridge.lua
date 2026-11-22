@@ -168,6 +168,22 @@ local stopped = caught(function() driver:run("SELECT 1") end)
 T.eq(Driver.errorCode(stopped), "DRIVER_UNRESPONSIVE", "stopping orvexorm releases pending calls at once")
 T.check(clock - stopStartedAt < 1000, "without waiting for a deadline (none with orvex_query_timeout = 0)")
 
+-- onResourceStop is a local event any resource can raise: FXServer raises the real one with
+-- no invoking resource, a TriggerEvent carries the raising resource's name.
+reset()
+convars.orvex_query_timeout = "1000"
+Mock.hang.query = true
+local savedInvoking = GetInvokingResource
+GetInvokingResource = function() return "evil" end
+SetTimeout(50, function()
+    for _, handler in ipairs(eventHandlers.onResourceStop or {}) do handler("orvexorm") end
+end)
+local spoofStartedAt = clock
+local spoofed = caught(function() driver:run("SELECT 1") end)
+GetInvokingResource = savedInvoking
+T.eq(Driver.errorCode(spoofed), "DRIVER_UNRESPONSIVE", "a spoofed stop: the call still ends at its deadline")
+T.check(clock - spoofStartedAt >= 1000, "but a stop raised by another resource does not release it early")
+
 reset()
 for _, handler in ipairs(eventHandlers.onResourceStop or {}) do handler("another_resource") end
 T.eq(#driver:run("SELECT 1").rows, 0, "the stop of another resource changes nothing")

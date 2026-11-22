@@ -19,7 +19,7 @@ local fivemGlobals = {
     "GetCurrentResourceName", "LoadResourceFile", "SaveResourceFile",
     "SetHttpHandler", "RegisterCommand", "IsPlayerAceAllowed",
     "AddEventHandler", "RegisterNetEvent", "TriggerEvent", "GetGameTimer",
-    "GetNumResourceMetadata", "GetResourceState", "IsDuplicityVersion",
+    "GetNumResourceMetadata", "GetResourceState", "GetInvokingResource", "IsDuplicityVersion",
 }
 
 -- Module globals OrvexORM itself publishes, because FiveM loads every

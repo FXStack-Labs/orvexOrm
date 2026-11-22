@@ -105,7 +105,14 @@ export function fakeHost(overrides: Partial<SessionHost<FakeSessionConnection>> 
     clock: 0,
     dialect: "mysql",
     logger: silentLogger,
-    limits: { total: 8, perResource: 2, acquireTimeoutMs: 50, transactionTimeoutMs: 30_000, queryTimeoutMs: 60_000 },
+    limits: {
+      total: 8,
+      perResource: 2,
+      acquireTimeoutMs: 50,
+      maxWaiting: 1000,
+      transactionTimeoutMs: 30_000,
+      queryTimeoutMs: 60_000,
+    },
     now: () => host.clock,
     async acquire() {
       busy += 1;

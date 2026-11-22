@@ -284,6 +284,21 @@ describe.each(FAMILIES)("$name", (family) => {
     idle(driver);
   });
 
+  test("a resource waiting on its own quota does not hold back another resource", async () => {
+    const driver = startDriver(`${family.url}?acquireTimeout=2000`);
+    const first = await driver.begin("shop", undefined);
+    const second = await driver.begin("shop", undefined);
+    const third = driver.begin("shop", undefined);
+    const startedAt = performance.now();
+    const other = await driver.begin("bank", undefined);
+    expect(performance.now() - startedAt).toBeLessThan(500);
+    await driver.rollback("bank", other.sessionId);
+    await driver.rollback("shop", first.sessionId);
+    await driver.rollback("shop", (await third).sessionId);
+    await driver.rollback("shop", second.sessionId);
+    idle(driver);
+  });
+
   test("two sessions locking the same row with FOR UPDATE run one after the other", async () => {
     await reset([1, 100]);
     const driver = startDriver(family.url);

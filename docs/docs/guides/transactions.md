@@ -204,12 +204,12 @@ Dans les cas `false`, rien n'a été écrit. `COMMIT_UNKNOWN` est levé exprès 
 ### Les méthodes de `tx`
 
 - `tx:query(sql, params, opts)` exécute une requête dans la transaction et renvoie le résultat complet (`rows`, `affectedRows`, `insertId`). Les valeurs passent **toujours** par les paramètres `?`, jamais dans le texte SQL.
-- `tx:model(Model)` renvoie le modèle lié à la transaction : mêmes champs, hooks et scopes, mais ses requêtes partent sur la connexion réservée et ne lisent jamais le cache. Ses requêtes acceptent `lockForUpdate()`.
+- `tx:model(Model)` renvoie le modèle lié à la transaction : mêmes champs, hooks, scopes et relations (y compris ceux ajoutés après `ORM.model`, avec `Model.beforeCreate(...)`, `Model.scope(...)` ou `Model.hasMany(...)`), mais ses requêtes partent sur la connexion réservée et ne lisent jamais le cache. Ses requêtes acceptent `lockForUpdate()`. Un hook ou un scope ajouté sur le modèle lié reste sur lui : le modèle d'origine ne change pas.
 - `tx:isOpen()` indique si la transaction est encore en cours.
 
-`lockForUpdate()` ajoute `FOR UPDATE` à la requête. Il n'est accepté que sur un modèle obtenu par `tx:model` : hors transaction, le verrou serait relâché à la fin de la requête, et l'appel lève une erreur. Il est refusé avec `distinct`, `groupBy` et `having`.
+`lockForUpdate()` ajoute `FOR UPDATE` à la requête. Il n'est accepté que sur un modèle obtenu par `tx:model` : hors transaction, le verrou serait relâché à la fin de la requête, et l'appel lève une erreur. Il est refusé avec `distinct`, `groupBy` et `having`, et avec une jointure externe (`leftJoin`, `rightJoin`) : PostgreSQL ne verrouille pas le côté facultatif d'une jointure externe, MySQL si, et le même appel doit se comporter pareil sur les trois bases. `count`, `sum`, `avg`, `min` et `max` d'une requête verrouillée lèvent aussi une erreur, car un agrégat ne verrouille aucune ligne : verrouille les lignes avec `get` ou `first`, puis compte-les.
 
-Les relations chargées par `include` gardent le modèle lié tel qu'il a été déclaré : leurs lectures passent hors de la transaction. Lie aussi le modèle concerné avec `tx:model` quand ses lectures doivent voir les écritures de la transaction.
+Les relations chargées par `include` passent elles aussi par la transaction : le modèle lié est lié à son tour, et ses lectures voient les écritures de la transaction.
 
 ### Options
 
@@ -225,10 +225,10 @@ Sans `isolation`, la transaction prend le niveau de `orvex_transaction_isolation
 
 ### Limites et sécurité
 
-- **Délai maximal** : `orvex_transaction_timeout`, 30 s par défaut et 300 s au plus. Au-delà, le pilote interrompt la requête en cours et annule la transaction ; l'appel suivant reçoit `SESSION_EXPIRED`. `opts.timeoutMs` peut seulement raccourcir ce délai.
+- **Délai maximal** : `orvex_transaction_timeout`, 30 s par défaut et 300 s au plus. Au-delà, le pilote interrompt la requête en cours et annule la transaction ; l'appel suivant reçoit `SESSION_EXPIRED`. `opts.timeoutMs` peut seulement raccourcir ce délai. Le `COMMIT` et le `ROLLBACK` reçoivent le temps qui reste, plus 5 s de grâce au plus.
 - **Après une erreur**, la transaction est avortée sur les trois bases : toute requête suivante échoue avec `TX_ABORTED`, même si tu as rattrapé l'erreur avec `pcall`. Il n'y a pas de savepoint.
 - **Une requête à la fois** : deux threads qui utilisent le même `tx` en même temps reçoivent `SESSION_BUSY`. Un `OrvexORM.interactive` imbriqué dans un autre est refusé.
-- **Quota** : 2 transactions interactives ouvertes à la fois par ressource, et au plus `poolSize - 2` en tout. Une troisième attend qu'une place se libère, jusqu'au délai d'attente du pool (`acquireTimeout`, 10 s par défaut), puis renvoie `POOL_TIMEOUT` avec la liste des sessions ouvertes.
+- **Quota** : 2 transactions interactives ouvertes à la fois par ressource, et au plus `poolSize - 2` en tout. Une troisième attend qu'une place se libère, jusqu'au délai d'attente du pool (`acquireTimeout`, 10 s par défaut), puis renvoie `POOL_TIMEOUT` avec les sessions ouvertes par ta ressource et le nombre total de sessions. Une ressource qui attend sur son propre quota ne bloque jamais les autres, et elle ne peut pas avoir plus de `maxWaiting` transactions en attente : au-delà, `POOL_BUSY` tout de suite.
 - **Arrêt d'une ressource** : ses transactions ouvertes sont annulées tout de suite et leurs verrous libérés. Une autre ressource ne peut pas utiliser la transaction d'une ressource (`SESSION_FOREIGN`).
 - **`COMMIT`, `ROLLBACK`, `SAVEPOINT` et `LOCK TABLES`** sont refusés dans `tx:query` : la fin de la transaction appartient à `OrvexORM.interactive`.
 - **Cache** : les tables écrites par `tx:query` et par les modèles liés sont invalidées après le commit, et aussi après un `COMMIT_UNKNOWN`. Une transaction annulée laisse le cache tel quel.

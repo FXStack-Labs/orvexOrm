@@ -13,9 +13,10 @@ Statut : accepté (2026-11-21)
 - Une session épingle une connexion retirée du pool. Identifiant `crypto.randomUUID()`. Propriétaire = `GetInvokingResource()` (ou `orvexorm`) lu à l'entrée ; appel d'une autre ressource → `SESSION_FOREIGN`.
 - Timeout dur : `orvex_transaction_timeout`, 30 s par défaut, plafond 300 s. À l'échéance : annulation de la requête en vol, ROLLBACK, réponse `SESSION_EXPIRED` ensuite (pierre tombale bornée).
 - Une seule requête en vol par session (`SESSION_BUSY`). Après une erreur, la session est avortée sur les trois bases (`TX_ABORTED`), seul `rollback` est accepté. `rollback` est idempotent.
-- Plafonds : sessions ≤ `poolSize - 2` au total et quota par ressource (2 par défaut).
-- Arrêt d'une ressource consommatrice : ROLLBACK de ses sessions. Arrêt de `orvexorm` : destruction synchrone des sockets (le serveur annule).
+- Plafonds : sessions ≤ `poolSize - 2` au total et quota par ressource (2 par défaut). Un `begin` qui attend sur le quota de sa propre ressource ne retient jamais celui d'une autre ressource ; une ressource a au plus `maxWaiting` `begin` en attente (au-delà, `POOL_BUSY`). Le `COMMIT` et le `ROLLBACK` d'une session reçoivent au plus le temps qui lui reste plus 5 s de grâce (revue J10).
+- Arrêt d'une ressource consommatrice : ROLLBACK de ses sessions. Arrêt de `orvexorm` : destruction synchrone des sockets (le serveur annule). Seul l'`onResourceStop` déclenché par FXServer compte (aucune ressource appelante) : n'importe quelle ressource peut déclencher cet événement local avec `TriggerEvent` (revue J10).
 - Perte de connexion pendant `COMMIT` → `COMMIT_UNKNOWN`, levé côté Lua. Après une session avortée sur MySQL : `COM_RESET_CONNECTION` et vidage du cache de requêtes préparées.
+  > **Écart en attente de validation (plan 2.0, J10, écart 1).** L'implémentation envoie `ROLLBACK` puis rend la connexion au pool, ou la détruit si une instruction a modifié la session ou si le `ROLLBACK` échoue ; elle n'envoie pas `COM_RESET_CONNECTION`. Ce point sera amendé ici une fois l'écart validé par le mainteneur.
 - Le cache Lua est invalidé après le commit, pour les tables écrites.
 
 ## Conséquences

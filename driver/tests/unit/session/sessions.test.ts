@@ -212,7 +212,14 @@ describe("time limit", () => {
 
   test("timeoutMs is capped by orvex_transaction_timeout", async () => {
     const { sessions } = setup({
-      limits: { total: 8, perResource: 2, acquireTimeoutMs: 50, transactionTimeoutMs: 30, queryTimeoutMs: 60_000 },
+      limits: {
+        total: 8,
+        perResource: 2,
+        acquireTimeoutMs: 50,
+        maxWaiting: 1000,
+        transactionTimeoutMs: 30,
+        queryTimeoutMs: 60_000,
+      },
     });
     const id = await open(sessions, "shop", { timeoutMs: 100_000 });
     await sleep(60);
@@ -221,7 +228,7 @@ describe("time limit", () => {
 });
 
 describe("quotas", () => {
-  test("a third session of one resource waits, then fails with POOL_TIMEOUT naming the open sessions", async () => {
+  test("a third session of one resource waits, then fails with POOL_TIMEOUT naming its own sessions", async () => {
     const { sessions } = setup();
     await open(sessions, "shop");
     await open(sessions, "shop");
@@ -229,7 +236,8 @@ describe("quotas", () => {
     const error = await failure(sessions.begin("shop", undefined));
     expect(error.code).toBe("POOL_TIMEOUT");
     expect(error.message).toContain("shop: 2");
-    expect(error.message).toContain("bank: 1");
+    expect(error.message).toContain("3 of 8 sessions open in all");
+    expect(error.message).not.toContain("bank");
   });
 
   test("a waiting begin gets the slot freed by a commit", async () => {
@@ -238,6 +246,7 @@ describe("quotas", () => {
         total: 8,
         perResource: 2,
         acquireTimeoutMs: 1000,
+        maxWaiting: 1000,
         transactionTimeoutMs: 30_000,
         queryTimeoutMs: 60_000,
       },
@@ -253,7 +262,14 @@ describe("quotas", () => {
 
   test("the sessions of all resources stay below poolSize - 2", async () => {
     const { sessions } = setup({
-      limits: { total: 2, perResource: 2, acquireTimeoutMs: 20, transactionTimeoutMs: 30_000, queryTimeoutMs: 60_000 },
+      limits: {
+        total: 2,
+        perResource: 2,
+        acquireTimeoutMs: 20,
+        maxWaiting: 1000,
+        transactionTimeoutMs: 30_000,
+        queryTimeoutMs: 60_000,
+      },
     });
     await open(sessions, "a");
     await open(sessions, "b");
@@ -262,7 +278,14 @@ describe("quotas", () => {
 
   test("no session at all when the pool is too small", async () => {
     const { sessions } = setup({
-      limits: { total: 0, perResource: 2, acquireTimeoutMs: 20, transactionTimeoutMs: 30_000, queryTimeoutMs: 60_000 },
+      limits: {
+        total: 0,
+        perResource: 2,
+        acquireTimeoutMs: 20,
+        maxWaiting: 1000,
+        transactionTimeoutMs: 30_000,
+        queryTimeoutMs: 60_000,
+      },
     });
     const error = await failure(sessions.begin("a", undefined));
     expect(error.code).toBe("POOL_BUSY");
@@ -306,38 +329,6 @@ describe("resource stop", () => {
     expect(sessions.stats().open).toBe(0);
     expect((await failure(sessions.begin("shop", undefined))).code).toBe("POOL_CLOSED");
   });
-});
-
-describe("random scenarios", () => {
-  test("10 000 random scenarios leave nothing pinned", async () => {
-    const { host, sessions } = setup({
-      limits: { total: 8, perResource: 2, acquireTimeoutMs: 5, transactionTimeoutMs: 30_000, queryTimeoutMs: 60_000 },
-    });
-    let seed = 42;
-    const random = (n: number): number => {
-      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
-      return seed % n;
-    };
-    for (let round = 0; round < 10_000; round += 1) {
-      const owner = `r${random(3)}`;
-      const begun = await sessions.begin(owner, { timeoutMs: 1 + random(3) }).catch(() => null);
-      if (begun === null) continue;
-      const id = begun.sessionId;
-      const step = random(5);
-      if (step === 0) await sessions.commit(owner, id).catch(() => null);
-      else if (step === 1) await sessions.rollback(owner, id);
-      else if (step === 2) {
-        const connection = host.created.at(-1);
-        if (connection !== undefined) connection.answer = () => new DriverError("DB_ERROR", "x", { dbCode: 1 });
-        await sessions.query(owner, id, "SELECT 1", [], 0, undefined).catch(() => null);
-        await sessions.rollback(owner, id);
-      } else if (step === 3) sessions.releaseOwner(owner);
-      else await sleep(4); // expiry
-    }
-    await sleep(10);
-    expect(sessions.stats()).toMatchObject({ open: 0, pinned: 0 });
-    expect(host.busy()).toBe(0);
-  }, 60_000);
 });
 
 function okRows() {

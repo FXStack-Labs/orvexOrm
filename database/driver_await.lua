@@ -61,11 +61,21 @@ local function watchAwait(entry)
     armWatchdog(entry.deadline, nowMs())
 end
 
+--- onResourceStop is a local event any resource can raise with TriggerEvent: FXServer raises
+--- the real one with no invoking resource. A failing native counts as the real event.
+---@return boolean
+local function raisedByFxServer()
+    if type(GetInvokingResource) ~= "function" then return true end
+    local ok, invoker = pcall(GetInvokingResource)
+    return not ok or invoker == nil or invoker == ""
+end
+
 --- A stopping driver resource never answers: release its waiting threads at once.
 local function listenForStop()
     if stopHandlerAdded or type(AddEventHandler) ~= "function" then return end
     stopHandlerAdded = true
     AddEventHandler("onResourceStop", function(name)
+        if not raisedByFxServer() then return end
         for entry in pairs(pendingAwaits) do
             if entry.resource == name then entry.settle(RESOURCE_STOPPED) end
         end

@@ -204,12 +204,12 @@ In the `false` cases, nothing was written. `COMMIT_UNKNOWN` is raised on purpose
 ### The `tx` methods
 
 - `tx:query(sql, params, opts)` runs a query in the transaction and returns the full result (`rows`, `affectedRows`, `insertId`). Values **always** go through `?` params, never into the SQL text.
-- `tx:model(Model)` returns the model bound to the transaction: same fields, hooks and scopes, but its queries run on the reserved connection and never read the cache. Its queries accept `lockForUpdate()`.
+- `tx:model(Model)` returns the model bound to the transaction: same fields, hooks, scopes and relations (including those added after `ORM.model` with `Model.beforeCreate(...)`, `Model.scope(...)` or `Model.hasMany(...)`), but its queries run on the reserved connection and never read the cache. Its queries accept `lockForUpdate()`. A hook or scope added on the bound model stays on it: the original model does not change.
 - `tx:isOpen()` tells whether the transaction is still running.
 
-`lockForUpdate()` adds `FOR UPDATE` to the query. It is only accepted on a model obtained with `tx:model`: outside a transaction the lock would be released at the end of the query, so the call raises an error. It is refused with `distinct`, `groupBy` and `having`.
+`lockForUpdate()` adds `FOR UPDATE` to the query. It is only accepted on a model obtained with `tx:model`: outside a transaction the lock would be released at the end of the query, so the call raises an error. It is refused with `distinct`, `groupBy` and `having`, and with an outer join (`leftJoin`, `rightJoin`): PostgreSQL does not lock the nullable side of an outer join, MySQL does, and the same call must behave the same on all three databases. `count`, `sum`, `avg`, `min` and `max` of a locked query also raise an error, because an aggregate locks no row: lock the rows with `get` or `first`, then count them.
 
-Relations loaded by `include` keep the related model as it was declared: their reads run outside the transaction. Bind that model with `tx:model` too when its reads must see the transaction's writes.
+Relations loaded by `include` also go through the transaction: the related model is bound in turn, and its reads see the transaction's writes.
 
 ### Options
 
@@ -225,10 +225,10 @@ Without `isolation`, the transaction uses the level of `orvex_transaction_isolat
 
 ### Limits and safety
 
-- **Time limit**: `orvex_transaction_timeout`, 30 s by default and 300 s at most. Past it, the driver interrupts the running query and rolls the transaction back; the next call gets `SESSION_EXPIRED`. `opts.timeoutMs` can only shorten it.
+- **Time limit**: `orvex_transaction_timeout`, 30 s by default and 300 s at most. Past it, the driver interrupts the running query and rolls the transaction back; the next call gets `SESSION_EXPIRED`. `opts.timeoutMs` can only shorten it. `COMMIT` and `ROLLBACK` get the time left, plus a 5 s grace at most.
 - **After an error**, the transaction is aborted on all three databases: every later query fails with `TX_ABORTED`, even if you caught the error with `pcall`. There are no savepoints.
 - **One query at a time**: two threads using the same `tx` at once get `SESSION_BUSY`. An `OrvexORM.interactive` nested in another one is refused.
-- **Quota**: 2 interactive transactions open at once per resource, and at most `poolSize - 2` in all. A third one waits for a free slot, up to the pool wait (`acquireTimeout`, 10 s by default), then returns `POOL_TIMEOUT` with the list of open sessions.
+- **Quota**: 2 interactive transactions open at once per resource, and at most `poolSize - 2` in all. A third one waits for a free slot, up to the pool wait (`acquireTimeout`, 10 s by default), then returns `POOL_TIMEOUT` with the sessions your resource has open and the total number of sessions. A resource waiting on its own quota never blocks the others, and it cannot have more than `maxWaiting` transactions waiting: beyond that, `POOL_BUSY` at once.
 - **Resource stop**: its open transactions are rolled back at once and their locks released. Another resource cannot use a resource's transaction (`SESSION_FOREIGN`).
 - **`COMMIT`, `ROLLBACK`, `SAVEPOINT` and `LOCK TABLES`** are refused in `tx:query`: ending the transaction belongs to `OrvexORM.interactive`.
 - **Cache**: the tables written by `tx:query` and by the bound models are invalidated after the commit, and after a `COMMIT_UNKNOWN` too. A rolled back transaction leaves the cache as it was.
