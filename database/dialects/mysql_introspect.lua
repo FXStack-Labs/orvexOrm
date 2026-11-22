@@ -28,7 +28,8 @@ local GENERATED_MARKS = { "virtual generated", "stored generated", "persistent g
 ---@return string
 local function logicalType(row)
     local rawType = tostring(row.column_type or ""):lower()
-    if rawType == "tinyint(1)" or rawType == "bit(1)" then return "boolean" end
+    -- tinyint(1) [unsigned] [zerofill] and bit(1) hold a boolean (1.x read them so too).
+    if rawType:match("^tinyint%(1%)[%a ]*$") or rawType == "bit(1)" then return "boolean" end
     local base = tostring(row.data_type or rawType:match("^%a+") or ""):lower()
     return LOGICAL_TYPES[base] or base
 end

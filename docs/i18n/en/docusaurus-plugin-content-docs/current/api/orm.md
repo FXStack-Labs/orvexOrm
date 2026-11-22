@@ -452,9 +452,9 @@ Analyzes an existing table and returns its field definitions and primary key. It
 | Field | Description |
 |---|---|
 | `columns` | Normalized columns (`OrvexColumnInfo`: `name`, `rawType`, `type`, `nullable`, `default`, `primary`, `autoIncrement`…), in table order |
-| `primaryKey` | Every primary key column |
+| `primaryKey` | Every primary key column, in the table's column order (not necessarily the key's) |
 | `compositeKey` | `true` when the primary key has several columns |
-| `caseSensitiveUnique` | PostgreSQL: text columns covered by a plain unique index (without `LOWER`). The model compares them without case while the index respects it: a warning is logged |
+| `caseSensitiveUnique` | PostgreSQL: text columns covered by a plain unique index (without `LOWER`). That index respects the letter case: these columns come back as `"exact_string"`, so that the model compares like the index. Always empty on MySQL and MariaDB, where the collation is enough |
 
 ### Type mapping
 
@@ -463,8 +463,8 @@ Analyzes an existing table and returns its field definitions and primary key. It
 | `int`, `bigint`, `tinyint`, `smallint`, `mediumint`, `integer` | `"number"` |
 | `float`, `double`, `decimal`, `real`, `numeric` | `"float"` |
 | `varchar`, `char`, `text`, `enum`, `uuid`, `bytea`, `blob` | `"string"` |
-| `varchar` with a binary collation (`utf8mb4_bin`) | `"exact_string"` |
-| `tinyint(1)`, `bit(1)`, `boolean` | `"boolean"` |
+| `varchar` with a binary collation (`utf8mb4_bin`), or under a plain unique index on PostgreSQL | `"exact_string"` |
+| `tinyint(1)` (signed or not), `bit(1)`, `boolean` | `"boolean"` |
 | `json`, `jsonb`, `LONGTEXT` with `json_valid()` (MariaDB) | `"json"` |
 | `date` | `"date"` |
 | `datetime`, `timestamp` without time zone (PostgreSQL) | `"datetime"` |

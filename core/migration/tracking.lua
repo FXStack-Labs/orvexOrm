@@ -4,6 +4,7 @@
 
 local Logger = OrvexLogger or require("utils.logger")
 local Dialect = OrvexDialect or require("database.dialect")
+local Driver = OrvexDriver or require("database.driver")
 
 -- ─── Tracking table ─────────────────────────────────────────────────
 -- orvex_migrations is shared by every resource on the database. Each row
@@ -31,6 +32,36 @@ local function hasFullResult(adapter)
     return type(adapter.driver) == "table" and adapter.driver.run ~= nil and type(adapter.run) == "function"
 end
 
+--- Errors after which a statement may still have been applied by the server (or still
+--- be running): it is neither retried nor taken as not applied.
+local OUTCOME_UNKNOWN = { QUERY_TIMEOUT = true, COMMIT_UNKNOWN = true, DRIVER_UNRESPONSIVE = true }
+
+---@param err any
+---@return boolean
+local function outcomeUnknown(err)
+    return Driver.isQueryTimeout(err) or OUTCOME_UNKNOWN[Driver.errorCode(err)] == true
+end
+
+--- Sends a write. A 1.x driver that swallows the error and returns nil (oxmysql) fails too.
+---@param adapter OrvexAdapter
+---@param sql string
+---@param params any[]
+---@return boolean ok
+---@return any result the driver result, or the error as raised (typed errors kept)
+local function tryWrite(adapter, sql, params)
+    Logger.query(sql, params)
+    local method = hasFullResult(adapter) and adapter.run or adapter.scalar
+    local ok, result = pcall(method, adapter, sql, params)
+    if ok and result == nil then return false, "driver returned no result" end
+    return ok, result
+end
+
+---@param failureMessage string
+---@param err any
+local function raiseWriteFailure(failureMessage, err)
+    error(("[OrvexORM] %s: %s"):format(failureMessage, tostring(err)), 0)
+end
+
 --- Runs a write and raises when the driver fails, including when a 1.x driver
 --- swallows the error and returns nil (oxmysql).
 ---@param adapter OrvexAdapter
@@ -39,12 +70,23 @@ end
 ---@param failureMessage string
 ---@return any result the driver result (an OrvexResult with a full-result driver)
 local function runCheckedWrite(adapter, sql, params, failureMessage)
-    Logger.query(sql, params)
-    local method = hasFullResult(adapter) and adapter.run or adapter.scalar
-    local ok, result = pcall(method, adapter, sql, params)
-    if not ok or result == nil then
-        error(("[OrvexORM] %s: %s"):format(failureMessage, ok and "driver returned no result" or tostring(result)), 0)
-    end
+    local ok, result = tryWrite(adapter, sql, params)
+    if not ok then raiseWriteFailure(failureMessage, result) end
+    return result
+end
+
+--- Runs a CREATE ... IF NOT EXISTS, sent once more when it fails. On PostgreSQL, IF NOT
+--- EXISTS is not atomic: a session creating the same table or index at the same moment
+--- makes it fail on a unique violation of the catalog, and the second try then finds the
+--- object. A timeout or a lost answer is not retried (the first one may still run).
+---@param adapter OrvexAdapter
+---@param sql string
+---@param failureMessage string
+---@return any result
+local function runIdempotentWrite(adapter, sql, failureMessage)
+    local ok, result = tryWrite(adapter, sql, {})
+    if not ok and not outcomeUnknown(result) then ok, result = tryWrite(adapter, sql, {}) end
+    if not ok then raiseWriteFailure(failureMessage, result) end
     return result
 end
 
@@ -57,14 +99,14 @@ local function hasResourceColumn(adapter)
     return rows ~= nil and rows[1] ~= nil
 end
 
---- Creates orvex_migrations, and adds the `resource` column to a table
---- created by an older version. A concurrent caller may add the column
---- between the check and the ALTER: its failure is ignored when the column
---- exists afterwards.
+--- Creates orvex_migrations (sent again once when a concurrent caller created it at
+--- the same moment), and adds the `resource` column to a table created by an older
+--- version. A concurrent caller may add the column between the check and the ALTER:
+--- its failure is ignored when the column exists afterwards.
 ---@param adapter OrvexAdapter
 local function ensureTrackingTable(adapter)
     local tracking = trackingOf(adapter)
-    runCheckedWrite(adapter, tracking.createTableSQL, {}, "cannot create the orvex_migrations table")
+    runIdempotentWrite(adapter, tracking.createTableSQL, "cannot create the orvex_migrations table")
     if hasResourceColumn(adapter) then return end
     local ok, err = pcall(runCheckedWrite, adapter, tracking.addResourceColumnSQL, {},
         "cannot add the resource column to orvex_migrations")
@@ -165,7 +207,9 @@ local Tracking = {
     LEGACY_RESOURCE     = LEGACY_RESOURCE,
     trackingOf          = trackingOf,
     hasFullResult       = hasFullResult,
+    outcomeUnknown      = outcomeUnknown,
     runCheckedWrite     = runCheckedWrite,
+    runIdempotentWrite  = runIdempotentWrite,
     ensureTrackingTable = ensureTrackingTable,
     readRecords         = readRecords,
     record              = record,

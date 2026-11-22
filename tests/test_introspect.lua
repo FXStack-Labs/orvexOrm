@@ -48,6 +48,7 @@ local mysqlDriver = fakeDriver({
         mysqlColumn("citizenid", "varchar(50)", { column_key = "PRI", is_nullable = "NO" }),
         mysqlColumn("money", "int(11)"),
         mysqlColumn("is_admin", "tinyint(1)"),
+        mysqlColumn("is_vip", "tinyint(1) unsigned"),
         mysqlColumn("position", "json"),
         mysqlColumn("price", "decimal(10,2)"),
         mysqlColumn("ratio", "double"),
@@ -73,6 +74,7 @@ T.eq(pk, "citizenid", "the primary key column")
 T.eq(fields.citizenid, "string", "varchar -> string")
 T.eq(fields.money, "number", "int -> number")
 T.eq(fields.is_admin, "boolean", "tinyint(1) -> boolean")
+T.eq(fields.is_vip, "boolean", "tinyint(1) unsigned -> boolean (like 1.x)")
 T.eq(fields.position, "json", "json -> json")
 T.eq(fields.price, "float", "decimal -> float")
 T.eq(fields.ratio, "float", "double -> float")
@@ -174,10 +176,33 @@ T.eq(pgFields.avatar, "string", "bytea -> string")
 T.eq(pgFields.uid, "string", "uuid -> string")
 T.eq(pgDriver.log[2].params[1], "pg_players", "postgres: the unique-index query binds the table name too")
 T.eq(pgDetails.caseSensitiveUnique[1], "email", "postgres: a string column under a plain unique index is reported")
-T.eq(#warnings, 1, "postgres: one warning for it")
-T.match(warnings[1] and warnings[1].message or "", "case", "the warning explains the case-sensitive uniqueness")
+T.eq(pgFields.email, "exact_string",
+    "postgres: its plain unique index compares with case, so it is read as exact_string (like utf8mb4_bin on MySQL)")
+T.eq(#warnings, 0, "postgres: no warning, the field type now matches the index")
 
 T.eq(#mysqlDriver.log, 1, "mysql: no unique-index query (its collation ignores case)")
+T.eq(#details.caseSensitiveUnique, 0, "mysql: caseSensitiveUnique stays empty (the collation already tells)")
+
+T.section("round trip: a caseSensitive column reads back as exact_string on both dialects")
+
+local pgToken = fakeDriver({
+    pg_tokens = {
+        pgColumn("id", "integer", { is_identity = "YES", is_primary = true, is_nullable = "NO" }),
+        pgColumn("token", "character varying", { character_maximum_length = 64 }),
+    },
+}, { pg_tokens = { { column_name = "token" } } })
+local pgTokenFields = ORM.introspect("pg_tokens", Adapter.new(pgToken, { dialect = "postgres" }))
+local mysqlToken = fakeDriver({
+    my_tokens = {
+        mysqlColumn("id", "int(11)", { column_key = "PRI" }),
+        mysqlColumn("token", "varchar(64)", { collation_name = "utf8mb4_bin", column_key = "UNI" }),
+    },
+})
+local mysqlTokenFields = ORM.introspect("my_tokens", Adapter.new(mysqlToken, { dialect = "mysql" }))
+T.eq(pgTokenFields.token, mysqlTokenFields.token, "postgres and mysql agree on the token field type")
+local Tokens = ORM.fromTable("pg_tokens", { adapter = Adapter.new(pgToken, { dialect = "postgres" }) })
+T.eq(Tokens._schema.allFields.token, "exact_string",
+    "fromTable: the model compares the token with case, like its index")
 Logger.setSink(nil)
 
 T.section("dialect API")

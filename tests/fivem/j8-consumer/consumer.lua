@@ -4,11 +4,14 @@
 -- The migration runner asks the server variant itself (MariaDB 10.4: CHANGE COLUMN),
 -- the tracking table follows the dialect, PostgreSQL runs a step atomically, string
 -- columns are unique without case (LOWER() index on PostgreSQL), and the introspected
--- fields match the migrated table. Printing is the purpose.
+-- fields match the migrated table on every server (a caseSensitive column reads back as
+-- exact_string, a renamed JSON column stays json). At resource start, before any
+-- ORM.ready(), a cold check migrates through a fresh driver (MariaDB 10.4: CHANGE COLUMN
+-- even when the pool has not opened its first connection yet).
 
 local SELF = GetCurrentResourceName()
 local CONSOLE_SOURCE = 0
-local PLAYERS, POSTS, SYNCED, BROKEN = "j8_players", "j8_posts", "j8_synced", "j8_broken"
+local PLAYERS, POSTS, SYNCED, BROKEN, COLD = "j8_players", "j8_posts", "j8_synced", "j8_broken", "j8_cold"
 local ORM = OrvexORM
 local Migration = OrvexMigration
 
@@ -61,16 +64,18 @@ local MIGRATIONS = {
         up = function(schema)
             schema:table(PLAYERS, function(t)
                 t:string("nickname", 40)
-                t:dropColumn("meta")
+                t:dropColumn("job")
                 t:renameColumn("money", "cash")
+                t:renameColumn("meta", "profile")
                 t:index("name")
             end)
         end,
         down = function(schema)
             schema:table(PLAYERS, function(t)
-                t:json("meta")
+                t:enum("job", { "police", "ems" })
                 t:dropColumn("nickname")
                 t:renameColumn("cash", "money")
+                t:renameColumn("profile", "meta")
             end)
         end,
     },
@@ -90,7 +95,7 @@ local function tableExists(name)
 end
 
 local function cleanup(d)
-    for _, name in ipairs({ POSTS, PLAYERS, SYNCED, BROKEN }) do pcall(adapter.run, adapter, d:dropTable(name, true), {}) end
+    for _, name in ipairs({ POSTS, PLAYERS, SYNCED, BROKEN, COLD }) do pcall(adapter.run, adapter, d:dropTable(name, true), {}) end
     pcall(adapter.run, adapter, "DELETE FROM orvex_migrations WHERE resource = ?", { SELF })
 end
 
@@ -102,12 +107,16 @@ local function migrationChecks()
     end)
     check("introspection du résultat", function()
         local fields, pk, details = ORM.introspect(PLAYERS, adapter)
-        local wantToken = adapter.dialect.name == "mysql" and "exact_string" or "string"
+        -- caseSensitiveUnique: PostgreSQL lists the plain unique index it read as exact_string;
+        -- MySQL / MariaDB read the utf8mb4_bin collation and list nothing.
+        local wantUnique = adapter.dialect.capabilities.loweredStringIndexes and "token" or ""
+        local unique = table.concat(details.caseSensitiveUnique, ",")
         local ok = pk == "id" and fields.cash == "number" and fields.money == nil and fields.meta == nil
-            and fields.nickname == "string" and fields.vip == "boolean" and fields.token == wantToken
+            and fields.profile == "json" and fields.nickname == "string" and fields.vip == "boolean" and fields.job == nil
+            and fields.token == "exact_string" and unique == wantUnique
             and fields.created_at == "datetime" and not details.compositeKey
-        return ok, ("cash=%s token=%s pk=%s unique sensible=%s"):format(tostring(fields.cash), tostring(fields.token),
-            tostring(pk), table.concat(details.caseSensitiveUnique, ","))
+        return ok, ("cash=%s profile=%s token=%s pk=%s unique sensible=%s"):format(tostring(fields.cash),
+            tostring(fields.profile), tostring(fields.token), tostring(pk), unique)
     end)
     check("unicité sans casse et jeton sensible à la casse", function()
         local Players = ORM.fromTable(PLAYERS, { adapter = adapter })
@@ -157,6 +166,65 @@ local function syncChecks()
             ("meta=%s vip=%s code=%s"):format(tostring(fields2.meta), tostring(fields2.vip), tostring(fields2.code))
     end)
 end
+
+-- ─── Cold check: no ORM.ready(), a fresh driver ───
+
+local COLD_MIGRATIONS = {
+    {
+        name = "j8_cold_001",
+        up = function(schema)
+            schema:create(COLD, function(t)
+                t:id()
+                t:integer("money")
+                t:json("meta")
+            end)
+        end,
+        down = function(schema) schema:dropIfExists(COLD) end,
+    },
+    {
+        name = "j8_cold_002",
+        up = function(schema)
+            schema:table(COLD, function(t)
+                t:renameColumn("money", "cash")
+                t:renameColumn("meta", "profile")
+            end)
+        end,
+        down = function(schema)
+            schema:table(COLD, function(t)
+                t:renameColumn("cash", "money")
+                t:renameColumn("profile", "meta")
+            end)
+        end,
+    },
+}
+
+--- Runs at resource start: the variant is read by the runner itself, whether or not the
+--- pool had opened a connection, and the renamed JSON column is still json (MariaDB 10.4
+--- writes its json_valid() check again).
+local function coldCheck()
+    local coldDriver = OrvexDriver.new()
+    local coldAdapter = OrvexAdapter.new(coldDriver)
+    -- No query before migrate(): any query would open the pool's first connection. The
+    -- cleanup runs afterwards (and in orvexj8), so a failed run leaves nothing behind.
+    local flavorBefore = coldDriver:info().flavor
+    local okMigrate, count = pcall(Migration.migrate, COLD_MIGRATIONS, coldAdapter, SELF)
+    local fields = okMigrate and ORM.introspect(COLD, coldAdapter) or {}
+    local d = coldAdapter.dialect
+    local back = okMigrate and Migration.rollback(COLD_MIGRATIONS, coldAdapter, SELF) or 0
+    pcall(coldAdapter.run, coldAdapter, d:dropTable(COLD, true), {})
+    pcall(coldAdapter.run, coldAdapter, "DELETE FROM orvex_migrations WHERE resource = ?", { SELF })
+    if not okMigrate then error(count, 0) end
+    local ok = count == 2 and back == 2 and fields.cash == "number" and fields.money == nil and fields.profile == "json"
+        and (d.name ~= "mysql" or d.flavor ~= nil)
+    print(("[%s] critère J8 à froid : %s (flavor avant=%s, variante=%s %s, cash=%s profile=%s)"):format(SELF,
+        ok and "OK" or "ÉCHEC", tostring(flavorBefore), tostring(d.flavor), tostring(d.serverVersion),
+        tostring(fields.cash), tostring(fields.profile)))
+end
+
+CreateThread(function()
+    local ok, err = pcall(coldCheck)
+    if not ok then print(("[%s] critère J8 à froid : ÉCHEC : %s"):format(SELF, tostring(err))) end
+end)
 
 local function runAll()
     results = {}

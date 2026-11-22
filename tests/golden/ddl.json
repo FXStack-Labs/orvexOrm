@@ -80,14 +80,16 @@
   "table.alter": {
     "mysql": [
       "ALTER TABLE `j8_players` ADD COLUMN `nickname` VARCHAR(40) NULL DEFAULT NULL",
-      "ALTER TABLE `j8_players` DROP COLUMN `meta`",
+      "ALTER TABLE `j8_players` DROP COLUMN `ratio`",
       "ALTER TABLE `j8_players` RENAME COLUMN `money` TO `cash`",
+      "ALTER TABLE `j8_players` RENAME COLUMN `meta` TO `profile`",
       "ALTER TABLE `j8_players` ADD INDEX `idx_name` (`name`)"
     ],
     "postgres": [
       "ALTER TABLE \"j8_players\" ADD COLUMN \"nickname\" VARCHAR(40) NULL DEFAULT NULL",
-      "ALTER TABLE \"j8_players\" DROP COLUMN \"meta\"",
+      "ALTER TABLE \"j8_players\" DROP COLUMN \"ratio\"",
       "ALTER TABLE \"j8_players\" RENAME COLUMN \"money\" TO \"cash\"",
+      "ALTER TABLE \"j8_players\" RENAME COLUMN \"meta\" TO \"profile\"",
       "CREATE INDEX IF NOT EXISTS \"j8_players_name_idx\" ON \"j8_players\" (LOWER(\"name\"))"
     ]
   },

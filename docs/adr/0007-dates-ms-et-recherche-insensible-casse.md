@@ -16,7 +16,7 @@ Avec oxmysql, `DATETIME`/`TIMESTAMP`/`DATE` arrivent en millisecondes (`new Date
 **Casse**
 - `LIKE`/`NOT LIKE` du builder → `ILIKE … ESCAPE '!'` sur PG ; la recherche texte du Studio passe par `CAST(col AS TEXT) ILIKE ?`.
 - Égalité (`=`, `!=`, `IN`) sur PG : `LOWER(col) = LOWER(?)` pour les colonnes déclarées `string` avec une valeur chaîne. Clés primaires et colonnes non texte restent en `=`.
-- Pour garder l'index et l'unicité au comportement MySQL, une colonne `string` indexée ou `unique` crée sur PG un index `(LOWER(col))` ; l'introspection signale les unicités sans `LOWER`.
+- Pour garder l'index et l'unicité au comportement MySQL, une colonne `string` indexée ou `unique` crée sur PG un index `(LOWER(col))` ; l'introspection relit en `exact_string` une colonne texte sous un index unique sans `LOWER` (l'index respecte la casse, le modèle aussi) et la signale dans `caseSensitiveUnique`.
 - MySQL/MariaDB : collation utf8mb4 du pilote (255 MySQL 8, 45 MariaDB), comportement inchangé.
 
 ## Conséquences

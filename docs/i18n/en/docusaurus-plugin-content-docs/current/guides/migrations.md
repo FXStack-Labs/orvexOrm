@@ -180,6 +180,27 @@ end)
 On PostgreSQL, DDL is transactional: every statement of an `up` (or a `down`) goes in one transaction, and an error applies **none** of them.
 :::
 
+On PostgreSQL, this single transaction has three consequences:
+
+- **timeout**: the whole step shares one timeout, twice `orvex_query_timeout`, instead of one timeout per statement. A step that chains several heavy operations (indexes on large tables) can exceed it while each statement alone would not;
+- **locks**: every `ALTER TABLE` and every `CREATE INDEX` (`LOWER()` indexes included) locks its table until the final `COMMIT`. During the whole step, writes to that table wait, and reads too after an `ALTER TABLE`: server threads that query it during the resource start pile up behind the lock. Keep the index of a large table in a migration of its own;
+- **statements refused inside a transaction**: `CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY` or `VACUUM` passed through `schema:raw()` fail. Declare the migration with `transaction = false` then: its statements are sent one by one, as on MySQL, and an error leaves the earlier ones applied. Put a single statement in it.
+
+```lua
+{
+    name = "myresource_004_concurrent_index",
+    transaction = false,
+    up = function(schema)
+        schema:raw({ postgres = 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "players_name_idx" ON "players" (LOWER("name"))' })
+    end,
+    down = function(schema)
+        schema:raw({ postgres = 'DROP INDEX CONCURRENTLY IF EXISTS "players_name_idx"' })
+    end,
+}
+```
+
+`transaction = false` changes nothing on MySQL and MariaDB, where statements are already sent one by one.
+
 ### Rolling back migrations
 
 ```lua
@@ -282,6 +303,8 @@ Within one `table()` call, the `ALTER TABLE` statements are generated in this or
 
 They work in `schema:create()` as well as in `schema:table()`.
 
+On MySQL, `t:unique("email")` creates an index named `uq_email`, while `Model.sync()` declares a field's uniqueness in the column (`UNIQUE`), and MySQL then names the index after the column (`email`). Keep it in mind if you drop the index by hand.
+
 ### Execution order
 
 Each schema builder call (`create`, `table`, `drop`, `dropIfExists`, `raw`) adds its statements **in the order you call it**, and several `table()` calls in the same migration add up:
@@ -297,7 +320,7 @@ up = function(schema)
 end
 ```
 
-`t:renameColumn` generates `RENAME COLUMN`. MariaDB before 10.5.2 does not know it: the migration then reads the whole column definition (type, collation, default, comment, `ON UPDATE`) and goes through `CHANGE COLUMN`. The migration runner asks the server version itself, `ORM.ready()` is not needed for that. A generated column cannot be renamed this way: rename it by hand.
+`t:renameColumn` generates `RENAME COLUMN`. MariaDB before 10.5.2 does not know it: the migration then reads the whole column definition (type, collation, default, comment, `ON UPDATE`) and goes through `CHANGE COLUMN`. A JSON column, which on MariaDB is a `LONGTEXT` with a `json_valid()` check, keeps that check under its new name. The migration runner asks the server version itself, once the first connection to the database is open: `ORM.ready()` is not needed for that, even at resource start. A generated column cannot be renamed this way: rename it by hand.
 
 `schema:toSQL()` returns a copy of the statement list, handy to check a migration without running it.
 
@@ -333,9 +356,10 @@ Migrations and `sync()` write the DDL of the database of the connection string. 
 | `t:enum(name, values)` | `VARCHAR` with `CHECK (col IN (...))`, which respects the letter case |
 | `t:binary(name)` | `BYTEA` |
 
-- **Indexes and letter case**: a `string` field is compared without case on PostgreSQL (`LOWER(col) = LOWER(?)`). An index or a unique constraint on a `string` column (outside the primary key) is therefore built on `LOWER(col)`: `License:A` and `license:a` are a duplicate, as on MySQL. To index an existing column, the migration reads its type from the database. `{ caseSensitive = true }` on `t:string()`, `t:index()` or `t:unique()` keeps the index on the column itself.
+- **Indexes and letter case**: a `string` field is compared without case on PostgreSQL (`LOWER(col) = LOWER(?)`). An index or a unique constraint on a `string` column (outside the primary key) is therefore built on `LOWER(col)`: `License:A` and `license:a` are a duplicate, as on MySQL. To index an existing column, the migration reads its type from the database; for a column created or added earlier in the same step (`schema:create()` then `schema:table()`, or two `schema:table()` calls), it takes the declared type. `{ caseSensitive = true }` on `t:string()`, `t:index()` or `t:unique()` keeps the index on the column itself.
 - **Index names**: they are global to a PostgreSQL schema, hence the default names `<table>_<columns>_idx` and `<table>_<columns>_key`. A name that is too long (over 63 bytes) is shortened with a hash; a name you give that is too long is refused.
-- **Tracking table**: `orvex_migrations` is created with each database's DDL; its contract does not change (unique name, resource, batch).
+- **Tracking table**: `orvex_migrations` is created with each database's DDL; its contract does not change (unique name, resource, batch). On PostgreSQL, `CREATE TABLE IF NOT EXISTS` can fail when two resources create the table at the same moment: the statement is then sent once more, and finds the table. The same goes for the tables and indexes of `Model.sync()`.
+- **Reading back**: `ORM.introspect()` and `ORM.fromTable()` read as `exact_string` a text column covered by a plain unique index (without `LOWER`), such as the one of `{ caseSensitive = true }`: the index respects the letter case, so does the model. On MySQL, the `utf8mb4_bin` collation gives that type.
 - **Atomicity**: see [When a migration fails](#when-a-migration-fails).
 
 ## Full examples

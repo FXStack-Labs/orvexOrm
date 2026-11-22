@@ -13,26 +13,21 @@ local Dialect  = OrvexDialect or require("database.dialect")
 local ensure   = Helpers.ensure
 
 local SchemaBuilder   = Schema.SchemaBuilder
-local runCheckedWrite = Tracking.runCheckedWrite
+local runIdempotentWrite = Tracking.runIdempotentWrite
 local readRecords     = Tracking.readRecords
 local highestBatch    = Tracking.highestBatch
 local isOwnedBy       = Tracking.isOwnedBy
 local LEGACY_RESOURCE = Tracking.LEGACY_RESOURCE
 
---- Errors after which a statement may still have been applied by the server: the
---- reservation of the migration is kept rather than released.
-local OUTCOME_UNKNOWN = { QUERY_TIMEOUT = true, COMMIT_UNKNOWN = true, DRIVER_UNRESPONSIVE = true }
-
----@param err any
----@return boolean
-local function outcomeUnknown(err)
-    return Driver.isQueryTimeout(err) or OUTCOME_UNKNOWN[Driver.errorCode(err)] == true
-end
+--- Errors after which a statement may still have been applied by the server (timeout,
+--- COMMIT_UNKNOWN, DRIVER_UNRESPONSIVE): the reservation of the migration is kept.
+local outcomeUnknown = Tracking.outcomeUnknown
 
 ---@class OrvexMigration
 ---@field name string
 ---@field up fun(schema: OrvexSchemaBuilder)
 ---@field down fun(schema: OrvexSchemaBuilder)
+---@field transaction? boolean false: on PostgreSQL, run the statements one by one instead of in one transaction
 
 ---@class OrvexMigrationRunner
 local Migration = {}
@@ -73,13 +68,20 @@ local function validateMigrations(migrations)
         ensure(not seen[mig.name], ("%s: the name '%s' is listed twice"):format(label, mig.name))
         ensure(type(mig.up) == "function", ("%s ('%s') needs an up function"):format(label, mig.name))
         ensure(type(mig.down) == "function", ("%s ('%s') needs a down function"):format(label, mig.name))
+        ensure(mig.transaction == nil or type(mig.transaction) == "boolean",
+            ("%s ('%s'): transaction must be a boolean"):format(label, mig.name))
         seen[mig.name] = true
     end
 end
 
---- Runs one schema step (`up` or `down`) and every statement it produces
+--- Runs one schema step (`up` or `down`) of `mig` and every statement it produces
 --- (core/migration/step.lua).
-local runSchemaStep = Step.run
+---@param mig OrvexMigration
+---@param step fun(schema: OrvexSchemaBuilder)
+---@param adapter OrvexAdapter
+local function runSchemaStep(mig, step, adapter)
+    return Step.run(step, adapter, { transaction = mig.transaction })
+end
 
 --- Raises the error of a failed migration step. MySQL DDL is not
 --- transactional: statements that ran before the failure stay applied; on
@@ -197,7 +199,7 @@ end
 ---@param resource string
 ---@param applied number
 local function applyReserved(adapter, mig, resource, applied)
-    local ok, err = pcall(runSchemaStep, mig.up, adapter)
+    local ok, err = pcall(runSchemaStep, mig, mig.up, adapter)
     if ok then return end
     if outcomeUnknown(err) then
         error(UP_TIMED_OUT:format(mig.name, applied, tostring(err)), 0)
@@ -222,8 +224,9 @@ end
 function Migration.migrate(migrations, adapter, resource)
     validateMigrations(migrations)
     resource = resource or currentResourceName()
-    Step.ensureServerVariant(adapter)
+    -- The tracking table query opens a connection first: a cold pool then knows its server.
     Migration.ensureTrackingTable(adapter)
+    Step.ensureServerVariant(adapter)
     local records = readRecords(adapter)
     local pending = pendingMigrations(migrations, records, resource)
     local migByName = indexByName(migrations)
@@ -291,7 +294,7 @@ end
 ---@param record OrvexMigrationRecord
 ---@param rolledBack number
 local function rollBackClaimed(adapter, mig, record, rolledBack)
-    local ok, err = pcall(runSchemaStep, mig.down, adapter)
+    local ok, err = pcall(runSchemaStep, mig, mig.down, adapter)
     if ok then return end
     local restoreErr = restoreClaim(adapter, record)
     if restoreErr then err = ("%s; %s"):format(tostring(err), restoreErr) end
@@ -310,8 +313,9 @@ end
 function Migration.rollback(migrations, adapter, resource)
     validateMigrations(migrations)
     resource = resource or currentResourceName()
-    Step.ensureServerVariant(adapter)
+    -- The tracking table query opens a connection first: a cold pool then knows its server.
     Migration.ensureTrackingTable(adapter)
+    Step.ensureServerVariant(adapter)
     local migByName = indexByName(migrations)
     local toRollBack = lastOwnedBatch(readRecords(adapter), migByName, resource)
 
@@ -329,7 +333,8 @@ end
 
 --- Creates the table of a model when it does not exist, in the adapter's dialect: the
 --- CREATE TABLE IF NOT EXISTS, then on PostgreSQL the LOWER() index of each unique
---- `string` field (CREATE INDEX IF NOT EXISTS, so it can run at every start).
+--- `string` field (CREATE INDEX IF NOT EXISTS, so it can run at every start). A statement
+--- that loses a race with another resource syncing the same table is sent again once.
 ---@param tableName string
 ---@param fields table<string, OrvexFieldType|OrvexColumnDef>
 ---@param primaryKey string
@@ -337,7 +342,7 @@ end
 function Migration.sync(tableName, fields, primaryKey, adapter)
     local dialect = adapter.dialect or Dialect.default()
     for _, sql in ipairs(Migration.generateCreateSQL(tableName, fields, primaryKey, dialect)) do
-        runCheckedWrite(adapter, sql, {}, ("Model.sync('%s') could not create the table"):format(tableName))
+        runIdempotentWrite(adapter, sql, ("Model.sync('%s') could not create the table"):format(tableName))
     end
 end
 

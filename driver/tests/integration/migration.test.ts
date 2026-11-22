@@ -5,8 +5,10 @@
 // MariaDB 11.4 take the mysql run (RENAME COLUMN), MariaDB 10.4 its own (CHANGE COLUMN
 // after reading the column), PostgreSQL 14 / 17 the postgres run, whose steps are
 // batches sent in one transaction. After migrate, the schema is checked (columns,
-// renamed column, unique indexes ignoring or keeping the letter case, tracking rows);
-// after rollback, the tables and the tracking rows are gone.
+// renamed columns, a renamed JSON column still refusing invalid JSON — MariaDB keeps it
+// through a json_valid() check that CHANGE COLUMN must write again —, unique indexes
+// ignoring or keeping the letter case, tracking rows); after rollback, the tables and
+// the tracking rows are gone.
 
 import { beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -37,7 +39,7 @@ const EXPECTED_COLUMNS = [
   "cash",
   "steam",
   "vip",
-  "ratio",
+  "profile",
   "job",
   "avatar",
   "created_at",
@@ -114,6 +116,10 @@ function scenario(label: string, variant: Variant, dialect: Dialect, open: () =>
       // caseSensitive unique: only the exact same token is refused.
       expect(await codeOf(runner.query(insert, ["license:b", "abc", 3]))).toBe("ok");
       expect(await codeOf(runner.query(insert, ["license:c", "AbC", 4]))).toBe("UNIQUE_VIOLATION");
+      // The renamed JSON column still validates its content on every server.
+      const profile = `UPDATE ${q("j8_players")} SET ${q("profile")} = ? WHERE ${q("token")} = ?`;
+      expect(await codeOf(runner.query(profile, ['{"a":1}', "AbC"]))).toBe("ok");
+      expect(await codeOf(runner.query(profile, ["not json", "AbC"]))).not.toBe("ok");
       const post = `INSERT INTO ${q("j8_posts")} (${q("player_id")}, ${q("title")}) VALUES (?, ?)`;
       expect(await codeOf(runner.query(post, [999999, "orphan"]))).toBe("FOREIGN_KEY_VIOLATION");
 

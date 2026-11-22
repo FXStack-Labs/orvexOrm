@@ -43,7 +43,7 @@
       },
       {
         "params": [],
-        "sql": "ALTER TABLE `j8_players` DROP COLUMN `meta`"
+        "sql": "ALTER TABLE `j8_players` DROP COLUMN `ratio`"
       },
       {
         "params": [
@@ -54,6 +54,16 @@
       {
         "params": [],
         "sql": "ALTER TABLE `j8_players` CHANGE COLUMN `money` `cash` int(11) NULL DEFAULT NULL"
+      },
+      {
+        "params": [
+          "j8_players"
+        ],
+        "sql": "SELECT COLUMN_NAME AS column_name, COLUMN_TYPE AS column_type, DATA_TYPE AS data_type, IS_NULLABLE AS is_nullable, COLUMN_DEFAULT AS column_default, COLUMN_KEY AS column_key, EXTRA AS extra, CHARACTER_SET_NAME AS character_set_name, COLLATION_NAME AS collation_name, COLUMN_COMMENT AS column_comment, GENERATION_EXPRESSION AS generation_expression, EXISTS (SELECT 1 FROM information_schema.CHECK_CONSTRAINTS cc WHERE cc.CONSTRAINT_SCHEMA = c.TABLE_SCHEMA AND cc.TABLE_NAME = c.TABLE_NAME AND cc.CHECK_CLAUSE = CONCAT('json_valid(`', c.COLUMN_NAME, '`)')) AS is_json FROM information_schema.COLUMNS c WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` CHANGE COLUMN `meta` `profile` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL DEFAULT NULL CHECK (json_valid(`profile`))"
       },
       {
         "params": [],
@@ -107,11 +117,15 @@
       },
       {
         "params": [],
-        "sql": "ALTER TABLE `j8_players` DROP COLUMN `meta`"
+        "sql": "ALTER TABLE `j8_players` DROP COLUMN `ratio`"
       },
       {
         "params": [],
         "sql": "ALTER TABLE `j8_players` RENAME COLUMN `money` TO `cash`"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` RENAME COLUMN `meta` TO `profile`"
       },
       {
         "params": [],
@@ -193,11 +207,15 @@
           },
           {
             "params": [],
-            "sql": "ALTER TABLE \"j8_players\" DROP COLUMN \"meta\""
+            "sql": "ALTER TABLE \"j8_players\" DROP COLUMN \"ratio\""
           },
           {
             "params": [],
             "sql": "ALTER TABLE \"j8_players\" RENAME COLUMN \"money\" TO \"cash\""
+          },
+          {
+            "params": [],
+            "sql": "ALTER TABLE \"j8_players\" RENAME COLUMN \"meta\" TO \"profile\""
           },
           {
             "params": [],
@@ -236,7 +254,7 @@
       },
       {
         "params": [],
-        "sql": "ALTER TABLE `j8_players` ADD COLUMN `meta` JSON NULL"
+        "sql": "ALTER TABLE `j8_players` ADD COLUMN `ratio` DOUBLE NULL DEFAULT NULL"
       },
       {
         "params": [],
@@ -251,6 +269,16 @@
       {
         "params": [],
         "sql": "ALTER TABLE `j8_players` CHANGE COLUMN `cash` `money` int(11) NULL DEFAULT NULL"
+      },
+      {
+        "params": [
+          "j8_players"
+        ],
+        "sql": "SELECT COLUMN_NAME AS column_name, COLUMN_TYPE AS column_type, DATA_TYPE AS data_type, IS_NULLABLE AS is_nullable, COLUMN_DEFAULT AS column_default, COLUMN_KEY AS column_key, EXTRA AS extra, CHARACTER_SET_NAME AS character_set_name, COLLATION_NAME AS collation_name, COLUMN_COMMENT AS column_comment, GENERATION_EXPRESSION AS generation_expression, EXISTS (SELECT 1 FROM information_schema.CHECK_CONSTRAINTS cc WHERE cc.CONSTRAINT_SCHEMA = c.TABLE_SCHEMA AND cc.TABLE_NAME = c.TABLE_NAME AND cc.CHECK_CLAUSE = CONCAT('json_valid(`', c.COLUMN_NAME, '`)')) AS is_json FROM information_schema.COLUMNS c WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` CHANGE COLUMN `profile` `meta` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL DEFAULT NULL CHECK (json_valid(`meta`))"
       },
       {
         "params": [
@@ -308,7 +336,7 @@
       },
       {
         "params": [],
-        "sql": "ALTER TABLE `j8_players` ADD COLUMN `meta` JSON NULL"
+        "sql": "ALTER TABLE `j8_players` ADD COLUMN `ratio` DOUBLE NULL DEFAULT NULL"
       },
       {
         "params": [],
@@ -317,6 +345,10 @@
       {
         "params": [],
         "sql": "ALTER TABLE `j8_players` RENAME COLUMN `cash` TO `money`"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` RENAME COLUMN `profile` TO `meta`"
       },
       {
         "params": [
@@ -376,7 +408,7 @@
         "batch": [
           {
             "params": [],
-            "sql": "ALTER TABLE \"j8_players\" ADD COLUMN \"meta\" JSONB NULL"
+            "sql": "ALTER TABLE \"j8_players\" ADD COLUMN \"ratio\" DOUBLE PRECISION NULL DEFAULT NULL"
           },
           {
             "params": [],
@@ -385,6 +417,10 @@
           {
             "params": [],
             "sql": "ALTER TABLE \"j8_players\" RENAME COLUMN \"cash\" TO \"money\""
+          },
+          {
+            "params": [],
+            "sql": "ALTER TABLE \"j8_players\" RENAME COLUMN \"profile\" TO \"meta\""
           }
         ]
       },

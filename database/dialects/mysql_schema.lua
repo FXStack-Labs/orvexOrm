@@ -182,7 +182,8 @@ end
 --- CHANGE COLUMN that renames `from` to `to` and repeats the whole definition read by
 --- introspection: CHANGE COLUMN replaces it, so a character set, collation, comment
 --- or ON UPDATE precision left out would be lost. Every piece of introspected SQL is
---- checked against database/dialects/raw_sql.lua. A generated column is refused.
+--- checked against database/dialects/raw_sql.lua. A generated column is refused; a
+--- MariaDB JSON column keeps its json_valid() check.
 ---@param tableName string
 ---@param from string
 ---@param to string
@@ -211,6 +212,9 @@ function Schema:changeColumn(tableName, from, to, info)
     end
     if info.invisible then add("INVISIBLE") end
     if info.comment ~= nil then add("COMMENT " .. self:quoteLiteral(info.comment)) end
+    -- A MariaDB JSON column is a LONGTEXT whose json_valid() column check CHANGE COLUMN
+    -- would drop: it is written again on the new name.
+    if self.flavor == "mariadb" and info.type == "json" then add(("CHECK (json_valid(%s))"):format(self:quoteId(to))) end
     return table.concat(parts, " ")
 end
 

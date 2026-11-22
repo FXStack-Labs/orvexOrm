@@ -452,9 +452,9 @@ Analyse une table existante et retourne sa définition de champs et sa clé prim
 | Champ | Description |
 |---|---|
 | `columns` | Colonnes normalisées (`OrvexColumnInfo` : `name`, `rawType`, `type`, `nullable`, `default`, `primary`, `autoIncrement`…), dans l'ordre de la table |
-| `primaryKey` | Toutes les colonnes de la clé primaire |
+| `primaryKey` | Toutes les colonnes de la clé primaire, dans l'ordre des colonnes de la table (pas forcément celui de la clé) |
 | `compositeKey` | `true` si la clé primaire a plusieurs colonnes |
-| `caseSensitiveUnique` | PostgreSQL : colonnes texte couvertes par un index unique simple (sans `LOWER`). Le modèle les compare sans casse alors que l'index la respecte : un avertissement est journalisé |
+| `caseSensitiveUnique` | PostgreSQL : colonnes texte couvertes par un index unique simple (sans `LOWER`). Cet index respecte la casse : ces colonnes reviennent en `"exact_string"`, pour que le modèle compare comme l'index. Toujours vide sur MySQL et MariaDB, où la collation suffit |
 
 ### Correspondance des types
 
@@ -463,8 +463,8 @@ Analyse une table existante et retourne sa définition de champs et sa clé prim
 | `int`, `bigint`, `tinyint`, `smallint`, `mediumint`, `integer` | `"number"` |
 | `float`, `double`, `decimal`, `real`, `numeric` | `"float"` |
 | `varchar`, `char`, `text`, `enum`, `uuid`, `bytea`, `blob` | `"string"` |
-| `varchar` en collation binaire (`utf8mb4_bin`) | `"exact_string"` |
-| `tinyint(1)`, `bit(1)`, `boolean` | `"boolean"` |
+| `varchar` en collation binaire (`utf8mb4_bin`), ou sous un index unique simple sur PostgreSQL | `"exact_string"` |
+| `tinyint(1)` (signé ou non), `bit(1)`, `boolean` | `"boolean"` |
 | `json`, `jsonb`, `LONGTEXT` avec `json_valid()` (MariaDB) | `"json"` |
 | `date` | `"date"` |
 | `datetime`, `timestamp` sans fuseau (PostgreSQL) | `"datetime"` |

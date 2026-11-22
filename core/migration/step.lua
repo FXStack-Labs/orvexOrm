@@ -1,7 +1,7 @@
 -- core/migration/step.lua
 -- Runs one migration step (`up` or `down`) on an adapter, in its dialect (plan 2.0 J8):
---   * the server variant is asked first (MariaDB < 10.5.2 has no RENAME COLUMN), from
---     the info cached by ORM.ready() or by one info() call to the bundled driver;
+--   * the server variant is asked before the DDL (MariaDB < 10.5.2 has no RENAME COLUMN),
+--     from the info cached by ORM.ready() or by info() once a connection is open;
 --   * the schema builder may read the existing columns of a table (LOWER() indexes on
 --     PostgreSQL), before any statement of the step runs;
 --   * on a dialect with transactional DDL (PostgreSQL) and an atomic driver, every
@@ -19,16 +19,31 @@ local hasFullResult = Tracking.hasFullResult
 ---@class OrvexMigrationStepModule
 local Step = {}
 
---- Gives the adapter the server variant its DDL depends on, once: the driver info cached
---- by ORM.ready() (driver.serverInfo), else one info() call. Adapters without useServer,
---- drivers without info() (1.x AutoDriver, doubles) and adapters that know it are left as is.
+--- Server info of the driver: the info cached by ORM.ready() (driver.serverInfo), else
+--- info(). A pool whose first connection is not open yet reports no flavor: a ping opens
+--- one, then info() is read again.
+---@param driver table
+---@return table|nil
+local function serverInfo(driver)
+    local info = driver.serverInfo or driver:info()
+    if type(info) == "table" and info.flavor == nil and type(driver.ping) == "function" then
+        driver:ping()
+        info = driver:info()
+    end
+    return info
+end
+
+--- Gives the adapter the server variant its DDL depends on, once it is known. Adapters
+--- without useServer, drivers without info() (1.x AutoDriver, doubles) and adapters that
+--- know it are left as is; an info() without a flavor (no connection yet, no ping) leaves
+--- the adapter as is too, so a variant without its engine is never installed.
 ---@param adapter OrvexAdapter
 function Step.ensureServerVariant(adapter)
     local driver, dialect = adapter.driver, adapter.dialect
     if type(adapter.useServer) ~= "function" or type(dialect) ~= "table" or dialect.flavor ~= nil then return end
     if type(driver) ~= "table" or type(driver.info) ~= "function" then return end
-    local info = driver.serverInfo or driver:info()
-    if type(info) == "table" and info.dialect ~= nil then adapter:useServer(info) end
+    local info = serverInfo(driver)
+    if type(info) == "table" and info.dialect ~= nil and info.flavor ~= nil then adapter:useServer(info) end
 end
 
 --- Reader of the existing columns of a table, through the adapter.
@@ -99,12 +114,15 @@ local function runOne(adapter, sql)
 end
 
 --- Runs every statement of `step`. A statement that is a function is resolved when its
---- turn comes (it may read what the previous ones changed).
+--- turn comes (it may read what the previous ones changed). `opts.transaction = false`
+--- runs them one by one on PostgreSQL too (CREATE INDEX CONCURRENTLY, VACUUM).
 ---@param step fun(schema: OrvexSchemaBuilder)
 ---@param adapter OrvexAdapter
-function Step.run(step, adapter)
+---@param opts? { transaction?: boolean }
+function Step.run(step, adapter, opts)
     local statements = Step.build(step, adapter)
-    if atomic(adapter, statements) then return runBatch(adapter, statements) end
+    local inTransaction = not (opts and opts.transaction == false)
+    if inTransaction and atomic(adapter, statements) then return runBatch(adapter, statements) end
     for _, statement in ipairs(statements) do
         runOne(adapter, type(statement) == "function" and statement(adapter) or statement)
     end

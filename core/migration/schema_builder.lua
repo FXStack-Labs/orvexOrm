@@ -24,6 +24,7 @@ local ensure   = Helpers.ensure
 ---@field private _statements OrvexSchemaStatement[] in call order
 ---@field private _dialect OrvexDialect
 ---@field private _columnInfo? fun(tableName: string): OrvexColumnInfo[]
+---@field private _declared table<string, OrvexDeclaredTable> tables this step's own calls changed
 local SchemaBuilder = {}
 SchemaBuilder.__index = SchemaBuilder
 
@@ -37,6 +38,7 @@ function SchemaBuilder.new(dialect, opts)
         _statements = {},
         _dialect = Dialect.resolve(dialect),
         _columnInfo = opts and opts.columnInfo,
+        _declared = {},
     }, SchemaBuilder)
 end
 
@@ -48,6 +50,39 @@ end
 ---@param statements OrvexSchemaStatement[]
 function SchemaBuilder:_pushAll(statements)
     for _, statement in ipairs(statements) do self:_push(statement) end
+end
+
+-- ─── Columns declared by the step itself ───────────────────────────
+-- The database is read before any statement of the step runs: a column created or added
+-- by an earlier create()/table() call of the same step is not there yet. Those calls are
+-- kept and replayed over what the database says, so that an index on such a column still
+-- uses LOWER() on PostgreSQL.
+
+---@class OrvexDeclaredTable
+---@field created boolean create() made it in this step: the database has nothing to tell
+---@field calls OrvexTableBuilder[] the step's create()/table() calls on it, in order
+
+---@param spec OrvexColumnSpec
+---@return boolean
+local function isPrimarySpec(spec)
+    return spec.primary == true or spec.type == "increments" or spec.type == "bigIncrements"
+end
+
+--- Applies the columns one call adds, drops and renames to `types` / `primary`; a
+--- caseSensitive string is no `string` for the LOWER() indexes.
+---@param types table<string, string>
+---@param primary table<string, boolean>
+---@param tb OrvexTableBuilder
+local function applyCall(types, primary, tb)
+    for _, spec in ipairs(tb._columns) do
+        types[spec.name] = spec.caseSensitive and "exact_string" or spec.type
+        primary[spec.name] = isPrimarySpec(spec) or nil
+    end
+    for _, name in ipairs(tb._dropColumns) do types[name], primary[name] = nil, nil end
+    for _, rename in ipairs(tb._renames) do
+        types[rename.to], types[rename.from] = types[rename.from], nil
+        primary[rename.to], primary[rename.from] = primary[rename.from], nil
+    end
 end
 
 ---@param callback fun(table: OrvexTableBuilder)
@@ -79,17 +114,20 @@ function SchemaBuilder:create(tableName, callback)
     local tb = buildTable(callback)
     ensureSinglePrimary(tableName, tb)
     self:_pushAll(self._dialect:createTable(tableName, tb._columns, tb._indexes, tb._foreignKeys))
+    self._declared[tableName] = { created = true, calls = { tb } }
 end
 
 ---@param tableName string
 function SchemaBuilder:drop(tableName)
     assertId(tableName)
+    self._declared[tableName] = nil
     self:_push(self._dialect:dropTable(tableName, false))
 end
 
 ---@param tableName string
 function SchemaBuilder:dropIfExists(tableName)
     assertId(tableName)
+    self._declared[tableName] = nil
     self:_push(self._dialect:dropTable(tableName, true))
 end
 
@@ -109,23 +147,31 @@ local function indexesExistingColumns(tb)
     return false
 end
 
---- Types and primary key of the existing columns, renames applied, for a dialect that
---- indexes string columns on LOWER() (OrvexPostgresAlterOps.columnTypes / primaryKey).
+--- Types and primary key of the columns the table has when this call runs: those read
+--- from the database (unless create() made the table in this step), then the step's
+--- earlier calls replayed, then the renames of this call. Only for a dialect that indexes
+--- string columns on LOWER() (OrvexPostgresAlterOps.columnTypes / primaryKey).
 ---@param self OrvexSchemaBuilder
 ---@param tableName string
 ---@param tb OrvexTableBuilder
 ---@return table<string, string>|nil columnTypes
 ---@return string[]|nil primaryKey
 local function existingColumnTypes(self, tableName, tb)
-    if not (self._columnInfo and self._dialect.capabilities.loweredStringIndexes and indexesExistingColumns(tb)) then
-        return nil, nil
+    local declared = self._declared[tableName]
+    if not (self._dialect.capabilities.loweredStringIndexes and indexesExistingColumns(tb)) then return nil, nil end
+    if not (self._columnInfo or declared) then return nil, nil end
+    local types, primary = {}, {}
+    if not (declared and declared.created) and self._columnInfo then
+        for _, info in ipairs(self._columnInfo(tableName) or {}) do
+            types[info.name] = info.type
+            primary[info.name] = info.primary or nil
+        end
     end
-    local types, primaryKey = {}, {}
-    for _, info in ipairs(self._columnInfo(tableName) or {}) do
-        types[info.name] = info.type
-        if info.primary then primaryKey[#primaryKey + 1] = info.name end
-    end
+    for _, call in ipairs(declared and declared.calls or {}) do applyCall(types, primary, call) end
     for _, rename in ipairs(tb._renames) do types[rename.to] = types[rename.from] end
+    local primaryKey = {}
+    for name in pairs(primary) do primaryKey[#primaryKey + 1] = name end
+    table.sort(primaryKey)
     return types, primaryKey
 end
 
@@ -144,6 +190,9 @@ function SchemaBuilder:table(tableName, callback)
         columnTypes = columnTypes,
         primaryKey = primaryKey,
     }))
+    local declared = self._declared[tableName] or { created = false, calls = {} }
+    declared.calls[#declared.calls + 1] = tb
+    self._declared[tableName] = declared
 end
 
 -- ─── raw() ──────────────────────────────────────────────────────────

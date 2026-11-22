@@ -1,7 +1,7 @@
 -- tests/support/migration_scenario.lua
 -- The migrations of tests/golden/migration.json (plan 2.0 J8): two migrations that create
--- two tables, alter one (add, drop, rename, LOWER index on an existing column, raw SQL per
--- dialect), then roll back. Scenario.run() records every statement migrate() and rollback()
+-- two tables, alter one (add, drop, rename of an int and of a JSON column, LOWER index on an
+-- existing column, raw SQL per dialect), then roll back. Scenario.run() records every statement migrate() and rollback()
 -- send through a stateful double of the database (tracking rows, columns of j8_players), for
 -- MySQL, MariaDB 10.4 and PostgreSQL. driver/tests/integration/migration.test.ts replays them.
 
@@ -59,8 +59,9 @@ end
 ---@param t OrvexTableBuilder
 function Scenario.alterPlayers(t)
     t:string("nickname", 40)
-    t:dropColumn("meta")
+    t:dropColumn("ratio")
     t:renameColumn("money", "cash")
+    t:renameColumn("meta", "profile")
     t:index("name")
 end
 
@@ -84,9 +85,10 @@ Scenario.MIGRATIONS = {
         end,
         down = function(schema)
             schema:table("j8_players", function(t)
-                t:json("meta")
+                t:double("ratio")
                 t:dropColumn("nickname")
                 t:renameColumn("cash", "money")
+                t:renameColumn("profile", "meta")
             end)
         end,
     },
@@ -100,6 +102,13 @@ local MYSQL_COLUMNS = {
         column_default = "NULL", column_key = "", extra = "" },
     { column_name = "cash", column_type = "int(11)", data_type = "int", is_nullable = "YES",
         column_default = "NULL", column_key = "", extra = "" },
+    -- MariaDB: JSON is a LONGTEXT with a json_valid() check (is_json).
+    { column_name = "meta", column_type = "longtext", data_type = "longtext", is_nullable = "YES",
+        column_default = "NULL", column_key = "", extra = "", character_set_name = "utf8mb4",
+        collation_name = "utf8mb4_bin", is_json = 1 },
+    { column_name = "profile", column_type = "longtext", data_type = "longtext", is_nullable = "YES",
+        column_default = "NULL", column_key = "", extra = "", character_set_name = "utf8mb4",
+        collation_name = "utf8mb4_bin", is_json = 1 },
 }
 local PG_COLUMNS = {
     { column_name = "id", data_type = "integer", is_nullable = "NO", is_identity = "YES", is_primary = true },

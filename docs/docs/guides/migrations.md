@@ -180,6 +180,27 @@ end)
 Sur PostgreSQL, le DDL est transactionnel : toutes les requêtes d'un `up` (ou d'un `down`) partent dans une seule transaction, et une erreur n'en applique **aucune**.
 :::
 
+Sur PostgreSQL, cette transaction unique a trois conséquences :
+
+- **délai** : toute l'étape partage un seul délai, deux fois `orvex_query_timeout`, au lieu d'un délai par requête. Une étape qui enchaîne plusieurs opérations lourdes (des index sur de grosses tables) peut dépasser ce délai alors que chaque requête seule passerait ;
+- **verrous** : chaque `ALTER TABLE` et chaque `CREATE INDEX` (index `LOWER()` compris) verrouille sa table jusqu'au `COMMIT` final. Pendant toute l'étape, les écritures sur cette table attendent, et les lectures aussi après un `ALTER TABLE` : les threads du serveur qui l'interrogent pendant le démarrage de la ressource s'accumulent derrière le verrou. Garde l'index d'une grosse table dans une migration à part ;
+- **requêtes refusées dans une transaction** : `CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY` ou `VACUUM` passés par `schema:raw()` échouent. Déclare alors la migration avec `transaction = false` : ses requêtes partent une par une, comme sur MySQL, et une erreur laisse appliquées celles qui l'ont précédée. Mets-y une seule requête.
+
+```lua
+{
+    name = "maressource_004_index_concurrent",
+    transaction = false,
+    up = function(schema)
+        schema:raw({ postgres = 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "players_name_idx" ON "players" (LOWER("name"))' })
+    end,
+    down = function(schema)
+        schema:raw({ postgres = 'DROP INDEX CONCURRENTLY IF EXISTS "players_name_idx"' })
+    end,
+}
+```
+
+`transaction = false` ne change rien sur MySQL et MariaDB, où les requêtes partent déjà une par une.
+
 ### Annuler les migrations
 
 ```lua
@@ -282,6 +303,8 @@ Dans un même appel à `table()`, les instructions `ALTER TABLE` sont générée
 
 Toutes ces méthodes fonctionnent dans `schema:create()` comme dans `schema:table()`.
 
+Sur MySQL, `t:unique("email")` crée un index nommé `uq_email`, alors que `Model.sync()` déclare l'unicité d'un champ dans la colonne (`UNIQUE`), et MySQL nomme alors l'index d'après la colonne (`email`). Pense-y si tu supprimes l'index à la main.
+
 ### Ordre d'exécution
 
 Chaque appel au schema builder (`create`, `table`, `drop`, `dropIfExists`, `raw`) ajoute ses requêtes **dans l'ordre où tu l'appelles**, et plusieurs appels à `table()` dans la même migration s'additionnent :
@@ -297,7 +320,7 @@ up = function(schema)
 end
 ```
 
-`t:renameColumn` génère `RENAME COLUMN`. MariaDB avant 10.5.2 ne le connaît pas : la migration lit alors la définition complète de la colonne (type, collation, valeur par défaut, commentaire, `ON UPDATE`) et passe par `CHANGE COLUMN`. Le lanceur de migrations demande lui-même la version du serveur, `ORM.ready()` n'est pas nécessaire pour ça. Une colonne générée ne peut pas être renommée ainsi : renomme-la à la main.
+`t:renameColumn` génère `RENAME COLUMN`. MariaDB avant 10.5.2 ne le connaît pas : la migration lit alors la définition complète de la colonne (type, collation, valeur par défaut, commentaire, `ON UPDATE`) et passe par `CHANGE COLUMN`. Une colonne JSON, qui est sur MariaDB un `LONGTEXT` avec un contrôle `json_valid()`, garde ce contrôle sous son nouveau nom. Le lanceur de migrations demande lui-même la version du serveur, une fois la première connexion à la base ouverte : `ORM.ready()` n'est pas nécessaire pour ça, même au démarrage de la ressource. Une colonne générée ne peut pas être renommée ainsi : renomme-la à la main.
 
 `schema:toSQL()` retourne une copie de la liste des requêtes, utile pour vérifier une migration sans l'exécuter.
 
@@ -333,9 +356,10 @@ Les migrations et `sync()` écrivent le DDL de la base de la chaîne de connexio
 | `t:enum(name, values)` | `VARCHAR` avec `CHECK (col IN (...))`, qui respecte la casse |
 | `t:binary(name)` | `BYTEA` |
 
-- **Index et casse** : un champ `string` se compare sans casse sur PostgreSQL (`LOWER(col) = LOWER(?)`). Un index ou une unicité sur une colonne `string` (hors clé primaire) est donc créé sur `LOWER(col)` : `License:A` et `license:a` sont un doublon, comme sur MySQL. Pour indexer une colonne existante, la migration lit son type dans la base. `{ caseSensitive = true }` sur `t:string()`, `t:index()` ou `t:unique()` garde l'index sur la colonne elle-même.
+- **Index et casse** : un champ `string` se compare sans casse sur PostgreSQL (`LOWER(col) = LOWER(?)`). Un index ou une unicité sur une colonne `string` (hors clé primaire) est donc créé sur `LOWER(col)` : `License:A` et `license:a` sont un doublon, comme sur MySQL. Pour indexer une colonne existante, la migration lit son type dans la base ; pour une colonne créée ou ajoutée plus tôt dans la même étape (`schema:create()` puis `schema:table()`, ou deux `schema:table()`), elle reprend le type déclaré. `{ caseSensitive = true }` sur `t:string()`, `t:index()` ou `t:unique()` garde l'index sur la colonne elle-même.
 - **Noms d'index** : ils sont globaux à un schéma PostgreSQL, d'où les noms par défaut `<table>_<colonnes>_idx` et `<table>_<colonnes>_key`. Un nom trop long (plus de 63 octets) est raccourci avec un hachage ; un nom que tu donnes et qui dépasse est refusé.
-- **Table de suivi** : `orvex_migrations` est créée avec le DDL de chaque base ; son contrat ne change pas (nom unique, ressource, lot).
+- **Table de suivi** : `orvex_migrations` est créée avec le DDL de chaque base ; son contrat ne change pas (nom unique, ressource, lot). Sur PostgreSQL, `CREATE TABLE IF NOT EXISTS` peut échouer quand deux ressources créent la table au même instant : la requête est alors renvoyée une fois, et trouve la table. Il en va de même pour les tables et index de `Model.sync()`.
+- **Relecture** : `ORM.introspect()` et `ORM.fromTable()` lisent en `exact_string` une colonne texte couverte par un index unique simple (sans `LOWER`), celui de `{ caseSensitive = true }` par exemple : l'index respecte la casse, le modèle aussi. Sur MySQL, c'est la collation `utf8mb4_bin` qui donne ce type.
 - **Atomicité** : voir [Quand une migration échoue](#quand-une-migration-échoue).
 
 ## Exemples complets
