@@ -436,38 +436,49 @@ end)
 
 ## `ORM.introspect(tableName, adapter?)`
 
-Analyse une table MySQL existante et retourne sa définition de champs et sa clé primaire. Utilise `DESCRIBE` en interne.
+Analyse une table existante et retourne sa définition de champs et sa clé primaire. La lecture passe par `information_schema`, avec le nom de table envoyé en paramètre lié, dans le dialecte de l'adaptateur (MySQL, MariaDB ou PostgreSQL).
 
 ### Paramètres
 
 | Paramètre | Type | Requis | Description |
 |---|---|---|---|
-| `tableName` | `string` | Oui | Nom de la table MySQL à analyser |
+| `tableName` | `string` | Oui | Nom de la table à analyser |
 | `adapter` | `OrvexAdapter` | Non | Adaptateur personnalisé |
 
 ### Retour
 
-`table<string, OrvexFieldType>, string` — Les champs détectés et le nom de la clé primaire.
+`table<string, OrvexFieldType>, string, OrvexIntrospection` : les champs détectés, la clé primaire (sa première colonne, `"id"` s'il n'y en a pas) et le détail :
 
-### Mapping des types MySQL
-
-| Type MySQL | Type OrvexORM |
+| Champ | Description |
 |---|---|
-| `int`, `bigint`, `tinyint`, `smallint`, `mediumint` | `"number"` |
-| `float`, `double`, `decimal` | `"float"` |
-| `varchar`, `char`, `text`, `enum` | `"string"` |
-| `tinyint(1)` | `"boolean"` |
-| `json` | `"json"` |
+| `columns` | Colonnes normalisées (`OrvexColumnInfo` : `name`, `rawType`, `type`, `nullable`, `default`, `primary`, `autoIncrement`…), dans l'ordre de la table |
+| `primaryKey` | Toutes les colonnes de la clé primaire |
+| `compositeKey` | `true` si la clé primaire a plusieurs colonnes |
+| `caseSensitiveUnique` | PostgreSQL : colonnes texte couvertes par un index unique simple (sans `LOWER`). Le modèle les compare sans casse alors que l'index la respecte : un avertissement est journalisé |
+
+### Correspondance des types
+
+| Type de la base | Type OrvexORM |
+|---|---|
+| `int`, `bigint`, `tinyint`, `smallint`, `mediumint`, `integer` | `"number"` |
+| `float`, `double`, `decimal`, `real`, `numeric` | `"float"` |
+| `varchar`, `char`, `text`, `enum`, `uuid`, `bytea`, `blob` | `"string"` |
+| `varchar` en collation binaire (`utf8mb4_bin`) | `"exact_string"` |
+| `tinyint(1)`, `bit(1)`, `boolean` | `"boolean"` |
+| `json`, `jsonb`, `LONGTEXT` avec `json_valid()` (MariaDB) | `"json"` |
 | `date` | `"date"` |
-| `datetime` | `"datetime"` |
-| `timestamp` | `"timestamp"` |
+| `datetime`, `timestamp` sans fuseau (PostgreSQL) | `"datetime"` |
+| `timestamp` (MySQL), `timestamptz` | `"timestamp"` |
+
+Tout autre type (`time`, `year`…) devient `"string"`.
 
 ### Exemple
 
 ```lua
-local fields, pk = OrvexORM.introspect("users")
+local fields, pk, details = OrvexORM.introspect("users")
 -- fields = { id = "number", name = "string", money = "number", ... }
 -- pk = "id"
+-- details.columns[1].rawType = "int(10) unsigned"
 
 -- Créer un modèle automatiquement
 local User = OrvexORM.model("users", fields, { primaryKey = pk })
@@ -485,6 +496,8 @@ local User = OrvexORM.fromTable("users")
 -- local fields, pk = OrvexORM.introspect("users")
 -- local User = OrvexORM.model("users", fields, { primaryKey = pk })
 ```
+
+Une table à clé primaire composite est refusée sans `opts.primaryKey` : un modèle lit et écrit ses lignes par une seule colonne.
 
 ---
 

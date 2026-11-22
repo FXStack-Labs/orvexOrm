@@ -270,14 +270,14 @@ end
 print("\n== generateCreateSQL: missing primary key ==")
 
 do
-    local sql = Migration.generateCreateSQL("things", { name = "string" }, "id")
+    local sql = (Migration.generateCreateSQL("things", { name = "string" }, "id"))[1]
     check(contains(sql, "`id` INT UNSIGNED NOT NULL AUTO_INCREMENT"), "missing PK column is injected as auto-increment")
     check(contains(sql, "PRIMARY KEY (`id`)"), "PRIMARY KEY still declared")
     check(sql:find("`id`", 1, true) < sql:find("`name`", 1, true), "injected PK is the first column")
 end
 
 do
-    local sql = Migration.generateCreateSQL("users", { identifier = "string", money = "number" }, "identifier")
+    local sql = (Migration.generateCreateSQL("users", { identifier = "string", money = "number" }, "identifier"))[1]
     local _, occurrences = sql:gsub("`identifier`", "")
     check(occurrences == 2, "declared PK is not injected twice (column + PRIMARY KEY)")
     check(not contains(sql, "AUTO_INCREMENT"), "declared string PK is left untouched")
@@ -296,10 +296,10 @@ end
 print("\n== DDL string literals ==")
 
 do
-    local sql = Migration.generateCreateSQL("things", {
+    local sql = (Migration.generateCreateSQL("things", {
         id = "number",
         label = { type = "string", default = [[x\' , evil INT -- ]] },
-    }, "id")
+    }, "id"))[1]
     check(contains(sql, [[DEFAULT 'x\\'' , evil INT -- ']]), "default escapes backslash then quote")
 end
 
@@ -634,7 +634,7 @@ do
     check(contains(Migration.columnToSQL("price", "float"), "`price` DOUBLE"), "float field is a DOUBLE column")
     check(contains(Migration.columnToSQL("price", { type = "float", default = 1.5 }), "`price` DOUBLE"),
         "float column definition is a DOUBLE column")
-    local sql = Migration.generateCreateSQL("items", { id = "number", price = "float" }, "id")
+    local sql = (Migration.generateCreateSQL("items", { id = "number", price = "float" }, "id"))[1]
     check(contains(sql, "`price` DOUBLE"), "sync() creates float fields as DOUBLE")
     check(contains(sql, "`id` INT"), "number fields stay INT")
 end

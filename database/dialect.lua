@@ -27,6 +27,7 @@ Dialect.REQUIRED_METHODS = {
 }
 Dialect.REQUIRED_CAPABILITIES = {
     "returning", "updateDeleteLimit", "transactionalDDL", "statementErrorAbortsTransaction", "upsertConflictTarget",
+    "loweredStringIndexes",
 }
 Dialect.REQUIRED_TRACKING = {
     "createTableSQL", "resourceColumnExistsSQL", "addResourceColumnSQL", "recordSQL",

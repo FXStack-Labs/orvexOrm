@@ -32,19 +32,20 @@ end)
 
 ### Correspondance des types
 
-Quand tu utilises `sync()`, OrvexORM convertit tes types de schéma en types MySQL :
+Quand tu utilises `sync()`, OrvexORM convertit tes types de schéma en types de la base :
 
-| Type OrvexORM | Type MySQL |
-|---|---|
-| `"string"` | `VARCHAR(255)` |
-| `"number"` | `INT` |
-| `"float"` | `DOUBLE` |
-| `"boolean"` | `TINYINT(1)` |
-| `"json"` | `JSON` |
-| `"date"` | `DATE` |
-| `"datetime"` | `DATETIME` |
-| `"timestamp"` | `TIMESTAMP` |
-| `"auto"` | `TEXT` |
+| Type OrvexORM | MySQL / MariaDB | PostgreSQL |
+|---|---|---|
+| `"string"` | `VARCHAR(255)` | `VARCHAR(255)` |
+| `"exact_string"` | `VARCHAR(255)` en `utf8mb4_bin` | `VARCHAR(255)` |
+| `"number"` | `INT` | `INTEGER` |
+| `"float"` | `DOUBLE` | `DOUBLE PRECISION` |
+| `"boolean"` | `TINYINT(1)` | `BOOLEAN` |
+| `"json"` | `JSON` | `JSONB` |
+| `"date"` | `DATE` | `DATE` |
+| `"datetime"` | `DATETIME` | `TIMESTAMP` |
+| `"timestamp"` | `TIMESTAMP` | `TIMESTAMPTZ` |
+| `"auto"` | `TEXT` | `TEXT` |
 
 La **clé primaire** est toujours créée en `NOT NULL`, et aussi en `AUTO_INCREMENT` si c'est un champ `"number"`.
 
@@ -142,7 +143,7 @@ Limites à connaître :
 
 - si le serveur s'arrête pendant un `up`, la ligne reste enregistrée : la migration est considérée comme appliquée, peut-être en partie, et ne sera pas rejouée. Vérifie la base et supprime la ligne à la main si besoin ;
 - si l'arrêt survient pendant un `down`, la ligne garde un numéro de lot négatif : la migration reste considérée comme appliquée, mais `rollback()` ne la vise plus tant que tu ne lui rends pas son numéro à la main ;
-- sous mysql-async, une requête qui dépasse `orvex_query_timeout` (voir [Installation](/docs/installation#driver-mysql)) fait échouer la migration, alors que MySQL peut encore l'exécuter. La ligne de suivi est alors **conservée** et `migrate()` lève `[OrvexORM] migration '<nom>' timed out and may still be running on the MySQL server (N migration(s) applied before it): its tracking row is kept, check the schema and delete the row to retry if the migration did not complete: <cause>`. Si c'est l'`INSERT` de réservation qui expire, la migration n'est pas lancée et l'erreur commence par `[OrvexORM] the reservation of migration '<nom>' timed out and may still be written` : si la ligne apparaît ensuite, supprime-la avant de relancer. Augmente ce convar avant une migration longue.
+- sous mysql-async, une requête qui dépasse `orvex_query_timeout` (voir [Installation](/docs/installation#driver-mysql)) fait échouer la migration, alors que MySQL peut encore l'exécuter. La ligne de suivi est alors **conservée** et `migrate()` lève `[OrvexORM] migration '<nom>' timed out and may still be running on the database server (N migration(s) applied before it): its tracking row is kept, check the schema and delete the row to retry if the migration did not complete: <cause>`. Si c'est l'`INSERT` de réservation qui expire, la migration n'est pas lancée et l'erreur commence par `[OrvexORM] the reservation of migration '<nom>' timed out and may still be written` : si la ligne apparaît ensuite, supprime-la avant de relancer. Augmente ce convar avant une migration longue.
 
 ### Quand une migration échoue
 
@@ -174,7 +175,9 @@ end)
 ```
 
 :::caution[MySQL ne peut pas annuler le DDL]
-`CREATE TABLE`, `ALTER TABLE` et `DROP TABLE` sont validés immédiatement par MySQL, même dans une transaction. Si une migration contient plusieurs requêtes et que la troisième échoue, les deux premières **restent appliquées**. Corrige la base à la main (ou écris un `up` idempotent, par exemple avec `dropIfExists`) avant de relancer. Une seule modification par migration limite les dégâts.
+`CREATE TABLE`, `ALTER TABLE` et `DROP TABLE` sont validés immédiatement par MySQL et MariaDB, même dans une transaction. Si une migration contient plusieurs requêtes et que la troisième échoue, les deux premières **restent appliquées**. Corrige la base à la main (ou écris un `up` idempotent, par exemple avec `dropIfExists`) avant de relancer. Une seule modification par migration limite les dégâts.
+
+Sur PostgreSQL, le DDL est transactionnel : toutes les requêtes d'un `up` (ou d'un `down`) partent dans une seule transaction, et une erreur n'en applique **aucune**.
 :::
 
 ### Annuler les migrations
@@ -228,6 +231,11 @@ end)
 | `t:date(name)` | `DATE` | Date seule |
 | `t:datetime(name)` | `DATETIME` | Date et heure |
 | `t:timestamp(name)` | `TIMESTAMP` | Horodatage (auto `CURRENT_TIMESTAMP`) |
+| `t:binary(name)` | `BLOB` | Données binaires, à écrire avec `ORM.binary()` |
+
+Les types indiqués sont ceux de MySQL ; la section [Selon la base de données](#selon-la-base-de-données) donne ceux de PostgreSQL.
+
+`t:string(name, length?, { caseSensitive = true })` crée une colonne comparée avec sa casse (`utf8mb4_bin` sur MySQL et MariaDB), comme un champ `exact_string` : pour les jetons, licences et hachages.
 
 ### Supprimer une table
 
@@ -265,8 +273,8 @@ Dans un même appel à `table()`, les instructions `ALTER TABLE` sont générée
 
 | Méthode | Effet | Nom par défaut |
 |---|---|---|
-| `t:index(columns, name?)` | Index simple (`columns` : un nom ou un tableau) | `idx_<colonnes>` |
-| `t:unique(columns, name?)` | Index unique | `uq_<colonnes>` |
+| `t:index(columns, name?, opts?)` | Index simple (`columns` : un nom ou un tableau) | `idx_<colonnes>` |
+| `t:unique(columns, name?, opts?)` | Index unique | `uq_<colonnes>` |
 | `t:foreignKey(column, refTable, refColumn, opts?)` | Clé étrangère ; `opts.onDelete` / `opts.onUpdate` parmi `CASCADE` (défaut), `RESTRICT`, `SET NULL`, `NO ACTION`, `SET DEFAULT` | `fk_<table>_<colonne>` |
 | `t:enum(name, values)` | Colonne `ENUM(...)` | — |
 | `t:timestamps()` | `created_at` et `updated_at` (`DATETIME NULL`, sans valeur par défaut). L'ORM les remplit en UTC ; une ligne insérée en SQL brut (`rawExec`, Studio, script externe) doit les fournir elle-même | — |
@@ -289,7 +297,7 @@ up = function(schema)
 end
 ```
 
-`t:renameColumn` génère `RENAME COLUMN`, qui demande MySQL 8.0+ ou MariaDB 10.5+.
+`t:renameColumn` génère `RENAME COLUMN`. MariaDB avant 10.5.2 ne le connaît pas : la migration lit alors la définition complète de la colonne (type, collation, valeur par défaut, commentaire, `ON UPDATE`) et passe par `CHANGE COLUMN`. Le lanceur de migrations demande lui-même la version du serveur, `ORM.ready()` n'est pas nécessaire pour ça. Une colonne générée ne peut pas être renommée ainsi : renomme-la à la main.
 
 `schema:toSQL()` retourne une copie de la liste des requêtes, utile pour vérifier une migration sans l'exécuter.
 
@@ -300,6 +308,35 @@ Pour une opération que le builder ne couvre pas, ajoute du SQL brut :
 ```lua
 schema:raw("ALTER TABLE users ADD INDEX idx_job (job)")
 ```
+
+Le SQL brut n'est pas traduit. Si ta ressource tourne sur plusieurs bases, donne une version par dialecte ; la clé de la variante (`mariadb`) passe avant celle du dialecte, et une table sans SQL pour la base utilisée est refusée :
+
+```lua
+schema:raw({
+    mysql = "UPDATE `users` SET `vip` = 0 WHERE `vip` IS NULL",
+    postgres = 'UPDATE "users" SET "vip" = FALSE WHERE "vip" IS NULL',
+})
+```
+
+## Selon la base de données
+
+Les migrations et `sync()` écrivent le DDL de la base de la chaîne de connexion. Sur PostgreSQL :
+
+| Schema Builder | PostgreSQL |
+|---|---|
+| `t:id()` | `INTEGER GENERATED BY DEFAULT AS IDENTITY` (clé primaire) |
+| `t:integer(name, { unsigned = true })` | `INTEGER` avec `CHECK (col >= 0)` |
+| `t:boolean(name)` | `BOOLEAN` (défaut `FALSE`) |
+| `t:json(name)` | `JSONB` |
+| `t:datetime(name)` | `TIMESTAMP` |
+| `t:timestamp(name)` | `TIMESTAMPTZ` |
+| `t:enum(name, values)` | `VARCHAR` avec `CHECK (col IN (...))`, qui respecte la casse |
+| `t:binary(name)` | `BYTEA` |
+
+- **Index et casse** : un champ `string` se compare sans casse sur PostgreSQL (`LOWER(col) = LOWER(?)`). Un index ou une unicité sur une colonne `string` (hors clé primaire) est donc créé sur `LOWER(col)` : `License:A` et `license:a` sont un doublon, comme sur MySQL. Pour indexer une colonne existante, la migration lit son type dans la base. `{ caseSensitive = true }` sur `t:string()`, `t:index()` ou `t:unique()` garde l'index sur la colonne elle-même.
+- **Noms d'index** : ils sont globaux à un schéma PostgreSQL, d'où les noms par défaut `<table>_<colonnes>_idx` et `<table>_<colonnes>_key`. Un nom trop long (plus de 63 octets) est raccourci avec un hachage ; un nom que tu donnes et qui dépasse est refusé.
+- **Table de suivi** : `orvex_migrations` est créée avec le DDL de chaque base ; son contrat ne change pas (nom unique, ressource, lot).
+- **Atomicité** : voir [Quand une migration échoue](#quand-une-migration-échoue).
 
 ## Exemples complets
 
@@ -392,7 +429,7 @@ end)
 
 ## Comment ça marche en interne
 
-1. OrvexORM crée une table `orvex_migrations` pour suivre les migrations appliquées
+1. OrvexORM crée une table `orvex_migrations` pour suivre les migrations appliquées, avec le DDL de la base (MySQL, MariaDB ou PostgreSQL)
 2. Quand tu appelles `OrvexORM.migrate()`, il compare tes migrations avec celles déjà appliquées
 3. Les nouvelles migrations sont exécutées dans l'ordre ; chaque requête de leur `up` est envoyée dans l'ordre d'appel
 4. La ligne de suivi d'une migration est écrite juste avant son `up`, pour la réserver ; si une requête du `up` échoue, la ligne est supprimée et `migrate()` lève une erreur. Si la ligne ne peut pas être écrite, la migration n'est pas lancée et `migrate()` lève une erreur

@@ -1,13 +1,15 @@
 -- core/migration.lua
--- Migration runner: migrate, rollback and sync. DDL generation lives in
--- core/migration/schema_builder.lua, the tracking table in
--- core/migration/tracking.lua; both are re-exported here.
+-- Migration runner: migrate, rollback and sync, in the dialect of the adapter (plan 2.0
+-- J8). DDL generation lives in core/migration/schema_builder.lua, the step runner
+-- (server variant, atomic batch on PostgreSQL) in core/migration/step.lua, the tracking
+-- table in core/migration/tracking.lua.
 
-local Logger   = OrvexLogger or require("utils.logger")
 local Helpers  = OrvexHelpers or require("utils.helpers")
 local Driver   = OrvexDriver or require("database.driver")
 local Schema   = OrvexMigrationSchema or require("core.migration.schema_builder")
 local Tracking = OrvexMigrationTracking or require("core.migration.tracking")
+local Step     = OrvexMigrationStep or require("core.migration.step")
+local Dialect  = OrvexDialect or require("database.dialect")
 local ensure   = Helpers.ensure
 
 local SchemaBuilder   = Schema.SchemaBuilder
@@ -16,9 +18,16 @@ local readRecords     = Tracking.readRecords
 local highestBatch    = Tracking.highestBatch
 local isOwnedBy       = Tracking.isOwnedBy
 local LEGACY_RESOURCE = Tracking.LEGACY_RESOURCE
-local RECORD_SQL      = Tracking.RECORD_SQL
-local UNRECORD_SQL    = Tracking.UNRECORD_SQL
-local SET_BATCH_SQL   = Tracking.SET_BATCH_SQL
+
+--- Errors after which a statement may still have been applied by the server: the
+--- reservation of the migration is kept rather than released.
+local OUTCOME_UNKNOWN = { QUERY_TIMEOUT = true, COMMIT_UNKNOWN = true, DRIVER_UNRESPONSIVE = true }
+
+---@param err any
+---@return boolean
+local function outcomeUnknown(err)
+    return Driver.isQueryTimeout(err) or OUTCOME_UNKNOWN[Driver.errorCode(err)] == true
+end
 
 ---@class OrvexMigration
 ---@field name string
@@ -68,24 +77,13 @@ local function validateMigrations(migrations)
     end
 end
 
---- Runs one schema step (`up` or `down`) and every statement it produces.
---- A driver that swallows a query error returns nil (oxmysql), so a nil
---- result is treated as a failure too.
----@param step fun(schema: OrvexSchemaBuilder)
----@param adapter OrvexAdapter
-local function runSchemaStep(step, adapter)
-    local sb = SchemaBuilder.new()
-    step(sb)
-    for _, sql in ipairs(sb:toSQL()) do
-        Logger.query(sql, {})
-        if adapter:scalar(sql, {}) == nil then
-            error(("statement failed (driver returned no result): %s"):format(sql), 0)
-        end
-    end
-end
+--- Runs one schema step (`up` or `down`) and every statement it produces
+--- (core/migration/step.lua).
+local runSchemaStep = Step.run
 
 --- Raises the error of a failed migration step. MySQL DDL is not
---- transactional: statements that ran before the failure stay applied.
+--- transactional: statements that ran before the failure stay applied; on
+--- PostgreSQL the step runs in one batch and nothing of it is applied.
 ---@param action string "Migration" or "Rollback"
 ---@param doneVerb string past tense of the action, e.g. "applied"
 ---@param mig OrvexMigration
@@ -152,7 +150,7 @@ local RESERVATION_TIMED_OUT = "[OrvexORM] the reservation of migration '%s' time
 
 --- Raised when `up` timed out: MySQL may still be running its DDL, so the
 --- reservation is kept and the next start does not replay it.
-local UP_TIMED_OUT = "[OrvexORM] migration '%s' timed out and may still be running on the MySQL server "
+local UP_TIMED_OUT = "[OrvexORM] migration '%s' timed out and may still be running on the database server "
     .. "(%d migration(s) applied before it): its tracking row is kept, check the schema and delete the row "
     .. "to retry if the migration did not complete: %s"
 
@@ -169,7 +167,7 @@ local UP_TIMED_OUT = "[OrvexORM] migration '%s' timed out and may still be runni
 ---@param migByName table<string, OrvexMigration>
 ---@param applied number migrations applied before this one
 local function reserveMigration(adapter, mig, batch, resource, migByName, applied)
-    local ok, err = pcall(runCheckedWrite, adapter, RECORD_SQL, { mig.name, batch, resource },
+    local ok, err = pcall(Tracking.record, adapter, mig.name, batch, resource,
         ("migration '%s' could not be recorded, so it was not run (%d migration(s) applied before it)"):format(mig.name, applied))
     if ok then return end
     local record = indexRecordsByName(readRecords(adapter))[mig.name]
@@ -187,13 +185,13 @@ end
 ---@param resource string
 ---@return string|nil err why the row could not be deleted
 local function releaseReservation(adapter, mig, resource)
-    local ok, err = pcall(runCheckedWrite, adapter, UNRECORD_SQL, { mig.name, resource },
+    local ok, err = pcall(Tracking.unrecord, adapter, mig.name, resource,
         ("the tracking row of migration '%s' could not be removed, delete it before retrying"):format(mig.name))
     return not ok and tostring(err) or nil
 end
 
 --- Runs `up` on a reserved migration. On failure, releases the reservation
---- and raises; on a timeout, keeps it and raises.
+--- and raises; when the outcome is unknown (timeout, commit lost), keeps it and raises.
 ---@param adapter OrvexAdapter
 ---@param mig OrvexMigration
 ---@param resource string
@@ -201,7 +199,7 @@ end
 local function applyReserved(adapter, mig, resource, applied)
     local ok, err = pcall(runSchemaStep, mig.up, adapter)
     if ok then return end
-    if Driver.isQueryTimeout(err) then
+    if outcomeUnknown(err) then
         error(UP_TIMED_OUT:format(mig.name, applied, tostring(err)), 0)
     end
     local releaseErr = releaseReservation(adapter, mig, resource)
@@ -224,6 +222,7 @@ end
 function Migration.migrate(migrations, adapter, resource)
     validateMigrations(migrations)
     resource = resource or currentResourceName()
+    Step.ensureServerVariant(adapter)
     Migration.ensureTrackingTable(adapter)
     local records = readRecords(adapter)
     local pending = pendingMigrations(migrations, records, resource)
@@ -272,8 +271,7 @@ end
 ---@param record OrvexMigrationRecord
 ---@return boolean claimed false when another caller claimed it first
 local function claimRecord(adapter, record)
-    return changedRows(runCheckedWrite(adapter, SET_BATCH_SQL,
-        { -record.batch, record.name, record.resource, record.batch },
+    return changedRows(Tracking.setBatch(adapter, record.name, record.resource, record.batch, -record.batch,
         ("migration '%s' could not be claimed for rollback"):format(record.name)))
 end
 
@@ -282,8 +280,7 @@ end
 ---@param record OrvexMigrationRecord
 ---@return string|nil err why the batch could not be restored
 local function restoreClaim(adapter, record)
-    local ok, err = pcall(runCheckedWrite, adapter, SET_BATCH_SQL,
-        { record.batch, record.name, record.resource, -record.batch },
+    local ok, err = pcall(Tracking.setBatch, adapter, record.name, record.resource, -record.batch, record.batch,
         ("the batch of migration '%s' could not be restored, set it back to %d"):format(record.name, record.batch))
     return not ok and tostring(err) or nil
 end
@@ -313,6 +310,7 @@ end
 function Migration.rollback(migrations, adapter, resource)
     validateMigrations(migrations)
     resource = resource or currentResourceName()
+    Step.ensureServerVariant(adapter)
     Migration.ensureTrackingTable(adapter)
     local migByName = indexByName(migrations)
     local toRollBack = lastOwnedBatch(readRecords(adapter), migByName, resource)
@@ -322,27 +320,32 @@ function Migration.rollback(migrations, adapter, resource)
         local mig = migByName[record.name]
         if not claimRecord(adapter, record) then return rolledBack end
         rollBackClaimed(adapter, mig, record, rolledBack)
-        runCheckedWrite(adapter, UNRECORD_SQL, { record.name, record.resource },
+        Tracking.unrecord(adapter, record.name, record.resource,
             ("migration '%s' was rolled back but its tracking row could not be deleted (%d migration(s) rolled back before it)"):format(mig.name, rolledBack)
         )
     end
     return #toRollBack
 end
 
+--- Creates the table of a model when it does not exist, in the adapter's dialect: the
+--- CREATE TABLE IF NOT EXISTS, then on PostgreSQL the LOWER() index of each unique
+--- `string` field (CREATE INDEX IF NOT EXISTS, so it can run at every start).
 ---@param tableName string
 ---@param fields table<string, OrvexFieldType|OrvexColumnDef>
 ---@param primaryKey string
 ---@param adapter OrvexAdapter
 function Migration.sync(tableName, fields, primaryKey, adapter)
-    local sql = Migration.generateCreateSQL(tableName, fields, primaryKey)
-    runCheckedWrite(adapter, sql, {}, ("Model.sync('%s') could not create the table"):format(tableName))
+    local dialect = adapter.dialect or Dialect.default()
+    for _, sql in ipairs(Migration.generateCreateSQL(tableName, fields, primaryKey, dialect)) do
+        runCheckedWrite(adapter, sql, {}, ("Model.sync('%s') could not create the table"):format(tableName))
+    end
 end
 
 Migration.columnToSQL         = Schema.columnToSQL
 Migration.generateCreateSQL   = Schema.generateCreateSQL
 Migration.SchemaBuilder       = SchemaBuilder
 Migration.TableBuilder        = Schema.TableBuilder
-Migration.TYPE_MAP            = Schema.TYPE_MAP
+Migration.FIELD_COLUMN_TYPES  = Schema.FIELD_COLUMN_TYPES
 Migration.ensureTrackingTable = Tracking.ensureTrackingTable
 Migration.getApplied          = Tracking.getApplied
 Migration.getCurrentBatch     = Tracking.getCurrentBatch

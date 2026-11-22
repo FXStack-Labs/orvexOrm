@@ -54,13 +54,20 @@ T.eq(seedRan, true, "ORM.seed: callback executed")
 T.section("Introspection")
 
 reset()
+-- information_schema.COLUMNS rows, aliased in lower case by the MySQL dialect.
+local function column(name, columnType, extra)
+    local row = { column_name = name, column_type = columnType, data_type = columnType:match("^%a+"),
+        is_nullable = "YES", column_key = "", extra = "" }
+    for key, value in pairs(extra or {}) do row[key] = value end
+    return row
+end
 mockResults[1] = {
-    { Field = "id",        Type = "int(11)",       Null = "NO",  Key = "PRI", Default = nil,    Extra = "auto_increment" },
-    { Field = "name",      Type = "varchar(255)",   Null = "YES", Key = "",    Default = nil,    Extra = "" },
-    { Field = "money",     Type = "float",          Null = "YES", Key = "",    Default = "0",    Extra = "" },
-    { Field = "is_active", Type = "tinyint(1)",     Null = "YES", Key = "",    Default = "1",    Extra = "" },
-    { Field = "metadata",  Type = "json",           Null = "YES", Key = "",    Default = nil,    Extra = "" },
-    { Field = "created_at",Type = "datetime",       Null = "YES", Key = "",    Default = nil,    Extra = "" },
+    column("id", "int(11)", { is_nullable = "NO", column_key = "PRI", extra = "auto_increment" }),
+    column("name", "varchar(255)"),
+    column("money", "float", { column_default = "0" }),
+    column("is_active", "tinyint(1)", { column_default = "1" }),
+    column("metadata", "json"),
+    column("created_at", "datetime"),
 }
 local fields, pk = ORM.introspect("test_table")
 T.eq(pk, "id", "introspect: primary key detected")
@@ -70,7 +77,8 @@ T.eq(fields.money, "float", "introspect: float → float")
 T.eq(fields.is_active, "boolean", "introspect: tinyint(1) → boolean")
 T.eq(fields.metadata, "json", "introspect: json → json")
 T.eq(fields.created_at, "datetime", "introspect: datetime → datetime")
-T.match(dbLog[1].sql, "DESCRIBE", "introspect: uses DESCRIBE query")
+T.match(dbLog[1].sql, "information_schema.COLUMNS", "introspect: reads information_schema")
+T.eq(dbLog[1].params[1], "test_table", "introspect: the table name is bound")
 
 -- ─── Test: ORM.unpack() ─────────────────────────────────────────
 

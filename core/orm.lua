@@ -12,6 +12,7 @@ local Migration     = OrvexMigration or require("core.migration")
 local Logger        = OrvexLogger or require("utils.logger")
 local Helpers       = OrvexHelpers or require("utils.helpers")
 local BoundValues   = OrvexBoundValues or require("utils.bound_values")
+local Introspect    = OrvexIntrospect or require("core.introspect")
 
 ---@class OrvexORM
 local ORM = {}
@@ -234,9 +235,11 @@ function ORM.rollback(adapter)
     return runMigrations(Migration.rollback, adapter or defaultAdapter)
 end
 
+--- Schema builder in the dialect of the default adapter (its statements can be printed
+--- with toSQL(); migrations get theirs from the runner).
 ---@return OrvexSchemaBuilder
 function ORM.schema()
-    return Migration.SchemaBuilder.new()
+    return Migration.SchemaBuilder.new(defaultAdapter.dialect)
 end
 
 ---@param fn fun(orm: OrvexORM)
@@ -246,85 +249,23 @@ function ORM.seed(fn)
     Logger.info("Seed complete.")
 end
 
--- ─── MySQL type -> OrvexFieldType mapping ─────────────────────────
+-- ─── Introspection ─────────────────────────────────────────────────
 
-local mysqlTypeMap = {
-    int       = "number",
-    bigint    = "number",
-    tinyint   = "number",
-    smallint  = "number",
-    mediumint = "number",
-    float     = "float",
-    double    = "float",
-    decimal   = "float",
-    varchar   = "string",
-    char      = "string",
-    text      = "string",
-    tinytext  = "string",
-    mediumtext = "string",
-    longtext  = "string",
-    enum      = "string",
-    set       = "string",
-    date      = "date",
-    datetime  = "datetime",
-    timestamp = "timestamp",
-    time      = "string",
-    year      = "string",
-    json      = "json",
-    blob      = "string",
-    tinyblob  = "string",
-    mediumblob = "string",
-    longblob  = "string",
-    boolean   = "boolean",
-    bool      = "boolean",
-    bit       = "boolean",
-}
-
----@param mysqlType string
----@return string baseType
-local function parseBaseType(mysqlType)
-    local base = mysqlType:lower():match("^(%a+)")
-    return base or "string"
-end
-
+--- Columns of an existing table, through the adapter's dialect (information_schema,
+--- table name bound): the model field types, the primary key (its first column, "id"
+--- when there is none) and the details (normalized columns, every key column,
+--- compositeKey, and on PostgreSQL the string columns under a case-sensitive unique index).
 ---@param tableName string
 ---@param adapter? OrvexAdapter
 ---@return table<string, OrvexFieldType> fields
 ---@return string primaryKey
+---@return OrvexIntrospection details
 function ORM.introspect(tableName, adapter)
-    adapter = adapter or defaultAdapter
-    Helpers.assertSafeIdentifier(tableName)
-    local sql = "DESCRIBE `" .. tableName .. "`"
-    Logger.query(sql, {})
-    local rows = adapter:execute(sql, {})
-    Helpers.ensure(rows and #rows > 0, ("Table '%s' not found or empty"):format(tableName))
-
-    local fields = {}
-    local pk = "id"
-
-    for _, row in ipairs(rows) do
-        local fieldName = row.Field
-        local fieldType = row.Type
-        local key = row.Key
-
-        local baseType = parseBaseType(fieldType)
-        local orvexType = mysqlTypeMap[baseType] or "string"
-
-        -- tinyint(1) is typically used as boolean in MySQL
-        if baseType == "tinyint" and fieldType:match("%(1%)") then
-            orvexType = "boolean"
-        end
-
-        fields[fieldName] = orvexType
-
-        if key == "PRI" then
-            pk = fieldName
-        end
-    end
-
-    return fields, pk
+    return Introspect.run(tableName, adapter or defaultAdapter)
 end
 
+--- A model of an existing table. A composite primary key needs `opts.primaryKey`: a
+--- model reads and writes rows by one key column.
 ---@param tableName string
 ---@param opts? OrvexModelOpts
 ---@return OrvexModel
@@ -332,7 +273,10 @@ function ORM.fromTable(tableName, opts)
     -- Copy: the detected primary key must not leak into the caller's opts.
     opts = Helpers.shallowCopy(opts or {})
     local adapter = opts.adapter or defaultAdapter
-    local fields, pk = ORM.introspect(tableName, adapter)
+    local fields, pk, details = ORM.introspect(tableName, adapter)
+    Helpers.ensure(opts.primaryKey or not details.compositeKey,
+        ("[OrvexORM] table '%s' has a composite primary key (%s): pass opts.primaryKey to ORM.fromTable")
+            :format(tableName, table.concat(details.primaryKey, ", ")))
     opts.primaryKey = opts.primaryKey or pk
     return ORM.model(tableName, fields, opts)
 end

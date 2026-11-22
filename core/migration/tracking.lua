@@ -1,38 +1,47 @@
 -- core/migration/tracking.lua
--- The orvex_migrations tracking table: creation, reads and checked writes.
+-- The orvex_migrations tracking table: creation, reads and checked writes, in the SQL
+-- of the adapter's dialect (database/dialects/*_schema.lua, TRACKING).
 
 local Logger = OrvexLogger or require("utils.logger")
-local MySQLDialect = OrvexDialectMySQL or require("database.dialects.mysql")
+local Dialect = OrvexDialect or require("database.dialect")
 
 -- ─── Tracking table ─────────────────────────────────────────────────
 -- orvex_migrations is shared by every resource on the database. Each row
 -- records the resource that applied it; rows written before that column
 -- existed keep LEGACY_RESOURCE and belong to whichever caller lists them.
--- Names stay globally unique (UNIQUE `name`), so a name already recorded by
--- another resource is rejected instead of being silently skipped.
+-- Names stay globally unique (UNIQUE name): that constraint is the lock of the
+-- runner, a name already recorded by another resource is rejected instead of
+-- being silently skipped, and a concurrent INSERT of the same name fails.
 
 local LEGACY_RESOURCE = ""
 
--- The SQL of the MySQL dialect (database/dialects/mysql_schema.lua); the tracking
--- table follows adapter.dialect from J8 on.
-local TRACKING = MySQLDialect.tracking
-local TRACKING_TABLE_SQL = TRACKING.createTableSQL
-local RESOURCE_COLUMN_EXISTS_SQL = TRACKING.resourceColumnExistsSQL
-local ADD_RESOURCE_COLUMN_SQL = TRACKING.addResourceColumnSQL
-local RECORD_SQL = TRACKING.recordSQL
-local UNRECORD_SQL = TRACKING.unrecordSQL
-local SET_BATCH_SQL = TRACKING.setBatchSQL
+--- Tracking SQL of the adapter's dialect (MySQL for an adapter without one).
+---@param adapter OrvexAdapter
+---@return table tracking createTableSQL, recordSQL, unrecordSQL, setBatchSQL, ...
+local function trackingOf(adapter)
+    return (adapter.dialect or Dialect.default()).tracking
+end
 
---- Runs a write and raises when the driver fails, including when it
+--- Whether the adapter's driver answers with a full result and raises its errors
+--- (OrvexDriver:run): a write then never depends on the 1.x scalar() answer, whose
+--- INSERT answer is the insert id (none on PostgreSQL without RETURNING).
+---@param adapter OrvexAdapter
+---@return boolean
+local function hasFullResult(adapter)
+    return type(adapter.driver) == "table" and adapter.driver.run ~= nil and type(adapter.run) == "function"
+end
+
+--- Runs a write and raises when the driver fails, including when a 1.x driver
 --- swallows the error and returns nil (oxmysql).
 ---@param adapter OrvexAdapter
 ---@param sql string
 ---@param params any[]
 ---@param failureMessage string
----@return any result the driver result
+---@return any result the driver result (an OrvexResult with a full-result driver)
 local function runCheckedWrite(adapter, sql, params, failureMessage)
     Logger.query(sql, params)
-    local ok, result = pcall(adapter.scalar, adapter, sql, params)
+    local method = hasFullResult(adapter) and adapter.run or adapter.scalar
+    local ok, result = pcall(method, adapter, sql, params)
     if not ok or result == nil then
         error(("[OrvexORM] %s: %s"):format(failureMessage, ok and "driver returned no result" or tostring(result)), 0)
     end
@@ -42,8 +51,9 @@ end
 ---@param adapter OrvexAdapter
 ---@return boolean
 local function hasResourceColumn(adapter)
-    Logger.query(RESOURCE_COLUMN_EXISTS_SQL, {})
-    local rows = adapter:execute(RESOURCE_COLUMN_EXISTS_SQL, {})
+    local sql = trackingOf(adapter).resourceColumnExistsSQL
+    Logger.query(sql, {})
+    local rows = adapter:execute(sql, {})
     return rows ~= nil and rows[1] ~= nil
 end
 
@@ -53,9 +63,10 @@ end
 --- exists afterwards.
 ---@param adapter OrvexAdapter
 local function ensureTrackingTable(adapter)
-    runCheckedWrite(adapter, TRACKING_TABLE_SQL, {}, "cannot create the orvex_migrations table")
+    local tracking = trackingOf(adapter)
+    runCheckedWrite(adapter, tracking.createTableSQL, {}, "cannot create the orvex_migrations table")
     if hasResourceColumn(adapter) then return end
-    local ok, err = pcall(runCheckedWrite, adapter, ADD_RESOURCE_COLUMN_SQL, {},
+    local ok, err = pcall(runCheckedWrite, adapter, tracking.addResourceColumnSQL, {},
         "cannot add the resource column to orvex_migrations")
     if not ok and not hasResourceColumn(adapter) then error(err, 0) end
 end
@@ -66,14 +77,13 @@ end
 ---@field batch number
 ---@field resource string
 
-local READ_RECORDS_SQL = TRACKING.readRecordsSQL
-
 --- Every tracking row, oldest first.
 ---@param adapter OrvexAdapter
 ---@return OrvexMigrationRecord[]
 local function readRecords(adapter)
-    Logger.query(READ_RECORDS_SQL, {})
-    local rows = adapter:execute(READ_RECORDS_SQL, {}) or {}
+    local sql = trackingOf(adapter).readRecordsSQL
+    Logger.query(sql, {})
+    local rows = adapter:execute(sql, {}) or {}
     local records = {}
     for i, row in ipairs(rows) do
         records[i] = {
@@ -86,11 +96,40 @@ local function readRecords(adapter)
     return records
 end
 
+--- Reserves `name` for `resource` in `batch` (INSERT; fails when the name is recorded).
+---@param adapter OrvexAdapter
+---@param name string
+---@param batch integer
+---@param resource string
+---@param failureMessage string
+local function record(adapter, name, batch, resource, failureMessage)
+    return runCheckedWrite(adapter, trackingOf(adapter).recordSQL, { name, batch, resource }, failureMessage)
+end
+
+---@param adapter OrvexAdapter
+---@param name string
+---@param resource string
+---@param failureMessage string
+local function unrecord(adapter, name, resource, failureMessage)
+    return runCheckedWrite(adapter, trackingOf(adapter).unrecordSQL, { name, resource }, failureMessage)
+end
+
+--- Moves a row from batch `from` to batch `to`; the answer tells whether it matched.
+---@param adapter OrvexAdapter
+---@param name string
+---@param resource string
+---@param from integer
+---@param to integer
+---@param failureMessage string
+local function setBatch(adapter, name, resource, from, to, failureMessage)
+    return runCheckedWrite(adapter, trackingOf(adapter).setBatchSQL, { to, name, resource, from }, failureMessage)
+end
+
 ---@param adapter OrvexAdapter
 ---@return table<string, boolean>
 local function getApplied(adapter)
     local applied = {}
-    for _, record in ipairs(readRecords(adapter)) do applied[record.name] = true end
+    for _, row in ipairs(readRecords(adapter)) do applied[row.name] = true end
     return applied
 end
 
@@ -98,8 +137,8 @@ end
 ---@return number
 local function highestBatch(records)
     local batch = 0
-    for _, record in ipairs(records) do
-        if record.batch > batch then batch = record.batch end
+    for _, row in ipairs(records) do
+        if row.batch > batch then batch = row.batch end
     end
     return batch
 end
@@ -112,25 +151,26 @@ local function getCurrentBatch(adapter)
 end
 
 --- A row belongs to `resource`, or is a legacy row listed by the caller.
----@param record OrvexMigrationRecord
+---@param row OrvexMigrationRecord
 ---@param resource string
 ---@param migByName table<string, OrvexMigration>
 ---@return boolean
-local function isOwnedBy(record, resource, migByName)
-    if record.resource == resource then return true end
-    return record.resource == LEGACY_RESOURCE and migByName[record.name] ~= nil
+local function isOwnedBy(row, resource, migByName)
+    if row.resource == resource then return true end
+    return row.resource == LEGACY_RESOURCE and migByName[row.name] ~= nil
 end
 
 ---@class OrvexMigrationTrackingModule
 local Tracking = {
     LEGACY_RESOURCE     = LEGACY_RESOURCE,
-    TRACKING_TABLE_SQL  = TRACKING_TABLE_SQL,
-    RECORD_SQL          = RECORD_SQL,
-    UNRECORD_SQL        = UNRECORD_SQL,
-    SET_BATCH_SQL       = SET_BATCH_SQL,
+    trackingOf          = trackingOf,
+    hasFullResult       = hasFullResult,
     runCheckedWrite     = runCheckedWrite,
     ensureTrackingTable = ensureTrackingTable,
     readRecords         = readRecords,
+    record              = record,
+    unrecord            = unrecord,
+    setBatch            = setBatch,
     getApplied          = getApplied,
     highestBatch        = highestBatch,
     getCurrentBatch     = getCurrentBatch,

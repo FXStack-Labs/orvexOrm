@@ -37,6 +37,8 @@ local Postgres = {
         transactionalDDL = true,
         statementErrorAbortsTransaction = true,
         upsertConflictTarget = true,
+        -- A `string` column is indexed on LOWER(col), to match its case-insensitive equality.
+        loweredStringIndexes = true,
     },
     tracking = Schema.TRACKING,
 }

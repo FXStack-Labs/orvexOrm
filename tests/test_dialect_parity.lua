@@ -1,8 +1,8 @@
 -- tests/test_dialect_parity.lua
--- The MySQL dialect "reproduces the existing" DDL (plan J6): every column TableBuilder
--- (schema:create) and core/migration/columns.lua (Model.sync) write today is fed, as an
--- OrvexColumnSpec, to MySQL:columnDefinition. Same SQL, except the differences listed
--- in INTENDED, which J8 settles when the builders produce specs.
+-- The builders declare the columns the 1.x DDL had (plan J6, J8): every column TableBuilder
+-- (schema:create) and core/migration/columns.lua (Model.sync) declare is compared, in MySQL,
+-- with the OrvexColumnSpec it stands for. The 1.x SQL itself is pinned by the capture
+-- baseline (tests/tools/sql_baseline.txt), which changed in J8 only where noted below.
 -- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_dialect_parity.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
@@ -14,13 +14,13 @@ local Columns = require("core.migration.columns")
 
 local MySQL = Dialect.get("mysql")
 
---- SQL of the one column a TableBuilder call declares.
+--- MySQL SQL of the one column a TableBuilder call declares.
 ---@param declare fun(t: OrvexTableBuilder)
 ---@return string
 local function builderColumn(declare)
     local t = TableBuilder.new()
     declare(t)
-    return t._columns[1].sql
+    return MySQL:columnDefinition(t._columns[1])
 end
 
 -- ─── schema:create / schema:table (TableBuilder) ───
@@ -59,10 +59,10 @@ end
 
 T.section("Model.sync columns -> MySQL:columnDefinition")
 
---- Model.sync writes `NULL DEFAULT NULL` on a nullable TEXT / JSON column, the dialect
---- writes `NULL` like TableBuilder:text() / :json(): both are valid on MySQL 8 and
---- MariaDB 10.4 (only a non-NULL literal default is refused there).
-local INTENDED = {
+--- J8 decision (plan J8, first bullet): a nullable JSON / TEXT column of Model.sync now has
+--- no `DEFAULT NULL`, like TableBuilder:json() / :text() (1.x wrote `NULL DEFAULT NULL`).
+--- Both forms are valid on MySQL 8 and MariaDB 10.4; one form for both builders.
+local DECIDED = {
     json = "`v` JSON NULL",
     auto = "`v` TEXT NULL",
 }
@@ -86,13 +86,10 @@ local MODEL = {
 }
 for _, case in ipairs(MODEL) do
     local label, def, spec = case[1], case[2], case[3]
-    local legacy = Columns.columnToSQL("v", def, false)
-    local intended = type(def) == "string" and INTENDED[def] or nil
-    if intended then
-        T.eq(MySQL:columnDefinition(spec), intended, ("Model.sync %s: intended difference (legacy %s)"):format(label, legacy))
-    else
-        T.eq(MySQL:columnDefinition(spec), legacy, "Model.sync " .. label)
-    end
+    local written = Columns.columnToSQL("v", def, false)
+    T.eq(written, MySQL:columnDefinition(spec), "Model.sync " .. label)
+    local decided = type(def) == "string" and DECIDED[def] or nil
+    if decided then T.eq(written, decided, ("Model.sync %s: J8 form without DEFAULT NULL"):format(label)) end
 end
 
 T.eq(MySQL:columnDefinition({ name = "id", type = "integer", nullable = false, autoIncrement = true, primary = true }),

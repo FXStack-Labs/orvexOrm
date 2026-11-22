@@ -21,7 +21,7 @@ local LIKE_ESCAPE_CLAUSE = " ESCAPE '" .. Helpers.LIKE_ESCAPE_CHAR .. "'"
 ---@field serverVersion? string version of a server variant
 ---@field lexerRules OrvexLexerRules
 ---@field limits { maxParams: integer, maxVarchar: integer, maxIdentifierLength: integer }
----@field capabilities { returning: boolean, updateDeleteLimit: boolean, transactionalDDL: boolean, statementErrorAbortsTransaction: boolean, upsertConflictTarget: boolean }
+---@field capabilities { returning: boolean, updateDeleteLimit: boolean, transactionalDDL: boolean, statementErrorAbortsTransaction: boolean, upsertConflictTarget: boolean, loweredStringIndexes: boolean }
 ---@field tracking { createTableSQL: string, resourceColumnExistsSQL: string, addResourceColumnSQL: string, recordSQL: string, unrecordSQL: string, setBatchSQL: string, readRecordsSQL: string }
 local MySQL = {
     name = "mysql",
@@ -33,6 +33,8 @@ local MySQL = {
         transactionalDDL = false,
         statementErrorAbortsTransaction = false,
         upsertConflictTarget = false,
+        -- The utf8mb4 collation already ignores case: indexes stay on the plain column.
+        loweredStringIndexes = false,
     },
     tracking = Schema.TRACKING,
 }

@@ -60,7 +60,8 @@ end
 
 --- SQL produced by the ORM itself (core/query.lua statements, builder SQL): only those
 --- statements are recorded. Raw SQL a suite writes by hand (`ORM.raw`, `tx:addRaw`, fake
---- statements sent to doubles) is not the core's output, and the DDL is plan J8.
+--- statements sent to doubles) is not the core's output. The DDL (migrations, Model.sync) is
+--- replayed apart, in order, by driver/tests/integration/migration.test.ts (tests/golden/migration.json).
 local generated = {}
 
 --- Hand-written fragments a suite passes to the builder (whereRaw, whereInSub, whereExists,

@@ -99,7 +99,8 @@ local function createIndexSQL(d, tableName, index, stringColumns)
             MAX_IDENTIFIER_LENGTH)
     local columns = {}
     for i, column in ipairs(index.columns) do
-        columns[i] = stringColumns[column] and ("LOWER(%s)"):format(d:quoteId(column)) or d:quoteId(column)
+        local lowered = stringColumns[column] and not index.caseSensitive
+        columns[i] = lowered and ("LOWER(%s)"):format(d:quoteId(column)) or d:quoteId(column)
     end
     return ("CREATE %sINDEX IF NOT EXISTS %s ON %s (%s)"):format(index.unique and "UNIQUE " or "",
         d:quoteId(name), d:quoteId(tableName), table.concat(columns, ", "))
@@ -264,6 +265,25 @@ function Schema:columnsQuery(tableName)
             for i, row in ipairs(rows) do columns[i] = readColumn(row) end
             return columns
         end
+end
+
+--- Columns of a table that a plain unique index covers (no expression, primary key
+--- excluded), the table name bound. A `string` column among them is unique with its case,
+--- while the models compare it without (ADR 0007): ORM.introspect reports it.
+---@param tableName string
+---@return string sql
+---@return any[] params
+---@return fun(rows: table[]): string[] read
+function Schema:plainUniqueColumnsQuery(tableName)
+    return "SELECT DISTINCT a.attname AS column_name FROM pg_index x JOIN pg_class t ON t.oid = x.indrelid "
+        .. "JOIN pg_namespace n ON n.oid = t.relnamespace "
+        .. "JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY (x.indkey) "
+        .. "WHERE x.indisunique AND NOT x.indisprimary AND x.indexprs IS NULL "
+        .. "AND n.nspname = current_schema() AND t.relname = ? ORDER BY column_name", { tableName }, function(rows)
+        local names = {}
+        for i, row in ipairs(rows) do names[i] = row.column_name end
+        return names
+    end
 end
 
 ---@param tableName string

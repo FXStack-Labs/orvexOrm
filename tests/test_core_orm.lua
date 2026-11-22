@@ -30,7 +30,7 @@ exports = setmetatable({}, {
 
 local T = require("tests.support.harness")
 
---- Adapter double: logs every statement and answers SELECT / DESCRIBE
+--- Adapter double: logs every statement and answers SELECT / information_schema
 --- statements from `rowsFor(sql)`, which defaults to one row per query.
 local function fakeAdapter(name)
     local adapter = { name = name, log = {} }
@@ -82,32 +82,43 @@ T.eq(#explicit.log, 1, "opts.adapter still wins over the default adapter")
 
 T.section("ORM.fromTable")
 
+--- information_schema.COLUMNS rows of the MySQL dialect's columns query.
+local function column(name, columnType, key)
+    return { column_name = name, column_type = columnType, data_type = columnType:match("^%a+"),
+        is_nullable = "YES", column_key = key or "", extra = "" }
+end
+
 local describeRows = {
     orm_players = {
-        { Field = "citizenid", Type = "varchar(50)",  Key = "PRI" },
-        { Field = "money",     Type = "int(11)",      Key = "" },
-        { Field = "is_admin",  Type = "tinyint(1)",   Key = "" },
-        { Field = "position",  Type = "json",         Key = "" },
+        column("citizenid", "varchar(50)", "PRI"),
+        column("money", "int(11)"),
+        column("is_admin", "tinyint(1)"),
+        column("position", "json"),
     },
     orm_vehicles = {
-        { Field = "plate", Type = "varchar(8)", Key = "PRI" },
+        column("plate", "varchar(8)", "PRI"),
     },
     orm_prices = {
-        { Field = "id",    Type = "int(11)",       Key = "PRI" },
-        { Field = "price", Type = "decimal(10,2)", Key = "" },
-        { Field = "ratio", Type = "double",        Key = "" },
+        column("id", "int(11)", "PRI"),
+        column("price", "decimal(10,2)"),
+        column("ratio", "double"),
     },
 }
 
 local introspected = fakeAdapter("introspected")
 function introspected.rowsFor(sql)
-    local described = sql:match("^DESCRIBE `([%w_]+)`$")
-    if described then return describeRows[described] or {} end
+    if sql:find("information_schema.COLUMNS", 1, true) then return describeRows[introspected.table] or {} end
     return { { citizenid = "ABC", money = 5, is_admin = 1, position = '{"x":1.5,"y":[1,2]}' } }
+end
+local executeRows = introspected.execute
+function introspected:execute(sql, params)
+    self.table = params and params[1]
+    return executeRows(self, sql, params)
 end
 
 local Player = ORM.fromTable("orm_players", { adapter = introspected })
-T.eq(introspected.log[1].sql, "DESCRIBE `orm_players`", "fromTable describes the table through opts.adapter")
+T.match(introspected.log[1].sql, "FROM information_schema.COLUMNS", "fromTable reads information_schema through opts.adapter")
+T.eq(introspected.log[1].params[1], "orm_players", "fromTable binds the table name")
 T.eq(Player._primaryKey, "citizenid", "fromTable uses the PRI column as primary key")
 
 introspected:reset()

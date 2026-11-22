@@ -100,6 +100,8 @@ local function readColumn(row, flavor)
     }
     -- A generated column whose expression was not read is still reported as generated.
     if info.generationExpression == nil and isGenerated(extra) then info.generationExpression = extra end
+    -- MariaDB stores JSON as LONGTEXT with a json_valid() column check (columnsQuery reads it).
+    if Shared.yes(row.is_json) or row.is_json == "1" then info.type = "json" end
     if info.type == "enum" or info.type == "set" then info.enumValues = SqlLexer.stringList(row.column_type, MYSQL_RULES) end
     return info
 end
@@ -116,6 +118,12 @@ function Introspect:listTablesQuery()
     end
 end
 
+--- MariaDB (10.3.10+): whether a json_valid(`col`) column check exists, since its JSON
+--- type is a LONGTEXT alias. MySQL 8 has a real JSON type and no TABLE_NAME there.
+local MARIADB_JSON_CHECK = ", EXISTS (SELECT 1 FROM information_schema.CHECK_CONSTRAINTS cc "
+    .. "WHERE cc.CONSTRAINT_SCHEMA = c.TABLE_SCHEMA AND cc.TABLE_NAME = c.TABLE_NAME "
+    .. "AND cc.CHECK_CLAUSE = CONCAT('json_valid(`', c.COLUMN_NAME, '`)')) AS is_json"
+
 --- Columns of a table, the table name bound (never spliced into the SQL).
 ---@param tableName string
 ---@return string sql
@@ -126,8 +134,9 @@ function Introspect:columnsQuery(tableName)
     return "SELECT COLUMN_NAME AS column_name, COLUMN_TYPE AS column_type, DATA_TYPE AS data_type, "
         .. "IS_NULLABLE AS is_nullable, COLUMN_DEFAULT AS column_default, COLUMN_KEY AS column_key, EXTRA AS extra, "
         .. "CHARACTER_SET_NAME AS character_set_name, COLLATION_NAME AS collation_name, "
-        .. "COLUMN_COMMENT AS column_comment, GENERATION_EXPRESSION AS generation_expression "
-        .. "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
+        .. "COLUMN_COMMENT AS column_comment, GENERATION_EXPRESSION AS generation_expression"
+        .. (flavor == "mariadb" and MARIADB_JSON_CHECK or "")
+        .. " FROM information_schema.COLUMNS" .. (flavor == "mariadb" and " c" or "") .. " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
         { tableName }, function(rows)
             local columns = {}
             for i, row in ipairs(rows) do columns[i] = readColumn(row, flavor) end

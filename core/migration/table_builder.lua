@@ -1,6 +1,8 @@
 -- core/migration/table_builder.lua
 -- TableBuilder: the columns, indexes and foreign keys declared inside
--- schema:create() and schema:table().
+-- schema:create() and schema:table(). It only records descriptions
+-- (OrvexColumnSpec, OrvexIndexSpec, OrvexForeignKeySpec): the dialect of the
+-- schema builder turns them into SQL (plan 2.0 J8).
 
 local Helpers = OrvexHelpers or require("utils.helpers")
 local Columns = OrvexMigrationColumns or require("core.migration.columns")
@@ -11,18 +13,14 @@ local isVarcharLength        = Columns.isVarcharLength
 local VARCHAR_LENGTH_MESSAGE = Columns.VARCHAR_LENGTH_MESSAGE
 
 local VALID_FK_ACTIONS = { CASCADE = true, RESTRICT = true, ["SET NULL"] = true, ["NO ACTION"] = true, ["SET DEFAULT"] = true }
-
----@class OrvexColumnSQL
----@field name string
----@field sql string
----@field primary? boolean
+local DEFAULT_PRIMARY_STRING_LENGTH = 60
 
 ---@class OrvexTableBuilder
----@field private _columns OrvexColumnSQL[]
----@field private _dropColumns string[]
----@field private _renames { from: string, to: string }[]
----@field private _indexes { name: string, columns: string[], unique: boolean }[]
----@field private _foreignKeys { column: string, refTable: string, refColumn: string, onDelete?: string, onUpdate?: string }[]
+---@field _columns OrvexColumnSpec[] in declaration order
+---@field _dropColumns string[]
+---@field _renames { from: string, to: string }[]
+---@field _indexes OrvexIndexSpec[]
+---@field _foreignKeys OrvexForeignKeySpec[]
 local TableBuilder = {}
 TableBuilder.__index = TableBuilder
 
@@ -36,195 +34,194 @@ function TableBuilder.new()
     }, TableBuilder)
 end
 
---- Appends a column whose SQL is "`name` <definition>".
+--- Validates the name of `spec`, then appends it.
 ---@param self OrvexTableBuilder
----@param name string already validated
----@param definition string
----@param primary? boolean
+---@param spec OrvexColumnSpec
 ---@return OrvexTableBuilder
-local function pushColumn(self, name, definition, primary)
-    self._columns[#self._columns + 1] = {
-        name    = name,
-        primary = primary,
-        sql     = ("`%s` %s"):format(name, definition),
-    }
+local function addColumn(self, spec)
+    assertId(spec.name)
+    self._columns[#self._columns + 1] = spec
     return self
 end
 
---- Validates `name`, then appends its column.
----@param self OrvexTableBuilder
----@param name string
----@param definition string
----@return OrvexTableBuilder
-local function addColumn(self, name, definition)
-    assertId(name)
-    return pushColumn(self, name, definition)
+---@param opts any
+---@param key string
+---@return boolean|nil
+local function booleanOption(opts, key)
+    if opts == nil or opts[key] == nil then return nil end
+    ensure(type(opts[key]) == "boolean", ("%s must be a boolean, got %s"):format(key, type(opts[key])))
+    return opts[key]
 end
 
 -- ─── Column types ───────────────────────────────────────────────────
 
+---@class OrvexStringOpts
+---@field caseSensitive? boolean compared with its case: utf8mb4_bin on MySQL, no LOWER() on PostgreSQL
+
 ---@param name string
----@param length? number
+---@param length? number 255 by default
+---@param opts? OrvexStringOpts
 ---@return OrvexTableBuilder
-function TableBuilder:string(name, length)
-    assertId(name)
+function TableBuilder:string(name, length, opts)
     ensure(not length or isVarcharLength(length), VARCHAR_LENGTH_MESSAGE)
-    local colType = length and ("VARCHAR(%d)"):format(length) or "VARCHAR(255)"
-    return pushColumn(self, name, colType .. " NULL DEFAULT NULL")
+    return addColumn(self, { name = name, type = "string", length = length,
+        caseSensitive = booleanOption(opts, "caseSensitive") })
 end
 
 ---@class OrvexIntegerOpts
 ---@field unsigned? boolean required for a foreign key to t:id() (INT UNSIGNED)
 
----@param self OrvexTableBuilder
----@param name string
----@param sqlType "INT"|"BIGINT"
----@param opts? OrvexIntegerOpts
-local function addInteger(self, name, sqlType, opts)
-    local unsigned = opts and opts.unsigned and " UNSIGNED" or ""
-    return addColumn(self, name, ("%s%s NULL DEFAULT NULL"):format(sqlType, unsigned))
-end
-
 ---@param name string
 ---@param opts? OrvexIntegerOpts
 ---@return OrvexTableBuilder
 function TableBuilder:integer(name, opts)
-    return addInteger(self, name, "INT", opts)
+    return addColumn(self, { name = name, type = "integer", unsigned = opts and opts.unsigned and true or nil })
 end
 
 ---@param name string
 ---@param opts? OrvexIntegerOpts
 ---@return OrvexTableBuilder
 function TableBuilder:bigInteger(name, opts)
-    return addInteger(self, name, "BIGINT", opts)
+    return addColumn(self, { name = name, type = "bigInteger", unsigned = opts and opts.unsigned and true or nil })
 end
 
 ---@param name string
 ---@return OrvexTableBuilder
 function TableBuilder:boolean(name)
-    return addColumn(self, name, "TINYINT(1) NULL DEFAULT 0")
+    return addColumn(self, { name = name, type = "boolean", default = false })
 end
 
 ---@param name string
 ---@return OrvexTableBuilder
 function TableBuilder:text(name)
-    return addColumn(self, name, "TEXT NULL")
+    return addColumn(self, { name = name, type = "text" })
 end
 
 ---@param name string
 ---@return OrvexTableBuilder
 function TableBuilder:json(name)
-    return addColumn(self, name, "JSON NULL")
+    return addColumn(self, { name = name, type = "json" })
 end
 
 ---@param name string
 ---@return OrvexTableBuilder
 function TableBuilder:float(name)
-    return addColumn(self, name, "FLOAT NULL DEFAULT NULL")
+    return addColumn(self, { name = name, type = "float" })
 end
 
 ---@param name string
 ---@return OrvexTableBuilder
 function TableBuilder:double(name)
-    return addColumn(self, name, "DOUBLE NULL DEFAULT NULL")
+    return addColumn(self, { name = name, type = "double" })
 end
 
 ---@param name string
 ---@return OrvexTableBuilder
 function TableBuilder:date(name)
-    return addColumn(self, name, "DATE NULL DEFAULT NULL")
+    return addColumn(self, { name = name, type = "date" })
 end
 
 ---@param name string
 ---@return OrvexTableBuilder
 function TableBuilder:datetime(name)
-    return addColumn(self, name, "DATETIME NULL DEFAULT NULL")
+    return addColumn(self, { name = name, type = "datetime" })
 end
 
 ---@param name string
 ---@return OrvexTableBuilder
 function TableBuilder:timestamp(name)
-    return addColumn(self, name, "TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP")
+    return addColumn(self, { name = name, type = "timestamp", default = { expression = "CURRENT_TIMESTAMP" } })
 end
 
+--- Binary column: BLOB on MySQL / MariaDB, BYTEA on PostgreSQL. Write it with ORM.binary().
+---@param name string
+---@return OrvexTableBuilder
+function TableBuilder:binary(name)
+    return addColumn(self, { name = name, type = "binary" })
+end
+
+--- Unsigned auto-increment primary key: INT UNSIGNED AUTO_INCREMENT on MySQL,
+--- INTEGER GENERATED BY DEFAULT AS IDENTITY on PostgreSQL.
 ---@param name? string
 ---@return OrvexTableBuilder
 function TableBuilder:id(name)
-    name = name or "id"
-    assertId(name)
-    return pushColumn(self, name, "INT UNSIGNED NOT NULL AUTO_INCREMENT", true)
+    return addColumn(self, { name = name or "id", type = "increments" })
 end
 
 ---@param name string
----@param length? number
+---@param length? number 60 by default
 ---@return OrvexTableBuilder
 function TableBuilder:primaryString(name, length)
-    length = length or 60
-    assertId(name)
+    length = length or DEFAULT_PRIMARY_STRING_LENGTH
     ensure(isVarcharLength(length), VARCHAR_LENGTH_MESSAGE)
-    return pushColumn(self, name, ("VARCHAR(%d) NOT NULL"):format(length), true)
+    return addColumn(self, { name = name, type = "string", length = length, primary = true })
 end
 
+--- ENUM on MySQL / MariaDB; VARCHAR with a CHECK (col IN (...)) on PostgreSQL, which
+--- compares its values with their case.
 ---@param name string
 ---@param values string[]
 ---@return OrvexTableBuilder
 function TableBuilder:enum(name, values)
-    assertId(name)
     ensure(type(values) == "table" and #values > 0, "enum requires at least one value")
-    local quoted = {}
-    for _, v in ipairs(values) do
-        quoted[#quoted + 1] = Helpers.quoteLiteral(v)
-    end
-    return pushColumn(self, name, ("ENUM(%s) NULL DEFAULT NULL"):format(table.concat(quoted, ", ")))
+    return addColumn(self, { name = name, type = "enum", enumValues = values })
 end
 
 ---@return OrvexTableBuilder
 function TableBuilder:softDeletes()
-    return pushColumn(self, "deleted_at", "DATETIME NULL DEFAULT NULL")
+    return addColumn(self, { name = "deleted_at", type = "datetime" })
 end
 
---- No CURRENT_TIMESTAMP default or ON UPDATE: MySQL would fill them in the
+--- No CURRENT_TIMESTAMP default or ON UPDATE: the server would fill them in the
 --- session time zone, while the ORM stamps them in UTC (Helpers.nowUtc),
 --- and one table would mix both clocks.
 ---@return OrvexTableBuilder
 function TableBuilder:timestamps()
-    pushColumn(self, "created_at", "DATETIME NULL DEFAULT NULL")
-    return pushColumn(self, "updated_at", "DATETIME NULL DEFAULT NULL")
+    addColumn(self, { name = "created_at", type = "datetime" })
+    return addColumn(self, { name = "updated_at", type = "datetime" })
 end
 
 -- ─── Indexes and foreign keys ───────────────────────────────────────
 
+---@class OrvexIndexOpts
+---@field caseSensitive? boolean PostgreSQL: index the plain column, without LOWER()
+
 ---@param self OrvexTableBuilder
 ---@param columns string|string[]
----@param indexName? string
----@param prefix string default name prefix
+---@param indexName? string the dialect names it when nil
 ---@param unique boolean
+---@param opts? OrvexIndexOpts
 ---@return OrvexTableBuilder
-local function addIndex(self, columns, indexName, prefix, unique)
+local function addIndex(self, columns, indexName, unique, opts)
     if type(columns) == "string" then columns = { columns } end
-    indexName = indexName or (prefix .. table.concat(columns, "_"))
-    assertId(indexName)
+    ensure(type(columns) == "table" and #columns > 0, "an index needs at least one column")
+    if indexName ~= nil then assertId(indexName) end
     for _, column in ipairs(columns) do assertId(column) end
     self._indexes[#self._indexes + 1] = {
         name = indexName,
         columns = columns,
         unique = unique,
+        caseSensitive = booleanOption(opts, "caseSensitive"),
     }
     return self
 end
 
+--- Unique index, named uq_<cols> on MySQL and <table>_<cols>_key on PostgreSQL by default.
 ---@param columns string|string[]
 ---@param indexName? string
+---@param opts? OrvexIndexOpts
 ---@return OrvexTableBuilder
-function TableBuilder:unique(columns, indexName)
-    return addIndex(self, columns, indexName, "uq_", true)
+function TableBuilder:unique(columns, indexName, opts)
+    return addIndex(self, columns, indexName, true, opts)
 end
 
+--- Index, named idx_<cols> on MySQL and <table>_<cols>_idx on PostgreSQL by default.
 ---@param columns string|string[]
 ---@param indexName? string
+---@param opts? OrvexIndexOpts
 ---@return OrvexTableBuilder
-function TableBuilder:index(columns, indexName)
-    return addIndex(self, columns, indexName, "idx_", false)
+function TableBuilder:index(columns, indexName, opts)
+    return addIndex(self, columns, indexName, false, opts)
 end
 
 ---@param column string

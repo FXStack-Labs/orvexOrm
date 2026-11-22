@@ -436,38 +436,49 @@ end)
 
 ## `ORM.introspect(tableName, adapter?)`
 
-Analyzes an existing MySQL table and returns its field definitions and primary key. Uses `DESCRIBE` internally.
+Analyzes an existing table and returns its field definitions and primary key. It reads `information_schema`, with the table name sent as a bound parameter, in the adapter's dialect (MySQL, MariaDB or PostgreSQL).
 
 ### Parameters
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `tableName` | `string` | Yes | Name of the MySQL table to analyze |
+| `tableName` | `string` | Yes | Name of the table to analyze |
 | `adapter` | `OrvexAdapter` | No | Custom adapter |
 
 ### Return
 
-`table<string, OrvexFieldType>, string` — The detected fields and the primary key name.
+`table<string, OrvexFieldType>, string, OrvexIntrospection`: the detected fields, the primary key (its first column, `"id"` when there is none) and the details:
 
-### MySQL type mapping
-
-| MySQL type | OrvexORM type |
+| Field | Description |
 |---|---|
-| `int`, `bigint`, `tinyint`, `smallint`, `mediumint` | `"number"` |
-| `float`, `double`, `decimal` | `"float"` |
-| `varchar`, `char`, `text`, `enum` | `"string"` |
-| `tinyint(1)` | `"boolean"` |
-| `json` | `"json"` |
+| `columns` | Normalized columns (`OrvexColumnInfo`: `name`, `rawType`, `type`, `nullable`, `default`, `primary`, `autoIncrement`…), in table order |
+| `primaryKey` | Every primary key column |
+| `compositeKey` | `true` when the primary key has several columns |
+| `caseSensitiveUnique` | PostgreSQL: text columns covered by a plain unique index (without `LOWER`). The model compares them without case while the index respects it: a warning is logged |
+
+### Type mapping
+
+| Database type | OrvexORM type |
+|---|---|
+| `int`, `bigint`, `tinyint`, `smallint`, `mediumint`, `integer` | `"number"` |
+| `float`, `double`, `decimal`, `real`, `numeric` | `"float"` |
+| `varchar`, `char`, `text`, `enum`, `uuid`, `bytea`, `blob` | `"string"` |
+| `varchar` with a binary collation (`utf8mb4_bin`) | `"exact_string"` |
+| `tinyint(1)`, `bit(1)`, `boolean` | `"boolean"` |
+| `json`, `jsonb`, `LONGTEXT` with `json_valid()` (MariaDB) | `"json"` |
 | `date` | `"date"` |
-| `datetime` | `"datetime"` |
-| `timestamp` | `"timestamp"` |
+| `datetime`, `timestamp` without time zone (PostgreSQL) | `"datetime"` |
+| `timestamp` (MySQL), `timestamptz` | `"timestamp"` |
+
+Any other type (`time`, `year`…) becomes `"string"`.
 
 ### Example
 
 ```lua
-local fields, pk = OrvexORM.introspect("users")
+local fields, pk, details = OrvexORM.introspect("users")
 -- fields = { id = "number", name = "string", money = "number", ... }
 -- pk = "id"
+-- details.columns[1].rawType = "int(10) unsigned"
 
 -- Create a model automatically
 local User = OrvexORM.model("users", fields, { primaryKey = pk })
@@ -485,6 +496,8 @@ local User = OrvexORM.fromTable("users")
 -- local fields, pk = OrvexORM.introspect("users")
 -- local User = OrvexORM.model("users", fields, { primaryKey = pk })
 ```
+
+A table with a composite primary key is refused without `opts.primaryKey`: a model reads and writes its rows by one column.
 
 ---
 

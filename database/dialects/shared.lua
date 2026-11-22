@@ -26,6 +26,7 @@ local assertId = Helpers.assertSafeIdentifier
 ---@field name? string default: idx_/uq_<cols> (MySQL), <table>_<cols>_idx|_key (PostgreSQL)
 ---@field columns string[]
 ---@field unique? boolean
+---@field caseSensitive? boolean PostgreSQL: index the plain column even when it is a `string` one (no LOWER)
 
 ---@class OrvexForeignKeySpec
 ---@field column string

@@ -1,0 +1,428 @@
+{
+  "migrate": {
+    "mariadb-10.4": [
+      {
+        "params": [],
+        "sql": "CREATE TABLE IF NOT EXISTS `orvex_migrations` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NOT NULL,\n  `resource` VARCHAR(255) NOT NULL DEFAULT '',\n  `batch` INT NOT NULL DEFAULT 1,\n  `executed_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `name` (`name`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+      },
+      {
+        "params": [],
+        "sql": "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orvex_migrations' AND COLUMN_NAME = 'resource'"
+      },
+      {
+        "params": [],
+        "sql": "SELECT id, name, batch, resource FROM orvex_migrations ORDER BY id"
+      },
+      {
+        "params": [
+          "j8_001_players",
+          1,
+          "j8_resource"
+        ],
+        "sql": "INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)"
+      },
+      {
+        "params": [],
+        "sql": "CREATE TABLE IF NOT EXISTS `j8_players` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `identifier` VARCHAR(60) NULL DEFAULT NULL,\n  `name` VARCHAR(255) NULL DEFAULT NULL,\n  `token` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL DEFAULT NULL,\n  `money` INT NULL DEFAULT NULL,\n  `steam` BIGINT UNSIGNED NULL DEFAULT NULL,\n  `vip` TINYINT(1) NULL DEFAULT 0,\n  `meta` JSON NULL,\n  `ratio` DOUBLE NULL DEFAULT NULL,\n  `job` ENUM('police', 'ems') NULL DEFAULT NULL,\n  `avatar` BLOB NULL,\n  `created_at` DATETIME NULL DEFAULT NULL,\n  `updated_at` DATETIME NULL DEFAULT NULL,\n  `deleted_at` DATETIME NULL DEFAULT NULL,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `uq_identifier` (`identifier`),\n  UNIQUE KEY `uq_token` (`token`),\n  KEY `idx_job_money` (`job`, `money`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+      },
+      {
+        "params": [],
+        "sql": "CREATE TABLE IF NOT EXISTS `j8_posts` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `player_id` INT UNSIGNED NULL DEFAULT NULL,\n  `title` VARCHAR(255) NULL DEFAULT NULL,\n  `body` TEXT NULL,\n  `published_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`),\n  KEY `idx_title` (`title`),\n  CONSTRAINT `fk_j8_posts_player_id` FOREIGN KEY (`player_id`) REFERENCES `j8_players` (`id`) ON DELETE CASCADE ON UPDATE CASCADE\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+      },
+      {
+        "params": [
+          "j8_002_alter",
+          1,
+          "j8_resource"
+        ],
+        "sql": "INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` ADD COLUMN `nickname` VARCHAR(40) NULL DEFAULT NULL"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` DROP COLUMN `meta`"
+      },
+      {
+        "params": [
+          "j8_players"
+        ],
+        "sql": "SELECT COLUMN_NAME AS column_name, COLUMN_TYPE AS column_type, DATA_TYPE AS data_type, IS_NULLABLE AS is_nullable, COLUMN_DEFAULT AS column_default, COLUMN_KEY AS column_key, EXTRA AS extra, CHARACTER_SET_NAME AS character_set_name, COLLATION_NAME AS collation_name, COLUMN_COMMENT AS column_comment, GENERATION_EXPRESSION AS generation_expression, EXISTS (SELECT 1 FROM information_schema.CHECK_CONSTRAINTS cc WHERE cc.CONSTRAINT_SCHEMA = c.TABLE_SCHEMA AND cc.TABLE_NAME = c.TABLE_NAME AND cc.CHECK_CLAUSE = CONCAT('json_valid(`', c.COLUMN_NAME, '`)')) AS is_json FROM information_schema.COLUMNS c WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` CHANGE COLUMN `money` `cash` int(11) NULL DEFAULT NULL"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` ADD INDEX `idx_name` (`name`)"
+      },
+      {
+        "params": [],
+        "sql": "UPDATE `j8_players` SET `vip` = 0 WHERE `vip` IS NULL"
+      }
+    ],
+    "mysql": [
+      {
+        "params": [],
+        "sql": "CREATE TABLE IF NOT EXISTS `orvex_migrations` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NOT NULL,\n  `resource` VARCHAR(255) NOT NULL DEFAULT '',\n  `batch` INT NOT NULL DEFAULT 1,\n  `executed_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `name` (`name`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+      },
+      {
+        "params": [],
+        "sql": "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orvex_migrations' AND COLUMN_NAME = 'resource'"
+      },
+      {
+        "params": [],
+        "sql": "SELECT id, name, batch, resource FROM orvex_migrations ORDER BY id"
+      },
+      {
+        "params": [
+          "j8_001_players",
+          1,
+          "j8_resource"
+        ],
+        "sql": "INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)"
+      },
+      {
+        "params": [],
+        "sql": "CREATE TABLE IF NOT EXISTS `j8_players` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `identifier` VARCHAR(60) NULL DEFAULT NULL,\n  `name` VARCHAR(255) NULL DEFAULT NULL,\n  `token` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL DEFAULT NULL,\n  `money` INT NULL DEFAULT NULL,\n  `steam` BIGINT UNSIGNED NULL DEFAULT NULL,\n  `vip` TINYINT(1) NULL DEFAULT 0,\n  `meta` JSON NULL,\n  `ratio` DOUBLE NULL DEFAULT NULL,\n  `job` ENUM('police', 'ems') NULL DEFAULT NULL,\n  `avatar` BLOB NULL,\n  `created_at` DATETIME NULL DEFAULT NULL,\n  `updated_at` DATETIME NULL DEFAULT NULL,\n  `deleted_at` DATETIME NULL DEFAULT NULL,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `uq_identifier` (`identifier`),\n  UNIQUE KEY `uq_token` (`token`),\n  KEY `idx_job_money` (`job`, `money`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+      },
+      {
+        "params": [],
+        "sql": "CREATE TABLE IF NOT EXISTS `j8_posts` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `player_id` INT UNSIGNED NULL DEFAULT NULL,\n  `title` VARCHAR(255) NULL DEFAULT NULL,\n  `body` TEXT NULL,\n  `published_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`),\n  KEY `idx_title` (`title`),\n  CONSTRAINT `fk_j8_posts_player_id` FOREIGN KEY (`player_id`) REFERENCES `j8_players` (`id`) ON DELETE CASCADE ON UPDATE CASCADE\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+      },
+      {
+        "params": [
+          "j8_002_alter",
+          1,
+          "j8_resource"
+        ],
+        "sql": "INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` ADD COLUMN `nickname` VARCHAR(40) NULL DEFAULT NULL"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` DROP COLUMN `meta`"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` RENAME COLUMN `money` TO `cash`"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` ADD INDEX `idx_name` (`name`)"
+      },
+      {
+        "params": [],
+        "sql": "UPDATE `j8_players` SET `vip` = 0 WHERE `vip` IS NULL"
+      }
+    ],
+    "postgres": [
+      {
+        "params": [],
+        "sql": "CREATE TABLE IF NOT EXISTS \"orvex_migrations\" (\n  \"id\" INTEGER GENERATED BY DEFAULT AS IDENTITY,\n  \"name\" VARCHAR(255) NOT NULL,\n  \"resource\" VARCHAR(255) NOT NULL DEFAULT '',\n  \"batch\" INTEGER NOT NULL DEFAULT 1,\n  \"executed_at\" TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (\"id\"),\n  CONSTRAINT \"orvex_migrations_name_key\" UNIQUE (\"name\")\n)"
+      },
+      {
+        "params": [],
+        "sql": "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'orvex_migrations' AND column_name = 'resource'"
+      },
+      {
+        "params": [],
+        "sql": "SELECT id, name, batch, resource FROM orvex_migrations ORDER BY id"
+      },
+      {
+        "params": [
+          "j8_001_players",
+          1,
+          "j8_resource"
+        ],
+        "sql": "INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)"
+      },
+      {
+        "batch": [
+          {
+            "params": [],
+            "sql": "CREATE TABLE IF NOT EXISTS \"j8_players\" (\n  \"id\" INTEGER GENERATED BY DEFAULT AS IDENTITY,\n  \"identifier\" VARCHAR(60) NULL DEFAULT NULL,\n  \"name\" VARCHAR(255) NULL DEFAULT NULL,\n  \"token\" VARCHAR(64) NULL DEFAULT NULL,\n  \"money\" INTEGER NULL DEFAULT NULL,\n  \"steam\" BIGINT NULL DEFAULT NULL CHECK (\"steam\" >= 0),\n  \"vip\" BOOLEAN NULL DEFAULT FALSE,\n  \"meta\" JSONB NULL,\n  \"ratio\" DOUBLE PRECISION NULL DEFAULT NULL,\n  \"job\" VARCHAR(255) NULL DEFAULT NULL CHECK (\"job\" IN (E'police', E'ems')),\n  \"avatar\" BYTEA NULL,\n  \"created_at\" TIMESTAMP NULL DEFAULT NULL,\n  \"updated_at\" TIMESTAMP NULL DEFAULT NULL,\n  \"deleted_at\" TIMESTAMP NULL DEFAULT NULL,\n  PRIMARY KEY (\"id\")\n)"
+          },
+          {
+            "params": [],
+            "sql": "CREATE UNIQUE INDEX IF NOT EXISTS \"j8_players_identifier_key\" ON \"j8_players\" (LOWER(\"identifier\"))"
+          },
+          {
+            "params": [],
+            "sql": "CREATE UNIQUE INDEX IF NOT EXISTS \"j8_players_token_key\" ON \"j8_players\" (\"token\")"
+          },
+          {
+            "params": [],
+            "sql": "CREATE INDEX IF NOT EXISTS \"j8_players_job_money_idx\" ON \"j8_players\" (\"job\", \"money\")"
+          },
+          {
+            "params": [],
+            "sql": "CREATE TABLE IF NOT EXISTS \"j8_posts\" (\n  \"id\" INTEGER GENERATED BY DEFAULT AS IDENTITY,\n  \"player_id\" INTEGER NULL DEFAULT NULL CHECK (\"player_id\" >= 0),\n  \"title\" VARCHAR(255) NULL DEFAULT NULL,\n  \"body\" TEXT NULL,\n  \"published_at\" TIMESTAMPTZ NULL DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (\"id\"),\n  CONSTRAINT \"fk_j8_posts_player_id\" FOREIGN KEY (\"player_id\") REFERENCES \"j8_players\" (\"id\") ON DELETE CASCADE ON UPDATE CASCADE\n)"
+          },
+          {
+            "params": [],
+            "sql": "CREATE INDEX IF NOT EXISTS \"j8_posts_title_idx\" ON \"j8_posts\" (LOWER(\"title\"))"
+          }
+        ]
+      },
+      {
+        "params": [
+          "j8_002_alter",
+          1,
+          "j8_resource"
+        ],
+        "sql": "INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)"
+      },
+      {
+        "params": [
+          "j8_players"
+        ],
+        "sql": "SELECT c.column_name, c.data_type, c.character_maximum_length, c.is_nullable, c.column_default, c.is_identity, EXISTS (SELECT 1 FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage k ON k.constraint_name = tc.constraint_name AND k.table_schema = tc.table_schema AND k.table_name = tc.table_name WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = c.table_schema AND tc.table_name = c.table_name AND k.column_name = c.column_name) AS is_primary FROM information_schema.columns c WHERE c.table_schema = current_schema() AND c.table_name = ? ORDER BY c.ordinal_position"
+      },
+      {
+        "batch": [
+          {
+            "params": [],
+            "sql": "ALTER TABLE \"j8_players\" ADD COLUMN \"nickname\" VARCHAR(40) NULL DEFAULT NULL"
+          },
+          {
+            "params": [],
+            "sql": "ALTER TABLE \"j8_players\" DROP COLUMN \"meta\""
+          },
+          {
+            "params": [],
+            "sql": "ALTER TABLE \"j8_players\" RENAME COLUMN \"money\" TO \"cash\""
+          },
+          {
+            "params": [],
+            "sql": "CREATE INDEX IF NOT EXISTS \"j8_players_name_idx\" ON \"j8_players\" (LOWER(\"name\"))"
+          },
+          {
+            "params": [],
+            "sql": "UPDATE \"j8_players\" SET \"vip\" = FALSE WHERE \"vip\" IS NULL"
+          }
+        ]
+      }
+    ]
+  },
+  "rollback": {
+    "mariadb-10.4": [
+      {
+        "params": [],
+        "sql": "CREATE TABLE IF NOT EXISTS `orvex_migrations` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NOT NULL,\n  `resource` VARCHAR(255) NOT NULL DEFAULT '',\n  `batch` INT NOT NULL DEFAULT 1,\n  `executed_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `name` (`name`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+      },
+      {
+        "params": [],
+        "sql": "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orvex_migrations' AND COLUMN_NAME = 'resource'"
+      },
+      {
+        "params": [],
+        "sql": "SELECT id, name, batch, resource FROM orvex_migrations ORDER BY id"
+      },
+      {
+        "params": [
+          -1,
+          "j8_002_alter",
+          "j8_resource",
+          1
+        ],
+        "sql": "UPDATE orvex_migrations SET batch = ? WHERE name = ? AND resource = ? AND batch = ?"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` ADD COLUMN `meta` JSON NULL"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` DROP COLUMN `nickname`"
+      },
+      {
+        "params": [
+          "j8_players"
+        ],
+        "sql": "SELECT COLUMN_NAME AS column_name, COLUMN_TYPE AS column_type, DATA_TYPE AS data_type, IS_NULLABLE AS is_nullable, COLUMN_DEFAULT AS column_default, COLUMN_KEY AS column_key, EXTRA AS extra, CHARACTER_SET_NAME AS character_set_name, COLLATION_NAME AS collation_name, COLUMN_COMMENT AS column_comment, GENERATION_EXPRESSION AS generation_expression, EXISTS (SELECT 1 FROM information_schema.CHECK_CONSTRAINTS cc WHERE cc.CONSTRAINT_SCHEMA = c.TABLE_SCHEMA AND cc.TABLE_NAME = c.TABLE_NAME AND cc.CHECK_CLAUSE = CONCAT('json_valid(`', c.COLUMN_NAME, '`)')) AS is_json FROM information_schema.COLUMNS c WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` CHANGE COLUMN `cash` `money` int(11) NULL DEFAULT NULL"
+      },
+      {
+        "params": [
+          "j8_002_alter",
+          "j8_resource"
+        ],
+        "sql": "DELETE FROM orvex_migrations WHERE name = ? AND resource = ?"
+      },
+      {
+        "params": [
+          -1,
+          "j8_001_players",
+          "j8_resource",
+          1
+        ],
+        "sql": "UPDATE orvex_migrations SET batch = ? WHERE name = ? AND resource = ? AND batch = ?"
+      },
+      {
+        "params": [],
+        "sql": "DROP TABLE IF EXISTS `j8_posts`"
+      },
+      {
+        "params": [],
+        "sql": "DROP TABLE IF EXISTS `j8_players`"
+      },
+      {
+        "params": [
+          "j8_001_players",
+          "j8_resource"
+        ],
+        "sql": "DELETE FROM orvex_migrations WHERE name = ? AND resource = ?"
+      }
+    ],
+    "mysql": [
+      {
+        "params": [],
+        "sql": "CREATE TABLE IF NOT EXISTS `orvex_migrations` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NOT NULL,\n  `resource` VARCHAR(255) NOT NULL DEFAULT '',\n  `batch` INT NOT NULL DEFAULT 1,\n  `executed_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `name` (`name`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+      },
+      {
+        "params": [],
+        "sql": "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orvex_migrations' AND COLUMN_NAME = 'resource'"
+      },
+      {
+        "params": [],
+        "sql": "SELECT id, name, batch, resource FROM orvex_migrations ORDER BY id"
+      },
+      {
+        "params": [
+          -1,
+          "j8_002_alter",
+          "j8_resource",
+          1
+        ],
+        "sql": "UPDATE orvex_migrations SET batch = ? WHERE name = ? AND resource = ? AND batch = ?"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` ADD COLUMN `meta` JSON NULL"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` DROP COLUMN `nickname`"
+      },
+      {
+        "params": [],
+        "sql": "ALTER TABLE `j8_players` RENAME COLUMN `cash` TO `money`"
+      },
+      {
+        "params": [
+          "j8_002_alter",
+          "j8_resource"
+        ],
+        "sql": "DELETE FROM orvex_migrations WHERE name = ? AND resource = ?"
+      },
+      {
+        "params": [
+          -1,
+          "j8_001_players",
+          "j8_resource",
+          1
+        ],
+        "sql": "UPDATE orvex_migrations SET batch = ? WHERE name = ? AND resource = ? AND batch = ?"
+      },
+      {
+        "params": [],
+        "sql": "DROP TABLE IF EXISTS `j8_posts`"
+      },
+      {
+        "params": [],
+        "sql": "DROP TABLE IF EXISTS `j8_players`"
+      },
+      {
+        "params": [
+          "j8_001_players",
+          "j8_resource"
+        ],
+        "sql": "DELETE FROM orvex_migrations WHERE name = ? AND resource = ?"
+      }
+    ],
+    "postgres": [
+      {
+        "params": [],
+        "sql": "CREATE TABLE IF NOT EXISTS \"orvex_migrations\" (\n  \"id\" INTEGER GENERATED BY DEFAULT AS IDENTITY,\n  \"name\" VARCHAR(255) NOT NULL,\n  \"resource\" VARCHAR(255) NOT NULL DEFAULT '',\n  \"batch\" INTEGER NOT NULL DEFAULT 1,\n  \"executed_at\" TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (\"id\"),\n  CONSTRAINT \"orvex_migrations_name_key\" UNIQUE (\"name\")\n)"
+      },
+      {
+        "params": [],
+        "sql": "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'orvex_migrations' AND column_name = 'resource'"
+      },
+      {
+        "params": [],
+        "sql": "SELECT id, name, batch, resource FROM orvex_migrations ORDER BY id"
+      },
+      {
+        "params": [
+          -1,
+          "j8_002_alter",
+          "j8_resource",
+          1
+        ],
+        "sql": "UPDATE orvex_migrations SET batch = ? WHERE name = ? AND resource = ? AND batch = ?"
+      },
+      {
+        "batch": [
+          {
+            "params": [],
+            "sql": "ALTER TABLE \"j8_players\" ADD COLUMN \"meta\" JSONB NULL"
+          },
+          {
+            "params": [],
+            "sql": "ALTER TABLE \"j8_players\" DROP COLUMN \"nickname\""
+          },
+          {
+            "params": [],
+            "sql": "ALTER TABLE \"j8_players\" RENAME COLUMN \"cash\" TO \"money\""
+          }
+        ]
+      },
+      {
+        "params": [
+          "j8_002_alter",
+          "j8_resource"
+        ],
+        "sql": "DELETE FROM orvex_migrations WHERE name = ? AND resource = ?"
+      },
+      {
+        "params": [
+          -1,
+          "j8_001_players",
+          "j8_resource",
+          1
+        ],
+        "sql": "UPDATE orvex_migrations SET batch = ? WHERE name = ? AND resource = ? AND batch = ?"
+      },
+      {
+        "batch": [
+          {
+            "params": [],
+            "sql": "DROP TABLE IF EXISTS \"j8_posts\""
+          },
+          {
+            "params": [],
+            "sql": "DROP TABLE IF EXISTS \"j8_players\""
+          }
+        ]
+      },
+      {
+        "params": [
+          "j8_001_players",
+          "j8_resource"
+        ],
+        "sql": "DELETE FROM orvex_migrations WHERE name = ? AND resource = ?"
+      }
+    ]
+  }
+}

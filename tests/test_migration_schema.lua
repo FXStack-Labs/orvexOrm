@@ -20,16 +20,18 @@ T.section("Migrations")
 
 local MigrationLib = require("core.migration")
 
--- Test type mapping
-T.eq(MigrationLib.TYPE_MAP["string"], "VARCHAR(255)", "type map: string → VARCHAR(255)")
-T.eq(MigrationLib.TYPE_MAP["exact_string"], "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
-    "type map: exact_string → binary-collated VARCHAR(255) (compared with its case)")
+-- Test type mapping: model field type -> column description type (the dialect writes the SQL)
+T.eq(MigrationLib.FIELD_COLUMN_TYPES["string"], "string", "field type string -> string column")
+T.eq(MigrationLib.FIELD_COLUMN_TYPES["exact_string"], "string", "field type exact_string -> string column")
+T.match(MigrationLib.columnToSQL("token", "exact_string", false),
+    "`token` VARCHAR%(255%) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+    "columnToSQL: exact_string is a binary-collated VARCHAR(255) (compared with its case)")
 T.match(MigrationLib.columnToSQL("token", { type = "exact_string", length = 64 }, false),
     "`token` VARCHAR%(64%) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin", "columnToSQL: exact_string with a length")
-T.eq(MigrationLib.TYPE_MAP["number"], "INT", "type map: number → INT")
-T.eq(MigrationLib.TYPE_MAP["boolean"], "TINYINT(1)", "type map: boolean → TINYINT(1)")
-T.eq(MigrationLib.TYPE_MAP["json"], "JSON", "type map: json → JSON")
-T.eq(MigrationLib.TYPE_MAP["auto"], "TEXT", "type map: auto → TEXT")
+T.match(MigrationLib.columnToSQL("n", "number", false), "`n` INT ", "columnToSQL: number -> INT")
+T.match(MigrationLib.columnToSQL("b", "boolean", false), "`b` TINYINT%(1%) ", "columnToSQL: boolean -> TINYINT(1)")
+T.match(MigrationLib.columnToSQL("j", "json", false), "`j` JSON ", "columnToSQL: json -> JSON")
+T.match(MigrationLib.columnToSQL("a", "auto", false), "`a` TEXT ", "columnToSQL: auto -> TEXT")
 
 -- Test columnToSQL
 local colSQL = MigrationLib.columnToSQL("name", "string", false)
@@ -47,11 +49,11 @@ T.match(extSQL, "VARCHAR%(60%)", "columnToSQL: extended with custom length")
 T.match(extSQL, "NOT NULL", "columnToSQL: extended PK is NOT NULL")
 
 -- Test generateCreateSQL
-local createSQL = MigrationLib.generateCreateSQL("users", {
+local createSQL = (MigrationLib.generateCreateSQL("users", {
     identifier = "string",
     money      = "number",
     job        = "string",
-}, "identifier")
+}, "identifier"))[1]
 T.match(createSQL, "CREATE TABLE IF NOT EXISTS `users`", "generateCreateSQL: has CREATE TABLE")
 T.match(createSQL, "PRIMARY KEY %(`identifier`%)", "generateCreateSQL: has PRIMARY KEY")
 T.match(createSQL, "`money` INT", "generateCreateSQL: number column")
@@ -165,12 +167,12 @@ tb:datetime("event_date")
 tb:primaryString("code", 30)
 
 T.eq(#tb._columns, 6, "TableBuilder: all 6 columns created")
-T.match(tb._columns[1].sql, "FLOAT", "TableBuilder: float column")
-T.match(tb._columns[2].sql, "DOUBLE", "TableBuilder: double column")
-T.match(tb._columns[3].sql, "TEXT", "TableBuilder: text column")
-T.match(tb._columns[4].sql, "BIGINT", "TableBuilder: bigInteger column")
-T.match(tb._columns[5].sql, "DATETIME", "TableBuilder: datetime column")
-T.match(tb._columns[6].sql, "VARCHAR%(30%)", "TableBuilder: primaryString with length")
+T.eq(tb._columns[1].type, "float", "TableBuilder: float column")
+T.eq(tb._columns[2].type, "double", "TableBuilder: double column")
+T.eq(tb._columns[3].type, "text", "TableBuilder: text column")
+T.eq(tb._columns[4].type, "bigInteger", "TableBuilder: bigInteger column")
+T.eq(tb._columns[5].type, "datetime", "TableBuilder: datetime column")
+T.eq(tb._columns[6].length, 30, "TableBuilder: primaryString with length")
 T.eq(tb._columns[6].primary, true, "TableBuilder: primaryString is primary")
 
 -- Test TableBuilder new column types
@@ -182,11 +184,11 @@ tb2:unique("email")
 tb2:index({"job", "money"})
 tb2:foreignKey("owner_id", "users", "identifier", { onDelete = "SET NULL" })
 
-T.match(tb2._columns[1].sql, "ENUM", "TableBuilder: enum column")
-T.match(tb2._columns[1].sql, "'active'", "TableBuilder: enum values")
-T.match(tb2._columns[2].sql, "deleted_at", "TableBuilder: softDeletes")
-T.match(tb2._columns[3].sql, "created_at", "TableBuilder: timestamps created_at")
-T.match(tb2._columns[4].sql, "updated_at", "TableBuilder: timestamps updated_at")
+T.eq(tb2._columns[1].type, "enum", "TableBuilder: enum column")
+T.eq(tb2._columns[1].enumValues[1], "active", "TableBuilder: enum values")
+T.eq(tb2._columns[2].name, "deleted_at", "TableBuilder: softDeletes")
+T.eq(tb2._columns[3].name, "created_at", "TableBuilder: timestamps created_at")
+T.eq(tb2._columns[4].name, "updated_at", "TableBuilder: timestamps updated_at")
 T.eq(#tb2._indexes, 2, "TableBuilder: 2 indexes")
 T.eq(tb2._indexes[1].unique, true, "TableBuilder: unique index")
 T.eq(tb2._indexes[2].unique, false, "TableBuilder: non-unique index")
