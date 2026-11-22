@@ -11,6 +11,8 @@ import type { PostgresConnection } from "../../src/postgres/connection";
 import { assertPgServersUp, codeOf, openPgDriver, openPgOracle, PG_TARGETS, type PgOracle } from "./pg-support";
 
 const TIMEOUT_MS = 500;
+// Bun's timers can fire a few ms early on a loaded machine (491 ms seen for 500 ms).
+const EARLY_FIRE_MS = 20;
 
 beforeAll(assertPgServersUp);
 
@@ -48,7 +50,7 @@ describe.each(PG_TARGETS)("$name", ({ server, mode }) => {
     const code = await codeOf(driver.query(sql, [...params], { timeoutMs: TIMEOUT_MS }));
     const elapsed = performance.now() - started;
     expect(code).toBe("QUERY_TIMEOUT");
-    expect(elapsed).toBeGreaterThanOrEqual(TIMEOUT_MS - 5);
+    expect(elapsed).toBeGreaterThanOrEqual(TIMEOUT_MS - EARLY_FIRE_MS);
     expect(elapsed).toBeLessThan(TIMEOUT_MS + 400);
     expect(await driver.idle()).toBe(true);
     expect(performance.now() - started).toBeLessThan(3000);

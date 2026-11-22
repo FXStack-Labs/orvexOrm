@@ -10,6 +10,8 @@ import { KillSwitch } from "../../src/mysql/kill-switch";
 import { assertServersUp, codeOf, type Oracle, openDriver, openOracle, SERVERS } from "./support";
 
 const TIMEOUT_MS = 500;
+// Bun's timers can fire a few ms early on a loaded machine (491 ms seen for 500 ms).
+const EARLY_FIRE_MS = 20;
 
 beforeAll(assertServersUp);
 
@@ -53,7 +55,7 @@ describe.each(SERVERS)("$service", (server) => {
     const code = await codeOf(driver.query(sql, [...params], { timeoutMs: TIMEOUT_MS, canceller: kill }));
     const elapsed = performance.now() - started;
     expect(code).toBe("QUERY_TIMEOUT");
-    expect(elapsed).toBeGreaterThanOrEqual(TIMEOUT_MS - 5);
+    expect(elapsed).toBeGreaterThanOrEqual(TIMEOUT_MS - EARLY_FIRE_MS);
     expect(elapsed).toBeLessThan(TIMEOUT_MS + 400);
     expect(await driver.idle()).toBe(true);
     expect(performance.now() - started).toBeLessThan(3000);
