@@ -68,21 +68,37 @@ function MockDB.freshResult()
     return result
 end
 
-local function mockQuery(_, _, cb)
-    MockDB.queries = MockDB.queries + 1
-    cb(MockDB.freshResult())
+--- exports.orvexorm double: every query or batch counts one round trip and answers
+--- an envelope, like the bundled driver.
+local function rowsEnvelope()
+    return { ok = true, value = { rows = MockDB.freshResult(), affectedRows = 1, insertId = 1, warnings = 0 } }
 end
 
-MySQL = {
-    prepare = mockQuery,
-    query = mockQuery,
-    insert = mockQuery,
-    update = mockQuery,
-    transaction = function(_, cb)
+local driverExports = {
+    query = function()
         MockDB.queries = MockDB.queries + 1
-        cb(true)
+        return rowsEnvelope()
+    end,
+    batch = function(_, queries)
+        MockDB.queries = MockDB.queries + 1
+        local results = {}
+        for i = 1, #queries do results[i] = { rows = {}, affectedRows = 1, warnings = 0 } end
+        return { ok = true, value = { results = results } }
     end,
 }
+
+--- Runs fn as a FiveM thread: it starts at once and may yield.
+Citizen.CreateThreadNow = function(fn)
+    local ok, err = coroutine.resume(coroutine.create(fn))
+    if not ok then error(err, 0) end
+end
+
+exports = setmetatable({}, {
+    __index = function(_, resource)
+        if resource == "orvexorm" then return driverExports end
+        return setmetatable({}, { __index = function() return function() return nil end end })
+    end,
+})
 
 -- ─── Load ORM ──────────────────────────────────────────────────────
 
@@ -411,5 +427,5 @@ end)
 
 print("\n========================================")
 print(("  Target: < %.2f ms/op unless stated otherwise"):format(DEFAULT_TARGET_MS))
-print("  queries/op = DB round trips, the real cost under oxmysql")
+print("  queries/op = DB round trips through the driver, the real cost on a server")
 print("========================================\n")

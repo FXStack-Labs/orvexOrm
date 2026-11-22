@@ -6,8 +6,8 @@ local Validator = OrvexValidator or require("utils.validator")
 
 local SUPPORTED_TYPES = table.concat(Validator.SUPPORTED_TYPES, ", ")
 
---- Types whose raw driver value is decoded on read. Dates come back as
---- epoch numbers from oxmysql / mysql-async; only json / auto are encoded.
+--- Types whose raw driver value is decoded on read. Dates come back from the driver
+--- as epoch numbers in milliseconds; only json / auto are encoded.
 ---@type table<OrvexFieldType, boolean>
 local DECODED_TYPES = { json = true, auto = true, date = true, datetime = true, timestamp = true }
 ---@type table<OrvexFieldType, boolean>

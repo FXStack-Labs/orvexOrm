@@ -64,18 +64,6 @@ T.eq(Result.fromWire({ rows = {}, insertId = "9007199254740993" }).insertId, "90
 T.eq(#Result.fromWire({}).rows, 0, "a value without rows gets an empty rows table")
 T.eq(Result.fromWire({}).affectedRows, 0, "a value without affectedRows reads 0")
 
-T.section("fromLegacy (AutoDriver results)")
-
-local rows = Result.fromLegacy({ { id = 1 }, { id = 2 } })
-T.eq(#rows.rows, 2, "a list of rows becomes rows")
-T.eq(rows.affectedRows, 0, "rows imply no affected rows")
-local okPacket = Result.fromLegacy({ affectedRows = 2, insertId = 7, changedRows = 1 })
-T.eq(okPacket.affectedRows, 2, "an oxmysql write result keeps affectedRows")
-T.eq(okPacket.insertId, 7, "and insertId")
-T.eq(#okPacket.rows, 0, "and has no rows")
-T.eq(Result.fromLegacy(5).affectedRows, 5, "a number is the affected row count")
-T.eq(#Result.fromLegacy(nil).rows, 0, "nil gives an empty result")
-
 T.section("Serializer keeps binary markers")
 
 json = json or require("tests.support.json")

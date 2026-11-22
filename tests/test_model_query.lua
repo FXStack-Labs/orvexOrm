@@ -153,7 +153,7 @@ T.eq(doesNotExist, false, "exists: returns false when not found")
 -- chunk
 reset()
 local chunkResults = {}
-local chunkAdapter = require("database.adapter").new(require("database.mysql").new())
+local chunkAdapter = require("database.adapter").new(require("database.driver").new())
 local ChunkUser = ORM.model("chunk_users", {
     id = "number", name = "string",
 }, { primaryKey = "id" })

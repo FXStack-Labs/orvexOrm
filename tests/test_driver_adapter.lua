@@ -107,12 +107,12 @@ tx:addRaw("UPDATE b SET v = 2", {})
 T.eq(tx:commit(), false, "a transaction whose first query fails reports failure")
 T.eq(isCached(cache, "a") and isCached(cache, "b"), true, "nothing was committed, so the cache is kept")
 
--- ─── execute / scalar return shapes (pinned until the J9 rewiring) ───
+-- ─── execute / scalar return shapes of a custom driver ───
 
 T.section("adapter: execute and scalar keep the 1.x driver shapes")
 
--- Plan J6 asked execute/scalar to wrap run() through Result.fromLegacy; that rewiring
--- waits for the switch (J9) because the AutoDriver shapes below are what the core reads.
+-- A custom driver keeps its execute / scalar answers; without :run() it gives no full
+-- result (Result.fromLegacy was removed with the 1.x AutoDriver in J9).
 local legacyRows = { { id = 1, name = "a" }, { id = 2, name = "b" } }
 local legacyDriver = {}
 function legacyDriver:execute(query) return query == "SELECT" and legacyRows or { affectedRows = 3, insertId = 9 } end
@@ -122,7 +122,7 @@ T.eq(legacy:execute("SELECT", {}), legacyRows, "execute returns the driver's row
 T.eq(legacy:execute("UPDATE", {}).affectedRows, 3, "execute returns the driver's write answer as is")
 T.eq(legacy:scalar("COUNT", {}), 42, "scalar returns the driver's value")
 T.eq(legacy:scalar("NONE", {}), nil, "scalar returns nil when the driver does")
-T.eq(legacy:run("SELECT", {}).rows[2].name, "b", "run normalizes the same answer through Result.fromLegacy")
+T.raises(function() legacy:run("SELECT", {}) end, "run needs the driver's own :run()", "has no :run(")
 
 -- ─── adapter.dialect ───
 

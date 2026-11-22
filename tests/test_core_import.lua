@@ -2,7 +2,7 @@
 -- Cross-resource loading: a consumer resource includes '@orvexorm/lib/import.lua'.
 -- In FiveM every resource runs in its own Lua state, so the consumer is
 -- simulated by a fresh environment that only sees the standard library and
--- the natives a consumer has (LoadResourceFile, resource metadata, oxmysql).
+-- the natives a consumer has (LoadResourceFile, resource metadata, exports.orvexorm).
 -- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_core_import.lua
 
 local passed, failed = 0, 0
@@ -80,24 +80,24 @@ local function newNatives(currentResource)
     }
 end
 
--- ─── oxmysql mock (the consumer talks to oxmysql directly) ─────────
+-- ─── Driver double (the consumer queries through exports.orvexorm) ───
+
+local DriverMock = require("tests.support.driver_mock")
 
 local dbLog, txLog = {}, {}
 local nextSelect = {}
 
-local function mockQuery(query, params, cb)
-    dbLog[#dbLog + 1] = { sql = query, params = params }
-    if query:match("^SELECT") then cb(table.remove(nextSelect, 1) or {})
-    elseif query:match("^INSERT") then cb(1)
-    else cb({ affectedRows = 1 }) end
-end
+--- Each SELECT answers the next queued rows (none: no row); writes take the defaults.
+local queuedResults = setmetatable({}, {
+    __index = function()
+        return function(sql)
+            if sql:match("^SELECT") then return table.remove(nextSelect, 1) or {} end
+            return nil
+        end
+    end,
+})
 
-local function newOxmysql()
-    return {
-        prepare = mockQuery, query = mockQuery, insert = mockQuery, update = mockQuery,
-        transaction = function(queries, cb) txLog[#txLog + 1] = queries; cb(true) end,
-    }
-end
+local driverExports = DriverMock.exports({ log = dbLog, results = queuedResults, txLog = txLog })
 
 local function newPromiseLib()
     return {
@@ -109,15 +109,26 @@ local function newPromiseLib()
     }
 end
 
---- `exports` of the consumer: the import must never go through exports.orvexorm.
+--- `exports` of the consumer: the import itself must never go through exports.orvexorm,
+--- only the queries it runs later.
 local exportCalls = 0
 local function newExports()
     return setmetatable({}, {
         __index = function(_, resource)
-            if resource == ORVEX then exportCalls = exportCalls + 1 end
+            if resource == ORVEX then
+                exportCalls = exportCalls + 1
+                return driverExports
+            end
             return setmetatable({}, { __index = function() return function() return nil end end })
         end,
     })
+end
+
+--- Runs fn as a FiveM thread: it starts at once and may yield.
+local function runThread(fn)
+    local co = coroutine.create(fn)
+    local ok, err = coroutine.resume(co)
+    if not ok then error(err, 0) end
 end
 
 -- ─── Consumer runtime ──────────────────────────────────────────────
@@ -134,8 +145,7 @@ local function newConsumerRuntime(resourceName)
     for _, name in ipairs(STD) do env[name] = _G[name] end
     for name, fn in pairs(newNatives(resourceName)) do env[name] = fn end
     env._G = env
-    env.MySQL = newOxmysql()
-    env.Citizen = { Await = function(p) return p._value end }
+    env.Citizen = { Await = function(p) return p._value end, CreateThreadNow = runThread }
     env.promise = newPromiseLib()
     env.json = { encode = function() return "{}" end, decode = function() return {} end }
     env.exports = newExports()

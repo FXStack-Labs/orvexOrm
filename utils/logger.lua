@@ -18,8 +18,8 @@ local function caseless(word)
     return (word:gsub("%a", function(char) return "[" .. char:upper() .. char:lower() .. "]" end))
 end
 
--- Password keys of connection strings and logs, whatever their case (oxmysql and the
--- driver read keys without regard to case). pwd and pass only as whole words.
+-- Password keys of connection strings and logs, whatever their case (the driver reads
+-- keys without regard to case). pwd and pass only as whole words.
 local PASSWORD_KEYS = {
     caseless("password") .. "%s*[=:]%s*",
     "%f[%w]" .. caseless("pwd") .. "%s*=%s*",

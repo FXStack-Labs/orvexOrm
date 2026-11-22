@@ -4,10 +4,22 @@
 -- PostgreSQL, unchanged on MySQL whose collations already ignore case), and every bound
 -- value is normalised to its column's declared type (0 / 1 for a boolean column).
 
-local Helpers = OrvexHelpers or require("utils.helpers")
-
 ---@class OrvexQueryTyped
 local Typed = {}
+
+--- `?, ?, ?` lists by length: IN lists of the same size come back often.
+---@type table<integer, string>
+local placeholderLists = {}
+
+---@param count integer
+---@return string
+local function placeholders(count)
+    local list = placeholderLists[count]
+    if list then return list end
+    list = string.rep("?, ", count):sub(1, -3)
+    placeholderLists[count] = list
+    return list
+end
 
 --- Operators the dialects compare without case (Dialect:stringEquals).
 local FOLDED_OPERATORS = { ["="] = true, ["!="] = true, ["<>"] = true, IN = true, ["NOT IN"] = true }
@@ -67,7 +79,7 @@ end
 ---@return string
 function Typed.inList(d, quoted, op, count, folds)
     if folds then return d:stringEquals(quoted, op, count) end
-    return quoted .. " " .. op .. " (" .. Helpers.placeholders(count) .. ")"
+    return quoted .. " " .. op .. " (" .. placeholders(count) .. ")"
 end
 
 --- `value` as the dialect binds it for a column of `declaredType` (PostgreSQL refuses

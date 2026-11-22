@@ -38,7 +38,6 @@ local UNRESPONSIVE = "the orvexorm driver did not answer within %d ms (resource 
 local STOPPED = "the orvexorm resource stopped while this call was waiting"
 local NAMED_PARAMS = "named parameters (@name) are not supported in OrvexORM 2.0: use ? placeholders "
     .. "and a params array (see the 2.0 migration guide)"
-local LEGACY_TIMEOUT_PREFIX = "[OrvexORM] query timed out after "
 
 --- Ping failures ORM.ready() waits through: the database or the driver is still starting.
 local READY_RETRY = {
@@ -86,12 +85,11 @@ function Driver.errorCode(err)
     return nil
 end
 
---- True for a driver QUERY_TIMEOUT, and for the 1.x AutoDriver timeout text until J9.
+--- True for a driver QUERY_TIMEOUT: the server may still finish the statement.
 ---@param err any
 ---@return boolean
 function Driver.isQueryTimeout(err)
-    if Driver.errorCode(err) == "QUERY_TIMEOUT" then return true end
-    return type(err) == "string" and err:find(LEGACY_TIMEOUT_PREFIX, 1, true) ~= nil
+    return Driver.errorCode(err) == "QUERY_TIMEOUT"
 end
 
 Driver.binary = Result.binary
@@ -278,14 +276,14 @@ function Driver:run(sql, params, opts)
     return Result.fromWire(self:_call("query", args, deadline, sql))
 end
 
---- 1.x contract: rows of a read, or the write result ({ affectedRows, insertId, changedRows }).
+--- Adapter contract kept from 1.x: rows of a read, or the write result ({ affectedRows, insertId, changedRows }).
 function Driver:execute(sql, params)
     local result = self:run(sql, params)
     if Helpers.isReadStatement(sql) then return result.rows end
     return { affectedRows = result.affectedRows, insertId = result.insertId, changedRows = result.changedRows }
 end
 
---- 1.x contract: insertId of an INSERT, rows of a read, rows found otherwise.
+--- Adapter contract kept from 1.x: insertId of an INSERT, rows of a read, rows found otherwise.
 function Driver:scalar(sql, params)
     local result = self:run(sql, params)
     if Helpers.sqlVerb(sql) == "INSERT" then return result.insertId end
@@ -317,7 +315,7 @@ function Driver:batch(queries)
     return results
 end
 
---- Same contract as the AutoDriver: a failing query returns false and its cause (nothing
+--- Adapter contract kept from 1.x: a failing query returns false and its cause (nothing
 --- is committed); any other failure (COMMIT_UNKNOWN, connection) is raised.
 ---@param queries OrvexTransactionQuery[]
 ---@return boolean success, boolean partiallyCommitted, string? cause

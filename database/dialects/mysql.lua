@@ -14,6 +14,9 @@ local Schema = OrvexDialectMySQLSchema or require("database.dialects.mysql_schem
 --- BIGINT UNSIGNED value as LIMIT.
 local UNBOUNDED_LIMIT = "18446744073709551615"
 local LIKE_ESCAPE_CLAUSE = " ESCAPE '" .. Helpers.LIKE_ESCAPE_CHAR .. "'"
+--- Quoted identifiers kept; identifiers can come from clients (where keys), so the
+--- cache starts over empty once full.
+local QUOTED_CACHE_LIMIT = Helpers.IDENTIFIER_CACHE_LIMIT
 
 ---@class OrvexDialect
 ---@field name "mysql"|"postgres"
@@ -45,11 +48,28 @@ end
 
 -- ─── Identifiers and literals ─────────────────────────────────────
 
---- `a`.`b`, backticks doubled, `*` kept (same cache as Helpers.quoteId).
+local quotedCache, quotedCount = {}, 0
+
+---@param part string
+---@return string
+local function quotePart(part)
+    if part == "*" then return part end
+    return "`" .. part:gsub("`", "``") .. "`"
+end
+
+--- `a`.`b`, backticks doubled, `*` kept (`t.*` -> `t`.*), so reserved words (group, key,
+--- order...) are valid names.
 ---@param name string
 ---@return string
 function MySQL:quoteId(name)
-    return Helpers.quoteId(name)
+    local cached = quotedCache[name]
+    if cached then return cached end
+    Helpers.ensure(type(name) == "string" and name ~= "", ("Invalid SQL identifier: '%s'"):format(tostring(name)))
+    local parts = {}
+    for part in (name .. "."):gmatch("(.-)%.") do parts[#parts + 1] = quotePart(part) end
+    if quotedCount >= QUOTED_CACHE_LIMIT then quotedCache, quotedCount = {}, 0 end
+    quotedCache[name], quotedCount = table.concat(parts, "."), quotedCount + 1
+    return quotedCache[name]
 end
 
 ---@param columns string
@@ -63,7 +83,8 @@ end
 ---@param value any
 ---@return string
 function MySQL:quoteLiteral(value)
-    return Helpers.quoteLiteral(value)
+    local escaped = tostring(value):gsub("\\", "\\\\"):gsub("'", "''")
+    return "'" .. escaped .. "'"
 end
 
 ---@param value boolean

@@ -62,7 +62,9 @@ jobs:
       - name: Lint
         run: luacheck .
 
-      - name: Run test suites
+      # Plan 2.0 §6.1: every suite under both dialects. The SQL generation suites compare
+      # each dialect with tests/golden/*.json; the others ignore ORVEX_DIALECT.
+      - name: Run test suites (mysql and postgres)
         run: |
           shopt -s nullglob
           suites=(tests/test_*.lua)
@@ -71,22 +73,19 @@ jobs:
             exit 1
           fi
           failed=()
-          for suite in "${suites[@]}"; do
-            echo "::group::$suite"
-            if ! lua "$suite"; then
-              failed+=("$suite")
-            fi
-            echo "::endgroup::"
+          for dialect in mysql postgres; do
+            for suite in "${suites[@]}"; do
+              echo "::group::$dialect $suite"
+              if ! ORVEX_DIALECT="$dialect" lua "$suite"; then
+                failed+=("$dialect $suite")
+              fi
+              echo "::endgroup::"
+            done
           done
           if [ ${#failed[@]} -gt 0 ]; then
             printf '::error::Failed suite: %s\n' "${failed[@]}"
             exit 1
           fi
-
-      # MySQL safety net of the 2.0 refactor (plan J6): the SQL the suites produce must
-      # still contain every line of tests/tools/sql_baseline.txt.
-      - name: SQL capture against the MySQL baseline
-        run: lua tests/tools/capture_sql.lua
 
       # Pure helpers of the spike S1 probe (tests/fivem/), outside tests/test_*.lua.
       - name: Spike S1 probe helpers

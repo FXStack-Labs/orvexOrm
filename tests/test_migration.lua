@@ -534,10 +534,10 @@ do
 end
 
 -- ─── Writes that time out but may still complete on the server ──────
--- The mysql-async watchdog raises while MySQL can still finish the query.
+-- The driver raises QUERY_TIMEOUT while the server can still finish the query.
 
 local function timedOut(sql)
-    return "[OrvexORM] query timed out after 100 ms: " .. sql
+    return require("database.driver").newError("QUERY_TIMEOUT", "query timed out after 100 ms: " .. sql)
 end
 
 --- Adapter whose scalar runs the query, then raises a timeout for `fragment`.

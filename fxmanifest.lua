@@ -31,7 +31,6 @@ server_scripts {
     'database/dialect.lua',
     'database/driver_await.lua',
     'database/driver.lua',
-    'database/mysql.lua',
     'database/adapter.lua',
 
     'core/schema.lua',

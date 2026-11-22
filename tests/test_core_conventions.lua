@@ -13,7 +13,6 @@ json = {
     decode = function(s) return s end,
 }
 
-MySQL = {}
 
 promise = {
     new = function()

@@ -167,8 +167,7 @@ local function pivotKeys(instance, rel, relatedInstance, method)
     }
 end
 
---- A nil result means the driver swallowed the error (oxmysql exports,
---- mysql-async): the pivot write failed.
+--- A nil result means a custom driver swallowed the error: the pivot write failed.
 ---@param rel OrvexRelationDef
 ---@param q OrvexQueryResult
 ---@param method string

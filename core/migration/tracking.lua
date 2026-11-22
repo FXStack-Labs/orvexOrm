@@ -42,7 +42,7 @@ local function outcomeUnknown(err)
     return Driver.isQueryTimeout(err) or OUTCOME_UNKNOWN[Driver.errorCode(err)] == true
 end
 
---- Sends a write. A 1.x driver that swallows the error and returns nil (oxmysql) fails too.
+--- Sends a write. A custom driver that swallows the error and returns nil fails too.
 ---@param adapter OrvexAdapter
 ---@param sql string
 ---@param params any[]
@@ -56,14 +56,19 @@ local function tryWrite(adapter, sql, params)
     return ok, result
 end
 
+--- A typed driver error keeps its code (and fields), so the caller still tells a timeout
+--- or a lost commit apart; any other error becomes a string.
 ---@param failureMessage string
 ---@param err any
 local function raiseWriteFailure(failureMessage, err)
+    if Driver.errorCode(err) then
+        error(Driver.newError(err.code, ("%s: %s"):format(failureMessage, err.message), err), 0)
+    end
     error(("[OrvexORM] %s: %s"):format(failureMessage, tostring(err)), 0)
 end
 
---- Runs a write and raises when the driver fails, including when a 1.x driver
---- swallows the error and returns nil (oxmysql).
+--- Runs a write and raises when the driver fails, including when a custom driver
+--- swallows the error and returns nil.
 ---@param adapter OrvexAdapter
 ---@param sql string
 ---@param params any[]

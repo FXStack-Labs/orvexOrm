@@ -64,7 +64,7 @@
 ---@field ready fun(timeoutMs?: integer): OrvexDriverInfo waits (in a thread) until the bundled driver reaches the database, checks the dialect and caches the info; raises an OrvexDbError (CONNECT_TIMEOUT, AUTH_FAILED, CONFIG_INVALID...)
 ---@field dialect fun(): "mysql"|"postgres" dialect named by the connection string convar, without touching the database
 ---@field serverInfo fun(): OrvexDriverInfo|nil info cached by the last successful ORM.ready()
----@field binary fun(bytes: string): table binary value for a BLOB / bytea param (raw bytes do not survive the FiveM bridge); needs OrvexDriver until the 2.0 switch (the AutoDriver refuses it)
+---@field binary fun(bytes: string): table binary value for a BLOB / bytea param (raw bytes do not survive the FiveM bridge); sent as base64 and decoded by the driver
 ---@field escapeLike fun(text: string): string escapes `!`, `%` and `_` (prefixing them with `!`, the escape character the builder declares) for a LIKE pattern: `whereLike("name", "%" .. ORM.escapeLike(search) .. "%")`; a non-string raises
 
 ---@class OrvexDriverInfo
@@ -196,14 +196,21 @@
 
 -- ─── Driver contract ───────────────────────────────────────────────
 
---- What `OrvexAdapter.new(driver, opts?)` expects. Every method may yield: call
---- them from a thread (Citizen.CreateThread, event or command handler). In the
---- non-atomic fallback, a partial commit still invalidates the touched tables' cache.
---- The built-in MySQL driver also reads the `orvex_query_timeout` convar
---- (milliseconds, default 60000, 0 or less disables it) in mysql-async mode: a
---- query whose callback never comes back raises
---- `[OrvexORM] query timed out after N ms: <first 80 characters>`.
+---@class OrvexRunOptions
+---@field columns? boolean also return the column names
+---@field insertIdColumn? string column read back as insertId (RETURNING on PostgreSQL)
+---@field timeoutMs? integer lower query timeout for this statement
+
+--- What `OrvexAdapter.new(driver, opts?)` expects; `OrvexDriver.new()` (the bundled
+--- driver, the default) implements it. Every method may yield: call them from a thread
+--- (Citizen.CreateThread, event or command handler). In the non-atomic fallback, a
+--- partial commit still invalidates the touched tables' cache. The bundled driver reads
+--- the `orvex_query_timeout` convar (milliseconds, default 60000, 0 disables it): a
+--- statement past it raises an OrvexDbError QUERY_TIMEOUT whose message is
+--- `query timed out after N ms: <first 80 characters>`. `adapter:run` needs the
+--- driver's `run`; model writes and migrations use it when the driver has one.
 ---@class OrvexDriver
 ---@field execute fun(self: OrvexDriver, query: string, params: any[]): table[] rows of a SELECT
 ---@field scalar fun(self: OrvexDriver, query: string, params: any[]): any insert id for INSERT, affected rows (number or { affectedRows = n }) for UPDATE / DELETE
+---@field run? fun(self: OrvexDriver, query: string, params: any[], opts?: OrvexRunOptions): OrvexResult full result; required by adapter:run, used by model writes and migrations when present
 ---@field transaction? fun(self: OrvexDriver, queries: OrvexTransactionQuery[]): boolean atomic; without it the adapter refuses transactions unless created with `{ allowNonAtomicTransactions = true }` (then one by one, NOT atomic)

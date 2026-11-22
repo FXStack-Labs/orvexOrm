@@ -145,10 +145,8 @@ version mineure avec des changements cassants, fait exception.
   chaîne, les BLOB reviennent en chaîne Lua binaire et `ORM.binary(s)` sert à en écrire. Un thread
   dont l'appel n'aboutit pas est libéré par `DRIVER_UNRESPONSIVE`, tout de suite si `orvexorm`
   s'arrête. `ORM.ready(timeoutMs)` attend que la base réponde et vérifie le dialecte ;
-  `ORM.dialect()` le lit dans la chaîne de connexion. L'ORM utilise encore oxmysql ou mysql-async
-  par défaut : `ORM.setAdapter(OrvexAdapter.new(OrvexDriver.new()))` permet d'essayer le nouveau
-  pilote avant la bascule. `ORM.binary(s)` ne fonctionne qu'avec ce nouveau pilote : avec oxmysql
-  ou mysql-async, l'écriture est refusée avec une erreur qui le dit.
+  `ORM.dialect()` le lit dans la chaîne de connexion. Depuis la bascule, c'est le pilote de
+  l'adapter par défaut (voir les changements cassants).
 - **Travaux 2.0 en cours : configuration du pilote.** Le pilote lit sa chaîne de connexion dans
   la convar `orvex_connection_string`, ou à défaut dans `mysql_connection_string`. Il accepte les
   URL `mysql://`, `mariadb://`, `postgres://` et `postgresql://` (identifiants en encodage pourcent,
@@ -218,6 +216,19 @@ version mineure avec des changements cassants, fait exception.
   et procédure de release.
 
 ### Changements cassants
+
+- **OrvexORM n'utilise plus que son propre pilote.** L'AutoDriver 1.x (`database/mysql.lua`), qui
+  passait par oxmysql ou mysql-async, est supprimé, avec la globale `OrvexMySQLDriver`. L'adapter
+  par défaut est maintenant `OrvexAdapter.new(OrvexDriver.new())` : `ensure orvexorm` suffit, sans
+  oxmysql ni mysql-async, et `ORM.ready()` donne à cet adapter la variante du serveur. Les autres
+  ressources peuvent garder oxmysql, mais OrvexORM ne s'en sert plus. Les valeurs de retour de
+  `execute`, `scalar`, `transaction` et `ORM.transaction` ne changent pas. Un pilote personnalisé
+  passé à `OrvexAdapter.new(driver)` doit fournir `run(sql, params, opts)` pour `adapter:run()`
+  (`Result.fromLegacy` disparaît) ; `execute` et `scalar` suffisent pour le reste.
+  `Helpers.quoteId`, `Helpers.quoteColumnList`, `Helpers.quoteLiteral` et `Helpers.placeholders`
+  sont retirés : les identifiants et les littéraux passent par le dialecte
+  (`adapter.dialect:quoteId(nom)`). `OrvexDriver.isQueryTimeout` ne reconnaît plus que le code
+  `QUERY_TIMEOUT`, plus le texte d'erreur de l'AutoDriver.
 
 - **`ORM.introspect()` et `ORM.fromTable()` lisent `information_schema`** au lieu de `DESCRIBE`.
   Une colonne `varchar` en collation binaire (`utf8mb4_bin`) devient un champ `exact_string`, et une
@@ -376,6 +387,11 @@ version mineure avec des changements cassants, fait exception.
   may still be written` : la migration n'est pas lancée.
 
 ### Corrections
+
+- **Migration dont la réservation dépasse le délai.** Avec le pilote intégré, l'erreur
+  `QUERY_TIMEOUT` de l'`INSERT` de réservation perdait son code en passant par le suivi des
+  migrations : le message « peut encore être écrite » n'apparaissait pas. Le code et les champs
+  de l'erreur sont maintenant conservés.
 
 - Avec le pilote intégré, une écriture de modèle lit le résultat complet de la requête : un
   `create` sur une table sans `AUTO_INCREMENT` et un `upsert` ne lèvent plus « the driver

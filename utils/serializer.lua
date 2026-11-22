@@ -94,8 +94,8 @@ end
 local MILLISECONDS_THRESHOLD = 1e11
 local MILLISECONDS_PER_SECOND = 1000
 
---- oxmysql and mysql-async return DATE/DATETIME/TIMESTAMP columns as JavaScript
---- timestamps (milliseconds); a custom driver may return Unix seconds.
+--- The driver returns DATE/DATETIME/TIMESTAMP columns as JavaScript timestamps
+--- (milliseconds, ADR 0007); a custom driver may return Unix seconds.
 ---@param value number
 ---@return integer seconds
 local function toEpochSeconds(value)
@@ -103,10 +103,10 @@ local function toEpochSeconds(value)
     return math.floor(seconds)
 end
 
---- Note: oxmysql may return DATE/DATETIME/TIMESTAMP columns as epoch numbers
+--- Note: the driver returns DATE/DATETIME/TIMESTAMP columns as epoch numbers
 --- (milliseconds, or seconds for a custom driver) instead of formatted strings.
---- mysql2 reads the stored string in the process's local time zone, so it is
---- formatted back in local time (os.date without "!") to give the same string.
+--- It reads the stored string in the server process's local time zone (timezone=local),
+--- so it is formatted back in local time (os.date without "!") to give the same string.
 ---@param value any
 ---@param fieldType? OrvexFieldType
 ---@param fieldName? string named in the warning of a malformed json value

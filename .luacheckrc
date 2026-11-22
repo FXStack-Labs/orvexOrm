@@ -11,9 +11,9 @@ max_line_length = 240
 -- .lua, .lua-build and .luarocks are created inside the workspace by the CI Lua setup actions.
 exclude_files = { "docs/**", "release/**", ".claude/**", ".lua/**", ".lua-build/**", ".luarocks/**" }
 
--- Natives and runtime globals provided by FiveM / oxmysql / ox_lib.
+-- Natives and runtime globals provided by FiveM / ox_lib.
 local fivemGlobals = {
-    "MySQL", "Citizen", "CreateThread", "Wait", "SetTimeout",
+    "Citizen", "CreateThread", "Wait", "SetTimeout",
     "exports", "promise", "json", "lib", "source",
     "GetConvar", "GetConvarInt", "GetResourceMetadata", "GetResourcePath",
     "GetCurrentResourceName", "LoadResourceFile", "SaveResourceFile",
@@ -27,7 +27,7 @@ local fivemGlobals = {
 local orvexGlobals = {
     "OrvexORM", "OrvexSqlLexer", "OrvexSqlWrittenTables", "OrvexHelpers", "OrvexBoundValues", "OrvexSerializer",
     "OrvexValidator",
-    "OrvexCache", "OrvexErrors", "OrvexLogger", "OrvexMySQLDriver",
+    "OrvexCache", "OrvexErrors", "OrvexLogger",
     "OrvexResult", "OrvexDriverAwait", "OrvexDriver",
     -- database/dialect.lua and database/dialects/*.lua
     "OrvexDialect", "OrvexDialectShared", "OrvexDialectRawSql", "OrvexDialectMySQL", "OrvexDialectMySQLSchema",

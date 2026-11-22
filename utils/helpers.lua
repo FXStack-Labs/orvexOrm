@@ -8,7 +8,6 @@ local type = type
 local tostring = tostring
 local string_match = string.match
 local string_upper = string.upper
-local string_rep = string.rep
 
 ---@class OrvexHelpers
 local Helpers = {}
@@ -282,62 +281,10 @@ function Helpers.escapeLike(text)
     return (text:gsub("[!%%_]", "!%0"))
 end
 
--- ─── Identifier quoting ────────────────────────────────────────────
-
-local _quotedIdentifiers = boundedCache()
-
----@param part string
----@return string
-local function quotePart(part)
-    if part == "*" then return part end
-    return "`" .. part:gsub("`", "``") .. "`"
-end
-
---- Backtick-quotes an identifier so reserved words (group, key, order...)
---- are valid column or table names. Each dot-separated part is quoted on
---- its own (`a.b` -> `a`.`b`) and `*` is left untouched (`t.*` -> `t`.*).
----@param name string
----@return string
-function Helpers.quoteId(name)
-    local cached = _quotedIdentifiers.entries[name]
-    if cached then return cached end
-    Helpers.ensure(type(name) == "string" and name ~= "",
-        ("Invalid SQL identifier: '%s'"):format(tostring(name)))
-
-    local parts = {}
-    for part in (name .. "."):gmatch("(.-)%.") do
-        parts[#parts + 1] = quotePart(part)
-    end
-    local quoted = table.concat(parts, ".")
-    cacheStore(_quotedIdentifiers, name, quoted)
-    return quoted
-end
-
 ---@param s string
 ---@return string `s` without leading and trailing whitespace
 function Helpers.trim(s)
     return (s:gsub("^%s+", ""):gsub("%s+$", ""))
-end
-
---- Quotes every plain identifier of a comma-separated column list and keeps
---- any other entry (expressions, aliases, functions, literals) verbatim.
---- MySQL rules of utils/sql_lexer.lua (a `\'` inside a literal stays inside it).
----@param columns string
----@return string
-function Helpers.quoteColumnList(columns)
-    return SqlLexer.quoteColumnList(columns, MYSQL_RULES, Helpers.quoteId)
-end
-
--- ─── SQL string literals ───────────────────────────────────────────
-
---- Quotes `value` as a MySQL string literal for statements that cannot
---- take placeholders (DDL defaults, ENUM values). Backslashes are escaped
---- first: in the default sql_mode a backslash escapes the next quote.
----@param value any
----@return string
-function Helpers.quoteLiteral(value)
-    local escaped = tostring(value):gsub("\\", "\\\\"):gsub("'", "''")
-    return "'" .. escaped .. "'"
 end
 
 -- ─── Statement verbs ───────────────────────────────────────────────
@@ -364,20 +311,6 @@ end
 ---@return boolean
 function Helpers.isReadStatement(sql)
     return SqlLexer.isReadStatement(sql, MYSQL_RULES)
-end
-
--- ─── Placeholder cache ─────────────────────────────────────────────
-
-local _placeholderCache = {}
-
----@param n integer
----@return string
-function Helpers.placeholders(n)
-    local cached = _placeholderCache[n]
-    if cached then return cached end
-    local s = string_rep("?, ", n):sub(1, -3)
-    _placeholderCache[n] = s
-    return s
 end
 
 OrvexHelpers = Helpers

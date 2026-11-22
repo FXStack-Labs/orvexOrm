@@ -1,12 +1,11 @@
 -- database/adapter.lua
 
 local Helpers = OrvexHelpers or require("utils.helpers")
-local Result = OrvexResult or require("database.result")
 local Dialect = OrvexDialect or require("database.dialect")
 
 ---@class OrvexAdapterOptions
 ---@field allowNonAtomicTransactions? boolean run transactions query by query when the driver has no :transaction()
----@field dialect? OrvexDialect|string SQL dialect; by default driver:dialectName(), or mysql for a 1.x driver
+---@field dialect? OrvexDialect|string SQL dialect; by default driver:dialectName(), or mysql for a custom driver without it
 
 ---@class OrvexAdapter
 ---@field driver OrvexDriver
@@ -14,6 +13,9 @@ local Dialect = OrvexDialect or require("database.dialect")
 ---@field dialect OrvexDialect the only source of the SQL dialect (plan 2.0 §2.6)
 local Adapter = {}
 Adapter.__index = Adapter
+
+local RUN_REQUIRED = "[OrvexORM] this driver has no :run(sql, params, opts): implement it to return an "
+    .. "OrvexResult ({ rows, affectedRows, insertId, ... }), or use OrvexDriver.new()"
 
 local NON_ATOMIC_REFUSED = "[OrvexORM] this driver has no :transaction(), so a transaction cannot be atomic. "
     .. "Implement driver:transaction(queries), or accept partial commits explicitly with "
@@ -44,17 +46,15 @@ function Adapter:useServer(info)
     self.dialect = server
 end
 
---- Full result of one statement: OrvexDriver:run() when the driver has it, otherwise
---- the 1.x execute() answer normalized by Result.fromLegacy (transitional, until J9).
+--- Full result of one statement (OrvexDriver:run). A custom driver needs a :run() of
+--- its own; execute() and scalar() alone keep their 1.x shapes but give no OrvexResult.
 ---@param query string
 ---@param params any[]
 ---@param opts? { columns?: boolean, insertIdColumn?: string, timeoutMs?: integer }
 ---@return OrvexResult
 function Adapter:run(query, params, opts)
-    if self.driver.run then
-        return self.driver:run(query, params, opts)
-    end
-    return Result.fromLegacy(self.driver:execute(query, params))
+    Helpers.ensure(self.driver.run, RUN_REQUIRED)
+    return self.driver:run(query, params, opts)
 end
 
 ---@param query string

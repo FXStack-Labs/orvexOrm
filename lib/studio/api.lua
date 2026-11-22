@@ -1,8 +1,8 @@
 -- lib/studio/api.lua
 -- Studio API: request validation, the route handlers (tables, schema,
 -- count, rows, insert, update, delete, connection) and the route table.
--- Queries go through the ORM adapter, so the Studio works with both
--- oxmysql and mysql-async (same auto-detection as the ORM itself).
+-- Queries go through the ORM adapter, so the Studio uses the same driver
+-- as the ORM itself.
 
 local Errors     = OrvexErrors or require("utils.errors")
 local Helpers    = OrvexHelpers or require("utils.helpers")

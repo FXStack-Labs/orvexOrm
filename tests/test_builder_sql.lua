@@ -136,8 +136,9 @@ T.section("Builder whereExists")
 
 reset()
 local Adapter = require("database.adapter")
-local MySQLDriver = require("database.mysql")
-local testAdapter = Adapter.new(MySQLDriver.new())
+local OrvexDriver = require("database.driver")
+local MySQLDialect = require("database.dialect").get("mysql")
+local testAdapter = Adapter.new(OrvexDriver.new())
 
 mockResults[1] = { { id = 1, name = "test" } }
 b = BuilderLib.new("users", testAdapter)
@@ -346,13 +347,13 @@ do
     for i = 1, IDENTIFIERS do
         local name = "client_key_" .. i
         Helpers.assertSafeIdentifier(name)
-        Helpers.quoteId(name)
+        MySQLDialect:quoteId(name)
     end
     collectgarbage("collect")
     local grownKb = collectgarbage("count") - before
     T.check(grownKb < 1024, ("identifier caches stay bounded (grew %.0f KB)"):format(grownKb))
     T.check(type(Helpers.IDENTIFIER_CACHE_LIMIT) == "number", "Helpers.IDENTIFIER_CACHE_LIMIT is exposed")
-    T.eq(Helpers.quoteId("money"), "`money`", "quoteId still works after a cache reset")
+    T.eq(MySQLDialect:quoteId("money"), "`money`", "quoteId still works after a cache reset")
 
     -- ─── Aggregates over reshaped queries ──────────────────────────────
 

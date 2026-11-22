@@ -6,45 +6,9 @@ package.path = "./?/init.lua;./?.lua;" .. package.path
 
 -- ─── Mock FiveM globals ────────────────────────────────────────────
 
-json = {
-    encode = function(t) return tostring(t) end,
-    decode = function(s) return s end,
-}
-
-local dbLog = {}
-local mockResults = {}
-
-local function mockDriverCall(query, params, cb)
-    dbLog[#dbLog + 1] = { sql = query, params = params }
-    local result = mockResults[#dbLog]
-    if result then return cb(result) end
-    if query:match("^SELECT") then return cb({}) end
-    return cb(1)
-end
-
-MySQL = {
-    prepare = mockDriverCall,
-    query = mockDriverCall,
-    insert = mockDriverCall,
-    update = mockDriverCall,
-    transaction = function(_, cb) cb(true) end,
-}
-
-promise = {
-    new = function()
-        local p = {}
-        function p:resolve(v) self._value = v end
-        return p
-    end,
-}
-
-Citizen = { Await = function(p) return p._value end }
-
-exports = setmetatable({}, {
-    __index = function()
-        return setmetatable({}, { __index = function() return function() return nil end end })
-    end,
-})
+-- exports.orvexorm is the driver double: dbLog is its Mock.log.
+local Mock = require("tests.support.fivem_mock")
+local dbLog = Mock.log
 
 -- ─── Test helpers ──────────────────────────────────────────────────
 
@@ -78,8 +42,7 @@ local function assertErrors(fn, msg)
 end
 
 local function reset()
-    dbLog = {}
-    mockResults = {}
+    Mock.reset()
 end
 
 --- Adapter double recording executed statements and replaying queued rows.
@@ -100,19 +63,21 @@ local function users(adapter)
     return Builder.new("users", adapter or fakeAdapter())
 end
 
--- ─── Helpers.quoteId ───────────────────────────────────────────────
+-- ─── MySQL dialect: quoteId ────────────────────────────────────────
 
-print("\n== Helpers.quoteId ==")
+print("\n== MySQL dialect: quoteId ==")
 
-assertEq(Helpers.quoteId("group"), "`group`", "quoteId: plain identifier")
-assertEq(Helpers.quoteId("users.id"), "`users`.`id`", "quoteId: qualified identifier")
-assertEq(Helpers.quoteId("*"), "*", "quoteId: star untouched")
-assertEq(Helpers.quoteId("users.*"), "`users`.*", "quoteId: qualified star")
-assertEq(Helpers.quoteId("we`ird"), "`we``ird`", "quoteId: escapes backticks")
+local MySQLDialect = require("database.dialect").get("mysql")
 
-assertEq(Helpers.quoteColumnList("id, users.name"), "`id`, `users`.`name`", "quoteColumnList: quotes identifiers")
-assertEq(Helpers.quoteColumnList("COUNT(*) as c, job"), "COUNT(*) as c, `job`", "quoteColumnList: keeps expressions")
-assertEq(Helpers.quoteColumnList("*"), "*", "quoteColumnList: star untouched")
+assertEq(MySQLDialect:quoteId("group"), "`group`", "quoteId: plain identifier")
+assertEq(MySQLDialect:quoteId("users.id"), "`users`.`id`", "quoteId: qualified identifier")
+assertEq(MySQLDialect:quoteId("*"), "*", "quoteId: star untouched")
+assertEq(MySQLDialect:quoteId("users.*"), "`users`.*", "quoteId: qualified star")
+assertEq(MySQLDialect:quoteId("we`ird"), "`we``ird`", "quoteId: escapes backticks")
+
+assertEq(MySQLDialect:quoteColumnList("id, users.name"), "`id`, `users`.`name`", "quoteColumnList: quotes identifiers")
+assertEq(MySQLDialect:quoteColumnList("COUNT(*) as c, job"), "COUNT(*) as c, `job`", "quoteColumnList: keeps expressions")
+assertEq(MySQLDialect:quoteColumnList("*"), "*", "quoteColumnList: star untouched")
 
 -- ─── #1 where(field, op, value) goes through the entry parser ──────
 

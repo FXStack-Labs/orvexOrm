@@ -11,8 +11,8 @@ local Dialect   = OrvexDialect or require("database.dialect")
 ---@class OrvexModelWrite
 local Write = {}
 
---- Drivers report UPDATE / DELETE results as a number (oxmysql update,
---- mysql-async execute) or as a result table (raw oxmysql query).
+--- Drivers report UPDATE / DELETE results as a number (scalar()) or as a result
+--- table ({ affectedRows }, execute() or run()).
 ---@param result any
 ---@return integer
 function Write.affectedRows(result)
@@ -34,7 +34,7 @@ end
 --- Sends a write and returns its answer. The table's cache is invalidated whatever the
 --- outcome: a driver error raised after the server applied the statement (timeout,
 --- connection reset) must not leave stale rows. A 1.x driver answers through scalar();
---- its nil answer means it swallowed the error (oxmysql exports, mysql-async), so it raises.
+--- its nil answer means it swallowed the error, so it raises.
 ---@param adapter OrvexAdapter
 ---@param cache OrvexCache
 ---@param tableName string

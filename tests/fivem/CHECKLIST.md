@@ -166,7 +166,7 @@ ensure orvex-j4-bench
 ```
 
 4. **Retard de l'event loop** : `orvexlag start`, `orvexj4 load`, puis `orvexlag stop` une fois la ligne `OK` affichée. Faites d'abord la même mesure au repos (`orvexlag start`, 10 s, `orvexlag stop`). `monitorEventLoopDelay` ne relève rien sous FXServer : la boucle de Node y est pompée par le tick du serveur (50 ms au repos). `lag.js` mesure donc le retard d'un minuteur de 1 ms, et seul l'écart avec la mesure au repos compte.
-5. **Banc comparé à oxmysql** : `orvexbench 6`. Dix threads enchaînent `create`, `update`, `find` et un `SELECT` brut, 200 fois chacun, via `OrvexAdapter.new(OrvexDriver.new())` puis via oxmysql (`@oxmysql/lib/MySQL.lua`), dans un ordre qui alterne à chaque tour. La dernière ligne donne le rapport, qui doit rester ≤ 1,10. Pour 20 ms de latence, la base passe par un relais TCP dans un conteneur avec `tc qdisc add dev eth0 root netem delay 10ms` (10 ms à chaque passage, soit +21 ms d'aller-retour mesurés) ; les deux convars visent ce relais. N'utilisez pas `socat` comme relais : avec dix connexions ouvertes en même temps, il en coupe certaines pendant la poignée de main (oxmysql reste alors bloqué).
+5. **Banc comparé à oxmysql** : `orvexbench 6`. Dix threads enchaînent `create`, `update`, `find` et un `SELECT` brut, 200 fois chacun, via `OrvexAdapter.new(OrvexDriver.new())` puis via oxmysql (`@oxmysql/lib/MySQL.lua`, appelé par un petit pilote de référence défini dans `bench.lua`, puisque l'ORM n'a plus de pilote oxmysql depuis J9), dans un ordre qui alterne à chaque tour. La dernière ligne donne le rapport, qui doit rester ≤ 1,10. Pour 20 ms de latence, la base passe par un relais TCP dans un conteneur avec `tc qdisc add dev eth0 root netem delay 10ms` (10 ms à chaque passage, soit +21 ms d'aller-retour mesurés) ; les deux convars visent ce relais. N'utilisez pas `socat` comme relais : avec dix connexions ouvertes en même temps, il en coupe certaines pendant la poignée de main (oxmysql reste alors bloqué).
 6. **Base démarrée 30 s après `orvexorm`** : `set orvex_j4_boot_migrate 1` et une chaîne de connexion vers un port encore fermé, ouvert 30 s après le lancement du serveur (relais TCP vers la base). Au démarrage, la ressource appelle `ORM.ready()`, applique une migration, puis l'annule. La console doit afficher `boot : base prête après … ms, 1 migration(s) appliquée(s)`.
 
 Résultats du 2026-11-21 (même serveur, MySQL 8.4.13 en conteneur, WSL2) :
@@ -213,3 +213,17 @@ ensure orvex-j6-consumer
 Tapez `orvexj6` dans la console : les sept lignes doivent finir en `OK`, puis `critère J6 : OK (7/7)`. À refaire avec MySQL 8.4 (port 33084), PostgreSQL 14 et 17 (ports 35414 et 35417, utilisateur `postgres`). Sur MariaDB 10.4, la ligne du renommage indique `1 différée(s)` : la définition de la colonne est relue avant le `CHANGE COLUMN`.
 
 Résultat du 2026-11-21 (FXServer 38435) : 7/7 sur MySQL 8.4.13, MariaDB 10.4.34, PostgreSQL 14 et 17.
+
+## 11. Jalon J9 : bascule
+
+Depuis J9, l'ORM n'a plus que son propre pilote. La ressource `orvex-j9-consumer` (dans `tests/fivem/j9-consumer`) passe par `import.lua` et l'adapter par défaut, sans `ORM.setAdapter`. Retirez le dossier `oxmysql` des ressources pour ce test : la première ligne vérifie qu'il n'est pas démarré et qu'aucune globale `MySQL` n'existe.
+
+```cfg
+set orvex_connection_string "mariadb://root:orvex-root@127.0.0.1:33104/orvex_test"
+ensure orvexorm
+ensure orvex-j9-consumer
+```
+
+Tapez `orvexj9` dans la console : les quatorze lignes doivent finir en `OK`, puis `critère J9 : OK (14/14)`. Elles couvrent `ORM.ready()`, une migration, `create`, `find`, `update` qui compte les lignes trouvées (1 même sans changement de valeur), l'erreur `UNIQUE_VIOLATION`, `ORM.binary`, le SQL brut, `ORM.transaction` réussie puis en échec (`false, false, "query 2 failed: …"`, rien d'écrit), 10 threads × 100 opérations avec le pool au repos, et le rollback de la migration. À refaire sur MySQL 8.0 et 8.4 (ports 33080 et 33084, `orvex_sha2`), MariaDB 11.4 (port 33114), PostgreSQL 14 et 17 (ports 35414 et 35417, `orvex_scram`). Puis `restart orvexorm`, `ensure orvex-j9-consumer` et `orvexj9` : même résultat.
+
+Résultat du 2026-11-22 (FXServer 38435, sans oxmysql) : 14/14 sur MySQL 8.0.46 et 8.4.13, MariaDB 10.4.34 et 11.4.13, PostgreSQL 14.25 et 17.10, et de nouveau 14/14 après `restart orvexorm` sur MySQL 8.4.

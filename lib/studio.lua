@@ -1,6 +1,6 @@
 -- lib/studio.lua
 -- OrvexORM Studio — web database browser, 100% Lua, zero dependencies.
--- Uses FiveM's built-in HTTP handler + oxmysql for queries.
+-- Uses FiveM's built-in HTTP handler and the ORM adapter (bundled driver) for queries.
 -- Commands: orvexstudio / orvexstudio stop
 -- The Studio is served by the resource HTTP handler, so it listens on the server port.
 -- This file is the request pipeline; its building blocks live in lib/studio/.

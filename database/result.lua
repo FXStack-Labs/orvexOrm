@@ -150,28 +150,5 @@ function Result.fromWire(value)
     }
 end
 
---- Result from what a 1.x driver (AutoDriver, custom drivers) returns: rows, an oxmysql
---- write result ({ affectedRows, insertId }) or a number. Transitional, removed in J9.
----@param raw any
----@return OrvexResult
-function Result.fromLegacy(raw)
-    if type(raw) == "number" then
-        return { rows = {}, affectedRows = raw, warnings = 0 }
-    end
-    if type(raw) ~= "table" then
-        return { rows = {}, affectedRows = 0, warnings = 0 }
-    end
-    if raw.affectedRows ~= nil or raw.insertId ~= nil then
-        return {
-            rows = {},
-            affectedRows = raw.affectedRows or 0,
-            changedRows = raw.changedRows,
-            insertId = normalizeInsertId(raw.insertId),
-            warnings = raw.warningStatus or raw.warnings or 0,
-        }
-    end
-    return { rows = raw, affectedRows = 0, warnings = 0 }
-end
-
 OrvexResult = Result
 return Result

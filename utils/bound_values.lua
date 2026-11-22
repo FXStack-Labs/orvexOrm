@@ -95,7 +95,7 @@ end
 
 -- ─── Raw params ───────────────────────────────────────────────────
 
---- Named parameters were an oxmysql feature; the driver only binds `?` (plan 2.0 §8.7).
+--- Named parameters (@name) were a 1.x feature; the driver only binds `?` (plan 2.0 §8.7).
 BoundValues.NAMED_PARAMS_REFUSED = "named parameters (@name) are not supported in OrvexORM 2.0: "
     .. "use ? placeholders and a params array (see the 2.0 migration guide)"
 

@@ -7,9 +7,13 @@
 -- Real JSON codec: escaping and array round-trips are exercised for real.
 json = require("tests.support.json")
 
+-- exports.orvexorm is the driver double: it records into these tables, which reset()
+-- clears in place.
+local DriverMock = require("tests.support.driver_mock")
 local _db_log = {}
 local _mock_results = {}
 local _tx_log = {}
+local driverExports = DriverMock.exports({ log = _db_log, results = _mock_results, txLog = _tx_log })
 
 promise = {
     new = function()
@@ -19,27 +23,14 @@ promise = {
     end,
 }
 
-Citizen = { Await = function(p) return p._value end }
-
-local function _mock_query(query, params, cb)
-    _db_log[#_db_log + 1] = { sql = query, params = params }
-    local result = _mock_results[#_db_log]
-    if result then cb(result)
-    elseif query:match("^INSERT") then cb(1)
-    elseif query:match("^SELECT") then cb({})
-    else cb(1) end
+--- Runs fn as a FiveM thread: it starts at once and may yield.
+local function runThread(fn)
+    local co = coroutine.create(fn)
+    local ok, err = coroutine.resume(co)
+    if not ok then error(err, 0) end
 end
 
-MySQL = {
-    prepare = _mock_query,
-    query = _mock_query,
-    insert = _mock_query,
-    update = _mock_query,
-    transaction = function(queries, cb)
-        _tx_log[#_tx_log + 1] = queries
-        cb(true)
-    end,
-}
+Citizen = { Await = function(p) return p._value end, CreateThreadNow = runThread }
 
 -- ─── Test helpers ──────────────────────────────────────────────────
 
@@ -65,10 +56,14 @@ local function assert_match(str, pattern, msg)
     end
 end
 
+local function clear(t)
+    for key in pairs(t) do t[key] = nil end
+end
+
 local function reset()
-    _db_log = {}
-    _mock_results = {}
-    _tx_log = {}
+    clear(_db_log)
+    clear(_mock_results)
+    clear(_tx_log)
 end
 
 -- Mock FiveM exports function
@@ -77,6 +72,7 @@ exports = setmetatable({}, {
         -- store export
     end,
     __index = function(_, name)
+        if name == "orvexorm" then return driverExports end
         return setmetatable({}, {
             __index = function(_, method)
                 return function() return nil end
@@ -147,7 +143,7 @@ assert_eq(type(OrvexValidator), "table", "OrvexValidator is a table")
 assert_eq(type(OrvexCache), "table", "OrvexCache is a table")
 assert_eq(type(OrvexErrors), "table", "OrvexErrors is a table")
 assert_eq(type(OrvexLogger), "table", "OrvexLogger is a table")
-assert_eq(type(OrvexMySQLDriver), "table", "OrvexMySQLDriver is a table")
+assert_eq(rawget(_G, "OrvexMySQLDriver"), nil, "no OrvexMySQLDriver global: the 1.x AutoDriver is gone")
 assert_eq(type(OrvexResult), "table", "OrvexResult is a table")
 assert_eq(type(OrvexDriver), "table", "OrvexDriver is a table")
 assert_eq(type(OrvexORM.ready), "function", "ORM.ready is exposed")

@@ -2,8 +2,10 @@
 -- Double of the orvexorm driver exports (plan §2.4), answering envelopes like the real
 -- bundle. It shares its state with tests/support/fivem_mock.lua:
 --   state.log[n]      = { sql, params, n, opts }    every query export call, in order
---   state.results[n]  = rows | number | envelope | function(sql, params) -> one of them
---   state.txLog[n]    = queries of the n-th batch export call ({ sql, params, n })
+--   state.results[n]  = rows | number | write result | envelope | function(sql, params) -> one of them
+--                       (a number or a { affectedRows, insertId, changedRows } table is a write)
+--   state.txLog[n]    = queries of the n-th batch export call ({ sql, params, n }, and the 1.x
+--                       names query / values of the same values)
 --   state.batchResult = envelope answered by the next batch calls (success by default)
 --   state.serverInfo  = value of the info export
 --   state.driverLoaded = false makes every export fail like FiveM's "No such export"
@@ -55,12 +57,24 @@ local function writeResult(count, sql)
     }
 end
 
+--- A queued { affectedRows, insertId, changedRows } table: the write result of 1.x drivers.
+---@param result table
+---@return boolean
+local function isWriteResult(result)
+    return result.affectedRows ~= nil or result.insertId ~= nil or result.changedRows ~= nil
+end
+
 --- Turns a queued result into the envelope the export answers.
 ---@param result any
 ---@param sql string
 ---@return table
 local function toEnvelope(result, sql)
     if type(result) == "table" and result.ok ~= nil then return result end
+    if type(result) == "table" and isWriteResult(result) then
+        local written = writeResult(result.affectedRows or 0, sql)
+        written.insertId, written.changedRows = result.insertId, result.changedRows or written.changedRows
+        return DriverMock.ok(written)
+    end
     if type(result) == "table" then return DriverMock.ok(rowsResult(result)) end
     if type(result) == "number" then return DriverMock.ok(writeResult(result, sql)) end
     if sql:match("^%s*[Ss][Ee][Ll][Ee][Cc][Tt]") then return DriverMock.ok(rowsResult({})) end
@@ -96,7 +110,11 @@ function DriverMock.exports(state)
     end
     function driver.batch(_, queries, opts)
         enter(state, "batch", queries, opts)
-        state.txLog[#state.txLog + 1] = queries
+        local logged = {}
+        for i, q in ipairs(queries) do
+            logged[i] = { sql = q.sql, params = q.params, n = q.n, query = q.sql, values = q.params }
+        end
+        state.txLog[#state.txLog + 1] = logged
         if state.batchResult then return state.batchResult end
         local results = {}
         for i, q in ipairs(queries) do results[i] = writeResult(1, q.sql) end

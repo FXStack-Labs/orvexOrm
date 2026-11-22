@@ -4,7 +4,6 @@
 
 local ModelFactory  = OrvexModelFactory or require("core.model")
 local Adapter       = OrvexAdapter or require("database.adapter")
-local MySQLDriver   = OrvexMySQLDriver or require("database.mysql")
 local OrvexDriverLib = OrvexDriver or require("database.driver")
 local Transaction   = OrvexTransaction or require("core.transaction")
 local Cache         = OrvexCache or require("utils.cache")
@@ -33,12 +32,12 @@ end
 
 ORM.version = resourceVersion()
 
----@type OrvexAdapter
-local defaultAdapter = Adapter.new(MySQLDriver.new())
-
---- Bridge to the driver bundled in orvexorm, for ORM.ready(). The default adapter keeps
---- the 1.x AutoDriver until the switch (plan J9); Adapter.new(OrvexDriver.new()) opts in.
+--- Bridge to the driver bundled in orvexorm: the default adapter's driver, also the one
+--- ORM.ready() waits on and whose server info it caches.
 local bridgeDriver = OrvexDriverLib.new()
+
+---@type OrvexAdapter
+local defaultAdapter = Adapter.new(bridgeDriver)
 
 ---@type OrvexCache
 local globalCache = Cache.new({ ttl = 60, enabled = false })
@@ -158,10 +157,8 @@ end
 --- dialect matches the connection string, and caches its info. Call it in a thread
 --- before the first query or migration. Raises a typed error (CONNECT_TIMEOUT,
 --- AUTH_FAILED, CONFIG_INVALID...) when the database is not usable.
---- Until the switch (plan J9) the server variant (MariaDB 10.4...) is only known after
---- ORM.ready(), and only by the default adapter when it runs on the bundled driver
---- (ORM.setAdapter(OrvexAdapter.new(OrvexDriver.new()))): the 1.x AutoDriver may reach
---- another server (mysql_connection_string), and other adapters call useServer themselves.
+--- The default adapter then knows the server variant (MariaDB 10.4...) when it runs on the
+--- bundled driver; a custom adapter (ORM.setAdapter) calls adapter:useServer itself.
 ---@param timeoutMs? integer orvex_boot_wait_ms + 5 s by default
 ---@return table info { version, dialect, flavor, serverVersion, ready, tls }
 function ORM.ready(timeoutMs)
@@ -192,8 +189,6 @@ function ORM.serverInfo()
 end
 
 --- Value written as binary (BLOB / bytea): raw bytes do not survive the FiveM bridge.
---- Until the 2.0 switch (J9) only the bundled driver accepts it
---- (ORM.setAdapter(OrvexAdapter.new(OrvexDriver.new()))); the AutoDriver refuses it.
 ORM.binary = OrvexDriverLib.binary
 
 ---@param enabled boolean

@@ -1,6 +1,6 @@
 -- tests/test_driver_bridge.lua
 -- database/driver.lua (OrvexDriver) against the orvexorm export double: envelopes, typed
--- errors, params on the wire, watchdog, DRIVER_NOT_LOADED, THREAD_REQUIRED, the legacy
+-- errors, params on the wire, watchdog, DRIVER_NOT_LOADED, THREAD_REQUIRED, the 1.x
 -- execute/scalar/transaction contract, Adapter, ORM.ready() and ORM.dialect().
 -- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_driver_bridge.lua
 
@@ -136,8 +136,6 @@ local timeout = caught(function() driver:run(longSql) end)
 T.check(Driver.isQueryTimeout(timeout), "QUERY_TIMEOUT is recognized by isQueryTimeout")
 T.eq(timeout.message, "query timed out after 500 ms: " .. longSql:sub(1, 80) .. "...",
     "the Lua side adds the 80-character excerpt core/migration.lua expects")
-T.check(Driver.isQueryTimeout("[OrvexORM] query timed out after 60000 ms: SELECT 1"),
-    "the legacy AutoDriver timeout text is recognized too")
 
 T.section("DRIVER_NOT_LOADED")
 
@@ -243,8 +241,6 @@ T.eq(adapterOk, false, "Adapter:transaction returns the driver failure")
 T.eq(adapterPartial, false, "partiallyCommitted stays false")
 T.eq(adapterCause, "query 1 failed: DEADLOCK: deadlock detected", "and passes the cause through")
 
-local legacy = { execute = function() return { { id = 5 } } end, scalar = function() return 1 end }
-T.eq(Adapter.new(legacy):run("SELECT 1", {}).rows[1].id, 5, "Adapter:run wraps a legacy driver's rows")
 
 -- ─── ORM.ready / ORM.dialect ───
 
@@ -287,10 +283,10 @@ T.eq(bridgeAdapter.dialect.serverVersion, "11.4.4-MariaDB", "and the server vers
 convars.orvex_connection_string = "postgres://u:p@db/game"
 T.eq(Adapter.new(Driver.new()).dialect.name, "postgres", "a postgres:// connection string gives the postgres dialect")
 convars.orvex_connection_string = nil
-local autoAdapter = Adapter.new({ execute = function() return {} end, scalar = function() return 1 end })
-ORM.setAdapter(autoAdapter)
+local customAdapter = Adapter.new({ execute = function() return {} end, scalar = function() return 1 end })
+ORM.setAdapter(customAdapter)
 ORM.ready(10000)
-T.eq(autoAdapter.dialect.flavor, nil, "an AutoDriver adapter (another connection) does not take the bundled driver's server")
+T.eq(customAdapter.dialect.flavor, nil, "a custom driver's adapter (another connection) does not take the bundled driver's server")
 
 reset()
 Mock.pingResult = DriverMock.failure("AUTH_FAILED", "access denied for the configured user")

@@ -9,7 +9,7 @@
     },
     "diagnostics": {
         "globals": [
-            "MySQL", "Citizen", "CreateThread", "Wait", "SetTimeout",
+            "Citizen", "CreateThread", "Wait", "SetTimeout",
             "exports", "promise", "json", "lib", "source",
             "GetConvar", "GetConvarInt", "GetResourceMetadata", "GetResourcePath",
             "GetCurrentResourceName", "LoadResourceFile", "SaveResourceFile",

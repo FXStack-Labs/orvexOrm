@@ -160,12 +160,13 @@ T.eq(#Lexer.stringList("int(11)", MY), 0, "no string: empty list")
 
 -- ─── Helpers and Query delegate (MySQL rules) ───
 
-T.section("Helpers / Query delegate to the lexer")
+T.section("Helpers / Query / the MySQL dialect delegate to the lexer")
 
 local Helpers = require("utils.helpers")
 local Query = require("core.query")
-T.eq(Helpers.quoteColumnList([[id, 'it\'s, x' AS label]]), [[`id`, 'it\'s, x' AS label]],
-    "Helpers.quoteColumnList keeps a literal with \\' whole (1.x split it)")
+local MySQLDialect = require("database.dialect").get("mysql")
+T.eq(MySQLDialect:quoteColumnList([[id, 'it\'s, x' AS label]]), [[`id`, 'it\'s, x' AS label]],
+    "the MySQL quoteColumnList keeps a literal with \\' whole (1.x split it)")
 T.eq(Helpers.sqlVerb("# c\nSELECT 1"), "SELECT", "Helpers.sqlVerb uses the MySQL rules")
 T.eq(Helpers.isReadStatement("WITH a AS (SELECT 1) SELECT 2"), true, "Helpers.isReadStatement uses the lexer")
 T.eq(show(Query.writtenTables("UPDATE `users` SET a = 'x;y'")), "{users}", "Query.writtenTables ignores a ; in a string")

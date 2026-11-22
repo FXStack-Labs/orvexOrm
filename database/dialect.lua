@@ -112,7 +112,7 @@ function Dialect.resolve(value)
 end
 
 --- Dialect named by a connection string: postgres:// or postgresql:// is postgres,
---- anything else (mysql://, mariadb://, the oxmysql key=value form) is mysql.
+--- anything else (mysql://, mariadb://, the key=value form) is mysql.
 ---@param text string|nil
 ---@return OrvexDialect
 function Dialect.fromConnectionString(text)
@@ -121,7 +121,7 @@ function Dialect.fromConnectionString(text)
 end
 
 --- Dialect of a driver: driver:dialectName() when it has one (OrvexDriver reads the
---- connection string), mysql otherwise (the 1.x AutoDriver only speaks MySQL).
+--- connection string), mysql otherwise (a custom driver without it).
 ---@param driver table
 ---@return OrvexDialect
 function Dialect.forDriver(driver)

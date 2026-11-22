@@ -21,9 +21,9 @@ T.section("Transactions")
 reset()
 local Transaction = require("core.transaction")
 local Adapter     = require("database.adapter")
-local MySQLDriver = require("database.mysql")
+local OrvexDriver = require("database.driver")
 
-local testAdapter = Adapter.new(MySQLDriver.new())
+local testAdapter = Adapter.new(OrvexDriver.new())
 
 -- Transaction via module
 local tx = Transaction.new(testAdapter)

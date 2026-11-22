@@ -34,7 +34,7 @@ local function serverInfo(driver)
 end
 
 --- Gives the adapter the server variant its DDL depends on, once it is known. Adapters
---- without useServer, drivers without info() (1.x AutoDriver, doubles) and adapters that
+--- without useServer, drivers without info() (custom drivers, doubles) and adapters that
 --- know it are left as is; an info() without a flavor (no connection yet, no ping) leaves
 --- the adapter as is too, so a variant without its engine is never installed.
 ---@param adapter OrvexAdapter
@@ -101,8 +101,8 @@ local function runBatch(adapter, statements)
     if not success then error(("statement failed, nothing was applied: %s"):format(tostring(cause)), 0) end
 end
 
---- Runs one statement. A driver error is raised as is (its code tells a timeout); a 1.x
---- driver that swallows the error answers nil (oxmysql), which raises too.
+--- Runs one statement. A driver error is raised as is (its code tells a timeout); a custom
+--- driver that swallows the error answers nil, which raises too.
 ---@param adapter OrvexAdapter
 ---@param sql string
 local function runOne(adapter, sql)

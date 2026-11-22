@@ -10,7 +10,6 @@ package.path = "./?/init.lua;./?.lua;" .. package.path
 
 json = require("tests.support.json")
 
-MySQL = {}
 
 promise = {
     new = function()
