@@ -20,6 +20,49 @@ function clocked() {
   return { observer, call };
 }
 
+describe("Observer recent latency and peaks (A-19)", () => {
+  test("p50, p95, p99 and max over the last minute, older calls left out", async () => {
+    let now = 0;
+    const observer = new Observer(() => now);
+    const call = (ms: number) => async () => {
+      now += ms;
+    };
+    await observer.track("queries", "res", call(8000));
+    now = 120_000;
+    for (let ms = 1; ms <= 100; ms += 1) await observer.track("queries", "res", call(ms));
+    const { queries } = observer.latency();
+    expect(queries.maxMs).toBe(8000);
+    expect(queries.recent).toEqual({ windowMs: 60_000, count: 100, p50Ms: 50, p95Ms: 95, p99Ms: 99, maxMs: 100 });
+  });
+
+  test("no call in the window: zeros", () => {
+    expect(new Observer(() => 0).latency().pings.recent).toEqual({
+      windowMs: 60_000,
+      count: 0,
+      p50Ms: 0,
+      p95Ms: 0,
+      p99Ms: 0,
+      maxMs: 0,
+    });
+  });
+
+  test("resetPeaks clears peakMs and the window, not the totals", async () => {
+    let now = 0;
+    const observer = new Observer(() => now);
+    await observer.track("queries", "res", async () => {
+      now += 8000;
+    });
+    expect(observer.latency().queries.peakMs).toBe(8000);
+    observer.resetPeaks();
+    await observer.track("queries", "res", async () => {
+      now += 3;
+    });
+    const { queries } = observer.latency();
+    expect(queries).toMatchObject({ count: 2, totalMs: 8003, maxMs: 8000, peakMs: 3 });
+    expect(queries.recent.count).toBe(1);
+  });
+});
+
 describe("Observer latency", () => {
   test("each kind keeps its own count, total and max", async () => {
     const { observer, call } = clocked();
@@ -28,7 +71,7 @@ describe("Observer latency", () => {
     await observer.track("batches", "res", call(10));
     await observer.track("pings", null, call(900));
     await observer.track("sessions", "res", call(2500));
-    expect(observer.latency()).toEqual({
+    expect(observer.latency()).toMatchObject({
       queries: { count: 2, totalMs: 10, maxMs: 6 },
       batches: { count: 1, totalMs: 10, maxMs: 10 },
       pings: { count: 1, totalMs: 900, maxMs: 900 },
@@ -39,7 +82,7 @@ describe("Observer latency", () => {
   test("a failed call is timed under its kind", async () => {
     const { observer, call } = clocked();
     await expect(observer.track("queries", "res", call(7, true))).rejects.toBeInstanceOf(DriverError);
-    expect(observer.latency().queries).toEqual({ count: 1, totalMs: 7, maxMs: 7 });
+    expect(observer.latency().queries).toMatchObject({ count: 1, totalMs: 7, maxMs: 7 });
   });
 
   test("commit and rollback (kind null) are not timed", async () => {
@@ -47,7 +90,7 @@ describe("Observer latency", () => {
     await observer.track(null, "res", call(50));
     const latency = observer.latency();
     for (const kind of ["queries", "batches", "pings", "sessions"] as const) {
-      expect(latency[kind]).toEqual({ count: 0, totalMs: 0, maxMs: 0 });
+      expect(latency[kind]).toMatchObject({ count: 0, totalMs: 0, maxMs: 0, peakMs: 0 });
     }
   });
 });

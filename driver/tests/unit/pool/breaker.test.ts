@@ -2,7 +2,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { Logger } from "../../../src/fivem/log";
-import { Breaker } from "../../../src/pool/breaker";
+import { Breaker, isPermanentFailure } from "../../../src/pool/breaker";
 import { DriverError } from "../../../src/protocol/envelope";
 
 function recordingLogger(): Logger & { lines: string[] } {
@@ -125,5 +125,31 @@ describe("Breaker: logging", () => {
     for (let i = 0; i < 4; i += 1) subject.recordFailure(unsupported, i * 400_000);
     expect(logger.lines).toHaveLength(1);
     expect(logger.lines[0]).toContain("sslmode=verify-ca");
+  });
+});
+
+describe("Breaker: a refusal that depends on the server state (A-07)", () => {
+  const EMPTY_CACHE = new DriverError("AUTH_UNSUPPORTED", "the server has no cached credential", { retryable: true });
+
+  test("a retryable AUTH_UNSUPPORTED (empty caching_sha2 cache) is not permanent", () => {
+    expect(isPermanentFailure(EMPTY_CACHE)).toBe(false);
+    expect(isPermanentFailure(new DriverError("AUTH_UNSUPPORTED", "plugin"))).toBe(true);
+  });
+
+  test("it follows the transient backoff, capped at maxDelayMs (30 s), not the long delay", () => {
+    const subject = breaker();
+    const delays = Array.from({ length: 8 }, (_, i) => subject.recordFailure(EMPTY_CACHE, i));
+    expect(subject.permanent).toBe(false);
+    expect(Math.max(...delays)).toBe(30_000);
+    expect(subject.state).toBe("open");
+  });
+
+  test("while open, the fail-fast error is retryable CONNECT_FAILED naming the last code", () => {
+    const subject = breaker();
+    for (let i = 0; i < 3; i += 1) subject.recordFailure(EMPTY_CACHE, 0);
+    const error = subject.error(0);
+    expect(error.code).toBe("CONNECT_FAILED");
+    expect(error.details.retryable).toBe(true);
+    expect(error.message).toContain("AUTH_UNSUPPORTED");
   });
 });

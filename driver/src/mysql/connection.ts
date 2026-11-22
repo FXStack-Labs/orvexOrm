@@ -4,6 +4,7 @@
 // hands a connection to one caller at a time.
 
 import type { Socket } from "node:net";
+import type { Timezone } from "../config/option-values";
 import { DEFAULT_OPTIONS } from "../config/options";
 import type { BindValue } from "../fivem/params";
 import { CommandCycle, type ConnectionState, DEFAULT_CANCEL_GRACE_MS } from "../protocol/command-cycle";
@@ -24,6 +25,13 @@ import { StatementCache } from "./statements";
 export type { ConnectionState } from "../protocol/command-cycle";
 export type { MysqlConnectParams, ResultSettings } from "./connect";
 export type { MysqlQueryResult } from "./query-result";
+
+const UTC_OFFSET = "+00:00";
+/**
+ * The only zones written into SQL: the parsed option is "+HH:MM" or "-HH:MM" (checked
+ * again here), never free text. A text query, so no statement cache slot is taken.
+ */
+const OFFSET_ZONE = /^[+-][0-9]{2}:[0-9]{2}$/;
 
 /** Asks the server to stop the running query of a connection (KILL QUERY); null when it cannot. */
 export type QueryCanceller = { cancel(connectionId: number): Promise<void> | null };
@@ -220,9 +228,25 @@ export class MysqlConnection {
   }
 }
 
-async function readThreadIdOrClose(connection: MysqlConnection): Promise<void> {
+/**
+ * The session time_zone matching the driver's reading of TIMESTAMP (ADR 0007, amended by
+ * A-14): "+00:00" for utc, the offset itself for an offset; null for local, which keeps the
+ * server's time_zone as oxmysql does.
+ */
+export function sessionTimeZone(timezone: Timezone): string | null {
+  if (timezone === "local") return null;
+  const zone = timezone === "utc" ? UTC_OFFSET : timezone;
+  if (!OFFSET_ZONE.test(zone)) throw new DriverError("CONFIG_INVALID", "timezone must be local, utc or +HH:MM");
+  return zone;
+}
+
+async function setupSessionOrClose(connection: MysqlConnection, params: MysqlConnectParams): Promise<void> {
   try {
-    await connection.readThreadId();
+    // Over TLS the greeting (flavor included) is unauthenticated; in clear text an on-path
+    // attacker controls everything anyway, so only MariaDB's 64-bit ids need the read there.
+    if (connection.tls || connection.flavor === "mariadb") await connection.readThreadId();
+    const zone = sessionTimeZone(params.results?.timezone ?? "local");
+    if (zone !== null) await connection.query(`SET time_zone = '${zone}'`);
   } catch (error) {
     connection.destroy();
     throw error;
@@ -232,9 +256,7 @@ async function readThreadIdOrClose(connection: MysqlConnection): Promise<void> {
 async function open(params: MysqlConnectParams, track: SocketTracker): Promise<MysqlConnection> {
   const established = await establish(params, track);
   const connection = new MysqlConnection(established, params.commandTimeoutMs ?? params.connectTimeoutMs, params);
-  // Over TLS the greeting (flavor included) is unauthenticated; in clear text an on-path
-  // attacker controls everything anyway, so only MariaDB's 64-bit ids need the read there.
-  if (connection.tls || connection.flavor === "mariadb") await readThreadIdOrClose(connection);
+  await setupSessionOrClose(connection, params);
   return connection;
 }
 

@@ -774,11 +774,11 @@ function parseIsolation(text) {
 function readIsolation(readConvar) {
   const orvexText = readConvar(ORVEX_ISOLATION).trim();
   if (orvexText !== "") {
-    const level2 = parseIsolation(orvexText);
-    if (level2 === undefined) {
+    const level = parseIsolation(orvexText);
+    if (level === undefined) {
       throw invalidConvar(ORVEX_ISOLATION, "READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ, SERIALIZABLE or 1..4");
     }
-    return { value: level2, warnings: [] };
+    return { value: level, warnings: [] };
   }
   const legacyText = readConvar(LEGACY_ISOLATION).trim();
   if (legacyText === "")
@@ -1464,12 +1464,12 @@ class CommandCycle {
     stop(error);
     return true;
   }
-  async withDeadline(command, timeoutMs, abort2) {
+  async withDeadline(command, timeoutMs, abort) {
     let timer;
     const deadline = new Promise((_resolve, reject) => {
       timer = setTimeout(() => {
         const error = commandTimeoutError(timeoutMs);
-        abort2(error);
+        abort(error);
         reject(error);
       }, timeoutMs);
     });
@@ -1570,7 +1570,7 @@ function timeoutError(timeoutMs) {
 function abortError(signal) {
   return signal.reason instanceof DriverError ? signal.reason : new DriverError("POOL_CLOSED", "the orvexorm driver is stopping");
 }
-async function attemptConnection(open2, timeoutMs, signal) {
+async function attemptConnection(open, timeoutMs, signal) {
   if (signal?.aborted)
     throw abortError(signal);
   const group = socketGroup();
@@ -1588,7 +1588,7 @@ async function attemptConnection(open2, timeoutMs, signal) {
     signal?.addEventListener("abort", onAbort, { once: true });
   });
   try {
-    const connection = await Promise.race([open2(group.track), deadline]);
+    const connection = await Promise.race([open(group.track), deadline]);
     if (signal?.aborted)
       connection.destroy();
     return connection;
@@ -2647,10 +2647,20 @@ function startsSessionStatement(statement) {
   const keyword = keywordAt(statement, 0);
   return SESSION_STATEMENTS.has(keyword) || keyword === "create" && TEMPORARY_TABLE.test(statement);
 }
+var BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
+var LINE_COMMENT = /(?:--|#)[^\r\n]*/g;
+var IDENTIFIER_QUOTE = /["`]/g;
+function lockReadings(sql) {
+  const withoutBlocks = sql.replace(BLOCK_COMMENT, " ");
+  const unquoted = withoutBlocks.replace(IDENTIFIER_QUOTE, "");
+  return [sql, withoutBlocks, unquoted, unquoted.replace(LINE_COMMENT, " ")];
+}
 function altersSession(sql) {
   if (statementStarts(sql).some(startsSessionStatement))
     return true;
-  return NAMED_LOCK.test(sql) || SELECT_INTO_TEMPORARY.test(sql) || USER_VARIABLE_ASSIGNMENT.test(sql);
+  if (USER_VARIABLE_ASSIGNMENT.test(sql))
+    return true;
+  return lockReadings(sql).some((text) => NAMED_LOCK.test(text) || SELECT_INTO_TEMPORARY.test(text));
 }
 
 // src/mysql/ok-packet.ts
@@ -2684,12 +2694,12 @@ function parseEofPacket(payload) {
 }
 var INTEGER = /\d+/g;
 var MATCHED_CHANGED_KEYWORDS = new Set(["update", "with"]);
-function changedRows(sql, ok2) {
+function changedRows(sql, ok) {
   if (!MATCHED_CHANGED_KEYWORDS.has(leadingKeyword(sql)))
-    return ok2.affectedRows;
-  const numbers = ok2.info.match(INTEGER);
+    return ok.affectedRows;
+  const numbers = ok.info.match(INTEGER);
   const changed = numbers?.[1];
-  return changed === undefined ? ok2.affectedRows : Number(changed);
+  return changed === undefined ? ok.affectedRows : Number(changed);
 }
 
 // src/mysql/result-set.ts
@@ -2700,11 +2710,11 @@ function failure(error) {
   return { ok: false, error };
 }
 var MULTI_RESULTS_REFUSED = "the statement returned several results; multiple statements and procedures returning rows are not supported";
-function checkSingleResult(ok2) {
-  if ((ok2.statusFlags & SERVER_STATUS.MORE_RESULTS_EXISTS) !== 0) {
+function checkSingleResult(ok) {
+  if ((ok.statusFlags & SERVER_STATUS.MORE_RESULTS_EXISTS) !== 0) {
     throw new DriverError("STATEMENT_UNSUPPORTED", MULTI_RESULTS_REFUSED);
   }
-  return ok2;
+  return ok;
 }
 function serverFailure(payload) {
   return failure(queryError(parseErrPacket(payload)));
@@ -2775,9 +2785,9 @@ async function inCommand(channel, run) {
   try {
     outcome = await run();
   } catch (error) {
-    const typed2 = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED);
-    channel.abort(typed2);
-    throw typed2;
+    const typed = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED);
+    channel.abort(typed);
+    throw typed;
   }
   channel.endCommand();
   if (!outcome.ok)
@@ -3022,7 +3032,7 @@ function startCachingSha2(context, nonce) {
       step = "awaiting-key";
       return Buffer.from([REQUEST_PUBLIC_KEY]);
     }
-    throw new DriverError("AUTH_UNSUPPORTED", FULL_AUTH_REFUSED);
+    throw new DriverError("AUTH_UNSUPPORTED", FULL_AUTH_REFUSED, { retryable: true });
   };
   const onScrambled = (data) => {
     if (data.length === 1 && data[0] === FAST_AUTH_SUCCESS) {
@@ -3212,6 +3222,7 @@ class MysqlFramer {
   sequence = 0;
   parts = [];
   partsLength = 0;
+  outOfSequence = false;
   constructor(maxPacketBytes = DEFAULT_MAX_PACKET_BYTES) {
     this.maxPacketBytes = maxPacketBytes;
   }
@@ -3223,6 +3234,10 @@ class MysqlFramer {
   }
   resetSequence() {
     this.sequence = 0;
+    this.outOfSequence = false;
+  }
+  get stalled() {
+    return this.outOfSequence;
   }
   nextSequence() {
     const current = this.sequence;
@@ -3245,8 +3260,10 @@ class MysqlFramer {
       if (this.queue.length < HEADER_BYTES + length)
         return null;
       const seq = header[3];
-      if (seq !== this.sequence)
-        throw protocolError("packet out of sequence");
+      if (seq !== this.sequence) {
+        this.outOfSequence = true;
+        return null;
+      }
       this.nextSequence();
       this.queue.take(HEADER_BYTES);
       const frame = this.queue.take(length);
@@ -3285,6 +3302,7 @@ class MysqlFramer {
 
 // src/mysql/channel.ts
 var MAX_READY_BYTES = DEFAULT_MAX_PACKET_BYTES;
+var OUT_OF_SEQUENCE = "packet out of sequence";
 function idlePacketError(payload) {
   if (payload[0] !== PACKET.ERR)
     return protocolError("unsolicited packet from an idle connection");
@@ -3315,6 +3333,7 @@ class PacketChannel {
     try {
       for (const payload of this.framer.push(chunk))
         this.deliver(payload);
+      this.checkSequence();
     } catch (error) {
       this.abort(error instanceof DriverError ? error : protocolError("undecodable packet"));
     }
@@ -3338,6 +3357,13 @@ class PacketChannel {
       throw protocolError("too much unread data");
     this.ready.push(payload);
     this.readyBytes += payload.length;
+  }
+  checkSequence() {
+    if (!this.framer.stalled)
+      return;
+    if (this.waiter !== null || !this.busy || this.framer.buffered > MAX_READY_BYTES) {
+      throw protocolError(OUT_OF_SEQUENCE);
+    }
   }
   fail(error) {
     this.failure ??= error;
@@ -3388,6 +3414,18 @@ class PacketChannel {
   endCommand() {
     this.busy = false;
     this.framer.resetSequence();
+    const queued = this.ready[0];
+    this.ready = [];
+    this.readyBytes = 0;
+    try {
+      const unsolicited = queued ?? this.framer.push(Buffer.alloc(0))[0];
+      if (unsolicited !== undefined)
+        this.abort(idlePacketError(unsolicited));
+      else if (this.framer.stalled)
+        this.abort(protocolError(OUT_OF_SEQUENCE));
+    } catch (error) {
+      this.abort(error instanceof DriverError ? error : protocolError("undecodable packet"));
+    }
   }
   read() {
     const next = this.ready.shift();
@@ -3397,6 +3435,10 @@ class PacketChannel {
     }
     if (this.failure)
       return Promise.reject(this.failure);
+    if (this.framer.stalled) {
+      this.abort(protocolError(OUT_OF_SEQUENCE));
+      return Promise.reject(this.failure);
+    }
     if (this.waiter)
       return Promise.reject(new DriverError("INTERNAL_ERROR", "concurrent reads on one connection"));
     return new Promise((resolve, reject) => {
@@ -3503,11 +3545,11 @@ function buildHandshakeResponse(response) {
 
 // src/mysql/connect.ts
 var TLS_UNAVAILABLE = "the database server does not offer TLS, which this connection requires; enable TLS on the server " + "(ssl_cert and ssl_key), or connect through localhost";
-function authContext(params, encrypted2, flavor) {
+function authContext(params, encrypted, flavor) {
   const viaSocket = params.endpoint.kind === "socket";
   return {
     password: params.password,
-    secureTransport: viaSocket || encrypted2 && params.tls.verified,
+    secureTransport: viaSocket || encrypted && params.tls.verified,
     rsaAllowed: !viaSocket && params.tls.local,
     flavor
   };
@@ -3538,19 +3580,19 @@ async function establish(params, track) {
   if (params.tls.peerCheck === "loopback")
     assertLoopbackPeer(socket.remoteAddress);
   channel.attach(socket);
-  const encrypted2 = params.tls.mode !== "none";
-  const greeting = parseGreeting(await channel.read(), { encrypted: encrypted2 });
+  const encrypted = params.tls.mode !== "none";
+  const greeting = parseGreeting(await channel.read(), { encrypted });
   assertSupportedServer(greeting);
-  if (encrypted2 && (greeting.capabilities & CAPABILITIES.SSL) === 0)
+  if (encrypted && (greeting.capabilities & CAPABILITIES.SSL) === 0)
     throw new DriverError("TLS_UNAVAILABLE", TLS_UNAVAILABLE);
   const capabilities = clientCapabilities(greeting.capabilities, {
-    tls: encrypted2,
+    tls: encrypted,
     database: params.database !== null
   });
   const charset = charsetFor(greeting.flavor);
-  if (encrypted2)
+  if (encrypted)
     socket = await secure(channel, params, buildSslRequest(capabilities, charset), track);
-  const context = authContext(params, encrypted2, greeting.flavor);
+  const context = authContext(params, encrypted, greeting.flavor);
   const plugin = SUPPORTED_PLUGINS.has(greeting.authPlugin) ? greeting.authPlugin : NATIVE_PASSWORD;
   const exchange = startAuth(plugin, context, greeting.nonce);
   await channel.write(buildHandshakeResponse({
@@ -3564,20 +3606,20 @@ async function establish(params, track) {
   const authMethod = await authenticate(channel, exchange, context);
   framer.setMaxPacketBytes(maxPacketBytes);
   channel.endCommand();
-  return { socket, channel, greeting, tls: encrypted2, authMethod };
+  return { socket, channel, greeting, tls: encrypted, authMethod };
 }
 
 // src/mysql/query-result.ts
 function toQueryResult(sql, response, withColumns) {
   if (response.kind === "ok") {
-    const { ok: ok2 } = response;
-    const insertId = ok2.insertId === 0 ? null : ok2.insertId;
+    const { ok } = response;
+    const insertId = ok.insertId === 0 ? null : ok.insertId;
     return {
       rows: [],
-      affectedRows: ok2.affectedRows,
-      changedRows: changedRows(sql, ok2),
+      affectedRows: ok.affectedRows,
+      changedRows: changedRows(sql, ok),
       insertId,
-      warnings: ok2.warnings
+      warnings: ok.warnings
     };
   }
   const result = {
@@ -3672,6 +3714,8 @@ class StatementCache {
 }
 
 // src/mysql/connection.ts
+var UTC_OFFSET = "+00:00";
+var OFFSET_ZONE = /^[+-][0-9]{2}:[0-9]{2}$/;
 var CONNECTION_ID_SQL = "SELECT CONNECTION_ID()";
 var CONNECTION_ID_COLUMN = "CONNECTION_ID()";
 function defaultResults() {
@@ -3801,9 +3845,21 @@ class MysqlConnection {
     this.cycle.markClosed();
   }
 }
-async function readThreadIdOrClose(connection) {
+function sessionTimeZone(timezone) {
+  if (timezone === "local")
+    return null;
+  const zone = timezone === "utc" ? UTC_OFFSET : timezone;
+  if (!OFFSET_ZONE.test(zone))
+    throw new DriverError("CONFIG_INVALID", "timezone must be local, utc or +HH:MM");
+  return zone;
+}
+async function setupSessionOrClose(connection, params) {
   try {
-    await connection.readThreadId();
+    if (connection.tls || connection.flavor === "mariadb")
+      await connection.readThreadId();
+    const zone = sessionTimeZone(params.results?.timezone ?? "local");
+    if (zone !== null)
+      await connection.query(`SET time_zone = '${zone}'`);
   } catch (error) {
     connection.destroy();
     throw error;
@@ -3812,8 +3868,7 @@ async function readThreadIdOrClose(connection) {
 async function open2(params, track) {
   const established = await establish(params, track);
   const connection = new MysqlConnection(established, params.commandTimeoutMs ?? params.connectTimeoutMs, params);
-  if (connection.tls || connection.flavor === "mariadb")
-    await readThreadIdOrClose(connection);
+  await setupSessionOrClose(connection, params);
   return connection;
 }
 function connectMysql(params, signal) {
@@ -3870,14 +3925,33 @@ function mysqlOpeners(config, resourceDir, counters) {
 }
 
 // src/observe.ts
-var NO_CALL = { count: 0, totalMs: 0, maxMs: 0 };
+var RECENT_WINDOW_MS = 60000;
+var RECENT_SAMPLES = 4096;
+var CALL_KINDS = ["queries", "batches", "pings", "sessions"];
+var NO_CALL = { count: 0, totalMs: 0, maxMs: 0, peakMs: 0 };
+function percentile(sorted, rank) {
+  if (sorted.length === 0)
+    return 0;
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(rank / 100 * sorted.length) - 1));
+  return Math.round(sorted[index]);
+}
+function emptySamples() {
+  return { queries: [], batches: [], pings: [], sessions: [] };
+}
 
 class Observer {
   now;
-  counts = { queries: 0, batches: 0, pings: 0, sessions: 0, failures: 0 };
+  counts = { queries: 0, batches: 0, pings: 0, sessions: 0, failures: 0, largeResults: 0 };
   errors = new Map;
   resources = new Map;
-  timing = { queries: NO_CALL, batches: NO_CALL, pings: NO_CALL, sessions: NO_CALL };
+  large = new Map;
+  timing = {
+    queries: NO_CALL,
+    batches: NO_CALL,
+    pings: NO_CALL,
+    sessions: NO_CALL
+  };
+  samples = emptySamples();
   constructor(now = () => performance.now()) {
     this.now = now;
   }
@@ -3900,18 +3974,55 @@ class Observer {
     }
   }
   recordTiming(kind, elapsedMs) {
-    const { count, totalMs, maxMs } = this.timing[kind];
-    const updated = { count: count + 1, totalMs: totalMs + elapsedMs, maxMs: Math.max(maxMs, elapsedMs) };
+    const { count, totalMs, maxMs, peakMs } = this.timing[kind];
+    const updated = {
+      count: count + 1,
+      totalMs: totalMs + elapsedMs,
+      maxMs: Math.max(maxMs, elapsedMs),
+      peakMs: Math.max(peakMs, elapsedMs)
+    };
     this.timing = { ...this.timing, [kind]: updated };
+    const kept = this.samples[kind];
+    if (kept.length >= RECENT_SAMPLES)
+      kept.shift();
+    kept.push({ at: this.now(), ms: elapsedMs });
+  }
+  recent(kind) {
+    const since = this.now() - RECENT_WINDOW_MS;
+    const sorted = this.samples[kind].filter((sample) => sample.at >= since).map((sample) => sample.ms).sort((a, b) => a - b);
+    return {
+      windowMs: RECENT_WINDOW_MS,
+      count: sorted.length,
+      p50Ms: percentile(sorted, 50),
+      p95Ms: percentile(sorted, 95),
+      p99Ms: percentile(sorted, 99),
+      maxMs: percentile(sorted, 100)
+    };
   }
   latency() {
-    const rounded = (entry) => ({
-      count: entry.count,
-      totalMs: Math.round(entry.totalMs),
-      maxMs: Math.round(entry.maxMs)
-    });
-    const { queries, batches, pings, sessions } = this.timing;
-    return { queries: rounded(queries), batches: rounded(batches), pings: rounded(pings), sessions: rounded(sessions) };
+    const entry = (kind) => {
+      const totals = this.timing[kind];
+      return {
+        count: totals.count,
+        totalMs: Math.round(totals.totalMs),
+        maxMs: Math.round(totals.maxMs),
+        peakMs: Math.round(totals.peakMs),
+        recent: this.recent(kind)
+      };
+    };
+    return { queries: entry("queries"), batches: entry("batches"), pings: entry("pings"), sessions: entry("sessions") };
+  }
+  resetPeaks() {
+    const reset = (kind) => ({ ...this.timing[kind], peakMs: 0 });
+    this.timing = Object.fromEntries(CALL_KINDS.map((kind) => [kind, reset(kind)]));
+    this.samples = emptySamples();
+  }
+  recordLargeResult(owner) {
+    this.counts = { ...this.counts, largeResults: this.counts.largeResults + 1 };
+    this.large.set(owner, (this.large.get(owner) ?? 0) + 1);
+  }
+  largeResultsByResource() {
+    return Object.fromEntries(this.large);
   }
   counters() {
     return { ...this.counts };
@@ -3943,7 +4054,7 @@ var PERMANENT_CODES = new Set([
   "RUNTIME_UNSUPPORTED"
 ]);
 function isPermanentFailure(error) {
-  return PERMANENT_CODES.has(error.code);
+  return PERMANENT_CODES.has(error.code) && error.details.retryable !== true;
 }
 function seconds(ms) {
   return Math.max(0, Math.ceil(ms / MS_PER_SECOND));
@@ -3980,13 +4091,13 @@ class Breaker {
   recordFailure(error, now) {
     this.count += 1;
     this.last = error;
-    const delay2 = this.delayFor(error);
-    this.retryAt = now + delay2;
+    const delay = this.delayFor(error);
+    this.retryAt = now + delay;
     if (this.current === "closed" && (this.count >= this.settings.threshold || isPermanentFailure(error))) {
       this.current = "open";
-      this.logger.warn(`database connection failed (${error.code}: ${error.message}); next attempt in ${seconds(delay2)} s`);
+      this.logger.warn(`database connection failed (${error.code}: ${error.message}); next attempt in ${seconds(delay)} s`);
     }
-    return delay2;
+    return delay;
   }
   recordSuccess() {
     const wasOpen = this.current === "open";
@@ -4109,8 +4220,8 @@ class Pool {
   retryTimer;
   openAbort;
   sweepTimer;
-  constructor(open3, settings, breaker, logger, now = Date.now) {
-    this.open = open3;
+  constructor(open, settings, breaker, logger, now = Date.now) {
+    this.open = open;
     this.settings = settings;
     this.breaker = breaker;
     this.logger = logger;
@@ -4255,9 +4366,9 @@ class Pool {
       return;
     }
     this.opening = true;
-    const abort2 = new AbortController;
-    this.openAbort = abort2;
-    this.open(abort2.signal).then((connection) => this.onOpened(connection), (error) => this.onOpenFailed(toDriverError(error)));
+    const abort = new AbortController;
+    this.openAbort = abort;
+    this.open(abort.signal).then((connection) => this.onOpened(connection), (error) => this.onOpenFailed(toDriverError(error)));
   }
   onOpened(connection) {
     this.opening = false;
@@ -4289,18 +4400,18 @@ class Pool {
   scheduleRetry() {
     if (this.retryTimer !== undefined || this.closed)
       return;
-    const delay2 = Math.max(0, this.breaker.nextAttemptAt - this.now());
+    const delay = Math.max(0, this.breaker.nextAttemptAt - this.now());
     this.retryTimer = unref(setTimeout(() => {
       this.retryTimer = undefined;
       this.openNext(this.inBootWait());
-    }, delay2));
+    }, delay));
   }
   logBootWait(error) {
     if (this.bootLogged)
       return;
     this.bootLogged = true;
-    const seconds2 = Math.ceil(Math.max(0, this.bootDeadline - this.now()) / MS_PER_SECOND2);
-    this.logger.warn(`waiting for the database (${error.code}: ${error.message}); requests wait up to ${seconds2} s`);
+    const seconds = Math.ceil(Math.max(0, this.bootDeadline - this.now()) / MS_PER_SECOND2);
+    this.logger.warn(`waiting for the database (${error.code}: ${error.message}); requests wait up to ${seconds} s`);
   }
   sweep() {
     const { keep, expired } = partitionExpired(this.idleList, this.now(), this.settings.idleTimeoutMs);
@@ -4682,9 +4793,9 @@ function saltPassword(password, salt, iterations) {
     import_node_crypto5.pbkdf2(password, salt, iterations, KEY_BYTES, "sha256", (error, key) => error ? reject(error) : resolve(key));
   }));
 }
-function attributes(message2) {
+function attributes(message) {
   const map = new Map;
-  for (const part of message2.split(",")) {
+  for (const part of message.split(",")) {
     const separator = part.indexOf("=");
     if (separator !== 1)
       throw authFailed("malformed server message");
@@ -4821,12 +4932,12 @@ async function step(channel, context, code, reader, state) {
 async function authenticate2(channel, context) {
   const state = { scram: null, verified: false, method: "trust" };
   for (;; ) {
-    const message2 = await channel.read();
-    if (message2.type === "E")
-      throw connectError2(parseNotice(message2.payload));
-    if (message2.type !== "R")
+    const message = await channel.read();
+    if (message.type === "E")
+      throw connectError2(parseNotice(message.payload));
+    if (message.type !== "R")
       throw protocolError("unexpected message during authentication");
-    const reader = new MessageReader(message2.payload);
+    const reader = new MessageReader(message.payload);
     const code = reader.i32();
     if (code !== AUTH.OK) {
       await step(channel, context, code, reader, state);
@@ -4860,8 +4971,8 @@ class PgFramer {
   push(chunk) {
     this.queue.push(chunk);
     const messages = [];
-    for (let message2 = this.next();message2 !== null; message2 = this.next())
-      messages.push(message2);
+    for (let message = this.next();message !== null; message = this.next())
+      messages.push(message);
     return messages;
   }
   next() {
@@ -4887,10 +4998,10 @@ var MAX_READY_BYTES2 = DEFAULT_MAX_MESSAGE_BYTES;
 var MAX_IDLE_ASYNC_MESSAGES = 64;
 var MAX_COMMAND_ASYNC_MESSAGES = 1e5;
 var ASYNC_TYPES = new Set(["S", "N", "A"]);
-function idleMessageError(message2) {
-  if (message2.type !== "E")
+function idleMessageError(message) {
+  if (message.type !== "E")
     return protocolError("unsolicited message from an idle connection");
-  const error = serverError(parseNotice(message2.payload));
+  const error = serverError(parseNotice(message.payload));
   return new DriverError("CONNECTION_LOST", "the database server ended the session", {
     ...error.details,
     retryable: true
@@ -4913,8 +5024,8 @@ class PgChannel {
   }
   onData = (chunk) => {
     try {
-      for (const message2 of this.framer.push(chunk))
-        this.deliver(message2);
+      for (const message of this.framer.push(chunk))
+        this.deliver(message);
     } catch (error) {
       this.abort(error instanceof DriverError ? error : protocolError("undecodable message"));
     }
@@ -4925,20 +5036,20 @@ class PgChannel {
   onClose = () => {
     this.fail(new DriverError("CONNECTION_LOST", "the database server closed the connection", { retryable: true }));
   };
-  absorb(message2) {
-    if (message2.type === "S") {
-      const reader = new MessageReader(message2.payload);
+  absorb(message) {
+    if (message.type === "S") {
+      const reader = new MessageReader(message.payload);
       this.hooks.onParameter(reader.cstring(), reader.cstring());
       return true;
     }
-    if (message2.type === "N") {
-      this.hooks.onNotice(parseNotice(message2.payload));
+    if (message.type === "N") {
+      this.hooks.onNotice(parseNotice(message.payload));
       return true;
     }
-    return message2.type === "A";
+    return message.type === "A";
   }
-  countAsync(message2) {
-    if (!ASYNC_TYPES.has(message2.type))
+  countAsync(message) {
+    if (!ASYNC_TYPES.has(message.type))
       return;
     this.asyncMessages += 1;
     const limit = this.busy ? MAX_COMMAND_ASYNC_MESSAGES : MAX_IDLE_ASYNC_MESSAGES;
@@ -4946,22 +5057,22 @@ class PgChannel {
       throw protocolError(this.busy ? "too many asynchronous messages during one command" : "too many messages from an idle connection");
     }
   }
-  deliver(message2) {
-    this.countAsync(message2);
-    if (this.absorb(message2))
+  deliver(message) {
+    this.countAsync(message);
+    if (this.absorb(message))
       return;
     const waiter = this.waiter;
     this.waiter = null;
     if (waiter) {
-      waiter.resolve(message2);
+      waiter.resolve(message);
       return;
     }
     if (!this.busy)
-      throw idleMessageError(message2);
-    if (this.readyBytes + message2.payload.length > MAX_READY_BYTES2)
+      throw idleMessageError(message);
+    if (this.readyBytes + message.payload.length > MAX_READY_BYTES2)
       throw protocolError("too much unread data");
-    this.ready.push(message2);
-    this.readyBytes += message2.payload.length;
+    this.ready.push(message);
+    this.readyBytes += message.payload.length;
   }
   fail(error) {
     this.failure ??= error;
@@ -4997,6 +5108,12 @@ class PgChannel {
   endCommand() {
     this.busy = false;
     this.asyncMessages = 0;
+    const unsolicited = this.ready[0];
+    if (unsolicited === undefined)
+      return;
+    this.ready = [];
+    this.readyBytes = 0;
+    this.abort(idleMessageError(unsolicited));
   }
   read() {
     const next = this.ready.shift();
@@ -5183,16 +5300,16 @@ async function openTransport(params, track) {
 async function readUntilReady(channel) {
   let key = null;
   for (;; ) {
-    const message2 = await channel.read();
-    const reader = new MessageReader(message2.payload);
-    if (message2.type === "K")
+    const message = await channel.read();
+    const reader = new MessageReader(message.payload);
+    if (message.type === "K")
       key = { processId: reader.i32(), secretKey: Buffer.from(reader.bytes(SECRET_KEY_BYTES)) };
-    else if (message2.type === "E")
-      throw connectError2(parseNotice(message2.payload));
-    else if (message2.type !== "Z")
+    else if (message.type === "E")
+      throw connectError2(parseNotice(message.payload));
+    else if (message.type !== "Z")
       throw protocolError("unexpected message after authentication");
     else
-      return { ...key ?? { processId: 0, secretKey: Buffer.alloc(0) }, txStatus: readTxStatus(message2.payload) };
+      return { ...key ?? { processId: 0, secretKey: Buffer.alloc(0) }, txStatus: readTxStatus(message.payload) };
   }
 }
 async function establishPostgres(params, track) {
@@ -5237,9 +5354,9 @@ function closed(socket) {
   });
 }
 async function send(params, target, sockets) {
-  const track = (socket2) => {
-    sockets.push(socket2);
-    return socket2;
+  const track = (socket) => {
+    sockets.push(socket);
+    return socket;
   };
   const endpoint = socketEndpoint(params.endpoint);
   const loopback = params.tls.peerCheck === "loopback";
@@ -5297,8 +5414,8 @@ function parse2(text, timezone) {
     return { ms: Number.NaN, offsetSeconds: null };
   if (match[8] === undefined)
     return { ms, offsetSeconds: null };
-  const seconds2 = Number(match[9]) * 3600 + Number(match[10] ?? 0) * 60 + Number(match[11] ?? 0);
-  return { ms, offsetSeconds: match[8] === "-" ? -seconds2 : seconds2 };
+  const seconds = Number(match[9]) * 3600 + Number(match[10] ?? 0) * 60 + Number(match[11] ?? 0);
+  return { ms, offsetSeconds: match[8] === "-" ? -seconds : seconds };
 }
 function inRange(ms, text) {
   return Number.isFinite(ms) && Math.abs(ms) <= MAX_DATE_MS ? ms : text;
@@ -5436,10 +5553,13 @@ function readRow(payload, fields, settings) {
   const count = reader.i16();
   if (count !== fields.length)
     throw protocolError("row does not match its description");
-  return fields.map((field) => {
+  const values = fields.map((field) => {
     const length = reader.i32();
     return length === NULL_LENGTH2 ? null : decodeValue(field.typeOid, reader.bytes(length), settings);
   });
+  if (!reader.atEnd())
+    throw protocolError("unexpected bytes after the last column");
+  return values;
 }
 function tooLarge2(limits) {
   return new DriverError("RESULT_TOO_LARGE", `the result has more than ${limits.maxRows} rows or ${limits.maxResultBytes} bytes; paginate the query (LIMIT)`);
@@ -5489,22 +5609,22 @@ class Collector {
 var IGNORED = new Set(["1", "2", "n", "s", "d", "c"]);
 async function readResponse2(channel, collector) {
   for (;; ) {
-    const message2 = await channel.read();
-    switch (message2.type) {
+    const message = await channel.read();
+    switch (message.type) {
       case "T":
-        collector.describe(message2.payload);
+        collector.describe(message.payload);
         break;
       case "D":
-        collector.row(message2.payload);
+        collector.row(message.payload);
         break;
       case "C":
-        collector.tag = new MessageReader(message2.payload).cstring();
+        collector.tag = new MessageReader(message.payload).cstring();
         break;
       case "I":
         collector.tag = "";
         break;
       case "E":
-        collector.fail(serverError(parseNotice(message2.payload)));
+        collector.fail(serverError(parseNotice(message.payload)));
         break;
       case "G":
         collector.fail(new DriverError("STATEMENT_UNSUPPORTED", COPY_REFUSED));
@@ -5514,9 +5634,9 @@ async function readResponse2(channel, collector) {
         collector.fail(new DriverError("STATEMENT_UNSUPPORTED", COPY_REFUSED));
         break;
       case "Z":
-        return readTxStatus(message2.payload);
+        return readTxStatus(message.payload);
       default:
-        if (!IGNORED.has(message2.type))
+        if (!IGNORED.has(message.type))
           throw protocolError("unexpected message in a query answer");
     }
   }
@@ -5529,9 +5649,9 @@ async function inCommand2(channel, request, read) {
     channel.endCommand();
     return result;
   } catch (error) {
-    const typed2 = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED2);
-    channel.abort(typed2);
-    throw typed2;
+    const typed = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED2);
+    channel.abort(typed);
+    throw typed;
   }
 }
 async function runExtended(channel, sql, params, limits, settings) {
@@ -5550,14 +5670,14 @@ async function runExtended(channel, sql, params, limits, settings) {
 async function readSyncAnswer(channel) {
   let error = null;
   for (;; ) {
-    const message2 = await channel.read();
-    if (message2.type === "Z") {
-      const status = readTxStatus(message2.payload);
+    const message = await channel.read();
+    if (message.type === "Z") {
+      const status = readTxStatus(message.payload);
       return error === null ? success(status) : failure(error);
     }
-    if (message2.type !== "E")
+    if (message.type !== "E")
       throw protocolError("unexpected message in a ping answer");
-    error ??= serverError(parseNotice(message2.payload));
+    error ??= serverError(parseNotice(message.payload));
   }
 }
 async function runSync(channel) {
@@ -5761,8 +5881,8 @@ function postgresOpener(config, resourceDir, onCancelFailure) {
 var MAX_TIMEOUT_MS = 86400000;
 var MAX_BATCH_SIZE = 1000;
 var OPTION_KEYS2 = new Set(["columns", "insertIdColumn", "timeoutMs"]);
-function invalid5(message2, index) {
-  return new DriverError("PARAMS_INVALID", message2, index === undefined ? {} : { index });
+function invalid5(message, index) {
+  return new DriverError("PARAMS_INVALID", message, index === undefined ? {} : { index });
 }
 function isEmptyTable(raw) {
   return Array.isArray(raw) && raw.length === 0;
@@ -5840,8 +5960,8 @@ function readBatch(raw) {
 // src/session/begin-options.ts
 var KEYS = new Set(["isolation", "readOnly", "timeoutMs"]);
 var LEVELS = new Set(["READ UNCOMMITTED", "READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"]);
-function invalid6(message2) {
-  return new DriverError("PARAMS_INVALID", message2);
+function invalid6(message) {
+  return new DriverError("PARAMS_INVALID", message);
 }
 function readIsolation2(raw) {
   if (raw === undefined)
@@ -6306,6 +6426,7 @@ var DRIVER_VERSION = "2.0.0-rc.1";
 // src/driver.ts
 var POOL_RESERVE = 2;
 var LARGE_RESULT_ROWS = 1e4;
+var LARGE_RESULT_WARN_INTERVAL_MS = 60000;
 function openersFor(config, resourceDir, counters, cancelFailures) {
   const report = (reason) => cancelFailures.report(reason);
   if (config.connection.dialect === "postgres") {
@@ -6325,24 +6446,27 @@ class Driver {
   canceller = null;
   sessions = null;
   failure = null;
-  observer = new Observer;
+  observer;
+  now;
   statementCounters = new StatementCounters;
   cancelFailures;
-  warnedOwners = new Set;
+  largeWarnings = new Map;
   server = null;
   stopped = false;
   constructor(config, deps) {
     this.config = config;
     this.deps = deps;
+    this.now = deps.now ?? (() => performance.now());
+    this.observer = new Observer(this.now);
     this.cancelFailures = new CancelFailures(deps.logger);
     if (!config.ok) {
       this.failure = config.error;
       return;
     }
     const openers = deps.connector === undefined ? openersFor(config.config, deps.resourceDir ?? ".", this.statementCounters, this.cancelFailures) : null;
-    const open4 = deps.connector ?? openers?.open;
+    const open = deps.connector ?? openers?.open;
     this.canceller = deps.canceller ?? openers?.canceller ?? null;
-    this.pool = this.createPool(config.config, open4);
+    this.pool = this.createPool(config.config, open);
     this.sessions = this.createSessions(config.config, this.pool);
   }
   createSessions(config, pool) {
@@ -6363,10 +6487,10 @@ class Driver {
       release: (connection) => pool.release(connection)
     });
   }
-  createPool(config, open4) {
+  createPool(config, open) {
     const { options, settings } = config;
     const remember = async (signal) => {
-      const connection = await open4(signal);
+      const connection = await open(signal);
       this.server = { flavor: connection.flavor, serverVersion: connection.serverVersion, tls: connection.tls };
       return connection;
     };
@@ -6473,8 +6597,12 @@ class Driver {
       errors: this.observer.errorsByCode(),
       resources: this.observer.callsByResource(),
       latency: this.observer.latency(),
-      statements: this.usesStatementCache() ? this.statementCounters.snapshot() : null
+      statements: this.usesStatementCache() ? this.statementCounters.snapshot() : null,
+      largeResults: this.observer.largeResultsByResource()
     };
+  }
+  resetPeaks() {
+    this.observer.resetPeaks();
   }
   usesStatementCache() {
     return this.config.ok && this.config.config.connection.dialect === "mysql";
@@ -6518,10 +6646,18 @@ class Driver {
     }
   }
   warnLargeResult(owner, rows) {
-    if (rows <= LARGE_RESULT_ROWS || this.warnedOwners.has(owner))
+    if (rows <= LARGE_RESULT_ROWS)
       return;
-    this.warnedOwners.add(owner);
-    this.deps.logger.warn(`resource ${owner} received ${rows} rows from one query or batch; paginate large reads (warned once per resource)`);
+    this.observer.recordLargeResult(owner);
+    const now = this.now();
+    const previous = this.largeWarnings.get(owner);
+    if (previous !== undefined && now - previous.warnedAt < LARGE_RESULT_WARN_INTERVAL_MS) {
+      this.largeWarnings = new Map(this.largeWarnings).set(owner, { ...previous, unreported: previous.unreported + 1 });
+      return;
+    }
+    const since = previous === undefined || previous.unreported === 0 ? "" : `, ${previous.unreported} more since the last warning`;
+    this.largeWarnings = new Map(this.largeWarnings).set(owner, { warnedAt: now, unreported: 0 });
+    this.deps.logger.warn(`resource ${owner} received ${rows} rows from one query or batch${since}; ` + "paginate large reads (at most one warning a minute per resource, all counted in stats().largeResults)");
   }
 }
 
@@ -6626,11 +6762,11 @@ function readConvar(name) {
 // src/fivem/log.ts
 var PREFIX = "[OrvexORM]";
 var consoleLogger = {
-  warn(message2) {
-    console.warn(`${PREFIX} ${message2}`);
+  warn(message) {
+    console.warn(`${PREFIX} ${message}`);
   },
-  error(message2) {
-    console.error(`${PREFIX} ${message2}`);
+  error(message) {
+    console.error(`${PREFIX} ${message}`);
   }
 };
 
@@ -6658,6 +6794,59 @@ function onResourceStop(driver, self, readInvoking) {
   };
 }
 
+// src/fivem/status-command.ts
+var STATUS_COMMAND = "orvexorm";
+var CONSOLE_SOURCE = 0;
+var USAGE = "usage: orvexorm status | orvexorm reset";
+function latencyLine(kind, latency) {
+  const { recent } = latency;
+  return `  latency ${kind}: ${latency.count} calls, max ${latency.maxMs} ms, peak ${latency.peakMs} ms; ` + `last ${recent.windowMs / 1000} s: ${recent.count} calls, p50 ${recent.p50Ms} ms, ` + `p95 ${recent.p95Ms} ms, p99 ${recent.p99Ms} ms, max ${recent.maxMs} ms`;
+}
+function pairs(record) {
+  const entries = Object.entries(record);
+  return entries.length === 0 ? "none" : entries.map(([key, value]) => `${key}=${value}`).join(", ");
+}
+var SCALAR_TYPES = new Set(["number", "string", "boolean"]);
+function scalars(record) {
+  return Object.fromEntries(Object.entries(record).filter(([, value]) => SCALAR_TYPES.has(typeof value)));
+}
+function statusLines(driver) {
+  const info = driver.info();
+  const stats = driver.stats();
+  const pool = stats.pool;
+  const { sessions, counters } = stats;
+  return [
+    `version ${info.version}, ${info.dialect ?? "no dialect"} ${info.flavor ?? ""} ${info.serverVersion ?? ""}`.trim(),
+    `  ready ${info.ready}, tls ${info.tls ?? "unknown"}`,
+    pool === null ? "  pool: none" : `  pool: ${pairs(scalars(pool))}`,
+    `  sessions: open ${sessions.open}, pinned ${sessions.pinned}, waiting ${sessions.waiting}`,
+    `  counters: ${pairs(scalars(counters))}`,
+    `  errors: ${pairs(stats.errors)}`,
+    `  largeResults: ${pairs(stats.largeResults)}`,
+    `  calls by resource: ${pairs(stats.resources)}`,
+    ...Object.entries(stats.latency).map(([kind, latency]) => latencyLine(kind, latency)),
+    stats.statements === null ? "  statements: n/a" : `  statements: ${pairs(scalars(stats.statements))}`
+  ];
+}
+function statusCommand(driver, print) {
+  return (source, args) => {
+    if (source !== CONSOLE_SOURCE)
+      return;
+    const sub = args[0] ?? "status";
+    if (sub === "status") {
+      for (const line of statusLines(driver))
+        print(line);
+      return;
+    }
+    if (sub === "reset") {
+      driver.resetPeaks();
+      print("latency peaks and recent window reset");
+      return;
+    }
+    print(USAGE);
+  };
+}
+
 // src/index.ts
 var fivemExports = globalThis.exports;
 var resourceName = GetCurrentResourceName();
@@ -6666,5 +6855,6 @@ var driver = new Driver(config, { logger: consoleLogger, resourceDir: GetResourc
 registerExports(fivemExports, driver);
 reportConfig(config, consoleLogger);
 driver.start();
+RegisterCommand(STATUS_COMMAND, statusCommand(driver, (line) => consoleLogger.warn(line)), true);
 on("onResourceStop", onResourceStop(driver, resourceName, () => GetInvokingResource()));
 })();

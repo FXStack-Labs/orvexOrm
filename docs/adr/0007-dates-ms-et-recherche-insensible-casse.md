@@ -12,6 +12,7 @@ Avec oxmysql, `DATETIME`/`TIMESTAMP`/`DATE` arrivent en millisecondes (`new Date
 - Le pilote renvoie toute date en millisecondes (nombre), sur les trois bases.
 - `DATETIME` et `timestamp` sans fuseau sont interprétés selon l'option `timezone`, `local` par défaut (compatible oxmysql) ; `timezone=utc` corrige l'écart pour qui l'active. `DATE` = minuit dans ce fuseau. `TIME` reste une chaîne.
 - Sur PG, `TimeZone` est envoyé au démarrage pour aligner le serveur.
+- Amendement (revue ARGUS A-14, 2026-11-22) : sur MySQL et MariaDB, avec `timezone=utc` ou un décalage, le pilote envoie `SET time_zone = ?` (`+00:00` ou le décalage, en paramètre lié) à l'ouverture de chaque connexion. Un `TIMESTAMP` est rendu par le serveur dans ce fuseau, donc relu à son vrai instant même quand le `time_zone` du serveur n'est pas UTC. Avec `local` (le défaut), la session garde le `time_zone` du serveur, comme oxmysql. Test : `driver/tests/conformance/timezone-session.test.ts`, serveur réglé sur `-05:00`, sans `SET` de l'appelant.
 
 **Casse**
 - `LIKE`/`NOT LIKE` du builder → `ILIKE … ESCAPE '!'` sur PG ; la recherche texte du Studio passe par `CAST(col AS TEXT) ILIKE ?`.

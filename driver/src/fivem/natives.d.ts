@@ -20,6 +20,15 @@ declare global {
   function GetResourcePath(resourceName: string): string;
   /** Registers a handler for a local event (onResourceStop...). */
   function on(eventName: string, handler: (...args: unknown[]) => void): void;
+  /**
+   * Registers a console / chat command. `restricted`: only principals with the ACE
+   * command.<name> may run it (the server console always can).
+   */
+  function RegisterCommand(
+    name: string,
+    handler: (source: number, args: string[], raw: string) => void,
+    restricted: boolean,
+  ): void;
   /** Asks the runtime to tick the resource so pending promise results reach Lua promptly. */
   function ScheduleResourceTick(resourceName: string): void;
 }

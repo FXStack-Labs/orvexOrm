@@ -1,0 +1,75 @@
+// driver/src/fivem/status-command.ts
+// Console command `orvexorm` (A-19): `orvexorm status` prints info() and stats() in a few
+// lines for an incident (txAdmin console included), `orvexorm reset` clears the latency
+// peaks and the recent window. Server console only (source 0). It prints what info() and
+// stats() expose and nothing else: never the host, the user, the password, the database,
+// any SQL text or param.
+
+import type { Driver } from "../driver";
+import type { Latency } from "../observe";
+
+export const STATUS_COMMAND = "orvexorm";
+const CONSOLE_SOURCE = 0;
+const USAGE = "usage: orvexorm status | orvexorm reset";
+
+export type CommandHandler = (source: number, args: readonly string[]) => void;
+
+function latencyLine(kind: string, latency: Latency): string {
+  const { recent } = latency;
+  return (
+    `  latency ${kind}: ${latency.count} calls, max ${latency.maxMs} ms, peak ${latency.peakMs} ms; ` +
+    `last ${recent.windowMs / 1000} s: ${recent.count} calls, p50 ${recent.p50Ms} ms, ` +
+    `p95 ${recent.p95Ms} ms, p99 ${recent.p99Ms} ms, max ${recent.maxMs} ms`
+  );
+}
+
+type Scalar = number | string | boolean;
+
+/** "a=1, b=2", or "none". */
+function pairs(record: Readonly<Record<string, Scalar>>): string {
+  const entries = Object.entries(record);
+  return entries.length === 0 ? "none" : entries.map(([key, value]) => `${key}=${value}`).join(", ");
+}
+
+const SCALAR_TYPES: ReadonlySet<string> = new Set(["number", "string", "boolean"]);
+
+/** Scalar fields only (pool state, counters): nested objects are printed on their own lines. */
+function scalars(record: object): Record<string, Scalar> {
+  return Object.fromEntries(Object.entries(record).filter(([, value]) => SCALAR_TYPES.has(typeof value)));
+}
+
+function statusLines(driver: Driver): string[] {
+  const info = driver.info();
+  const stats = driver.stats();
+  const pool = stats.pool;
+  const { sessions, counters } = stats;
+  return [
+    `version ${info.version}, ${info.dialect ?? "no dialect"} ${info.flavor ?? ""} ${info.serverVersion ?? ""}`.trim(),
+    `  ready ${info.ready}, tls ${info.tls ?? "unknown"}`,
+    pool === null ? "  pool: none" : `  pool: ${pairs(scalars(pool))}`,
+    `  sessions: open ${sessions.open}, pinned ${sessions.pinned}, waiting ${sessions.waiting}`,
+    `  counters: ${pairs(scalars(counters))}`,
+    `  errors: ${pairs(stats.errors)}`,
+    `  largeResults: ${pairs(stats.largeResults)}`,
+    `  calls by resource: ${pairs(stats.resources)}`,
+    ...Object.entries(stats.latency).map(([kind, latency]) => latencyLine(kind, latency)),
+    stats.statements === null ? "  statements: n/a" : `  statements: ${pairs(scalars(stats.statements))}`,
+  ];
+}
+
+export function statusCommand(driver: Driver, print: (line: string) => void): CommandHandler {
+  return (source, args) => {
+    if (source !== CONSOLE_SOURCE) return;
+    const sub = args[0] ?? "status";
+    if (sub === "status") {
+      for (const line of statusLines(driver)) print(line);
+      return;
+    }
+    if (sub === "reset") {
+      driver.resetPeaks();
+      print("latency peaks and recent window reset");
+      return;
+    }
+    print(USAGE);
+  };
+}

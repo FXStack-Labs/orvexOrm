@@ -55,7 +55,9 @@ export function startCachingSha2(context: AuthContext, nonce: Buffer): AuthExcha
       step = "awaiting-key";
       return Buffer.from([REQUEST_PUBLIC_KEY]);
     }
-    throw new DriverError("AUTH_UNSUPPORTED", FULL_AUTH_REFUSED);
+    // Depends on the server cache, which the next login of another client refills: the
+    // breaker retries with its short backoff instead of waiting 5 minutes (A-07).
+    throw new DriverError("AUTH_UNSUPPORTED", FULL_AUTH_REFUSED, { retryable: true });
   };
 
   const onScrambled = (data: Buffer): Buffer | null => {

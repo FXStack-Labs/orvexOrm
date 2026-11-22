@@ -32,6 +32,11 @@ describe("index", () => {
     expect(await callExport("ping")).toMatchObject({ ok: false, error: { code: "CONFIG_MISSING" } });
   });
 
+  test("registers the restricted console command orvexorm (A-19)", () => {
+    const command = shim.commands.get("orvexorm");
+    expect(command?.restricted).toBe(true);
+  });
+
   test("registers an onResourceStop handler", () => {
     expect(shim.eventHandlers.has("onResourceStop")).toBe(true);
   });

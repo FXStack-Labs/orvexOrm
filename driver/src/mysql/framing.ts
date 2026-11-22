@@ -20,6 +20,11 @@ export class MysqlFramer {
   /** Frames of a split payload received so far. */
   private parts: Buffer[] = [];
   private partsLength = 0;
+  /**
+   * The next frame does not carry the expected sequence id. It stays buffered: it may be an
+   * unsolicited packet that starts a new sequence once the current command ends.
+   */
+  private outOfSequence = false;
 
   constructor(private maxPacketBytes = DEFAULT_MAX_PACKET_BYTES) {}
 
@@ -35,6 +40,12 @@ export class MysqlFramer {
 
   resetSequence(): void {
     this.sequence = 0;
+    this.outOfSequence = false;
+  }
+
+  /** The next buffered frame is out of sequence (see push). */
+  get stalled(): boolean {
+    return this.outOfSequence;
   }
 
   private nextSequence(): number {
@@ -43,7 +54,11 @@ export class MysqlFramer {
     return current;
   }
 
-  /** Feeds received bytes; returns every payload completed by them, in order. */
+  /**
+   * Feeds received bytes; returns every payload completed by them, in order. Decoding stops
+   * at a frame out of sequence: the payloads before it are still returned, and `stalled`
+   * tells the caller, which decides whether the frame is an error or a new sequence.
+   */
   push(chunk: Buffer): Buffer[] {
     this.queue.push(chunk);
     const payloads: Buffer[] = [];
@@ -58,7 +73,10 @@ export class MysqlFramer {
       if (this.partsLength + length > this.maxPacketBytes) throw protocolError("packet larger than maxPacketBytes");
       if (this.queue.length < HEADER_BYTES + length) return null;
       const seq = header[3];
-      if (seq !== this.sequence) throw protocolError("packet out of sequence");
+      if (seq !== this.sequence) {
+        this.outOfSequence = true;
+        return null;
+      }
       this.nextSequence();
       this.queue.take(HEADER_BYTES);
       const frame = this.queue.take(length);

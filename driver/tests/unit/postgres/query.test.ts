@@ -274,6 +274,8 @@ describe("session parameters and idle messages", () => {
   test("a FATAL error while idle (server shutdown) closes the connection", async () => {
     const subject = await open(async (client) => {
       client.sendRaw(pg.error("57P01", "terminating connection due to administrator command", "FATAL"));
+      // A real server closes the socket after a FATAL; the driver must not rely on it (A-02).
+      client.close();
     });
     for (let wait = 0; wait < 100 && subject.isOpen; wait += 1) await sleep(10);
     expect(subject.isOpen).toBe(false);

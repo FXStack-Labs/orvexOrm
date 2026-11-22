@@ -66,7 +66,7 @@ Transactions do not always raise:
 | `TLS_UNAVAILABLE` | Remote host, but the server cannot encrypt | Enable TLS on the server |
 | `TLS_CERT_INVALID` | Certificate not verified (unknown authority, other name) | `sslmode=verify-ca` with `sslrootcert` for a self-signed certificate |
 | `AUTH_FAILED` | User or password refused | Check the credentials (next attempt in 5 min) |
-| `AUTH_UNSUPPORTED` | Authentication method not handled | Apply the `ALTER USER` given in the message |
+| `AUTH_UNSUPPORTED` | Authentication method not handled, or `caching_sha2_password` password asked over unverified TLS (the only retryable case) | Apply the `ALTER USER` given in the message; in the second case, switch to `sslmode=verify-ca` |
 | `RUNTIME_UNSUPPORTED` | The driver runs on a Node older than 22 | Update FXServer (12913 or later) |
 
 ## Pool and timeouts

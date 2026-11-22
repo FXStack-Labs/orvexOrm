@@ -58,9 +58,14 @@ async function answerRows(client: FakeClient, columns: readonly ColumnSpec[], ro
   await replyAll(client, [columnCount(columns.length), ...columns.map(columnDef), ...rows, eof()]);
 }
 
+/** timezone=utc: the session time zone is set once, right after authentication (A-14). */
+const sessionSetups: string[] = [];
+
 async function open(script: Script, overrides = {}): Promise<void> {
   server = await startFakeServer(async (client) => {
     await authenticateFast(client);
+    sessionSetups.push((await client.read()).payload.subarray(1).toString());
+    await client.reply(okPacket());
     await script(client);
   });
   connection = await connectMysql(
@@ -76,6 +81,14 @@ function conn(): MysqlConnection {
 async function readCommand(client: FakeClient): Promise<Buffer> {
   return (await client.read()).payload;
 }
+
+describe("session setup", () => {
+  test("timezone=utc sends SET time_zone = '+00:00' once, as a text query", async () => {
+    sessionSetups.length = 0;
+    await open(async () => undefined);
+    expect(sessionSetups).toEqual(["SET time_zone = '+00:00'"]);
+  });
+});
 
 describe("query without params: text protocol", () => {
   test("COM_QUERY, rows as objects, NULL left out", async () => {

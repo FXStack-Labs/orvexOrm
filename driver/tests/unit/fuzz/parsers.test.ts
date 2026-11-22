@@ -271,6 +271,10 @@ describe(`parser fuzz, ${RUNS} inputs per parser`, () => {
       const notice = pg.error("23505", "duplicate key", "ERROR", { n: "users_key", D: "Key (id)=(1)" }).subarray(5);
       const framed = Buffer.concat([pg.ready(), pg.complete("INSERT 0 1")]);
       expect(readRow(row, readFields(description), { timezone: "utc" })).toHaveLength(oids.length);
+      // Bytes after the last column are refused, as the MySQL row decoders do (A-28).
+      expect(() => readRow(Buffer.concat([row, Buffer.from([0])]), fields, { timezone: "utc" })).toThrow(
+        expect.objectContaining({ code: "PROTOCOL_ERROR" }),
+      );
       const leak = firstEscape(4, [description, row, notice, framed], (bytes, run) => {
         const settings = SETTINGS[run % SETTINGS.length] as DecodeSettings;
         switch (run % 5) {

@@ -1,7 +1,8 @@
 -- utils/cache.lua
 --
--- Query result cache with TTL, bounded size (LRU eviction) and a per-table
--- index so a write only purges the entries of the tables it touches.
+-- Query result cache with TTL, bounded size (LRU eviction, in entries and in
+-- approximate bytes) and a per-table index so a write only purges the
+-- entries of the tables it touches.
 -- Per-table generations let a read that yielded across a write refuse to
 -- cache its pre-write rows (see `snapshot` / `setIfFresh`).
 
@@ -12,6 +13,7 @@ local Helpers = OrvexHelpers or require("utils.helpers")
 ---@field value any
 ---@field expires number
 ---@field tables string[]
+---@field bytes integer approximate size of `value` (see Cache.approxSize)
 ---@field prev OrvexCacheEntry
 ---@field next OrvexCacheEntry
 
@@ -28,6 +30,8 @@ local Helpers = OrvexHelpers or require("utils.helpers")
 ---@field private _ttl number
 ---@field private _maxEntries integer
 ---@field private _maxRows integer
+---@field private _maxBytes integer
+---@field private _bytes integer approximate size of every cached value
 ---@field private _nextSweep number
 ---@field private _enabled boolean
 ---@field private _generations table<string, integer> bumped on each table invalidation
@@ -39,6 +43,14 @@ Cache.__index = Cache
 local DEFAULT_TTL         = 60
 local DEFAULT_MAX_ENTRIES = 1000
 local DEFAULT_MAX_ROWS    = 5000
+--- Approximate bytes of cached values per cache instance (A-20).
+local DEFAULT_MAX_BYTES   = 64 * 1024 * 1024
+
+-- Approximate Lua 5.4 costs (64-bit): a table header, one array or hash
+-- slot, a string header. Close enough to bound memory, not to account it.
+local TABLE_BYTES  = 56
+local SLOT_BYTES   = 32
+local STRING_BYTES = 24
 
 --- Index bucket for entries whose SQL names no recognisable table:
 --- any table invalidation purges them, so they can never go stale.
@@ -109,6 +121,42 @@ function Cache.makeKey(sql, params, scope)
         return header .. "|" .. sql
     end
     return header .. "|" .. sql .. ":" .. table.concat(values, ":")
+end
+
+-- ─── Approximate size ──────────────────────────────────────────────
+
+local sizeOf
+
+---@param value table
+---@param seen table<table, true>
+---@return integer
+local function tableSize(value, seen)
+    if seen[value] then return 0 end
+    seen[value] = true
+    local total = TABLE_BYTES
+    for key, item in pairs(value) do
+        total = total + SLOT_BYTES + sizeOf(key, seen) + sizeOf(item, seen)
+    end
+    return total
+end
+
+---@param value any
+---@param seen table<table, true>
+---@return integer
+sizeOf = function(value, seen)
+    local kind = type(value)
+    if kind == "string" then return STRING_BYTES + #value end
+    if kind == "table" then return tableSize(value, seen) end
+    return 0 -- numbers, booleans and nil live in their slot
+end
+
+--- Approximate memory held by `value` (rows of a result): table headers,
+--- slots and string bytes. Linear in the size of the value; a table met
+--- twice (or a cycle) counts once.
+---@param value any
+---@return integer
+function Cache.approxSize(value)
+    return sizeOf(value, {})
 end
 
 -- ─── Table index ───────────────────────────────────────────────────
@@ -198,7 +246,9 @@ end
 -- ─── Construction ──────────────────────────────────────────────────
 
 --- `maxRows` bounds a single entry: a result with more rows is not cached.
----@param opts? { ttl?: number, enabled?: boolean, maxEntries?: integer, maxRows?: integer, sweepInterval?: number }
+--- `maxBytes` bounds the approximate size of all entries together: the least
+--- recently used go first, and a result larger than the budget is not cached.
+---@param opts? { ttl?: number, enabled?: boolean, maxEntries?: integer, maxRows?: integer, maxBytes?: integer, sweepInterval?: number }
 ---@return OrvexCache
 function Cache.new(opts)
     opts = opts or {}
@@ -206,6 +256,9 @@ function Cache.new(opts)
     self._ttl           = opts.ttl or DEFAULT_TTL
     self._maxEntries    = opts.maxEntries or DEFAULT_MAX_ENTRIES
     self._maxRows       = opts.maxRows or DEFAULT_MAX_ROWS
+    self._maxBytes      = opts.maxBytes or DEFAULT_MAX_BYTES
+    Helpers.ensure(math.type(self._maxBytes) == "integer" and self._maxBytes > 0,
+        "[OrvexORM] Cache.new: maxBytes must be a positive integer")
     self._sweepInterval = opts.sweepInterval
     self._enabled       = opts.enabled ~= false
     self._hits          = 0
@@ -225,6 +278,7 @@ function Cache:_reset()
     self._byTable   = {}
     self._lru       = sentinel
     self._count     = 0
+    self._bytes     = 0
     self._nextSweep = 0
 end
 
@@ -290,6 +344,7 @@ function Cache:_remove(key)
     unlink(entry)
     self:_unindex(entry)
     self._count = self._count - 1
+    self._bytes = self._bytes - entry.bytes
 end
 
 ---@private
@@ -307,7 +362,7 @@ end
 
 ---@private
 function Cache:_evictOverflow()
-    while self._count > self._maxEntries do
+    while self._count > self._maxEntries or self._bytes > self._maxBytes do
         self:_remove(self:_leastRecent().key)
     end
 end
@@ -375,8 +430,8 @@ function Cache:get(key)
 end
 
 --- Tables are detected from the FROM/JOIN/INTO/UPDATE clauses of the key's
---- SQL (never its bound values) when `tables` is omitted. A result over the `maxRows` budget is not
---- cached, and drops any previous entry for the key.
+--- SQL (never its bound values) when `tables` is omitted. A result over the `maxRows` or `maxBytes`
+--- budget is not cached, and drops any previous entry for the key.
 ---@param key string|nil nil (uncacheable query) is ignored
 ---@param value any
 ---@param ttl? number
@@ -388,17 +443,21 @@ function Cache:set(key, value, ttl, tables)
     self:_sweepIfDue(now)
     self:_remove(key)
     if type(value) == "table" and #value > self._maxRows then return end
+    local bytes = Cache.approxSize(value)
+    if bytes > self._maxBytes then return end
 
     local entry = {
         key     = key,
         value   = value,
         expires = now + (ttl or self._ttl),
         tables  = normaliseTables(tables) or tablesReferencedBy(key),
+        bytes   = bytes,
     }
     self._store[key] = entry
     self:_pushFront(entry)
     self:_index(entry)
     self._count = self._count + 1
+    self._bytes = self._bytes + bytes
     self:_evictOverflow()
 end
 
@@ -518,7 +577,7 @@ function Cache:setEnabled(enabled)
     end
 end
 
----@return { hits: integer, misses: integer, hitRate: number, entries: integer, maxEntries: integer }
+---@return { hits: integer, misses: integer, hitRate: number, entries: integer, maxEntries: integer, bytes: integer, maxBytes: integer }
 function Cache:stats()
     local total = self._hits + self._misses
     return {
@@ -527,6 +586,8 @@ function Cache:stats()
         hitRate    = total > 0 and (self._hits / total) or 0,
         entries    = self:size(),
         maxEntries = self._maxEntries,
+        bytes      = self._bytes,
+        maxBytes   = self._maxBytes,
     }
 end
 
@@ -534,6 +595,8 @@ end
 function Cache:size()
     return self._count
 end
+
+Cache.DEFAULT_MAX_BYTES = DEFAULT_MAX_BYTES
 
 OrvexCache = Cache
 return Cache

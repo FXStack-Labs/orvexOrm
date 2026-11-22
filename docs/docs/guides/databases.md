@@ -49,7 +49,7 @@ Ce que le pilote renvoie, avant le décodage des modèles :
 | `NULL` | `NULL` | clé absente (`nil`) |
 
 - **Dates** : une date sans fuseau est lue dans le fuseau de l'option `timezone` (`local` par défaut, comme oxmysql). Un modèle convertit ces millisecondes en chaîne `"AAAA-MM-JJ HH:MM:SS"` ; `OrvexORM.raw` les laisse en nombre. Sur PostgreSQL, `infinity` et les dates au-delà de l'an 275760 reviennent en chaîne.
-- **Grands entiers** : un entier Lua hors de ±2^53 (identifiant Discord, Steam64) part en chaîne, pour ne pas être arrondi. Garde ces identifiants en chaîne dans ton code.
+- **Grands entiers** : un entier Lua hors de ±2^53 (identifiant Discord, Steam64) part en chaîne, pour ne pas être arrondi. Garde ces identifiants en chaîne dans ton code. Comparée à une colonne `BIGINT` (`WHERE id = ?`, en lecture, mise à jour ou suppression), cette chaîne désigne bien la seule ligne voulue : un test de conformance le vérifie sur MySQL 8.0 et 8.4 et MariaDB 10.4 et 11.4, avec et sans index.
 - **Binaire** : les octets bruts ne traversent pas le pont FiveM intacts. Pour écrire du binaire, enveloppe la valeur : `OrvexORM.binary(octets)`. À la lecture, tu reçois une chaîne Lua binaire.
 
 ## Les écarts à connaître
@@ -80,7 +80,7 @@ L'ORM traduit son propre SQL, pas le tien. Dans `OrvexORM.raw`, `whereRaw`, `tx:
 - **Paramètres nommés** (`{ ["@id"] = 1 }`) : refusés ; utilise des `?` et un tableau.
 - **`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `LOCK TABLES`** dans une requête simple : `STATEMENT_UNSUPPORTED`. Les connexions sont partagées entre ressources : passe par `OrvexORM.transaction` ou `OrvexORM.interactive`.
 - **`LOAD DATA LOCAL INFILE`** et **`COPY`** : refusés.
-- Après une requête qui modifie la connexion (`SET`, `USE`, table temporaire, `GET_LOCK`, `LISTEN`, `pg_advisory_lock`...), la connexion est fermée au lieu de revenir au pool : son état ne fuit pas vers une autre ressource.
+- Après une requête qui modifie la connexion (`SET`, `USE`, table temporaire, `GET_LOCK`, `LISTEN`, `pg_advisory_lock`...), la connexion est fermée au lieu de revenir au pool : son état ne fuit pas vers une autre ressource. Un commentaire ou un nom entre guillemets (`GET_LOCK/**/(`, `"pg_advisory_lock"(1)`) ne cache pas l'appel.
 
 ### Paramètres typés
 

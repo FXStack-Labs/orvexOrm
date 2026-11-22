@@ -108,6 +108,56 @@ version mineure avec des changements cassants, fait exception.
   `a` : tout le cache est maintenant vidé. `EXPLAIN ANALYZE` d'une écriture, qui l'exécute, passait
   pour une lecture : il vide aussi tout le cache. Côté lecture, `FROM ONLY t`, `JOIN LATERAL t` et
   `STRAIGHT_JOIN t` sont indexés sous `t`.
+- **Réponse et message non sollicité dans le même paquet TCP.** Quand la dernière réponse d'une
+  commande et un message que personne n'a demandé (fermeture de session par le serveur)
+  arrivaient ensemble, sur MySQL et MariaDB l'`OK` d'une écriture appliquée était perdu et
+  l'appel échouait en `PROTOCOL_ERROR` ; sur PostgreSQL, la connexion morte restait dans le pool
+  et la requête suivante recevait `PROTOCOL_ERROR`. La commande reçoit maintenant sa réponse,
+  puis la connexion est fermée avec `CONNECTION_LOST` (`PROTOCOL_ERROR` pour un autre message).
+- **Reprise après `FLUSH PRIVILEGES` avec `sslmode=require`.** Sur MySQL 8, le refus
+  d'authentification `caching_sha2_password` sur un TLS non vérifié (cache du serveur vide après
+  un redémarrage ou `FLUSH PRIVILEGES`) ouvrait le disjoncteur pour 5 min. Ce refus garde le code
+  `AUTH_UNSUPPORTED`, mais il est maintenant rejouable (`retryable = true`) : le pool réessaie
+  avec son délai court (30 s au plus) et repart seul dès qu'un autre client a rempli le cache.
+  Pendant l'attente, l'erreur rapide du disjoncteur est `CONNECT_FAILED` rejouable, comme pour
+  une panne réseau. Le mot de passe n'est toujours jamais envoyé sur un TLS non vérifié (ADR 0003).
+- **`timezone=utc` sur MySQL et MariaDB.** Le pilote relisait les `TIMESTAMP` en UTC sans régler
+  le fuseau de la session : sur un serveur dont le `time_zone` n'est pas UTC, les dates étaient
+  décalées. Avec `timezone=utc` ou un décalage (`+02:00`), chaque connexion envoie maintenant
+  `SET time_zone` à son ouverture, comme le pilote envoie déjà `TimeZone` à PostgreSQL. Avec
+  `local` (le défaut), rien ne change (ADR 0007).
+- **Verrous de session cachés par un commentaire ou des guillemets.** `GET_LOCK/**/(`,
+  `"pg_advisory_lock"(1)` ou `pg_advisory_lock /* x */ (1)` échappaient à la garde : la connexion
+  revenait au pool avec le verrou. Ces formes ferment maintenant la connexion après usage, comme
+  la forme simple (ADR 0006).
+- **Octets en trop dans une ligne PostgreSQL.** Une ligne `DataRow` suivie d'octets en trop était
+  acceptée ; elle donne maintenant `PROTOCOL_ERROR`, comme sur MySQL.
+- **Gros résultats : avertissement répété.** L'avertissement au-delà de 10 000 lignes n'était
+  écrit qu'une fois par ressource, pour toute la vie du serveur. Il revient au plus une fois par
+  minute et par ressource, avec le nombre de gros résultats non signalés depuis le précédent.
+
+### Ajouts
+
+- **`stats().largeResults`** : nombre de résultats (ou de lots) de plus de 10 000 lignes, par
+  ressource, et leur total dans `counters.largeResults`. Le guide de connexion donne le coût
+  mesuré d'un gros résultat sur FXServer et conseille la pagination. `maxRows` garde sa valeur
+  par défaut (50 000).
+- **Latence récente dans `stats()`** : chaque type d'appel de `latency` ajoute `peakMs` (l'appel
+  le plus lent depuis le démarrage ou la dernière remise à zéro) et `recent` (`p50Ms`, `p95Ms`,
+  `p99Ms`, `maxMs` et `count` sur la dernière minute). `count`, `totalMs` et `maxMs` ne changent
+  pas.
+- **Commande console `orvexorm`** : `orvexorm status` affiche `info()` et `stats()` sans hôte,
+  identifiants, SQL ni paramètre ; `orvexorm reset` remet à zéro les pics et la fenêtre récente.
+  Commande restreinte, réservée à la console du serveur. Le guide de connexion ajoute une
+  procédure d'incident (symptôme, lecture de `orvexorm status`, action).
+- **Budget mémoire du cache** : chaque cache est aussi borné en taille, 64 Mio par défaut
+  (option `maxBytes` d'`OrvexCache.new`), estimés à partir des lignes. Au-delà, les entrées les
+  moins récemment lues partent ; un résultat plus gros que ce budget n'est pas mis en cache.
+  `cacheStats()` ajoute `bytes` et `maxBytes`.
+- **Grands entiers sur MySQL et MariaDB** : un test de conformance vérifie qu'un identifiant
+  64 bits passé en chaîne (`WHERE id = ?`, en lecture, mise à jour et suppression, avec et sans
+  index) désigne la seule ligne voulue sur MySQL 8.0 et 8.4 et MariaDB 10.4 et 11.4. L'écart
+  craint (comparaison en virgule flottante) ne se produit pas : aucun changement du pont.
 
 ## [2.0.0-rc.1] - 2026-11-22
 

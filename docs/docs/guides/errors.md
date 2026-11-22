@@ -66,7 +66,7 @@ Les transactions ne lèvent pas toujours :
 | `TLS_UNAVAILABLE` | Hôte distant, mais le serveur ne sait pas chiffrer | Active TLS sur le serveur |
 | `TLS_CERT_INVALID` | Certificat non vérifié (autorité inconnue, nom différent) | `sslmode=verify-ca` avec `sslrootcert` pour un certificat auto-signé |
 | `AUTH_FAILED` | Utilisateur ou mot de passe refusé | Vérifie les identifiants (nouvelle tentative dans 5 min) |
-| `AUTH_UNSUPPORTED` | Méthode d'authentification non gérée | Applique l'`ALTER USER` donné par le message |
+| `AUTH_UNSUPPORTED` | Méthode d'authentification non gérée, ou mot de passe `caching_sha2_password` demandé sur un TLS non vérifié (seul cas rejouable) | Applique l'`ALTER USER` donné par le message ; dans le second cas, passe en `sslmode=verify-ca` |
 | `RUNTIME_UNSUPPORTED` | Le pilote tourne sous un Node plus ancien que 22 | Mets à jour FXServer (12913 ou plus) |
 
 ## Pool et délais

@@ -75,13 +75,17 @@ Les options se placent après `?` dans une URL, ou comme des clés de plus dans 
 | `maxWaiting` | 1 000 | Requêtes en attente d'une connexion, au-delà `POOL_BUSY` |
 | `maxRows` | 50 000 | Lignes d'un résultat, au-delà `RESULT_TOO_LARGE` |
 | `maxResultBytes` | 128 Mio | Taille d'un résultat (1 Mio à 1 Gio) |
-| `timezone` | `local` | Fuseau des dates sans fuseau : `local`, `utc` ou un décalage comme `+02:00`. Garde `local` avec les modèles, qui relisent les dates dans ce fuseau |
+| `timezone` | `local` | Fuseau des dates sans fuseau : `local`, `utc` ou un décalage comme `+02:00`. Avec `utc` ou un décalage, le pilote règle aussi le fuseau de la session (`SET time_zone` sur MySQL et MariaDB, `TimeZone` sur PostgreSQL). Garde `local` avec les modèles, qui relisent les dates dans ce fuseau |
 | `allowCleartextPassword` | `false` | Mot de passe en clair, seulement sur un TLS vérifié |
 
 Les options d'oxmysql ou de mysql2 qui n'ont plus d'effet (`multipleStatements`, `charset`, `namedPlaceholders`, `supportBigNumbers`, `dateStrings`, `waitForConnections`...) sont ignorées avec un avertissement au démarrage. Une option inconnue l'est aussi, sans que son texte soit recopié dans le journal.
 
 :::caution[Mémoire]
 `maxResultBytes` vaut pour chaque résultat. Dans le pire cas, le pilote garde en mémoire `poolSize × maxResultBytes`. Sur une machine juste en mémoire, baisse l'une des deux valeurs.
+:::
+
+:::caution[Gros résultats et saccades]
+Un résultat arrive en Lua d'un seul bloc, sur le thread principal du serveur. Sur FXServer, 50 000 lignes étroites ont coûté 290 ms et 34 Mo de plus (mesure du spike S1) : tous les joueurs le ressentent. Pagine les lectures avec `limit` et `offset` (ou `paginate`) au lieu de tout lire d'un coup. Au-delà de 10 000 lignes dans un résultat ou un lot, le pilote écrit un avertissement qui nomme la ressource, au plus une fois par minute et par ressource. Chaque gros résultat est compté dans `stats().largeResults`, même quand l'avertissement n'est pas répété.
 :::
 
 ## TLS
@@ -127,7 +131,7 @@ Le chemin est relatif au dossier de la ressource `orvexorm` ; un chemin absolu o
 `sslmode=require` chiffre sans vérifier : un serveur intercalé pourrait lire le trafic et faire baisser l'authentification (md5, voire aucune sur PostgreSQL). Le pilote l'écrit en avertissement dans le journal. Préfère `verify-ca`.
 
 :::caution[MySQL 8, `caching_sha2_password` et `require`]
-Le pilote n'envoie jamais le mot de passe sur un TLS non vérifié. Or MySQL 8 demande ce mot de passe à la première connexion d'un utilisateur `caching_sha2_password` (le défaut de MySQL 8) après chaque redémarrage du serveur ou `FLUSH PRIVILEGES`. Avec `sslmode=require` vers un hôte distant, la connexion peut donc échouer en `AUTH_UNSUPPORTED` par intermittence, jusqu'à ce qu'un autre client remplisse ce cache. La correction durable : `sslmode=verify-ca` avec `sslrootcert`.
+Le pilote n'envoie jamais le mot de passe sur un TLS non vérifié. Or MySQL 8 demande ce mot de passe à la première connexion d'un utilisateur `caching_sha2_password` (le défaut de MySQL 8) après chaque redémarrage du serveur ou `FLUSH PRIVILEGES`. Avec `sslmode=require` vers un hôte distant, la connexion échoue alors en `AUTH_UNSUPPORTED` jusqu'à ce qu'un autre client remplisse ce cache. Ce refus dépend de l'état du serveur : le pool réessaie avec son délai court (30 s au plus) et repart seul dès que le cache est rempli. La correction durable : `sslmode=verify-ca` avec `sslrootcert`.
 :::
 
 ### Activer TLS sur le serveur
@@ -160,7 +164,7 @@ Les serveurs plus anciens que MySQL 8.0, MariaDB 10.4 ou PostgreSQL 14 sont refu
 Le pool appartient à la ressource `orvexorm` et sert toutes les ressources qui importent l'ORM. Il ouvre ses connexions une par une, à la demande, jusqu'à `poolSize`. Une connexion inactive depuis 30 s est vérifiée par un ping avant de resservir ; une connexion inutilisée depuis 10 min est fermée.
 
 - **Démarrage** : tant que la base n'a jamais répondu, les requêtes attendent jusqu'à `orvex_boot_wait_ms` (60 s par défaut). La base peut donc démarrer après `orvexorm`.
-- **Panne** : après trois échecs de connexion d'affilée, le pool n'ouvre plus de connexion jusqu'à la tentative suivante, et une requête sans connexion disponible échoue tout de suite en `CONNECT_FAILED`. Un mot de passe refusé ou un problème TLS espace les tentatives de 5 min et n'est journalisé qu'une fois.
+- **Panne** : après trois échecs de connexion d'affilée, le pool n'ouvre plus de connexion jusqu'à la tentative suivante, et une requête sans connexion disponible échoue tout de suite en `CONNECT_FAILED`. Un mot de passe refusé ou un problème TLS espace les tentatives de 5 min et n'est journalisé qu'une fois. Seule exception : le refus `caching_sha2_password` décrit dans [TLS](#tls), qui garde le délai court.
 - **Reprise** : après un redémarrage de la base, les requêtes en cours échouent en `CONNECTION_LOST`, puis le pool rouvre ses connexions sans redémarrer la ressource. Le pilote ne rejoue jamais une requête de lui-même.
 - **Arrêt** : `stop orvexorm` ferme toutes les connexions sur-le-champ ; la base annule les transactions qui n'étaient pas validées.
 
@@ -227,11 +231,43 @@ local stats = exports.orvexorm:stats().value
 - `pool` : `size`, `open`, `idle`, `busy`, `waiting`, état du disjoncteur (`breaker`, `consecutiveFailures`) ;
 - `sessions` : transactions interactives ouvertes (`open`, `pinned`, `waiting`, `byResource`) ;
 - `counters`, `errors` (nombre d'erreurs par code), `resources` (appels par ressource) ;
-- `latency` : pour `queries` (transactions interactives comprises), `batches`, `pings` et `sessions` (l'ouverture d'une transaction interactive), le nombre d'appels (`count`), la durée totale (`totalMs`) et la durée maximale (`maxMs`) depuis le démarrage, attente du pool comprise. `commit` et `rollback` ne sont pas mesurés ;
+- `largeResults` : nombre de résultats (ou de lots) de plus de 10 000 lignes, par ressource ; le total est dans `counters.largeResults` ;
+- `latency` : pour `queries` (transactions interactives comprises), `batches`, `pings` et `sessions` (l'ouverture d'une transaction interactive), attente du pool comprise :
+  - `count`, `totalMs` et `maxMs` (l'appel le plus lent) depuis le démarrage ;
+  - `peakMs` : l'appel le plus lent depuis le démarrage ou le dernier `orvexorm reset` ;
+  - `recent` : sur la dernière minute (`windowMs`, au plus les 4 096 derniers appels), `count`, `p50Ms`, `p95Ms`, `p99Ms` et `maxMs`.
+
+  `commit` et `rollback` ne sont pas mesurés ;
 - `statements` : succès (`hits`) et échecs (`misses`) du cache des requêtes préparées, sur MySQL et MariaDB ; `nil` sur PostgreSQL ;
 - `bridge.droppedAnswers` : réponses non envoyées à une ressource arrêtée entre-temps.
 
 Ni le SQL ni les paramètres n'y figurent.
+
+### La commande console `orvexorm`
+
+Depuis la console du serveur (txAdmin compris), `orvexorm status` affiche `info()` et `stats()` en quelques lignes : version, état du pool, compteurs, erreurs par code, gros résultats par ressource et percentiles de la dernière minute. Rien sur l'hôte, l'utilisateur, le mot de passe ou la base, ni SQL ni paramètre. `orvexorm reset` remet à zéro les `peakMs` et la fenêtre récente, pour mesurer après un pic. La commande est restreinte, et un joueur qui la tape ne reçoit rien.
+
+## Exploitation et incident
+
+Pendant un incident, tape d'abord `orvexorm status` dans la console, puis suis la ligne qui correspond au symptôme.
+
+### Toutes les requêtes échouent
+
+- `ready false` et `breaker` ouvert, avec `errors` en `CONNECT_FAILED` ou `CONNECT_TIMEOUT` : la base est injoignable. Vérifie qu'elle tourne et que le pare-feu laisse passer. Le pool repart seul quand elle revient.
+- `AUTH_FAILED` ou `TLS_*` : le mot de passe ou TLS est à corriger. Le pool attend 5 min entre deux tentatives : après la correction, `restart orvexorm` évite d'attendre.
+- `AUTH_UNSUPPORTED` juste après un redémarrage de MySQL, avec `sslmode=require` : voir [TLS](#tls). La reprise est automatique en 30 s au plus après la prochaine connexion d'un autre client.
+
+### Les requêtes attendent
+
+- `waiting` élevé dans `pool`, avec des `POOL_TIMEOUT` ou `POOL_BUSY` : toutes les connexions sont prises. Cherche la ressource qui en garde le plus dans `calls by resource` et dans `sessions` (`byResource`), puis ses requêtes lentes dans le [journal](#journal-des-requêtes-lentes).
+- `p95Ms` ou `p99Ms` de `queries` en hausse sans attente du pool : la base elle-même ralentit (verrous, index manquant).
+
+### Le serveur saccade
+
+- `largeResults` qui augmente pour une ressource : elle lit trop de lignes d'un coup. Pagine ses lectures (voir « Gros résultats et saccades » plus haut).
+- Mémoire Lua qui grossit avec le cache actif : `OrvexORM.cacheStats()` donne `bytes` et `maxBytes` (voir le [guide du cache](./cache.md)).
+
+Après la correction, `orvexorm reset` puis un nouveau `orvexorm status` quelques minutes plus tard montrent si les percentiles sont revenus à la normale.
 
 ## Frontière de confiance
 

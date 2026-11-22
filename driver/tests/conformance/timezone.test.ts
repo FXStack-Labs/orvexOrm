@@ -28,7 +28,8 @@ describe.each(SERVERS)("$service", (server) => {
     );
     local = await openDriver(server);
     utc = await openDriver(server, "timezone=utc");
-    for (const connection of [local, utc]) await connection.query("SET time_zone = '+00:00'");
+    // timezone=utc sets the session time_zone itself (A-14); local keeps the server's.
+    await local.query("SET time_zone = '+00:00'");
   });
 
   afterAll(async () => {

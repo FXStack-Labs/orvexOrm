@@ -1,6 +1,8 @@
 // driver/src/observe.ts
-// Counters behind the stats export: calls, failures by code, calls by resource, and the
-// time the calls took per kind (pool wait included). Never any SQL text, param or server message.
+// Counters behind the stats export: calls, failures by code, calls by resource, results
+// above the large-result threshold by resource, and the time the calls took per kind (pool
+// wait included): totals since the start, plus percentiles over the last minute and a peak
+// the console command can reset (A-19). Never any SQL text, param or server message.
 
 import { DriverError, type ErrorCode } from "./protocol/envelope";
 
@@ -11,6 +13,18 @@ export type Counters = {
   /** Interactive sessions opened (begin). */
   readonly sessions: number;
   readonly failures: number;
+  /** Results (or batches) above the large-result threshold (A-18). */
+  readonly largeResults: number;
+};
+
+/** Calls of one kind that ended in the last `windowMs` (at most the RECENT_SAMPLES latest). */
+export type RecentLatency = {
+  readonly windowMs: number;
+  readonly count: number;
+  readonly p50Ms: number;
+  readonly p95Ms: number;
+  readonly p99Ms: number;
+  readonly maxMs: number;
 };
 
 /** Calls of one kind, failed or not, each from its start to its answer (pool wait included). */
@@ -19,6 +33,9 @@ export type Latency = {
   readonly totalMs: number;
   /** Slowest call since the driver started (never reset). */
   readonly maxMs: number;
+  /** Slowest call since the start or the last `orvexorm reset`. */
+  readonly peakMs: number;
+  readonly recent: RecentLatency;
 };
 
 export type CallKind = "queries" | "batches" | "pings" | "sessions";
@@ -29,13 +46,41 @@ export type CallKind = "queries" | "batches" | "pings" | "sessions";
  */
 export type LatencyByKind = Readonly<Record<CallKind, Latency>>;
 
-const NO_CALL: Latency = { count: 0, totalMs: 0, maxMs: 0 };
+/** Window of the percentiles. */
+export const RECENT_WINDOW_MS = 60_000;
+/** Samples kept per kind: memory stays bounded whatever the call rate. */
+const RECENT_SAMPLES = 4096;
+const CALL_KINDS: readonly CallKind[] = ["queries", "batches", "pings", "sessions"];
+
+type Totals = { readonly count: number; readonly totalMs: number; readonly maxMs: number; readonly peakMs: number };
+type Sample = { readonly at: number; readonly ms: number };
+
+const NO_CALL: Totals = { count: 0, totalMs: 0, maxMs: 0, peakMs: 0 };
+
+/** Nearest-rank percentile of sorted durations. */
+function percentile(sorted: readonly number[], rank: number): number {
+  if (sorted.length === 0) return 0;
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil((rank / 100) * sorted.length) - 1));
+  return Math.round(sorted[index] as number);
+}
+
+function emptySamples(): Record<CallKind, Sample[]> {
+  return { queries: [], batches: [], pings: [], sessions: [] };
+}
 
 export class Observer {
-  private counts = { queries: 0, batches: 0, pings: 0, sessions: 0, failures: 0 };
+  private counts = { queries: 0, batches: 0, pings: 0, sessions: 0, failures: 0, largeResults: 0 };
   private readonly errors = new Map<ErrorCode, number>();
   private readonly resources = new Map<string, number>();
-  private timing: LatencyByKind = { queries: NO_CALL, batches: NO_CALL, pings: NO_CALL, sessions: NO_CALL };
+  private readonly large = new Map<string, number>();
+  private timing: Readonly<Record<CallKind, Totals>> = {
+    queries: NO_CALL,
+    batches: NO_CALL,
+    pings: NO_CALL,
+    sessions: NO_CALL,
+  };
+  /** Ring buffers of the latest durations, oldest first. */
+  private samples = emptySamples();
 
   constructor(private readonly now: () => number = () => performance.now()) {}
 
@@ -57,19 +102,64 @@ export class Observer {
   }
 
   private recordTiming(kind: CallKind, elapsedMs: number): void {
-    const { count, totalMs, maxMs } = this.timing[kind];
-    const updated = { count: count + 1, totalMs: totalMs + elapsedMs, maxMs: Math.max(maxMs, elapsedMs) };
+    const { count, totalMs, maxMs, peakMs } = this.timing[kind];
+    const updated = {
+      count: count + 1,
+      totalMs: totalMs + elapsedMs,
+      maxMs: Math.max(maxMs, elapsedMs),
+      peakMs: Math.max(peakMs, elapsedMs),
+    };
     this.timing = { ...this.timing, [kind]: updated };
+    const kept = this.samples[kind];
+    if (kept.length >= RECENT_SAMPLES) kept.shift();
+    kept.push({ at: this.now(), ms: elapsedMs });
+  }
+
+  private recent(kind: CallKind): RecentLatency {
+    const since = this.now() - RECENT_WINDOW_MS;
+    const sorted = this.samples[kind]
+      .filter((sample) => sample.at >= since)
+      .map((sample) => sample.ms)
+      .sort((a, b) => a - b);
+    return {
+      windowMs: RECENT_WINDOW_MS,
+      count: sorted.length,
+      p50Ms: percentile(sorted, 50),
+      p95Ms: percentile(sorted, 95),
+      p99Ms: percentile(sorted, 99),
+      maxMs: percentile(sorted, 100),
+    };
   }
 
   latency(): LatencyByKind {
-    const rounded = (entry: Latency): Latency => ({
-      count: entry.count,
-      totalMs: Math.round(entry.totalMs),
-      maxMs: Math.round(entry.maxMs),
-    });
-    const { queries, batches, pings, sessions } = this.timing;
-    return { queries: rounded(queries), batches: rounded(batches), pings: rounded(pings), sessions: rounded(sessions) };
+    const entry = (kind: CallKind): Latency => {
+      const totals = this.timing[kind];
+      return {
+        count: totals.count,
+        totalMs: Math.round(totals.totalMs),
+        maxMs: Math.round(totals.maxMs),
+        peakMs: Math.round(totals.peakMs),
+        recent: this.recent(kind),
+      };
+    };
+    return { queries: entry("queries"), batches: entry("batches"), pings: entry("pings"), sessions: entry("sessions") };
+  }
+
+  /** Clears the peaks and the recent window (console `orvexorm reset`); totals stay. */
+  resetPeaks(): void {
+    const reset = (kind: CallKind): Totals => ({ ...this.timing[kind], peakMs: 0 });
+    this.timing = Object.fromEntries(CALL_KINDS.map((kind) => [kind, reset(kind)])) as Record<CallKind, Totals>;
+    this.samples = emptySamples();
+  }
+
+  /** One result (or batch) above the large-result threshold, for `owner`. */
+  recordLargeResult(owner: string): void {
+    this.counts = { ...this.counts, largeResults: this.counts.largeResults + 1 };
+    this.large.set(owner, (this.large.get(owner) ?? 0) + 1);
+  }
+
+  largeResultsByResource(): Record<string, number> {
+    return Object.fromEntries(this.large);
   }
 
   counters(): Counters {

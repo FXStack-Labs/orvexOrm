@@ -3,7 +3,10 @@
 // sequential: one waiter at a time. Any socket or framing error fails the channel for good.
 // Between commands the channel is idle: a packet received then was asked for by nobody.
 // An ERR (MySQL 8.0.24+ sends 4031 before closing an idle connection) is CONNECTION_LOST,
-// anything else is PROTOCOL_ERROR; either way the socket is closed.
+// anything else is PROTOCOL_ERROR; either way the socket is closed. An unsolicited packet
+// can arrive in the same chunk as the last packet of a command, with a sequence restarted
+// at 0: the framer keeps it buffered, the command still gets its last packet, and the
+// packet is decoded again as an idle one once the command ends.
 
 import type { Socket } from "node:net";
 import { DriverError } from "../protocol/envelope";
@@ -17,6 +20,7 @@ type Waiter = { resolve(payload: Buffer): void; reject(error: DriverError): void
 
 /** Payloads received ahead of the reads of the current command, at most. */
 const MAX_READY_BYTES = DEFAULT_MAX_PACKET_BYTES;
+const OUT_OF_SEQUENCE = "packet out of sequence";
 
 function idlePacketError(payload: Buffer): DriverError {
   if (payload[0] !== PACKET.ERR) return protocolError("unsolicited packet from an idle connection");
@@ -50,6 +54,7 @@ export class PacketChannel {
   private readonly onData = (chunk: Buffer): void => {
     try {
       for (const payload of this.framer.push(chunk)) this.deliver(payload);
+      this.checkSequence();
     } catch (error) {
       this.abort(error instanceof DriverError ? error : protocolError("undecodable packet"));
     }
@@ -75,6 +80,18 @@ export class PacketChannel {
     if (this.readyBytes + payload.length > MAX_READY_BYTES) throw protocolError("too much unread data");
     this.ready.push(payload);
     this.readyBytes += payload.length;
+  }
+
+  /**
+   * A frame out of sequence is an error when a read waits for it, when the connection is
+   * idle (the sequence was reset) or when too much piles up behind it. Otherwise the command
+   * may be about to end: endCommand decodes it again from sequence 0.
+   */
+  private checkSequence(): void {
+    if (!this.framer.stalled) return;
+    if (this.waiter !== null || !this.busy || this.framer.buffered > MAX_READY_BYTES) {
+      throw protocolError(OUT_OF_SEQUENCE);
+    }
   }
 
   private fail(error: DriverError): void {
@@ -133,11 +150,24 @@ export class PacketChannel {
     this.framer.resetSequence();
   }
 
-  /** The command got its last packet: the connection is idle until the next one. */
+  /**
+   * The command got its last packet: the connection is idle until the next one. A packet
+   * left unread, or buffered out of sequence behind the last one, was asked for by nobody.
+   */
   endCommand(): void {
     this.busy = false;
     // An unsolicited server packet (idle timeout ERR) starts a new sequence at 0.
     this.framer.resetSequence();
+    const queued = this.ready[0];
+    this.ready = [];
+    this.readyBytes = 0;
+    try {
+      const unsolicited = queued ?? this.framer.push(Buffer.alloc(0))[0];
+      if (unsolicited !== undefined) this.abort(idlePacketError(unsolicited));
+      else if (this.framer.stalled) this.abort(protocolError(OUT_OF_SEQUENCE));
+    } catch (error) {
+      this.abort(error instanceof DriverError ? error : protocolError("undecodable packet"));
+    }
   }
 
   read(): Promise<Buffer> {
@@ -147,6 +177,10 @@ export class PacketChannel {
       return Promise.resolve(next);
     }
     if (this.failure) return Promise.reject(this.failure);
+    if (this.framer.stalled) {
+      this.abort(protocolError(OUT_OF_SEQUENCE));
+      return Promise.reject(this.failure);
+    }
     if (this.waiter) return Promise.reject(new DriverError("INTERNAL_ERROR", "concurrent reads on one connection"));
     return new Promise((resolve, reject) => {
       this.waiter = { resolve, reject };

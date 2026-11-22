@@ -20,7 +20,7 @@ OrvexORM.enableCache({ ttl = 60 })
 
 Le **TTL** (Time To Live) est la durée en secondes pendant laquelle une donnée reste en cache avant d'être considérée comme périmée.
 
-Le cache global garde au plus **1000 entrées**. Quand il est plein, l'entrée **la moins récemment lue** est évincée (LRU). Les entrées expirées sont purgées au fil des écritures, au plus une fois par TTL : la mémoire ne grossit pas indéfiniment. Un résultat de plus de **5000 lignes** n'est pas mis en cache (option `maxRows` d'un [cache par modèle](#un-cache-par-modèle)) : une grosse lecture ne peut pas occuper la mémoire à elle seule.
+Le cache global garde au plus **1000 entrées**. Quand il est plein, l'entrée **la moins récemment lue** est évincée (LRU). Les entrées expirées sont purgées au fil des écritures, au plus une fois par TTL : la mémoire ne grossit pas indéfiniment. Un résultat de plus de **5000 lignes** n'est pas mis en cache (option `maxRows` d'un [cache par modèle](#un-cache-par-modèle)) : une grosse lecture ne peut pas occuper la mémoire à elle seule. Le cache est aussi borné en taille : **64 Mio** par cache, estimés à partir des lignes (en-têtes de tables, champs, texte des chaînes). Au-delà, les entrées les moins récemment lues partent, et un résultat plus gros que ce budget n'est pas mis en cache. L'estimation majore plutôt la mémoire réelle. Elle coûte un parcours des lignes à chaque mise en cache.
 
 :::info[Un cache par ressource]
 Le cache vit dans la mémoire de la ressource. Avec `@orvexorm/lib/import.lua`, chaque ressource a **son propre** cache : `enableCache()` dans la ressource A n'active rien dans la ressource B, et une écriture faite par B n'invalide pas le cache de A. Si plusieurs ressources (ou un autre script, ou un outil comme HeidiSQL) écrivent dans les mêmes tables, garde un TTL court ou laisse le cache désactivé pour ces modèles.
@@ -134,6 +134,8 @@ print(stats.misses)   -- lectures qui ont interrogé la base
 print(stats.hitRate)  -- ratio hits / (hits + misses)
 print(stats.entries)  -- nombre d'entrées actuellement en cache
 print(stats.maxEntries) -- taille maximale (1000 pour le cache global)
+print(stats.bytes)    -- taille estimée des entrées, en octets
+print(stats.maxBytes) -- budget en octets (64 Mio par défaut)
 ```
 
 :::tip[Interpréter le hitRate]
@@ -197,6 +199,7 @@ local Config = OrvexORM.model("server_config", { key = "string", value = "json" 
 | `ttl` | `60` | Durée de vie en secondes |
 | `maxEntries` | `1000` | Nombre maximal d'entrées (éviction LRU) |
 | `maxRows` | `5000` | Nombre maximal de lignes d'un résultat mis en cache ; un résultat plus grand n'est pas mis en cache |
+| `maxBytes` | `67108864` (64 Mio) | Taille estimée de toutes les entrées ; au-delà, éviction LRU. Un résultat plus gros que ce budget n'est pas mis en cache |
 | `sweepInterval` | `ttl` (min. 1 s) | Intervalle minimal entre deux purges des entrées expirées |
 | `enabled` | `true` | Un cache créé ainsi est **actif** dès sa création, même si le cache global est désactivé |
 

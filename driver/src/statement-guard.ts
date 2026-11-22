@@ -141,8 +141,26 @@ function startsSessionStatement(statement: string): boolean {
   return SESSION_STATEMENTS.has(keyword) || (keyword === "create" && TEMPORARY_TABLE.test(statement));
 }
 
+const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
+const LINE_COMMENT = /(?:--|#)[^\r\n]*/g;
+const IDENTIFIER_QUOTE = /["`]/g;
+
+/**
+ * The text the function-call patterns read (A-15): as written, then without block comments
+ * (GET_LOCK followed by an empty comment), without identifier quotes ("pg_advisory_lock"(1)) and without line
+ * comments. Each step only adds a reading, so a comment marker inside a string literal
+ * cannot hide a call that an earlier reading still sees. A false positive only drops the
+ * connection after use.
+ */
+function lockReadings(sql: string): string[] {
+  const withoutBlocks = sql.replace(BLOCK_COMMENT, " ");
+  const unquoted = withoutBlocks.replace(IDENTIFIER_QUOTE, "");
+  return [sql, withoutBlocks, unquoted, unquoted.replace(LINE_COMMENT, " ")];
+}
+
 /** True when the statement leaves state on the session: the connection must not be reused. */
 export function altersSession(sql: string): boolean {
   if (statementStarts(sql).some(startsSessionStatement)) return true;
-  return NAMED_LOCK.test(sql) || SELECT_INTO_TEMPORARY.test(sql) || USER_VARIABLE_ASSIGNMENT.test(sql);
+  if (USER_VARIABLE_ASSIGNMENT.test(sql)) return true;
+  return lockReadings(sql).some((text) => NAMED_LOCK.test(text) || SELECT_INTO_TEMPORARY.test(text));
 }

@@ -154,10 +154,19 @@ export class PgChannel {
     this.asyncMessages = 0;
   }
 
-  /** The command got its ReadyForQuery: the connection is idle until the next one. */
+  /**
+   * The command got its ReadyForQuery: the connection is idle until the next one. A message
+   * that arrived in the same chunk as the last answer was queued while the command was still
+   * busy; it was asked for by nobody, so it is handled as an idle message.
+   */
   endCommand(): void {
     this.busy = false;
     this.asyncMessages = 0;
+    const unsolicited = this.ready[0];
+    if (unsolicited === undefined) return;
+    this.ready = [];
+    this.readyBytes = 0;
+    this.abort(idleMessageError(unsolicited));
   }
 
   read(): Promise<BackendMessage> {

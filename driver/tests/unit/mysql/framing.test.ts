@@ -63,9 +63,21 @@ describe("MysqlFramer.push", () => {
     expect(framer.buffered).toBe(0);
   });
 
-  test("a wrong sequence id is a protocol error", () => {
+  test("a wrong sequence id stalls decoding; the channel decides (PROTOCOL_ERROR or a new sequence)", () => {
     const framer = new MysqlFramer();
-    expect(() => framer.push(frame(3, Buffer.from("x")))).toThrow(expect.objectContaining({ code: "PROTOCOL_ERROR" }));
+    expect(framer.push(frame(3, Buffer.from("x")))).toEqual([]);
+    expect(framer.stalled).toBe(true);
+    expect(framer.buffered).toBe(5);
+  });
+
+  test("payloads before a frame out of sequence are returned, the frame decodes after a reset (A-02)", () => {
+    const framer = new MysqlFramer();
+    const data = Buffer.concat([frame(0, Buffer.from("ok")), frame(0, Buffer.from("idle"))]);
+    expect(framer.push(data)).toEqual([Buffer.from("ok")]);
+    expect(framer.stalled).toBe(true);
+    framer.resetSequence();
+    expect(framer.push(Buffer.alloc(0))).toEqual([Buffer.from("idle")]);
+    expect(framer.stalled).toBe(false);
   });
 
   test("reassembles a payload split at 16 MiB - 1", () => {

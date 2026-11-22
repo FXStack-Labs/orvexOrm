@@ -124,6 +124,7 @@ function runRealBundle(code: string, nodeVersion: string, convars: Record<string
     GetInvokingResource: () => "consumer",
     GetResourcePath: () => "/resources/orvexorm",
     ScheduleResourceTick: () => undefined,
+    RegisterCommand: (name: string) => events.push(`command:${name}`),
     on: (event: string, handler: (resource: string) => void) => {
       events.push(event);
       if (event === "onResourceStop") stopHandlers.push(handler);
@@ -205,6 +206,7 @@ describe("buildBundle", () => {
     events.length = 0;
     runRealBundle(built, "22.12.0");
     expect(events).toContain("onResourceStop");
+    expect(events).toContain("command:orvexorm");
   });
 
   test("on Node 22, reads the connection string convar at load", async () => {

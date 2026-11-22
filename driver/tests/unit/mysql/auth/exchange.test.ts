@@ -57,7 +57,8 @@ describe("startAuth", () => {
     } catch (error) {
       caught = error;
     }
-    expect(caught).toMatchObject({ code: "AUTH_UNSUPPORTED" });
+    // The server cache refills as soon as another client logs in: not permanent (A-07).
+    expect(caught).toMatchObject({ code: "AUTH_UNSUPPORTED", details: { retryable: true } });
     const message = String((caught as Error).message);
     expect(message).not.toContain(PASSWORD);
     expect(message).toContain("verify-ca");

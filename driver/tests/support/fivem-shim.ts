@@ -8,6 +8,11 @@ export type FiveMShim = {
   readonly scheduledTicks: string[];
   /** Handlers registered with on(event, handler). */
   readonly eventHandlers: Map<string, Array<(...args: unknown[]) => void>>;
+  /** Commands registered with RegisterCommand, with their restricted flag. */
+  readonly commands: Map<
+    string,
+    { handler: (source: number, args: string[], raw: string) => void; restricted: boolean }
+  >;
   /** Calls every handler of an event, as FXServer would. */
   emit(event: string, ...args: unknown[]): void;
   setInvokingResource(resource: string | null): void;
@@ -30,6 +35,7 @@ const SHIMMED_GLOBALS = [
   "GetResourceState",
   "GetResourcePath",
   "ScheduleResourceTick",
+  "RegisterCommand",
   "on",
 ] as const;
 
@@ -45,6 +51,7 @@ export function installFiveMShim(): FiveMShim {
   const convars = new Map<string, string>();
   const resourceStates = new Map<string, string>();
   const eventHandlers = new Map<string, Array<(...args: unknown[]) => void>>();
+  const commands: FiveMShim["commands"] = new Map();
 
   bag.exports = (name: string, handler: RegisteredExport) => {
     registered.set(name, handler);
@@ -57,6 +64,13 @@ export function installFiveMShim(): FiveMShim {
   bag.on = (event: string, handler: (...args: unknown[]) => void) => {
     eventHandlers.set(event, [...(eventHandlers.get(event) ?? []), handler]);
   };
+  bag.RegisterCommand = (
+    name: string,
+    handler: (source: number, args: string[], raw: string) => void,
+    restricted: boolean,
+  ) => {
+    commands.set(name, { handler, restricted });
+  };
   bag.ScheduleResourceTick = (resource: string) => {
     if (tickError !== null) throw tickError;
     scheduledTicks.push(resource);
@@ -66,6 +80,7 @@ export function installFiveMShim(): FiveMShim {
     registered,
     scheduledTicks,
     eventHandlers,
+    commands,
     emit(event, ...args) {
       for (const handler of eventHandlers.get(event) ?? []) handler(...args);
     },

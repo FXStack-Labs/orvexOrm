@@ -86,6 +86,27 @@ describe("Driver.query", () => {
     expect(subject.stats().pool).toMatchObject({ busy: 0, idle: 1 });
   });
 
+  test("large results are counted in stats() by resource, and the warning repeats at most once a minute (A-18)", async () => {
+    const lines: string[] = [];
+    const logger = { warn: (line: string) => lines.push(line), error: () => undefined };
+    let now = 0;
+    const connector = fakeDriverConnector();
+    connector.handler = () => ({ ...OK_RESULT, rows: Array.from({ length: 10_001 }, () => ({})) });
+    driver = new Driver(config(URL), { connector: connector.open, logger, now: () => now });
+    driver.start();
+    const subject = driver;
+    for (let i = 0; i < 3; i += 1) await subject.query("big_reader", "SELECT a FROM t", [], 0, undefined);
+    now = 61_000;
+    await subject.query("big_reader", "SELECT a FROM t", [], 0, undefined);
+    await subject.query("other", "SELECT a FROM t", [], 0, undefined);
+    const warnings = lines.filter((line) => line.includes("rows"));
+    expect(warnings).toHaveLength(3);
+    expect(warnings[1]).toContain("big_reader");
+    expect(warnings[1]).toContain("2 more");
+    expect(subject.stats().counters.largeResults).toBe(5);
+    expect(subject.stats().largeResults).toEqual({ big_reader: 4, other: 1 });
+  });
+
   test("warns once per resource above 10 000 rows, naming no SQL", async () => {
     const lines: string[] = [];
     const logger = { warn: (line: string) => lines.push(line), error: () => undefined };

@@ -20,7 +20,7 @@ OrvexORM.enableCache({ ttl = 60 })
 
 The **TTL** (Time To Live) is the duration in seconds that data remains in the cache before being considered stale.
 
-The global cache holds at most **1000 entries**. When it is full, the **least recently read** entry is evicted (LRU). Expired entries are purged as writes happen, at most once per TTL: memory does not grow forever. A result of more than **5000 rows** is not cached (`maxRows` option of a [per-model cache](#one-cache-per-model)): a single large read cannot take over the memory.
+The global cache holds at most **1000 entries**. When it is full, the **least recently read** entry is evicted (LRU). Expired entries are purged as writes happen, at most once per TTL: memory does not grow forever. A result of more than **5000 rows** is not cached (`maxRows` option of a [per-model cache](#one-cache-per-model)): a single large read cannot take over the memory. The cache is bounded in size too: **64 MiB** per cache, estimated from the rows (table headers, fields, string text). Beyond it, the least recently read entries go, and a result larger than that budget is not cached. The estimate tends to overstate the real memory. It costs one pass over the rows each time a result is cached.
 
 :::info[One cache per resource]
 The cache lives in the resource's memory. With `@orvexorm/lib/import.lua`, each resource has **its own** cache: `enableCache()` in resource A enables nothing in resource B, and a write made by B does not invalidate A's cache. If several resources (or another script, or a tool such as HeidiSQL) write to the same tables, keep a short TTL or leave the cache off for those models.
@@ -134,6 +134,8 @@ print(stats.misses)   -- reads that queried the database
 print(stats.hitRate)  -- ratio hits / (hits + misses)
 print(stats.entries)  -- number of entries currently cached
 print(stats.maxEntries) -- maximum size (1000 for the global cache)
+print(stats.bytes)    -- estimated size of the entries, in bytes
+print(stats.maxBytes) -- budget in bytes (64 MiB by default)
 ```
 
 :::tip[Reading the hitRate]
@@ -197,6 +199,7 @@ local Config = OrvexORM.model("server_config", { key = "string", value = "json" 
 | `ttl` | `60` | Time to live in seconds |
 | `maxEntries` | `1000` | Maximum number of entries (LRU eviction) |
 | `maxRows` | `5000` | Maximum number of rows of a cached result; a larger result is not cached |
+| `maxBytes` | `67108864` (64 MiB) | Estimated size of all entries; beyond it, LRU eviction. A result larger than this budget is not cached |
 | `sweepInterval` | `ttl` (min. 1 s) | Minimum interval between two purges of expired entries |
 | `enabled` | `true` | A cache created this way is **active** right away, even if the global cache is off |
 

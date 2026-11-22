@@ -222,6 +222,7 @@
 ---@field enabled? boolean default true for `OrvexCache.new`
 ---@field maxEntries? integer default 1000; least recently used entries are evicted
 ---@field maxRows? integer default 5000; a result with more rows is not cached
+---@field maxBytes? integer default 64 MiB; approximate size of all entries, least recently used evicted first
 ---@field sweepInterval? number seconds between purges of expired entries, default ttl (min 1)
 
 ---@class OrvexCacheStats
@@ -230,6 +231,8 @@
 ---@field hitRate number hits / (hits + misses)
 ---@field entries integer
 ---@field maxEntries integer
+---@field bytes integer approximate size of the cached entries
+---@field maxBytes integer
 
 -- ─── Driver contract ───────────────────────────────────────────────
 

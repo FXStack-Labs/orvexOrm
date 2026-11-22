@@ -166,3 +166,25 @@ describe("PostgreSQL session state outside SET", () => {
     expect(altersSession("SELECT * INTO archive FROM x")).toBe(false);
   });
 });
+
+describe("named locks hidden by comments or quoted names (A-15)", () => {
+  test.each([
+    "SELECT GET_LOCK/**/('job', 10)",
+    'SELECT "pg_advisory_lock"(42)',
+    "SELECT pg_advisory_lock /* x */ (1)",
+    "SELECT `get_lock`('job', 0)",
+    'SELECT pg_catalog."pg_try_advisory_lock" /* a */ -- b\n (1)',
+    "SELECT pg_advisory_lock -- comment\n(7)",
+    "SELECT '--', pg_advisory_lock /**/ (1)",
+    "SELECT * INTO/**/TEMP t FROM x",
+  ])("%p changes the session", (sql) => {
+    expect(altersSession(sql)).toBe(true);
+  });
+
+  test.each(["SELECT 'get_lock' AS name", 'SELECT "pg_advisory_lock" FROM t', "SELECT 1 /* get_lock */"])(
+    "%p does not",
+    (sql) => {
+      expect(altersSession(sql)).toBe(false);
+    },
+  );
+});

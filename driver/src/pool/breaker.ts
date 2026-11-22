@@ -1,7 +1,8 @@
 // driver/src/pool/breaker.ts
 // Circuit breaker of the pool (plan §3.5): after `threshold` consecutive failed connection
 // attempts, or at once for a failure that retrying cannot fix (credentials, TLS,
-// configuration), requests fail fast until the next attempt is due. The delay doubles with
+// configuration), requests fail fast until the next attempt is due. A failure of those codes
+// marked retryable (it depends on the server state) counts as transient. The delay doubles with
 // each failure, with jitter; permanent failures wait longDelayMs so the server's
 // max_connect_errors is never reached. One log line per change of state.
 
@@ -40,8 +41,13 @@ const PERMANENT_CODES: ReadonlySet<ErrorCode> = new Set([
   "RUNTIME_UNSUPPORTED",
 ]);
 
+/**
+ * A failure retrying cannot fix. A code of the list marked retryable depends on the server
+ * state instead (caching_sha2_password full authentication refused while the server cache is
+ * empty): it follows the transient backoff (A-07).
+ */
 export function isPermanentFailure(error: DriverError): boolean {
-  return PERMANENT_CODES.has(error.code);
+  return PERMANENT_CODES.has(error.code) && error.details.retryable !== true;
 }
 
 function seconds(ms: number): number {

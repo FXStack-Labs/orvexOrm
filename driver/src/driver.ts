@@ -46,6 +46,8 @@ export type DriverDeps = {
   readonly canceller?: Canceller;
   /** Folder sslrootcert is relative to: the orvexorm resource. */
   readonly resourceDir?: string;
+  /** Monotonic clock in ms (performance.now by default); tests drive it. */
+  readonly now?: () => number;
 };
 
 export type PingResult = { latencyMs: number };
@@ -74,6 +76,8 @@ export type DriverStats = {
   latency: LatencyByKind;
   /** Prepared statement cache of the MySQL / MariaDB connections; null on PostgreSQL (unnamed statements). */
   statements: StatementCacheStats | null;
+  /** Results (or batches) above 10 000 rows, by resource (A-18). */
+  largeResults: Record<string, number>;
 };
 
 type ServerFacts = Pick<DriverConnection, "flavor" | "serverVersion" | "tls">;
@@ -83,6 +87,11 @@ const POOL_RESERVE = 2;
 
 /** Plan §3.7: a warning above this many rows in one result (or in one batch, all results together). */
 const LARGE_RESULT_ROWS = 10_000;
+/** At most one large-result warning per resource in this period; the others are counted (A-18). */
+const LARGE_RESULT_WARN_INTERVAL_MS = 60_000;
+
+/** Large-result warnings of one resource: when the last one was logged, and how many since. */
+type LargeResultWarnings = { readonly warnedAt: number; readonly unreported: number };
 
 type Openers = { readonly open: Connector<DriverConnection>; readonly canceller: Canceller | null };
 
@@ -112,10 +121,11 @@ export class Driver {
   private readonly canceller: Canceller | null = null;
   private readonly sessions: SessionRegistry<DriverConnection> | null = null;
   private readonly failure: DriverError | null = null;
-  private readonly observer = new Observer();
+  private readonly observer: Observer;
+  private readonly now: () => number;
   private readonly statementCounters = new StatementCounters();
   private readonly cancelFailures: CancelFailures;
-  private readonly warnedOwners = new Set<string>();
+  private largeWarnings = new Map<string, LargeResultWarnings>();
   private server: ServerFacts | null = null;
   private stopped = false;
 
@@ -123,6 +133,8 @@ export class Driver {
     private readonly config: ConfigResult,
     private readonly deps: DriverDeps,
   ) {
+    this.now = deps.now ?? (() => performance.now());
+    this.observer = new Observer(this.now);
     this.cancelFailures = new CancelFailures(deps.logger);
     if (!config.ok) {
       this.failure = config.error;
@@ -320,7 +332,13 @@ export class Driver {
       resources: this.observer.callsByResource(),
       latency: this.observer.latency(),
       statements: this.usesStatementCache() ? this.statementCounters.snapshot() : null,
+      largeResults: this.observer.largeResultsByResource(),
     };
+  }
+
+  /** Console `orvexorm reset`: the latency peaks and the recent window start over. */
+  resetPeaks(): void {
+    this.observer.resetPeaks();
   }
 
   private usesStatementCache(): boolean {
@@ -374,11 +392,25 @@ export class Driver {
     }
   }
 
+  /**
+   * Counts every large result in stats() and logs at most one line per resource a minute,
+   * naming how many were not logged since (A-18). Never the SQL.
+   */
   private warnLargeResult(owner: string, rows: number): void {
-    if (rows <= LARGE_RESULT_ROWS || this.warnedOwners.has(owner)) return;
-    this.warnedOwners.add(owner);
+    if (rows <= LARGE_RESULT_ROWS) return;
+    this.observer.recordLargeResult(owner);
+    const now = this.now();
+    const previous = this.largeWarnings.get(owner);
+    if (previous !== undefined && now - previous.warnedAt < LARGE_RESULT_WARN_INTERVAL_MS) {
+      this.largeWarnings = new Map(this.largeWarnings).set(owner, { ...previous, unreported: previous.unreported + 1 });
+      return;
+    }
+    const since =
+      previous === undefined || previous.unreported === 0 ? "" : `, ${previous.unreported} more since the last warning`;
+    this.largeWarnings = new Map(this.largeWarnings).set(owner, { warnedAt: now, unreported: 0 });
     this.deps.logger.warn(
-      `resource ${owner} received ${rows} rows from one query or batch; paginate large reads (warned once per resource)`,
+      `resource ${owner} received ${rows} rows from one query or batch${since}; ` +
+        "paginate large reads (at most one warning a minute per resource, all counted in stats().largeResults)",
     );
   }
 }

@@ -89,10 +89,12 @@ export function readRow(payload: Buffer, fields: readonly Field[], settings: Dec
   const reader = new MessageReader(payload);
   const count = reader.i16();
   if (count !== fields.length) throw protocolError("row does not match its description");
-  return fields.map((field) => {
+  const values = fields.map((field) => {
     const length = reader.i32();
     return length === NULL_LENGTH ? null : decodeValue(field.typeOid, reader.bytes(length), settings);
   });
+  if (!reader.atEnd()) throw protocolError("unexpected bytes after the last column");
+  return values;
 }
 
 function tooLarge(limits: ResultLimits): DriverError {
