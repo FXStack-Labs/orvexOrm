@@ -2,14 +2,20 @@
 -- DDL, introspection and migration tracking of the PostgreSQL dialect (plan 2.0 §2.6,
 -- ADR 0007). Methods mixed into database/dialects/postgres.lua.
 -- Index names are global to a schema on PostgreSQL: the default names carry the
--- table (<table>_<cols>_idx, _key when unique). A `string` column that is unique or
--- indexed is indexed on LOWER(col), to match the case-insensitive equality.
+-- table (<table>_<cols>_idx, _key when unique), shortened with a hash past 63 bytes.
+-- A `string` column that is unique or indexed, and not in the primary key, is indexed
+-- on LOWER(col), to match the case-insensitive equality (primary keys stay `=`).
+-- CREATE INDEX keeps IF NOT EXISTS: createTable is CREATE TABLE IF NOT EXISTS, so
+-- running it again (Model.sync at each start) must not fail on the existing indexes.
+-- Differences with the MySQL dialect: ENUM is VARCHAR + CHECK (col IN (...)), which
+-- compares case-sensitively where MySQL ENUM accepts any letter case.
 
 local Shared = OrvexDialectShared or require("database.dialects.shared")
 local SqlLexer = OrvexSqlLexer or require("utils.sql_lexer")
 
 local PG_RULES = SqlLexer.RULES.postgres
 local MAX_VARCHAR_LENGTH = 10485760
+local MAX_IDENTIFIER_LENGTH = 63
 local DEFAULT_ENUM_LENGTH = 255
 
 ---@class OrvexDialectPostgresSchema
@@ -53,6 +59,7 @@ local function columnSQL(d, spec)
         parts[#parts + 1] = "DEFAULT NULL"
     end
     if spec.unique and not spec.primary and spec.type ~= "string" then parts[#parts + 1] = "UNIQUE" end
+    -- Shared.normalizeSpec only lets unsigned through on integer types.
     if spec.unsigned then parts[#parts + 1] = ("CHECK (%s >= 0)"):format(name) end
     if spec.type == "enum" then
         local values = {}
@@ -79,7 +86,9 @@ end
 ---@return string
 local function createIndexSQL(d, tableName, index, stringColumns)
     Shared.checkIndex(index)
-    local name = index.name or ("%s_%s_%s"):format(tableName, table.concat(index.columns, "_"), index.unique and "key" or "idx")
+    local name = index.name and Shared.checkNameLength(index.name, MAX_IDENTIFIER_LENGTH)
+        or Shared.fitName(("%s_%s_%s"):format(tableName, table.concat(index.columns, "_"), index.unique and "key" or "idx"),
+            MAX_IDENTIFIER_LENGTH)
     local columns = {}
     for i, column in ipairs(index.columns) do
         columns[i] = stringColumns[column] and ("LOWER(%s)"):format(d:quoteId(column)) or d:quoteId(column)
@@ -93,10 +102,11 @@ end
 ---@param fk OrvexForeignKeySpec
 ---@return string
 local function foreignKeyClause(d, tableName, fk)
-    Shared.checkForeignKey(fk)
+    local checked = Shared.checkForeignKey(fk)
+    local name = Shared.fitName(("fk_%s_%s"):format(tableName, checked.column), MAX_IDENTIFIER_LENGTH)
     return ("CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s) ON DELETE %s ON UPDATE %s"):format(
-        d:quoteId(("fk_%s_%s"):format(tableName, fk.column)), d:quoteId(fk.column),
-        d:quoteId(fk.refTable), d:quoteId(fk.refColumn), fk.onDelete, fk.onUpdate)
+        d:quoteId(name), d:quoteId(checked.column), d:quoteId(checked.refTable), d:quoteId(checked.refColumn),
+        checked.onDelete, checked.onUpdate)
 end
 
 -- ─── Tables ───────────────────────────────────────────────────────
@@ -109,16 +119,17 @@ end
 ---@param foreignKeys? OrvexForeignKeySpec[]
 ---@return string[]
 function Schema:createTable(tableName, specs, indexes, foreignKeys)
-    local lines, normalized, stringColumns, uniqueIndexes = {}, {}, {}, {}
+    local lines, normalized, columnTypes, uniqueIndexes = {}, {}, {}, {}
     for i, spec in ipairs(specs) do
         local column = Shared.normalizeSpec(spec, MAX_VARCHAR_LENGTH)
         normalized[i], lines[i] = column, "  " .. columnSQL(self, column)
-        if column.type == "string" then stringColumns[column.name] = true end
+        columnTypes[column.name] = column.type
         if column.unique and not column.primary and column.type == "string" then
             uniqueIndexes[#uniqueIndexes + 1] = { columns = { column.name }, unique = true }
         end
     end
     local primary = Shared.primaryColumns(normalized)
+    local stringColumns = Shared.loweredColumns(columnTypes, primary)
     if #primary > 0 then lines[#lines + 1] = "  PRIMARY KEY (" .. Shared.quotedList(self, primary) .. ")" end
     for _, fk in ipairs(foreignKeys or {}) do lines[#lines + 1] = "  " .. foreignKeyClause(self, tableName, fk) end
     local statements = { ("CREATE TABLE IF NOT EXISTS %s (\n%s\n)"):format(self:quoteId(tableName), table.concat(lines, ",\n")) }
@@ -127,19 +138,27 @@ function Schema:createTable(tableName, specs, indexes, foreignKeys)
     return statements
 end
 
+---@class OrvexPostgresAlterOps
+---@field addColumns? OrvexColumnSpec[]
+---@field dropColumns? string[]
+---@field renames? { from: string, to: string }[]
+---@field indexes? OrvexIndexSpec[]
+---@field foreignKeys? OrvexForeignKeySpec[]
+---@field columnTypes? table<string, string> type of existing columns (LOWER for `string` ones)
+---@field primaryKey? string|string[] primary key column(s), never indexed on LOWER
+
 --- ALTER TABLE statements, in the MySQL order; indexes are CREATE INDEX statements.
---- `ops.columnTypes` names the type of existing columns (LOWER for `string` ones).
 ---@param tableName string
----@param ops { addColumns?: OrvexColumnSpec[], dropColumns?: string[], renames?: { from: string, to: string }[], indexes?: OrvexIndexSpec[], foreignKeys?: OrvexForeignKeySpec[], columnTypes?: table<string, string> }
+---@param ops OrvexPostgresAlterOps
 ---@return string[]
 function Schema:alterTable(tableName, ops)
     local alter = ("ALTER TABLE %s "):format(self:quoteId(tableName))
-    local statements, stringColumns = {}, {}
+    local statements = {}
     local function push(sql) statements[#statements + 1] = sql end
-    for name, columnType in pairs(ops.columnTypes or {}) do stringColumns[name] = columnType == "string" end
+    local stringColumns = Shared.loweredColumns(ops.columnTypes, ops.primaryKey)
     for _, spec in ipairs(ops.addColumns or {}) do
         local column = Shared.normalizeSpec(spec, MAX_VARCHAR_LENGTH)
-        if column.type == "string" then stringColumns[column.name] = true end
+        if column.type == "string" and not column.primary then stringColumns[column.name] = true end
         push(alter .. "ADD COLUMN " .. columnSQL(self, column) .. (column.primary and " PRIMARY KEY" or ""))
         if column.unique and not column.primary and column.type == "string" then
             push(createIndexSQL(self, tableName, { columns = { column.name }, unique = true }, stringColumns))

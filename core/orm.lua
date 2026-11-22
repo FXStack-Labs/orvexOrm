@@ -156,13 +156,23 @@ end
 --- dialect matches the connection string, and caches its info. Call it in a thread
 --- before the first query or migration. Raises a typed error (CONNECT_TIMEOUT,
 --- AUTH_FAILED, CONFIG_INVALID...) when the database is not usable.
+--- Until the switch (plan J9) the server variant (MariaDB 10.4...) is only known after
+--- ORM.ready(), and only by the default adapter when it runs on the bundled driver
+--- (ORM.setAdapter(OrvexAdapter.new(OrvexDriver.new()))): the 1.x AutoDriver may reach
+--- another server (mysql_connection_string), and other adapters call useServer themselves.
 ---@param timeoutMs? integer orvex_boot_wait_ms + 5 s by default
 ---@return table info { version, dialect, flavor, serverVersion, ready, tls }
 function ORM.ready(timeoutMs)
     local info = bridgeDriver:ready(timeoutMs)
-    -- The default adapter of the same dialect learns the engine and version (DDL).
     local dialect = defaultAdapter.dialect
-    if dialect and dialect.name == info.dialect and defaultAdapter.useServer then defaultAdapter:useServer(info) end
+    local onBundledDriver = type(defaultAdapter.driver) == "table" and defaultAdapter.driver.dialectName ~= nil
+    if onBundledDriver and dialect and dialect.name == info.dialect and defaultAdapter.useServer then
+        defaultAdapter:useServer(info)
+    else
+        Logger.info("ORM.ready: the default adapter keeps its dialect without the server variant", {
+            adapterDialect = dialect and dialect.name, serverDialect = info.dialect, bundledDriver = onBundledDriver,
+        })
+    end
     return info
 end
 

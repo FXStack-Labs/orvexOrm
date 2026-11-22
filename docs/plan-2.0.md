@@ -346,6 +346,9 @@ Chemin critique : J0 → J1 → J2 → J3 → J4 → J9 → J10 → J12 → J14.
 - `database/dialect.lua`, `dialects/mysql.lua` (reproduit l'existant) et `dialects/postgres.lua` (tests écrits d'abord) ; `Dialect.validate`.
 - `database/result.lua`, `Adapter:run`, `adapter.dialect` ; `execute`/`scalar` enveloppent `run` via `Result.fromLegacy` (l'AutoDriver actuel continue de servir).
 - ✅ Critères : toutes les suites et `luacheck .` vertes ; diff de capture MySQL vide (sauf le cas `\'`, corrigé et testé).
+- Écart à valider par le mainteneur : `execute`/`scalar` n'enveloppent pas encore `run`. Le faire changerait les formes de retour de l'AutoDriver que le cœur lit (tableau de lignes, réponse d'écriture brute, valeur de `scalar`). Ce point passe en J9, avec la bascule. `tests/test_driver_adapter.lua` épingle les formes actuelles pour vérifier ce recâblage.
+- Reprises de la revue J6 : la cible d'upsert ne passe en `LOWER` que pour une colonne `string` hors clé primaire (`upsert(…, columnTypes, primaryKey)`, `alterTable` avec `ops.primaryKey`) ; les noms d'index et de contrainte générés trop longs (63 octets sur PG, 64 sur MySQL) sont raccourcis avec un hachage, un nom explicite trop long est refusé, `Postgres:quoteId` refuse plus de 63 octets ; les actions de clé étrangère sont validées par le dialecte ; `unsigned` est réservé aux entiers ; `castParam("float")` vaut `DOUBLE PRECISION` ; le renommage différé de MariaDB < 10.5.2 garde jeu de caractères, collation, commentaire, précision de `ON UPDATE` et `INVISIBLE`, et refuse une colonne générée ; le SQL relu par introspection passe par une grammaire (`database/dialects/raw_sql.lua`). Le rejeu des goldens sur les 6 serveurs est dans `driver/tests/conformance/dialect-golden.test.ts`.
+- Tests de conformance instables (constaté sur 10 passes : 3 en échec) : `pg-timeouts` mesurait les durées avec `Date.now()`, or l'horloge murale de WSL2 recule d'environ 0,9 s toutes les 32 s. La première assertion échouait, la connexion restait occupée et les tests suivants tombaient en `INTERNAL_ERROR`. Corrigé avec `performance.now()` et une attente de la connexion libre après chaque test.
 
 ### J7 : dialectes dans le cœur (12–14 j)
 
@@ -357,6 +360,8 @@ Reprises de la revue J5 : `castParam` doit aussi couvrir `SELECT ?` (sans type, 
 
 ### J8 : DDL, migrations, introspection (8–11 j)
 
+- Écarts connus entre `Model.sync` et le dialecte MySQL (`tests/test_dialect_parity.lua`) : `JSON NULL` et `TEXT NULL` côté dialecte, `NULL DEFAULT NULL` côté `Model.sync`. À trancher ici.
+- Variante du serveur : jusqu'en J9, seul l'adaptateur par défaut branché sur le pilote intégré la reçoit, et seulement après `ORM.ready()`. Le lanceur de migrations doit la demander lui-même (lecture paresseuse de `info()` pour un adaptateur `OrvexDriver`), sinon MariaDB 10.4 reçoit `RENAME COLUMN`.
 - `TableBuilder`/`Columns` produisent des `OrvexColumnSpec` ; `generateCreateSQL` → `string[]` ; `Model.sync` exécute chaque élément ; `CHANGE COLUMN` MariaDB < 10.5.2 ; index d'expression `LOWER` sur PG ; suivi des migrations ; `ORM.introspect` normalisé (`information_schema` lié ; clé composite signalée) ; `schema:raw({ mysql = …, postgres = … })`.
 - ✅ Critères : goldens `ddl`, `introspect`, `tracking` ; migration complète `up` puis `down` sur MariaDB 10.4, MySQL 8.4 et PG 14 via le rejeu du corpus (§6.3).
 
@@ -480,7 +485,7 @@ Tableau avant / après :
 7. **SQL brut** : `@name` refusés ; requêtes multiples refusées ; binds typés (ex. `LIMIT ?` avec un flottant refusé) ; sur PG, `?` réécrit en `$n`, `??` pour un `?` littéral, fonctions MySQL non traduites ; entiers > 2^53 convertis en chaîne.
 8. **API** : `Adapter.new(driver)` personnalisé et `allowNonAtomicTransactions` changent ; `ORM.introspect` et le Studio renvoient la forme normalisée ; `orvex_query_timeout` s'applique partout ; tout appel à la base exige un thread.
 9. **Ruptures déjà dans `## [Non publié]`** (préfixe `[OrvexORM]`, `where` vide refusé, dates relues en chaîne…), reprises ici.
-10. **Passer de MySQL à PostgreSQL** : ce que l'ORM couvre, ce que le SQL brut doit adapter, `UNIQUE (LOWER(col))`.
+10. **Passer de MySQL à PostgreSQL** : ce que l'ORM couvre, ce que le SQL brut doit adapter, `UNIQUE (LOWER(col))` ; un `enum` devient `VARCHAR` + `CHECK (col IN (…))` sur PG et respecte la casse, alors que l'`ENUM` de MySQL accepte toute casse ; une clé primaire texte reste sensible à la casse sur PG.
 
 ### 7.3 CHANGELOG
 

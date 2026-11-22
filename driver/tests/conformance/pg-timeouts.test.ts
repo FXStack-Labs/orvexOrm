@@ -2,8 +2,11 @@
 // pg_sleep(5) with a 500 ms limit on PostgreSQL 14 and 17, local and TLS: QUERY_TIMEOUT on
 // time, the query canceled on the server (CancelRequest, through TLS when the connection
 // uses it), the connection usable again; and the server-side statement_timeout.
+// Durations use performance.now(): the wall clock can step back (WSL2 resyncs it by
+// ~0.9 s every ~32 s), which made these tests flaky. After each test the connection is
+// waited idle, so one failure does not cascade into "already running a command".
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import type { PostgresConnection } from "../../src/postgres/connection";
 import { assertPgServersUp, codeOf, openPgDriver, openPgOracle, PG_TARGETS, type PgOracle } from "./pg-support";
 
@@ -28,6 +31,10 @@ describe.each(PG_TARGETS)("$name", ({ server, mode }) => {
     driver = await openPgDriver(server, mode);
   });
 
+  afterEach(async () => {
+    await driver?.idle();
+  });
+
   afterAll(async () => {
     driver?.close();
     await oracle?.end();
@@ -37,14 +44,14 @@ describe.each(PG_TARGETS)("$name", ({ server, mode }) => {
     ["without params", "SELECT pg_sleep(5) AS slept", []],
     ["with params", "SELECT pg_sleep(?) AS slept", [5]],
   ] as const)("%s: canceled on the server, connection reused", async (_name, sql, params) => {
-    const started = Date.now();
+    const started = performance.now();
     const code = await codeOf(driver.query(sql, [...params], { timeoutMs: TIMEOUT_MS }));
-    const elapsed = Date.now() - started;
+    const elapsed = performance.now() - started;
     expect(code).toBe("QUERY_TIMEOUT");
     expect(elapsed).toBeGreaterThanOrEqual(TIMEOUT_MS - 5);
     expect(elapsed).toBeLessThan(TIMEOUT_MS + 400);
     expect(await driver.idle()).toBe(true);
-    expect(Date.now() - started).toBeLessThan(3000);
+    expect(performance.now() - started).toBeLessThan(3000);
     expect(await runningSleeps(oracle, driver.processId)).toBe(0);
     expect((await driver.query("SELECT ?::int AS v", [7])).rows).toEqual([{ v: 7 }]);
   });

@@ -621,8 +621,29 @@ tests/test_dialect.lua	OrvexHelpers.quoteLiteral	"x"	=>	"'x'"
 tests/test_dialect.lua	OrvexHelpers.quoteLiteral	"x'y"	=>	"'x''y'"
 tests/test_dialect.lua	OrvexHelpers.quoteLiteral	"x'y"	=>	"'x''y'"
 tests/test_dialect.lua	OrvexHelpers.quoteLiteral	"{}"	=>	"'{}'"
-tests/test_dialect.lua	OrvexLogger.query	"SELECT COLUMN_NAME AS column_name, COLUMN_TYPE AS column_type, DATA_TYPE AS data_type, IS_NULLABLE AS is_nullable, COLUMN_DEFAULT AS column_default, COLUMN_KEY AS column_key, EXTRA AS extra FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION", {1="users"}	=>	
-tests/test_dialect.lua	OrvexLogger.query	"SELECT COLUMN_NAME AS column_name, COLUMN_TYPE AS column_type, DATA_TYPE AS data_type, IS_NULLABLE AS is_nullable, COLUMN_DEFAULT AS column_default, COLUMN_KEY AS column_key, EXTRA AS extra FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION", {1="users"}	=>	
+tests/test_dialect.lua	OrvexLogger.query	"SELECT COLUMN_NAME AS column_name, COLUMN_TYPE AS column_type, DATA_TYPE AS data_type, IS_NULLABLE AS is_nullable, COLUMN_DEFAULT AS column_default, COLUMN_KEY AS column_key, EXTRA AS extra, CHARACTER_SET_NAME AS character_set_name, COLLATION_NAME AS collation_name, COLUMN_COMMENT AS column_comment, GENERATION_EXPRESSION AS generation_expression FROM information_schema.COLUMNS WHERE TABLE_SCHEMA ...<458 bytes, sum 161555052>, {1="users"}	=>	
+tests/test_dialect.lua	OrvexLogger.query	"SELECT COLUMN_NAME AS column_name, COLUMN_TYPE AS column_type, DATA_TYPE AS data_type, IS_NULLABLE AS is_nullable, COLUMN_DEFAULT AS column_default, COLUMN_KEY AS column_key, EXTRA AS extra, CHARACTER_SET_NAME AS character_set_name, COLLATION_NAME AS collation_name, COLUMN_COMMENT AS column_comment, GENERATION_EXPRESSION AS generation_expression FROM information_schema.COLUMNS WHERE TABLE_SCHEMA ...<458 bytes, sum 161555052>, {1="users"}	=>	
+tests/test_dialect_guards.lua	OrvexHelpers.quoteLiteral	"f(1), DROP COLUMN x"	=>	"'f(1), DROP COLUMN x'"
+tests/test_dialect_guards.lua	OrvexHelpers.quoteLiteral	"it's a token"	=>	"'it''s a token'"
+tests/test_dialect_parity.lua	OrvexHelpers.quoteLiteral	"a"	=>	"'a'"
+tests/test_dialect_parity.lua	OrvexHelpers.quoteLiteral	"a"	=>	"'a'"
+tests/test_dialect_parity.lua	OrvexHelpers.quoteLiteral	"b'c"	=>	"'b''c'"
+tests/test_dialect_parity.lua	OrvexHelpers.quoteLiteral	"b'c"	=>	"'b''c'"
+tests/test_dialect_parity.lua	OrvexHelpers.quoteLiteral	"{}"	=>	"'{}'"
+tests/test_dialect_parity.lua	OrvexMigrationColumns.columnToSQL	"id", "number", true	=>	"`id` INT NOT NULL AUTO_INCREMENT"
+tests/test_dialect_parity.lua	OrvexMigrationColumns.columnToSQL	"v", "auto", false	=>	"`v` TEXT NULL DEFAULT NULL"
+tests/test_dialect_parity.lua	OrvexMigrationColumns.columnToSQL	"v", "boolean", false	=>	"`v` TINYINT(1) NULL DEFAULT NULL"
+tests/test_dialect_parity.lua	OrvexMigrationColumns.columnToSQL	"v", "date", false	=>	"`v` DATE NULL DEFAULT NULL"
+tests/test_dialect_parity.lua	OrvexMigrationColumns.columnToSQL	"v", "datetime", false	=>	"`v` DATETIME NULL DEFAULT NULL"
+tests/test_dialect_parity.lua	OrvexMigrationColumns.columnToSQL	"v", "float", false	=>	"`v` DOUBLE NULL DEFAULT NULL"
+tests/test_dialect_parity.lua	OrvexMigrationColumns.columnToSQL	"v", "json", false	=>	"`v` JSON NULL DEFAULT NULL"
+tests/test_dialect_parity.lua	OrvexMigrationColumns.columnToSQL	"v", "number", false	=>	"`v` INT NULL DEFAULT NULL"
+tests/test_dialect_parity.lua	OrvexMigrationColumns.columnToSQL	"v", "string", false	=>	"`v` VARCHAR(255) NULL DEFAULT NULL"
+tests/test_dialect_parity.lua	OrvexMigrationColumns.columnToSQL	"v", "timestamp", false	=>	"`v` TIMESTAMP NULL DEFAULT NULL"
+tests/test_dialect_parity.lua	OrvexMigrationColumns.columnToSQL	"v", {default="{}",type="json"}, false	=>	"`v` JSON NULL DEFAULT ('{}')"
+tests/test_dialect_parity.lua	OrvexMigrationColumns.columnToSQL	"v", {default=1,nullable=false,type="number"}, false	=>	"`v` INT NOT NULL DEFAULT 1"
+tests/test_dialect_parity.lua	OrvexMigrationColumns.columnToSQL	"v", {length=60,type="string",unique=true}, false	=>	"`v` VARCHAR(60) NULL DEFAULT NULL UNIQUE"
+tests/test_dialect_parity.lua	OrvexMigrationColumns.columnToSQL	"v", {type="number",unsigned=true}, false	=>	"`v` INT UNSIGNED NULL DEFAULT NULL"
 tests/test_driver_adapter.lua	OrvexLogger.query	"UPDATE a SET v = 1", {}	=>	
 tests/test_driver_adapter.lua	OrvexLogger.query	"UPDATE a SET v = 1", {}	=>	
 tests/test_driver_adapter.lua	OrvexLogger.query	"UPDATE b SET v = 2", {}	=>	

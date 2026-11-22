@@ -129,7 +129,12 @@ local function buildFilter(params)
     if not FILTER_OPERATORS[op] then validationError("Unsupported filter operator") end
     local value = params.filter_val or ""
     if #value > MAX_FILTER_VALUE_LENGTH then validationError("Filter value is too long") end
-    return " WHERE " .. column .. " " .. op .. " ?", { op == "LIKE" and ("%" .. value .. "%") or value }
+    -- LIKE is a "contains" search: the text is escaped so % _ and ! match literally.
+    if op == "LIKE" then
+        return " WHERE " .. column .. " LIKE ? ESCAPE '" .. Helpers.LIKE_ESCAPE_CHAR .. "'",
+            { "%" .. Helpers.escapeLike(value) .. "%" }
+    end
+    return " WHERE " .. column .. " " .. op .. " ?", { value }
 end
 
 ---@return integer page

@@ -18,9 +18,11 @@ version mineure avec des changements cassants, fait exception.
   UPDATE`), recherches insensibles à la casse (`ILIKE`, `LOWER()` sur PostgreSQL), casts de
   paramètres, DDL à partir de descriptions de colonnes, introspection par `information_schema`
   avec le nom de table lié, et table de suivi des migrations. Sur PostgreSQL, une colonne texte
-  unique ou indexée reçoit un index sur `LOWER(col)`, et l'upsert la vise par cet index. Sur
-  MariaDB avant 10.5.2, renommer une colonne relit sa définition puis passe par `CHANGE
-  COLUMN`. Chaque adapter porte son dialecte (`adapter.dialect`). Rien ne change encore pour
+  unique ou indexée (hors clé primaire, qui reste sensible à la casse) reçoit un index sur
+  `LOWER(col)`, et l'upsert la vise par cet index. Les noms d'index générés trop longs sont
+  raccourcis avec un hachage plutôt que tronqués en silence par PostgreSQL. Sur
+  MariaDB avant 10.5.2, renommer une colonne relit sa définition complète (collation,
+  commentaire, `ON UPDATE`) puis passe par `CHANGE COLUMN` ; une colonne générée est refusée. Chaque adapter porte son dialecte (`adapter.dialect`). Rien ne change encore pour
   le SQL émis par les modèles, le builder et les migrations : le branchement arrive avec les
   jalons suivants.
 
@@ -279,6 +281,12 @@ version mineure avec des changements cassants, fait exception.
   mot comme `UPDATE` écrit dans une chaîne ou un commentaire ne vide plus tout le cache. Le
   découpage du SQL passe désormais par un lexer qui connaît les règles de MySQL et de
   PostgreSQL (`E'…'`, `"…"`, `$tag$…$tag$`, commentaires imbriqués).
+  Une chaîne qui contient un `\` suivie d'un `;` vide encore tout le cache, car le serveur
+  peut la lire autrement (`NO_BACKSLASH_ESCAPES`). Un commentaire jamais fermé ne bloque plus
+  le serveur : le lexer reste linéaire sur une entrée hostile.
+
+- **Studio : la recherche `LIKE` est littérale.** `%`, `_` et `!` tapés dans le filtre ne
+  servent plus de jokers : la valeur est échappée et la requête porte `ESCAPE '!'`.
 
 - **`lib/import.lua` ne charge plus que les scripts `.lua`** du manifeste d'`orvexorm`. Le manifeste
   liste désormais le bundle du pilote (`dist/orvex-driver.js`), qui tourne dans le runtime Node

@@ -4,7 +4,7 @@
 -- the parsing shared by the introspection readers. Pure functions, no database.
 
 local Helpers = OrvexHelpers or require("utils.helpers")
-local SqlLexer = OrvexSqlLexer or require("utils.sql_lexer")
+local RawSql = OrvexDialectRawSql or require("database.dialects.raw_sql")
 
 local ensure = Helpers.ensure
 local assertId = Helpers.assertSafeIdentifier
@@ -30,8 +30,8 @@ local assertId = Helpers.assertSafeIdentifier
 ---@field column string
 ---@field refTable string
 ---@field refColumn string
----@field onDelete string
----@field onUpdate string
+---@field onDelete? string CASCADE (default), SET NULL, SET DEFAULT, RESTRICT or NO ACTION
+---@field onUpdate? string same actions, CASCADE by default
 
 ---@class OrvexColumnInfo
 ---@field name string
@@ -43,6 +43,12 @@ local assertId = Helpers.assertSafeIdentifier
 ---@field primary boolean
 ---@field autoIncrement boolean
 ---@field onUpdateCurrentTimestamp boolean
+---@field onUpdateExpression? string e.g. "current_timestamp(3)" (MySQL / MariaDB)
+---@field charset? string character set of a text column (MySQL / MariaDB)
+---@field collation? string collation of a text column (MySQL / MariaDB)
+---@field comment? string column comment (MySQL / MariaDB)
+---@field generationExpression? string expression of a generated (VIRTUAL / STORED) column
+---@field invisible? boolean INVISIBLE column (MySQL 8.0.23+, MariaDB 10.3+)
 ---@field enumValues? string[]
 
 ---@class OrvexDialectShared
@@ -57,6 +63,12 @@ local DEFAULT_VARCHAR_LENGTH = 255
 local DIRECTIONS = { ASC = true, DESC = true }
 local EQUALITY_OPERATORS = { ["="] = true, ["!="] = true, ["<>"] = true, IN = true, ["NOT IN"] = true }
 local DEFAULT_EXPRESSIONS = { CURRENT_TIMESTAMP = true }
+local UNSIGNED_TYPES = { integer = true, bigInteger = true }
+local FOREIGN_KEY_ACTIONS = { CASCADE = true, ["SET NULL"] = true, ["SET DEFAULT"] = true, RESTRICT = true, ["NO ACTION"] = true }
+local DEFAULT_FOREIGN_KEY_ACTION = "CASCADE"
+--- Length of the hash suffix of a shortened name: "_" and 8 hex digits.
+local HASH_SUFFIX_LENGTH = 9
+local FNV_OFFSET, FNV_PRIME, UINT32 = 2166136261, 16777619, 0xffffffff
 
 -- ─── Argument checks ──────────────────────────────────────────────
 
@@ -142,6 +154,8 @@ function Shared.normalizeSpec(spec, maxVarchar)
         ensure(math.type(out.length) == "integer" and out.length >= 1 and out.length <= maxVarchar,
             ("column '%s': VARCHAR length must be an integer between 1 and %d"):format(spec.name, maxVarchar))
     end
+    ensure(not out.unsigned or UNSIGNED_TYPES[out.type],
+        ("column '%s': unsigned only applies to integer columns, not %s"):format(spec.name, out.type))
     if out.type == "enum" then
         ensure(type(out.enumValues) == "table" and #out.enumValues > 0,
             ("column '%s': enum requires at least one value"):format(spec.name))
@@ -174,11 +188,80 @@ function Shared.checkIndex(index)
     if index.name ~= nil then assertId(index.name) end
 end
 
+---@param action any
+---@param clause "ON DELETE"|"ON UPDATE"
+---@return string
+local function foreignKeyAction(action, clause)
+    if action == nil then return DEFAULT_FOREIGN_KEY_ACTION end
+    local upper = type(action) == "string" and action:upper() or nil
+    ensure(FOREIGN_KEY_ACTIONS[upper], ("invalid %s action '%s' (CASCADE, SET NULL, SET DEFAULT, RESTRICT or NO ACTION)")
+        :format(clause, tostring(action)))
+    return upper
+end
+
+--- Copy of `fk` with its identifiers checked and its actions upper-cased, checked and
+--- defaulted to CASCADE (like TableBuilder:foreignKey): only that copy reaches the DDL.
 ---@param fk OrvexForeignKeySpec
+---@return OrvexForeignKeySpec
 function Shared.checkForeignKey(fk)
+    ensure(type(fk) == "table", "a foreign key description must be a table")
     assertId(fk.column)
     assertId(fk.refTable)
     assertId(fk.refColumn)
+    return {
+        column = fk.column, refTable = fk.refTable, refColumn = fk.refColumn,
+        onDelete = foreignKeyAction(fk.onDelete, "ON DELETE"), onUpdate = foreignKeyAction(fk.onUpdate, "ON UPDATE"),
+    }
+end
+
+-- ─── Generated names ──────────────────────────────────────────────
+
+--- FNV-1a hash of `text`, 8 hex digits.
+---@param text string
+---@return string
+local function hash(text)
+    local h = FNV_OFFSET
+    for i = 1, #text do h = ((h ~ text:byte(i)) * FNV_PRIME) & UINT32 end
+    return ("%08x"):format(h)
+end
+
+--- A generated index or constraint name that fits `maxLength` bytes: kept when short
+--- enough, otherwise cut and suffixed with a hash of the whole name (deterministic,
+--- and two long names that share their first bytes stay distinct).
+---@param name string
+---@param maxLength integer
+---@return string
+function Shared.fitName(name, maxLength)
+    if #name <= maxLength then return name end
+    return name:sub(1, maxLength - HASH_SUFFIX_LENGTH) .. "_" .. hash(name)
+end
+
+--- A name given by the caller is never shortened: over the limit, it is refused
+--- (PostgreSQL would truncate it silently, MySQL refuses it).
+---@param name string
+---@param maxLength integer
+---@return string
+function Shared.checkNameLength(name, maxLength)
+    ensure(#name <= maxLength, ("identifier '%s' is %d bytes long, the limit is %d"):format(name, #name, maxLength))
+    return name
+end
+
+--- Columns compared through LOWER() on PostgreSQL: declared `string` and not part of
+--- the primary key (ADR 0007: primary keys stay case-sensitive, with `=`).
+---@param columnTypes? table<string, string>
+---@param primaryKey? string|string[]
+---@return table<string, boolean>
+function Shared.loweredColumns(columnTypes, primaryKey)
+    local primary = {}
+    if type(primaryKey) == "string" then primary[primaryKey] = true end
+    if type(primaryKey) == "table" then
+        for _, name in ipairs(primaryKey) do primary[name] = true end
+    end
+    local lowered = {}
+    for name, columnType in pairs(columnTypes or {}) do
+        if columnType == "string" and not primary[name] then lowered[name] = true end
+    end
+    return lowered
 end
 
 ---@param specs OrvexColumnSpec[]
@@ -212,16 +295,13 @@ end
 
 -- ─── Introspection readers ────────────────────────────────────────
 
---- A raw column type only made of words, numbers, parentheses, commas, dots and
---- string literals (ENUM values): anything else is refused before it reaches DDL.
+--- A raw column type read by introspection, checked against the grammar of
+--- database/dialects/raw_sql.lua before it reaches DDL.
 ---@param rawType any
 ---@param rules OrvexLexerRules
 ---@return string
 function Shared.checkRawType(rawType, rules)
-    ensure(type(rawType) == "string" and rawType ~= "", "a column type is required")
-    local code = SqlLexer.codeOnly(rawType, rules)
-    ensure(code:match("^[%w_%s%(%),%.]*$") ~= nil, ("refusing the column type '%s'"):format(rawType))
-    return rawType
+    return RawSql.columnType(rawType, rules)
 end
 
 ---@param value any "YES"/"NO" or a boolean (PostgreSQL)

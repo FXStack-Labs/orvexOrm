@@ -29,7 +29,8 @@ local orvexGlobals = {
     "OrvexCache", "OrvexErrors", "OrvexLogger", "OrvexMySQLDriver",
     "OrvexResult", "OrvexDriverAwait", "OrvexDriver",
     -- database/dialect.lua and database/dialects/*.lua
-    "OrvexDialect", "OrvexDialectShared", "OrvexDialectMySQL", "OrvexDialectMySQLSchema",
+    "OrvexDialect", "OrvexDialectShared", "OrvexDialectRawSql", "OrvexDialectMySQL", "OrvexDialectMySQLSchema",
+    "OrvexDialectMySQLIntrospect",
     "OrvexDialectPostgres", "OrvexDialectPostgresSchema",
     "OrvexAdapter", "OrvexSchema", "OrvexQuery", "OrvexRelations",
     "OrvexBuilder", "OrvexTransaction", "OrvexMigration", "OrvexModelFactory",

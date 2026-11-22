@@ -14,9 +14,14 @@ local LIKE_ESCAPE_CLAUSE = " ESCAPE '" .. Helpers.LIKE_ESCAPE_CHAR .. "'"
 local QUOTED_CACHE_LIMIT = 1024
 
 --- Types a placeholder is cast to when PostgreSQL cannot infer it (`? IS NULL`, `SELECT ?`).
+--- Keys are the model field types (OrvexFieldType: string, number, float, boolean, json,
+--- date, datetime, timestamp; `auto` is not cast) plus the column types of
+--- OrvexColumnSpec. `float` is a model field (DOUBLE in Model.sync), so it is cast to
+--- DOUBLE PRECISION: a REAL cast would round the value to 6 digits before the server
+--- stores it; a REAL column (spec type float) loses nothing more.
 local CAST_TYPES = {
     integer = "INTEGER", number = "INTEGER", bigInteger = "BIGINT", boolean = "BOOLEAN",
-    float = "REAL", double = "DOUBLE PRECISION", string = "TEXT", text = "TEXT", enum = "TEXT",
+    float = "DOUBLE PRECISION", double = "DOUBLE PRECISION", string = "TEXT", text = "TEXT", enum = "TEXT",
     json = "JSONB", date = "DATE", datetime = "TIMESTAMP", timestamp = "TIMESTAMPTZ",
 }
 local INTEGER_TYPES = { integer = true, number = true, bigInteger = true }
@@ -44,7 +49,9 @@ end
 
 local quotedCache, quotedCount = {}, 0
 
---- "a"."b", double quotes doubled, `*` kept. Quoted names are case-sensitive.
+--- "a"."b", double quotes doubled, `*` kept. Quoted names are case-sensitive. A part
+--- longer than 63 bytes is refused: PostgreSQL would truncate it silently, and two
+--- long names could then designate the same object.
 ---@param name string
 ---@return string
 function Postgres:quoteId(name)
@@ -53,6 +60,7 @@ function Postgres:quoteId(name)
     Helpers.ensure(type(name) == "string" and name ~= "", ("Invalid SQL identifier: '%s'"):format(tostring(name)))
     local parts = {}
     for part in (name .. "."):gmatch("(.-)%.") do
+        Shared.checkNameLength(part, self.limits.maxIdentifierLength)
         parts[#parts + 1] = part == "*" and part or ('"' .. part:gsub('"', '""') .. '"')
     end
     if quotedCount >= QUOTED_CACHE_LIMIT then quotedCache, quotedCount = {}, 0 end
@@ -133,16 +141,18 @@ function Postgres:emptyInsertValues()
 end
 
 --- INSERT ... ON CONFLICT (target) DO UPDATE SET c = EXCLUDED.c, or DO NOTHING. A
---- `string` column of the target is inferred through its unique LOWER(col) index
---- (postgres_schema.lua), so the target reads ((LOWER("col"))).
+--- `string` column of the target that is not in the primary key is inferred through
+--- its unique LOWER(col) index (postgres_schema.lua), so the target reads
+--- ((LOWER("col"))); a primary key column keeps its plain index (ADR 0007, 0008).
 ---@param tableName string
 ---@param keys string[]
 ---@param valuesSql string
 ---@param updateKeys string[]
 ---@param conflictKeys string[] required
 ---@param columnTypes? table<string, string> declared types of the columns
+---@param primaryKey? string|string[] primary key column(s): never compared through LOWER
 ---@return string
-function Postgres:upsert(tableName, keys, valuesSql, updateKeys, conflictKeys, columnTypes)
+function Postgres:upsert(tableName, keys, valuesSql, updateKeys, conflictKeys, columnTypes, primaryKey)
     Shared.checkUpsert(tableName, keys)
     Helpers.ensure(type(conflictKeys) == "table" and #conflictKeys > 0,
         ("upsert('%s') on PostgreSQL needs a conflict target: pass { conflict = { \"column\" } }"):format(tableName))
@@ -155,10 +165,11 @@ function Postgres:upsert(tableName, keys, valuesSql, updateKeys, conflictKeys, c
         end
         action = "DO UPDATE SET " .. table.concat(updates, ", ")
     end
+    local lowered = Shared.loweredColumns(columnTypes, primaryKey)
     local target = {}
     for i, key in ipairs(conflictKeys) do
         local column = self:quoteId(key)
-        target[i] = (columnTypes and columnTypes[key] == "string") and ("(LOWER(" .. column .. "))") or column
+        target[i] = lowered[key] and ("(LOWER(" .. column .. "))") or column
     end
     return ("INSERT INTO %s (%s) VALUES %s ON CONFLICT (%s) %s"):format(self:quoteId(tableName),
         Shared.quotedList(self, keys), valuesSql, table.concat(target, ", "), action)
@@ -179,10 +190,11 @@ function Postgres:likeClause(column, negated)
     return column .. " " .. self:likeOperator(negated) .. " ?" .. LIKE_ESCAPE_CLAUSE
 end
 
+--- Studio search: the pattern is escaped with Helpers.escapeLike by the caller.
 ---@param column string quoted column
 ---@return string
 function Postgres:textContains(column)
-    return "CAST(" .. column .. " AS TEXT) ILIKE ?"
+    return "CAST(" .. column .. " AS TEXT) ILIKE ?" .. LIKE_ESCAPE_CLAUSE
 end
 
 --- LOWER(col) = LOWER(?): case-insensitive like the MySQL collations (ADR 0007).

@@ -5,6 +5,7 @@
 
 local Lexer = OrvexSqlLexer or require("utils.sql_lexer")
 
+local string_byte = string.byte
 local string_find = string.find
 local string_match = string.match
 local string_sub = string.sub
@@ -78,14 +79,50 @@ local function formTable(upper, code, forms)
     return nil
 end
 
+local SEMICOLON = 59
+
+--- `text` without its trailing whitespace and semicolons. A backward scan: an anchored
+--- `[%s;]+$` pattern would be tried at every position (quadratic on long blank runs).
+---@param text string
+---@return string
+local function trimTrailing(text)
+    local last = #text
+    while last > 0 do
+        local byte = string_byte(text, last)
+        if byte ~= SEMICOLON and not string_find(string_sub(text, last, last), "^%s") then break end
+        last = last - 1
+    end
+    return string_sub(text, 1, last)
+end
+
+--- Whether `sql` holds a `;` before its trailing ones, and a string or quoted
+--- identifier with a backslash. The lexer follows the default escaping (backslash
+--- escapes in MySQL strings, standard_conforming_strings=on on PostgreSQL); under
+--- NO_BACKSLASH_ESCAPES or ANSI_QUOTES the server may end such a string earlier and
+--- read a second statement the lexer does not see.
+---@param sql string
+---@param spans OrvexLexerSpan[]
+---@return boolean
+local function escapingAmbiguous(sql, spans)
+    if not string_find(trimTrailing(sql), ";", 1, true) then return false end
+    for _, span in ipairs(spans) do
+        local quoted = span.kind == "string" or span.kind == "identifier"
+        if quoted and string_find(string_sub(sql, span.from, span.to), "\\", 1, true) then return true end
+    end
+    return false
+end
+
 --- Tables a statement may modify: an empty list for a read, nil when it cannot
 --- tell (DDL, procedures, joins, several statements): callers then flush everything.
---- Strings and comments are ignored, so a `;` or a keyword inside them changes nothing.
+--- Strings and comments are ignored, so a `;` or a keyword inside them changes nothing,
+--- unless a string holds a backslash (see escapingAmbiguous).
 ---@param sql string
 ---@param rules OrvexLexerRules
 ---@return string[]|nil
 function WrittenTables.writtenTables(sql, rules)
-    local code = Lexer.codeOnly(sql, rules, true):gsub("^%s+", ""):gsub("[%s;]+$", "")
+    local spans = Lexer.spans(sql, rules)
+    if escapingAmbiguous(sql, spans) then return nil end
+    local code = trimTrailing(Lexer.codeOfSpans(sql, spans, true)):gsub("^%s+", "")
     if string_find(code, ";", 1, true) then return nil end
     local upper = string_upper(code)
     local verb = Lexer.sqlVerb(code, rules)

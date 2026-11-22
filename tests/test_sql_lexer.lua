@@ -64,7 +64,12 @@ T.eq(kinds("a /* x /* y */ z */ b", PG), "code:a  comment:/* x /* y */ z */ code
 T.eq(kinds("a /* x /* y */ z */ b", MY), "code:a  comment:/* x /* y */ code: z */ b", "MySQL: block comments do not nest")
 T.eq(kinds("a /*! 'x' */ b", MY), "code:a /*!  string:'x' code: */ b", "MySQL: /*! */ is code")
 T.eq(kinds("a /*M!1 x */ b", MY), "code:a /*M!1 x */ b", "MariaDB: /*M! */ is code")
-T.eq(kinds("a /* open", MY), "code:a /* open", "an unterminated block comment is code")
+T.eq(kinds("a /* open", MY), "code:a  comment:/* open", "an unterminated block comment runs to the end")
+T.eq(kinds("a /* x /* y */ b", PG), "code:a  comment:/* x /* y */ b", "PostgreSQL: an unclosed outer comment runs to the end")
+T.eq(Lexer.spans("a /* open", MY)[2].unterminated, true, "an unterminated comment is flagged")
+T.eq(Lexer.spans("'open", MY)[1].unterminated, true, "an unterminated string is flagged")
+T.eq(Lexer.spans([['a\']], MY)[1].unterminated, true, "MySQL: a string ending on an escaped quote is unterminated")
+T.eq(Lexer.spans("'a' /* b */", MY)[1].unterminated, nil, "a closed string is not flagged")
 T.eq(kinds("'open", MY), "string:'open", "an unterminated string runs to the end")
 T.eq(kinds("", MY), "", "empty input: no span")
 
@@ -132,6 +137,10 @@ local cases = {
     { PG, "INSERT INTO t AS x (a) VALUES (1) ON CONFLICT (a) DO NOTHING", "{t}" },
     { PG, "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE", "nil" },
     { PG, "UPDATE t SET a = $$;$$", "{t}", "a ; inside a dollar quote is not a second statement" },
+    { MY, [[UPDATE a SET x = '\'; DELETE FROM b; -- ']], "nil",
+        "a backslash in a string and a ; : NO_BACKSLASH_ESCAPES could end the string earlier" },
+    { MY, [[UPDATE a SET x = 'C:\\dir']], "{a}", "a backslash without a ; is one statement" },
+    { PG, [[UPDATE a SET x = E'\''; DELETE FROM b]], "nil", "PostgreSQL: a second statement is still seen" },
 }
 for _, case in ipairs(cases) do
     local rules, sql, expected, label = case[1], case[2], case[3], case[4]
@@ -160,6 +169,32 @@ T.eq(Helpers.quoteColumnList([[id, 'it\'s, x' AS label]]), [[`id`, 'it\'s, x' AS
 T.eq(Helpers.sqlVerb("# c\nSELECT 1"), "SELECT", "Helpers.sqlVerb uses the MySQL rules")
 T.eq(Helpers.isReadStatement("WITH a AS (SELECT 1) SELECT 2"), true, "Helpers.isReadStatement uses the lexer")
 T.eq(show(Query.writtenTables("UPDATE `users` SET a = 'x;y'")), "{users}", "Query.writtenTables ignores a ; in a string")
+
+-- ─── Linear time on hostile input ───
+
+T.section("linear time")
+
+--- CPU seconds `fn` takes.
+local function timed(fn)
+    local start = os.clock()
+    fn()
+    return os.clock() - start
+end
+
+local MAX_SECONDS = 1
+for _, rules in ipairs({ MY, PG }) do
+    local opens = "SELECT " .. ("/*"):rep(50000)
+    local nested = "SELECT " .. ("/*"):rep(20000) .. ("*/"):rep(20000) .. " x"
+    local blanks = "UPDATE t SET a = 1" .. (" "):rep(100000) .. "x"
+    local seconds = timed(function()
+        Lexer.spans(opens, rules)
+        WrittenTables.writtenTables(opens, rules)
+        Lexer.sqlVerb(opens, rules)
+        Lexer.spans(nested, rules)
+        WrittenTables.writtenTables(blanks, rules)
+    end)
+    T.check(seconds < MAX_SECONDS, ("%s: unclosed and nested comments, long blank runs in %.2f s"):format(rules.name, seconds))
+end
 
 -- ─── Fuzz (fixed seed) ───
 

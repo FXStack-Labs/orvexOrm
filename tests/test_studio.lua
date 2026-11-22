@@ -536,9 +536,13 @@ print("\n== Studio reads ==")
 sentQueries = {}
 request("/api/tables/users/rows?filter_col=name&filter_op=LIKE&filter_val=bo&sort=money&dir=desc&page=2&perPage=10", "GET", AUTH)
 local select = sentQueries[1]
-check(select.sql == "SELECT * FROM `users` WHERE `name` LIKE ? ORDER BY `money` DESC LIMIT ? OFFSET ?",
+check(select.sql == "SELECT * FROM `users` WHERE `name` LIKE ? ESCAPE '!' ORDER BY `money` DESC LIMIT ? OFFSET ?",
     "filter, sort and pagination build one parameterised SELECT")
 check(select.params[1] == "%bo%" and select.params[2] == 10 and select.params[3] == 10, "LIKE is wrapped in % and the page becomes an offset")
+
+sentQueries = {}
+request("/api/tables/users/rows?filter_col=name&filter_op=LIKE&filter_val=50%25_off!", "GET", AUTH)
+check(sentQueries[1].params[1] == "%50!%!_off!!%", "the LIKE search escapes % _ and ! : the text matches literally")
 
 sentQueries = {}
 check(request("/api/tables/users/rows?filter_col=name&filter_op=;DROP", "GET", AUTH).status == 422,

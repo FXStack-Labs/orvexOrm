@@ -287,6 +287,10 @@ T.eq(bridgeAdapter.dialect.serverVersion, "11.4.4-MariaDB", "and the server vers
 convars.orvex_connection_string = "postgres://u:p@db/game"
 T.eq(Adapter.new(Driver.new()).dialect.name, "postgres", "a postgres:// connection string gives the postgres dialect")
 convars.orvex_connection_string = nil
+local autoAdapter = Adapter.new({ execute = function() return {} end, scalar = function() return 1 end })
+ORM.setAdapter(autoAdapter)
+ORM.ready(10000)
+T.eq(autoAdapter.dialect.flavor, nil, "an AutoDriver adapter (another connection) does not take the bundled driver's server")
 
 reset()
 Mock.pingResult = DriverMock.failure("AUTH_FAILED", "access denied for the configured user")

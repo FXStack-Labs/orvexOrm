@@ -1,7 +1,7 @@
 -- tests/test_dialect.lua
 -- database/dialect.lua and database/dialects/*.lua: golden SQL per dialect
 -- (tests/golden/dialect.json), registry, Dialect.validate, server variants, DDL,
--- introspection, tracking, parameters and insert ids.
+-- tracking, parameters and insert ids. Introspection readers: tests/test_dialect_guards.lua.
 -- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_dialect.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
@@ -91,6 +91,14 @@ local CASES = {
     ["upsert.lowerConflict"] = function(d)
         return d:upsert("users", { "email", "score" }, "(?, ?)", { "score" }, { "email" }, { email = "string" })
     end,
+    ["upsert.primaryKey"] = function(d)
+        return d:upsert("players", { "identifier", "money" }, "(?, ?)", { "money" }, { "identifier" },
+            { identifier = "string", money = "number" }, "identifier")
+    end,
+    ["upsert.compositeUnique"] = function(d)
+        return d:upsert("orders", { "email", "kind", "n" }, "(?, ?, ?)", { "n" }, { "email", "kind" },
+            { id = "number", email = "string", kind = "enum" }, "id")
+    end,
     ["likeClause"] = function(d) return d:likeClause(d:quoteId("name")) end,
     ["likeClause.negated"] = function(d) return d:likeClause(d:quoteId("name"), true) end,
     ["textContains"] = function(d) return d:textContains(d:quoteId("name")) end,
@@ -105,12 +113,41 @@ local CASES = {
     ["castParam.json"] = function(d) return d:castParam("json") end,
     ["castParam.datetime"] = function(d) return d:castParam("datetime") end,
     ["castParam.unknown"] = function(d) return d:castParam("auto") end,
+    ["castParam.float"] = function(d) return d:castParam("float") end,
+    ["castParam.number"] = function(d) return d:castParam("number") end,
+    ["castParam.boolean"] = function(d) return d:castParam("boolean") end,
+    ["castParam.date"] = function(d) return d:castParam("date") end,
+    ["castParam.timestamp"] = function(d) return d:castParam("timestamp") end,
     ["createTable"] = function(d) return d:createTable("orders", ORDERS, ORDER_INDEXES, ORDER_FOREIGN_KEYS) end,
     ["createTable.primaryString"] = function(d)
         return d:createTable("players", {
             { name = "identifier", type = "string", length = 60, primary = true },
             { name = "money", type = "integer" },
         })
+    end,
+    ["createTable.primaryStringIndexed"] = function(d)
+        return d:createTable("players", {
+            { name = "identifier", type = "string", length = 60, primary = true },
+            { name = "name", type = "string", length = 60 },
+            { name = "money", type = "integer" },
+        }, { { columns = { "identifier", "money" }, unique = true }, { columns = { "name" } } })
+    end,
+    ["createTable.longName"] = function(d)
+        return d:createTable(("a"):rep(40), {
+            { name = "id", type = "increments" },
+            { name = "email_address_primary", type = "string", unique = true },
+            { name = "x", type = "integer" },
+        }, { { columns = { "email_address_primary", "x" }, unique = true } },
+            { { column = "x", refTable = "things", refColumn = "id" } })
+    end,
+    ["changeColumn.fullDefinition"] = function(d)
+        return d:changeColumn("tokens", "token", "license", { rawType = "varchar(60)", nullable = false, charset = "utf8mb4",
+            collation = "utf8mb4_bin", comment = "it's a token", autoIncrement = false })
+    end,
+    ["changeColumn.onUpdate"] = function(d)
+        return d:changeColumn("tokens", "seen", "seen_at", { rawType = "timestamp(3)", nullable = false,
+            default = "current_timestamp(3)", defaultIsExpression = true, onUpdateCurrentTimestamp = true,
+            onUpdateExpression = "current_timestamp(3)", autoIncrement = false })
     end,
     ["alterTable"] = function(d) return d:alterTable("users", ALTER_USERS) end,
     ["dropTable"] = function(d) return d:dropTable("t") end,
@@ -246,70 +283,6 @@ T.eq(MySQL:changeColumn("t", "a", "b", info({ rawType = "int(10) unsigned", null
     "ALTER TABLE `t` CHANGE COLUMN `a` `b` int(10) unsigned NOT NULL AUTO_INCREMENT", "AUTO_INCREMENT is kept")
 T.raises(function() MySQL:changeColumn("t", "a", "b", info({ rawType = "int; DROP TABLE x" })) end,
     "a raw type that is not a column type is refused", "column type")
-
--- ─── Introspection ───
-
-T.section("introspection")
-
-local function byName(columns)
-    local out = {}
-    for _, column in ipairs(columns) do out[column.name] = column end
-    return out
-end
-
-local _, myParams, readMy = MySQL:columnsQuery("users")
-T.eq(myParams[1], "users", "mysql: the table name is a bound parameter")
-local my = byName(readMy({
-    { column_name = "id", column_type = "int(10) unsigned", data_type = "int", is_nullable = "NO", column_key = "PRI", extra = "auto_increment" },
-    { column_name = "vip", column_type = "tinyint(1)", data_type = "tinyint", is_nullable = "YES", column_default = "0", column_key = "", extra = "" },
-    { column_name = "kind", column_type = "enum('a','b''c')", data_type = "enum", is_nullable = "YES", column_key = "", extra = "" },
-    { column_name = "made", column_type = "timestamp", data_type = "timestamp", is_nullable = "NO",
-      column_default = "CURRENT_TIMESTAMP", column_key = "", extra = "DEFAULT_GENERATED on update CURRENT_TIMESTAMP" },
-    { column_name = "steam", column_type = "bigint(20)", data_type = "bigint", is_nullable = "YES", column_default = "NULL", column_key = "MUL", extra = "" },
-    { column_name = "label", column_type = "varchar(40)", data_type = "varchar", is_nullable = "YES", column_default = "'it''s'", column_key = "", extra = "" },
-}))
-T.eq(my.id.type, "integer", "int -> integer")
-T.eq(my.id.primary and my.id.autoIncrement and not my.id.nullable, true, "primary, auto increment, not null")
-T.eq(my.vip.type, "boolean", "tinyint(1) -> boolean")
-T.eq(my.vip.default, "0", "a literal default is kept as text")
-T.eq(my.vip.defaultIsExpression, false, "0 is not an expression")
-T.eq(table.concat(my.kind.enumValues, "|"), "a|b'c", "ENUM values read by the lexer")
-T.eq(my.made.type, "timestamp", "timestamp")
-T.eq(my.made.defaultIsExpression, true, "MySQL 8 DEFAULT_GENERATED marks an expression")
-T.eq(my.made.onUpdateCurrentTimestamp, true, "ON UPDATE CURRENT_TIMESTAMP is read from EXTRA")
-T.eq(my.steam.type, "bigInteger", "bigint -> bigInteger")
-T.eq(my.steam.default, nil, "MariaDB's 'NULL' default is no default")
-T.eq(my.label.default, "it's", "MariaDB's quoted literal default is unquoted")
-T.eq(my.label.rawType, "varchar(40)", "rawType is COLUMN_TYPE")
-
-local _, pgParams, readPg = PG:columnsQuery("users")
-T.eq(pgParams[1], "users", "postgres: the table name is a bound parameter")
-local pg = byName(readPg({
-    { column_name = "id", data_type = "integer", is_nullable = "NO", is_identity = "YES", is_primary = true },
-    { column_name = "legacy_id", data_type = "bigint", is_nullable = "NO", column_default = "nextval('t_legacy_id_seq'::regclass)", is_identity = "NO", is_primary = false },
-    { column_name = "email", data_type = "character varying", character_maximum_length = 255, is_nullable = "YES",
-      column_default = "'none'::character varying", is_identity = "NO", is_primary = false },
-    { column_name = "vip", data_type = "boolean", is_nullable = "YES", column_default = "false", is_identity = "NO", is_primary = false },
-    { column_name = "made", data_type = "timestamp with time zone", is_nullable = "YES", column_default = "CURRENT_TIMESTAMP", is_identity = "NO", is_primary = false },
-    { column_name = "seen", data_type = "timestamp without time zone", is_nullable = "YES", is_identity = "NO", is_primary = false },
-    { column_name = "data", data_type = "jsonb", is_nullable = "YES", is_identity = "NO", is_primary = false },
-}))
-T.eq(pg.id.primary and pg.id.autoIncrement, true, "identity primary key")
-T.eq(pg.legacy_id.autoIncrement, true, "a nextval() default is an auto increment")
-T.eq(pg.legacy_id.default, nil, "the sequence default is not reported as a default")
-T.eq(pg.email.type, "string", "character varying -> string")
-T.eq(pg.email.rawType, "character varying(255)", "rawType carries the length")
-T.eq(pg.email.default, "none", "a cast literal default is unquoted")
-T.eq(pg.vip.type, "boolean", "boolean")
-T.eq(pg.vip.defaultIsExpression, true, "false is kept as SQL text")
-T.eq(pg.made.type, "timestamp", "timestamptz -> timestamp")
-T.eq(pg.seen.type, "datetime", "timestamp without time zone -> datetime")
-T.eq(pg.data.type, "json", "jsonb -> json")
-
-local _, _, readTables = PG:listTablesQuery()
-T.eq(table.concat(readTables({ { table_name = "a" }, { table_name = "b" } }), ","), "a,b", "listTables reads the names")
-local _, existsParams = MySQL:columnExistsQuery("users", "email")
-T.eq(table.concat(existsParams, ","), "users,email", "columnExists binds the table and the column")
 
 -- ─── Parameters, insert ids, guards ───
 

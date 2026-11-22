@@ -129,8 +129,9 @@ end
 ---@param updateKeys string[] columns updated on conflict
 ---@param conflictKeys? string[] conflict target (only its first column is used, as the no-op)
 ---@param columnTypes? table<string, string> declared column types (used by PostgreSQL only)
+---@param primaryKey? string|string[] primary key column(s) (used by PostgreSQL only)
 ---@return string
-function MySQL:upsert(tableName, keys, valuesSql, updateKeys, conflictKeys, columnTypes)
+function MySQL:upsert(tableName, keys, valuesSql, updateKeys, conflictKeys, columnTypes, primaryKey)
     Shared.checkUpsert(tableName, keys)
     local updates = {}
     for i, key in ipairs(updateKeys or {}) do
@@ -161,11 +162,12 @@ function MySQL:likeClause(column, negated)
     return column .. " " .. self:likeOperator(negated) .. " ?" .. LIKE_ESCAPE_CLAUSE
 end
 
---- Studio search: the default collations already ignore case.
+--- Studio search: the default collations already ignore case; the pattern is escaped
+--- with Helpers.escapeLike by the caller.
 ---@param column string quoted column
 ---@return string
 function MySQL:textContains(column)
-    return column .. " LIKE ?"
+    return column .. " LIKE ?" .. LIKE_ESCAPE_CLAUSE
 end
 
 --- Equality on a text column: the default collations already ignore case.

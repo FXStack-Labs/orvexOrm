@@ -271,10 +271,10 @@ describe("boot wait", () => {
   test("past the boot wait, a database that never comes fails with its connection error", async () => {
     // Some loopback ports drop SYNs (WSL forwarding), others refuse: both end the wait in time.
     const driver = startDriver("mysql://nobody:pw@127.0.0.1:33191/none", { orvex_boot_wait_ms: "1500" });
-    const startedAt = Date.now();
+    const startedAt = performance.now();
     const error = await errorOf(driver.query("res", "SELECT 1", [], 0, undefined));
     expect(["CONNECT_FAILED", "CONNECT_TIMEOUT"]).toContain(error.code);
-    expect(Date.now() - startedAt).toBeLessThan(3000);
+    expect(performance.now() - startedAt).toBeLessThan(3000);
   }, 10_000);
 });
 

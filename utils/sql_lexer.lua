@@ -31,6 +31,7 @@ local table_concat = table.concat
 ---@field kind "code"|"string"|"identifier"|"comment"
 ---@field from integer
 ---@field to integer
+---@field unterminated? true the string, identifier or block comment never closes
 
 ---@class OrvexSqlLexer
 local Lexer = {}
@@ -59,13 +60,14 @@ local BACKSLASH = 92
 
 -- ─── Scanner ──────────────────────────────────────────────────────
 
---- Position of the closing quote of a quoted run opened at `start` (the last
---- character when it is never closed). A doubled quote stays inside.
+--- Position of the closing quote of a quoted run opened at `start`, and whether it
+--- is closed (the last character, `false`, when it never is). A doubled quote stays inside.
 ---@param sql string
 ---@param start integer position of the opening quote
 ---@param quote string
 ---@param backslash boolean
----@return integer
+---@return integer finish
+---@return boolean closed
 local function quotedEnd(sql, start, quote, backslash)
     local i, n = start + 1, #sql
     while i <= n do
@@ -73,13 +75,13 @@ local function quotedEnd(sql, start, quote, backslash)
         if backslash and byte == BACKSLASH then
             i = i + 2
         elseif string_sub(sql, i, i) == quote then
-            if string_sub(sql, i + 1, i + 1) ~= quote then return i end
+            if string_sub(sql, i + 1, i + 1) ~= quote then return i, true end
             i = i + 2
         else
             i = i + 1
         end
     end
-    return n
+    return n, false
 end
 
 ---@param sql string
@@ -89,31 +91,37 @@ local function followsWordChar(sql, pos)
     return pos > 1 and string_find(string_sub(sql, pos - 1, pos - 1), "^[%w_$]") ~= nil
 end
 
---- End of a block comment opened at `start`, or nil when it is never closed.
+--- End of a block comment opened at `start`, and whether it is closed. A comment
+--- that never closes runs to the end of the input (the server rejects the statement
+--- anyway): one forward pass, so hostile input such as ("/*"):rep(n) stays linear.
 ---@param sql string
 ---@param start integer
 ---@param nested boolean
----@return integer|nil
+---@return integer finish
+---@return boolean closed
 local function blockCommentEnd(sql, start, nested)
     local depth, i = 1, start + 2
+    local open, close = nil, nil
     while true do
-        local open = nested and string_find(sql, "/*", i, true) or nil
-        local close = string_find(sql, "*/", i, true)
-        if not close then return nil end
-        if open and open < close then
+        if close == nil or close < i then close = string_find(sql, "*/", i, true) end
+        if not close then return #sql, false end
+        if nested and (open == nil or open < i) then open = string_find(sql, "/*", i, true) or math.huge end
+        if nested and open < close then
             depth, i = depth + 1, open + 2
         else
             depth, i = depth - 1, close + 2
-            if depth == 0 then return close + 1 end
+            if depth == 0 then return close + 1, true end
         end
     end
 end
 
---- End of the comment starting at `pos`, or nil when no comment starts there.
+--- End of the comment starting at `pos` and whether it is closed, or nil when no
+--- comment starts there.
 ---@param sql string
 ---@param pos integer
 ---@param rules OrvexLexerRules
----@return integer|nil
+---@return integer|nil finish
+---@return boolean|nil closed
 local function commentAt(sql, pos, rules)
     local two = string_sub(sql, pos, pos + 1)
     if two == "/*" then
@@ -123,17 +131,18 @@ local function commentAt(sql, pos, rules)
     local isDash = two == "--" and (not rules.dashCommentNeedsSpace or string_find(sql, "^%-%-%s", pos))
     if isDash or (rules.hashComments and string_sub(two, 1, 1) == "#") then
         -- MySQL ends a line comment at \n only; PostgreSQL at \r or \n.
-        return string_find(sql, rules.hashComments and "\n" or "[\r\n]", pos) or #sql
+        return string_find(sql, rules.hashComments and "\n" or "[\r\n]", pos) or #sql, true
     end
     return nil
 end
 
---- Kind and end of the quoted run (string or identifier) starting at `pos`, if any.
+--- Kind, end and closure of the quoted run (string or identifier) starting at `pos`, if any.
 ---@param sql string
 ---@param pos integer
 ---@param rules OrvexLexerRules
 ---@return string|nil kind
 ---@return integer|nil finish
+---@return boolean|nil closed
 local function quotedAt(sql, pos, rules)
     local c = string_sub(sql, pos, pos)
     if rules.stringQuotes[c] then return "string", quotedEnd(sql, pos, c, rules.backslashEscapes) end
@@ -146,27 +155,29 @@ local function quotedAt(sql, pos, rules)
         local tag = string_match(sql, "^%$[%a_][%w_]*%$", pos) or string_match(sql, "^%$%$", pos)
         if tag then
             local _, close = string_find(sql, tag, pos + #tag, true)
-            return "string", close or #sql
+            return "string", close or #sql, close ~= nil
         end
     end
-    return nil, nil
+    return nil, nil, nil
 end
 
---- Splits `sql` into contiguous spans of code, strings, quoted identifiers and comments.
+--- Splits `sql` into contiguous spans of code, strings, quoted identifiers and
+--- comments. A string, identifier or block comment that never closes runs to the
+--- end of the input and carries `unterminated = true`.
 ---@param sql string
 ---@param rules OrvexLexerRules
 ---@return OrvexLexerSpan[]
 function Lexer.spans(sql, rules)
     local spans, n, codeStart, i = {}, #sql, 1, 1
     while i <= n do
-        local kind, finish = quotedAt(sql, i, rules)
+        local kind, finish, closed = quotedAt(sql, i, rules)
         if not kind then
-            finish = commentAt(sql, i, rules)
+            finish, closed = commentAt(sql, i, rules)
             kind = finish and "comment"
         end
         if kind then
             if i > codeStart then spans[#spans + 1] = { kind = "code", from = codeStart, to = i - 1 } end
-            spans[#spans + 1] = { kind = kind, from = i, to = finish }
+            spans[#spans + 1] = { kind = kind, from = i, to = finish, unterminated = (not closed) or nil }
             i, codeStart = finish + 1, finish + 1
         else
             i = i + 1
@@ -183,8 +194,17 @@ end
 ---@param keepIdentifiers? boolean
 ---@return string
 function Lexer.codeOnly(sql, rules, keepIdentifiers)
+    return Lexer.codeOfSpans(sql, Lexer.spans(sql, rules), keepIdentifiers)
+end
+
+--- Lexer.codeOnly on spans already computed.
+---@param sql string
+---@param spans OrvexLexerSpan[]
+---@param keepIdentifiers? boolean
+---@return string
+function Lexer.codeOfSpans(sql, spans, keepIdentifiers)
     local parts = {}
-    for _, span in ipairs(Lexer.spans(sql, rules)) do
+    for _, span in ipairs(spans) do
         local keep = span.kind == "code" or (keepIdentifiers and span.kind == "identifier")
         parts[#parts + 1] = keep and string_sub(sql, span.from, span.to) or string_rep(" ", span.to - span.from + 1)
     end
