@@ -202,6 +202,47 @@ Mock.results[4] = 4
 T.eq(driver:scalar("DELETE FROM t WHERE a = ?", { 1 }), 4, "scalar of a DELETE returns the rows found")
 Mock.results[5] = { { n = 1 } }
 T.eq(driver:scalar("SELECT COUNT(*) AS n FROM t", {})[1].n, 1, "scalar of a read returns the rows")
+T.eq(Mock.log[1].opts and Mock.log[1].opts.columns, true, "execute asks for the column names (a result set has some)")
+T.eq(Mock.log[3].opts and Mock.log[3].opts.columns, true, "and so does scalar")
+
+T.section("execute / scalar on PostgreSQL: RETURNING rows (J9 review)")
+
+--- What the PostgreSQL driver answers: columns is [] for a statement without a result set.
+local function pgAnswer(rows, columns, affectedRows)
+    return DriverMock.ok({ rows = rows, columns = columns, affectedRows = affectedRows, warnings = 0 })
+end
+
+reset()
+convars.orvex_connection_string = "postgres://u:p@db/game"
+local pg = Driver.new()
+Mock.results[1] = pgAnswer({ { id = 12 } }, { "id" }, 1)
+local returned = pg:execute("INSERT INTO t (a) VALUES (?) RETURNING id", { 1 })
+T.eq(returned[1] and returned[1].id, 12, "execute of an INSERT ... RETURNING returns its rows")
+Mock.results[2] = pgAnswer({}, { "id" }, 0)
+local noneReturned = pg:execute("INSERT INTO t (a) VALUES (?) ON CONFLICT DO NOTHING RETURNING id", { 1 })
+T.eq(noneReturned.affectedRows, nil, "an empty RETURNING result set is still rows, not a write result")
+T.eq(#noneReturned, 0, "with no row")
+Mock.results[3] = pgAnswer({}, {}, 3)
+T.eq(pg:execute("UPDATE t SET a = 1", {}).affectedRows, 3, "a write without RETURNING keeps { affectedRows }")
+Mock.results[4] = pgAnswer({ { name = "x", id = 13 } }, { "id", "name" }, 1)
+T.eq(pg:scalar("INSERT INTO t (a) VALUES (?) RETURNING id, name", { 1 }), 13,
+    "scalar of an INSERT ... RETURNING returns the first column of the first row")
+Mock.results[5] = pgAnswer({}, {}, 1)
+T.eq(pg:scalar("INSERT INTO t (a) VALUES (?)", { 1 }), nil, "without RETURNING, PostgreSQL has no insert id")
+Mock.results[6] = pgAnswer({ { id = 2 } }, { "id" }, 1)
+T.eq(pg:scalar("UPDATE t SET a = 1 RETURNING id", {})[1].id, 2, "scalar of another statement with RETURNING returns its rows")
+Mock.results[7] = pgAnswer({}, {}, 4)
+T.eq(pg:scalar("DELETE FROM t", {}), 4, "scalar of a write without RETURNING returns the rows found")
+
+reset()
+convars.orvex_connection_string = "postgres://u:p@db/game"
+local noColumns = DriverMock.ok({ rows = {}, affectedRows = 0, warnings = 0 })
+Mock.results[1] = noColumns
+T.eq(pg:execute("--note\nSELECT 1", {}).affectedRows, nil,
+    "without column names, the PostgreSQL lexer reads the verb (--note is a comment there)")
+convars.orvex_connection_string = "mysql://u:p@db/game"
+Mock.results[2] = noColumns
+T.eq(pg:execute("# note\nSELECT 1", {}).affectedRows, nil, "and the MySQL one on mysql:// (# is a comment there)")
 
 T.section("transaction (batch export)")
 

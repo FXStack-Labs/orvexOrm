@@ -28,6 +28,7 @@ local SHORT_CALL_MS = 10000
 local WATCHDOG_MARGIN_MS = 5000
 local QUERY_EXCERPT_LENGTH = 80
 local READY_POLL_MS = 250
+local WITH_COLUMNS = { columns = true } -- execute/scalar: the column names tell a result set
 
 local THREAD_REQUIRED = "database calls yield and must run inside Citizen.CreateThread, "
     .. "an event handler or another thread"
@@ -276,18 +277,32 @@ function Driver:run(sql, params, opts)
     return Result.fromWire(self:_call("query", args, deadline, sql))
 end
 
---- Adapter contract kept from 1.x: rows of a read, or the write result ({ affectedRows, insertId, changedRows }).
+--- Whether a statement answered rows (a read, a RETURNING): the column names tell (PostgreSQL
+--- answers [] without a result set, MySQL none for an OK packet), else the dialect's lexer.
+function Driver:_answeredRows(result, sql)
+    if #result.rows > 0 then return true end
+    if type(result.columns) == "table" then return #result.columns > 0 end
+    return Dialect.get(self:dialectName()):isReadStatement(sql)
+end
+
+--- Adapter contract kept from 1.x: the rows of a statement that answers some, else the
+--- write result ({ affectedRows, insertId, changedRows }).
 function Driver:execute(sql, params)
-    local result = self:run(sql, params)
-    if Helpers.isReadStatement(sql) then return result.rows end
+    local result = self:run(sql, params, WITH_COLUMNS)
+    if self:_answeredRows(result, sql) then return result.rows end
     return { affectedRows = result.affectedRows, insertId = result.insertId, changedRows = result.changedRows }
 end
 
---- Adapter contract kept from 1.x: insertId of an INSERT, rows of a read, rows found otherwise.
+--- Adapter contract kept from 1.x: the id of an INSERT (insertId, else the first column of
+--- its RETURNING row), the rows of a statement that answers some, else the rows found.
 function Driver:scalar(sql, params)
-    local result = self:run(sql, params)
-    if Helpers.sqlVerb(sql) == "INSERT" then return result.insertId end
-    if Helpers.isReadStatement(sql) then return result.rows end
+    local result = self:run(sql, params, WITH_COLUMNS)
+    local first = result.rows[1]
+    if Dialect.get(self:dialectName()):sqlVerb(sql) == "INSERT" then
+        if result.insertId ~= nil or first == nil then return result.insertId end
+        return first[result.columns and result.columns[1] or next(first)]
+    end
+    if self:_answeredRows(result, sql) then return result.rows end
     return result.affectedRows
 end
 

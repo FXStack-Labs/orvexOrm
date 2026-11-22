@@ -40,10 +40,25 @@ function DriverMock.failure(code, message, extra)
     return { ok = false, error = error }
 end
 
+--- Column names of a result set, as the driver lists them when opts.columns is set (the
+--- keys of the first row, sorted: a Lua row has no column order). Unknown (nil) without
+--- a row: the driver then falls back on the statement verb.
 ---@param rows table[]
+---@return string[]|nil
+local function columnNames(rows)
+    if rows[1] == nil then return nil end
+    local names = {}
+    for name in pairs(rows[1]) do names[#names + 1] = name end
+    table.sort(names)
+    return names
+end
+
+---@param rows table[]
+---@param opts? table query options
 ---@return table
-local function rowsResult(rows)
-    return { rows = rows, affectedRows = 0, changedRows = 0, warnings = 0, durationMs = 0, waitMs = 0 }
+local function rowsResult(rows, opts)
+    local columns = opts and opts.columns and columnNames(rows) or nil
+    return { rows = rows, columns = columns, affectedRows = 0, changedRows = 0, warnings = 0, durationMs = 0, waitMs = 0 }
 end
 
 ---@param count integer
@@ -67,17 +82,18 @@ end
 --- Turns a queued result into the envelope the export answers.
 ---@param result any
 ---@param sql string
+---@param opts? table query options
 ---@return table
-local function toEnvelope(result, sql)
+local function toEnvelope(result, sql, opts)
     if type(result) == "table" and result.ok ~= nil then return result end
     if type(result) == "table" and isWriteResult(result) then
         local written = writeResult(result.affectedRows or 0, sql)
         written.insertId, written.changedRows = result.insertId, result.changedRows or written.changedRows
         return DriverMock.ok(written)
     end
-    if type(result) == "table" then return DriverMock.ok(rowsResult(result)) end
+    if type(result) == "table" then return DriverMock.ok(rowsResult(result, opts)) end
     if type(result) == "number" then return DriverMock.ok(writeResult(result, sql)) end
-    if sql:match("^%s*[Ss][Ee][Ll][Ee][Cc][Tt]") then return DriverMock.ok(rowsResult({})) end
+    if sql:match("^%s*[Ss][Ee][Ll][Ee][Cc][Tt]") then return DriverMock.ok(rowsResult({}, opts)) end
     return DriverMock.ok(writeResult(1, sql))
 end
 
@@ -106,7 +122,7 @@ function DriverMock.exports(state)
         state.log[#state.log + 1] = { sql = sql, params = params, n = n, opts = opts }
         local result = state.results[#state.log]
         if type(result) == "function" then result = result(sql, params) end
-        return toEnvelope(result, sql)
+        return toEnvelope(result, sql, opts)
     end
     function driver.batch(_, queries, opts)
         enter(state, "batch", queries, opts)

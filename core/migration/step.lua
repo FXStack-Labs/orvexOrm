@@ -8,7 +8,6 @@
 --     statement of the step goes in one batch: a failure applies none of them. MySQL
 --     and MariaDB commit each DDL statement implicitly, so they run one by one.
 
-local Logger   = OrvexLogger or require("utils.logger")
 local Dialect  = OrvexDialect or require("database.dialect")
 local Schema   = OrvexMigrationSchema or require("core.migration.schema_builder")
 local Tracking = OrvexMigrationTracking or require("core.migration.tracking")
@@ -53,7 +52,6 @@ end
 local function columnReader(adapter, dialect)
     return function(tableName)
         local sql, params, read = dialect:columnsQuery(tableName)
-        Logger.query(sql, params)
         return read(adapter:execute(sql, params) or {})
     end
 end
@@ -94,7 +92,6 @@ end
 local function runBatch(adapter, statements)
     local queries = {}
     for i, sql in ipairs(statements) do
-        Logger.query(sql, {})
         queries[i] = { query = sql, values = {} }
     end
     local success, _, cause = adapter:transaction(queries)
@@ -106,7 +103,6 @@ end
 ---@param adapter OrvexAdapter
 ---@param sql string
 local function runOne(adapter, sql)
-    Logger.query(sql, {})
     local method = hasFullResult(adapter) and adapter.run or adapter.scalar
     if method(adapter, sql, {}) == nil then
         error(("statement failed (driver returned no result): %s"):format(sql), 0)

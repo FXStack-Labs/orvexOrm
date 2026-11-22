@@ -209,8 +209,13 @@
 --- statement past it raises an OrvexDbError QUERY_TIMEOUT whose message is
 --- `query timed out after N ms: <first 80 characters>`. `adapter:run` needs the
 --- driver's `run`; model writes and migrations use it when the driver has one.
+--- A custom driver whose statement may still have been applied when it fails (timeout,
+--- unknown commit) must raise `OrvexDriver.newError("QUERY_TIMEOUT" | "COMMIT_UNKNOWN",
+--- message)`: migrations keep their reservation only for these codes (and the bundled
+--- driver's DRIVER_UNRESPONSIVE); any other error, a plain string included, counts as a
+--- failure that wrote nothing.
 ---@class OrvexDriver
----@field execute fun(self: OrvexDriver, query: string, params: any[]): table[] rows of a SELECT
----@field scalar fun(self: OrvexDriver, query: string, params: any[]): any insert id for INSERT, affected rows (number or { affectedRows = n }) for UPDATE / DELETE
+---@field execute fun(self: OrvexDriver, query: string, params: any[]): table[] rows of a statement that returns some (SELECT, RETURNING), else { affectedRows, insertId, changedRows }
+---@field scalar fun(self: OrvexDriver, query: string, params: any[]): any insert id for INSERT (on PostgreSQL the first column of its RETURNING row, nil without), rows of a statement that returns some, else the affected rows
 ---@field run? fun(self: OrvexDriver, query: string, params: any[], opts?: OrvexRunOptions): OrvexResult full result; required by adapter:run, used by model writes and migrations when present
 ---@field transaction? fun(self: OrvexDriver, queries: OrvexTransactionQuery[]): boolean atomic; without it the adapter refuses transactions unless created with `{ allowNonAtomicTransactions = true }` (then one by one, NOT atomic)

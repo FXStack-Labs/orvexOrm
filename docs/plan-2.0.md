@@ -103,7 +103,7 @@ driver/                          # TypeScript, outillé avec Bun uniquement
 dist/orvex-driver.js             # commité (ADR 0005), linguist-generated
 
 database/driver.lua              # OrvexDriver : pont Lua → exports, remplace database/mysql.lua
-database/result.lua              # forme de résultat normalisée (+ fromLegacy, transitoire)
+database/result.lua              # forme de résultat normalisée (fromLegacy, transitoire, retiré en J9)
 database/dialect.lua             # registre, choix par URL, Dialect.validate
 database/dialects/mysql.lua      # MySQL 8+ et MariaDB 10.4+
 database/dialects/postgres.lua   # PostgreSQL 14+
@@ -402,12 +402,27 @@ Reprises de la revue J5 : `castParam` doit aussi couvrir `SELECT ?` (sans type, 
 
 - Suppression de `database/mysql.lua`, de la globale `MySQL`, des suites `test_driver_oxmysql*.lua` et `test_driver_mysql_async.lua`, de `Result.fromLegacy`, `Helpers.quoteId`, `Helpers.placeholders` et du filet de capture (remplacé par les goldens). `core/orm.lua` : `Adapter.new(OrvexDriver.new())`. `fivem_mock` branché sur `driver_mock`.
 - ✅ Critères : suites vertes **sans changer une assertion SQL MySQL** hors changements documentés ; critères runtime de J4 rejoués avec l'ORM complet ; CI Lua à deux dialectes.
-- Réalisé (2026-11-22) : `database/mysql.lua`, les globales `MySQL` et `OrvexMySQLDriver`, les suites `test_driver_oxmysql*.lua` et `test_driver_mysql_async.lua`, `Result.fromLegacy`, `Helpers.quoteId`, `Helpers.quoteColumnList`, `Helpers.quoteLiteral` et `Helpers.placeholders` (passés dans `dialects/mysql.lua` et `core/query/typed.lua`) et le filet de capture (`tests/tools/capture_sql.lua`, `capture_hook.lua`, `sql_baseline.txt`) sont supprimés. `core/orm.lua` : l'adapter par défaut est `Adapter.new(OrvexDriver.new())`, le même pilote que celui d'`ORM.ready()`. `fivem_mock` n'installe plus de `MySQL` ; `driver_mock` garde la forme 1.x de `Mock.txLog` (`query`, `values`) et accepte une réponse d'écriture `{ affectedRows, insertId }`. `test.yml` lance toutes les suites avec `ORVEX_DIALECT=mysql` puis `postgres`. Nouvelle suite `tests/test_driver_switch.lua`. Aucune assertion SQL MySQL n'a changé. FXServer 38435 sans oxmysql : `tests/fivem/j9-consumer` (`orvexj9`, 14 contrôles via l'adapter par défaut) vert sur MySQL 8.0 et 8.4, MariaDB 10.4 et 11.4, PostgreSQL 14 et 17, et après `restart orvexorm`.
+- Réalisé (2026-11-22) : `database/mysql.lua`, les globales `MySQL` et `OrvexMySQLDriver`, les suites `test_driver_oxmysql*.lua` et `test_driver_mysql_async.lua`, `Result.fromLegacy`, `Helpers.quoteId`, `Helpers.quoteColumnList`, `Helpers.quoteLiteral` et `Helpers.placeholders` (passés dans `dialects/mysql.lua` et `core/query/typed.lua`) et le filet de capture (`tests/tools/capture_sql.lua`, `capture_hook.lua`, `sql_baseline.txt`) sont supprimés. `core/orm.lua` : l'adapter par défaut est `Adapter.new(OrvexDriver.new())`, le même pilote que celui d'`ORM.ready()`. `fivem_mock` n'installe plus de `MySQL` ; `driver_mock` garde la forme 1.x de `Mock.txLog` (`query`, `values`) et accepte une réponse d'écriture `{ affectedRows, insertId }`. Nouvelle suite `tests/test_driver_switch.lua`. Aucune assertion SQL MySQL n'a changé. FXServer 38435 sans oxmysql : `tests/fivem/j9-consumer` (`orvexj9`, 14 contrôles via l'adapter par défaut) vert sur MySQL 8.0 et 8.4, MariaDB 10.4 et 11.4, PostgreSQL 14 et 17, et après `restart orvexorm`.
 - Écarts à valider par le mainteneur :
-  - `Adapter:execute`/`scalar` délèguent toujours au pilote (OrvexDriver les dérive de `run`), et `Logger.query` reste chez les appelants : envelopper `run` dans l'adapter casserait un pilote personnalisé sans `run`, et le journal avec durée trouve mieux sa place en J12 (requêtes lentes). Un pilote sans `run` est refusé par `Adapter:run` avec un message clair.
+  - `Adapter:execute`/`scalar` délèguent toujours au pilote (OrvexDriver les dérive de `run`) : les envelopper dans `Adapter:run` casserait un pilote personnalisé sans `run`. Un pilote sans `run` est refusé par `Adapter:run` avec un message clair. `Logger.query` est en revanche dans l'adapter depuis la revue J9 (voir plus bas) ; la durée et le journal des requêtes lentes restent en J12.
   - Constat : le suivi des migrations transformait l'erreur typée en chaîne (`raiseWriteFailure`) ; une réservation en `QUERY_TIMEOUT` n'était donc reconnue que par le texte de l'AutoDriver. Le code et les champs de l'erreur sont maintenant gardés.
-  - Critères runtime de J4 rejoués en partie avec l'ORM complet : 10 threads × 100 opérations et pool au repos, `restart orvexorm`. Le banc et la mesure du lag restent ceux de J4 (`orvex-j4-bench` compare désormais à un pilote de référence oxmysql défini dans le banc).
-  - README, `POST_CFX.md` et le site de docs parlent encore d'oxmysql et de mysql-async : réécriture prévue en J13 (§7). Le `CLAUDE.md` du dépôt décrit aussi l'ancien AutoDriver.
+  - README, `POST_CFX.md` et le site de docs parlent encore d'oxmysql et de mysql-async : réécriture prévue en J13 (§7). Le `CLAUDE.md` du dépôt décrit aussi l'ancien AutoDriver : sa section Stack est à réécrire (`database/driver.lua`, `OrvexDriver`, `orvex_connection_string`) avec l'accord du mainteneur, puisque c'est un fichier d'instructions versionné.
+- Revue J9 appliquée (2026-11-22) :
+  - SQL brut sur PostgreSQL : `OrvexDriver:execute` renvoie les lignes de toute requête qui en produit (lecture ou `RETURNING`). Il demande les noms de colonnes au pilote : PostgreSQL renvoie `[]` sans jeu de résultats, MySQL aucune liste pour un paquet OK. Sans ces noms (double de test), le verbe est lu avec les règles du lexer du dialecte de la chaîne de connexion, et non plus toujours celles de MySQL. `scalar` d'un `INSERT` renvoie `insertId`, sinon la première colonne de la ligne `RETURNING`. Sur PG, `ORM.rawExec` d'un `INSERT` sans `RETURNING` renvoie `nil` (noté au CHANGELOG). Tests : `test_driver_bridge.lua`, `test_driver_switch.lua` avec une chaîne `postgres://`, et une ligne de plus dans `orvexj9`.
+  - CI Lua : la seconde passe `ORVEX_DIALECT=postgres` ne testait rien de plus (aucune suite ne lisait la variable). Elle est retirée, avec `Dialects.current()`. Les suites de génération SQL comparent les deux dialectes aux goldens dans la même passe (`Dialects.each`), et `test_model_postgres.lua` couvre le comportement sur PG (§6.1). Le critère « CI Lua à deux dialectes » est tenu de cette façon.
+  - `Logger.query` est appelé par `Adapter:run`, `execute`, `scalar` et `transaction` (une ligne par requête), et plus par les appelants (`orm.lua`, `write.lua`, `tracking.lua`, `step.lua`, `fetch.lua`, `instance.lua`, `relations.lua`, `introspect.lua`, `mysql_schema.lua`, `transaction.lua`). Un pilote personnalisé n'est pas concerné : le journal est dans l'adapter, pas dans le pilote.
+  - Caches bornés : `Helpers.boundedCache(limit)` et `Helpers.cacheStore` servent aux identifiants de `Helpers`, et à `quoteId` dans les deux dialectes, qui avaient chacun leur copie. Les listes `?, ?, …` de `core/query/typed.lua` ne sont gardées que jusqu'à 64 valeurs : avant, chaque longueur reçue d'un client restait en mémoire.
+  - Studio : sur une chaîne autre que MySQL, `orvexstudio` refuse de démarrer et le dit dans la console. Le Studio émet encore `SHOW TABLES`, `DESCRIBE` et des backticks, et chaque route échouait sur PG. Le refus disparaît avec J11, qui garde la liste blanche `^[%w_]+$` devant le `quoteId` du dialecte.
+  - Contrat d'un pilote personnalisé (`lib/types/orvexorm.d.lua`) : une requête qui a pu s'appliquer malgré l'erreur doit lever `OrvexDriver.newError("QUERY_TIMEOUT" | "COMMIT_UNKNOWN", …)`, sinon une migration en échec libère sa réservation. Le conservatisme par défaut (garder la réservation sur toute erreur non typée) n'est pas retenu : il bloquerait les migrations sur une simple erreur de syntaxe d'un pilote qui lève des chaînes.
+  - Critères runtime de J4 rejoués avec l'ORM complet et l'adapter par défaut (`orvexj9 load|hang|conns`, `set orvex_j9_boot 1`, `tests/fivem/j9-consumer/runtime.lua`), FXServer 38435 :
+    - 10 threads × 1 000 lectures de modèle, pool revenu au repos : 4,9 s sur MySQL 8.4, 5,0 s sur PostgreSQL 17 ;
+    - lag : au repos p99 49,9 ms et max 50,1 ms (tick du serveur) ; sous charge p99 59,1 ms et max 72,8 ms sur MySQL 8.4 (+9 et +23 ms), p99 62,3 ms et max 109,6 ms sur PostgreSQL 17 (+12 et +60 ms, un seul retard au-delà de 100 ms). Même lecture qu'en J4 : le critère « p99 < 5 ms, max < 50 ms » mesure ici le tick et les dix threads Lua, il reste à trancher par le mainteneur ;
+    - 20 `restart orvexorm` d'affilée : 10 connexions avant, 1 après (connexion de démarrage), 2 après `stop orvexorm` puis `ensure orvexorm` ; MySQL 8.4 et PostgreSQL 17 ;
+    - `stop orvexorm` pendant un `ORM.raw` qui dort 30 s : `DRIVER_UNRESPONSIVE` aussitôt (4,0 s après le début, au moment de l'arrêt), MySQL 8.4 et PostgreSQL 17 ;
+    - base démarrée 30 s après le serveur (conteneur arrêté puis relancé) : `ORM.ready()` aboutit après 31,2 s sur PostgreSQL 17 et 44,3 s sur MySQL 8.4 (démarrage de MySQL compris), migration appliquée puis annulée ;
+    - banc comparé à oxmysql (`orvexbench 6`, MySQL 8.4, en local) : rapport 1,098, à la limite comme en J4 (1,094 et 1,106), avec des tours bruités (10 s pour les deux pilotes au deuxième tour). Le banc avec 20 ms de latence (`tc netem`) n'a pas été rejoué.
+    - `orvexj9` : 15/15 sur MySQL 8.0 et 8.4, MariaDB 10.4 et 11.4, PostgreSQL 14 et 17.
+  - Restent ouverts, comme en J4 : le sens du critère de lag, et le banc avec latence simulée, à rejouer avant la RC (J14).
 
 ### J10 : transactions interactives (6–8 j)
 
@@ -418,6 +433,7 @@ Reprises de la revue J5 : `castParam` doit aussi couvrir `SELECT ?` (sans type, 
 
 ### J11 : Studio (3–5 j)
 
+- Retirer le refus de démarrer hors MySQL (`lib/studio/command.lua`, revue J9) une fois le Studio multi-dialecte ; la liste blanche `^[%w_]+$` reste devant `d:quoteId`.
 - `lib/studio/api.lua` : `d:quoteId`, `SHOW TABLES`/`DESCRIBE` remplacés par l'introspection normalisée, `studio.html` adapté (sites `Field`/`Key`/`Extra`/`Null`), valeurs d'ENUM lues par le lexer.
 - **Clé primaire vérifiée côté serveur** : les colonnes de `body.pk` doivent correspondre exactement à la clé primaire introspectée, sinon `VALIDATION` (aujourd'hui `primaryKeyMatch`, `api.lua:197-212`, ne vérifie que la forme [VÉRIFIÉ]). Sur PG (pas de `LIMIT` dans `UPDATE`) : écriture dans une transaction, ROLLBACK si `affectedRows > 1`.
 - Erreurs renvoyées au navigateur : `code` et message générique seulement.
@@ -425,12 +441,14 @@ Reprises de la revue J5 : `castParam` doit aussi couvrir `SELECT ?` (sans type, 
 
 ### J12 : durcissement (6–8 j)
 
-- Journal des requêtes lentes (`orvex_slow_query_ms`, extrait de 80 caractères, sans params), `stats()` complet, fuzz du parseur (jamais d'exception non capturée), reprise après redémarrage du conteneur, `pbkdf2` en cache, matrice CI finale, job `node22-smoke` Linux **et Windows**.
+- Journal des requêtes lentes (`orvex_slow_query_ms`, extrait de 80 caractères, sans params), dans l'adapter qui journalise déjà chaque requête (revue J9). Un journal d'erreur ne contient jamais `dbMessage` par défaut (seulement `code`, `sqlState`, `constraint`) ; `__tostring` d'une `OrvexDbError` garde le `message` du pilote. Depuis J9, `raiseWriteFailure` du suivi des migrations recopie `dbMessage` dans l'erreur que reçoit l'appelant d'`ORM.migrate()`. `stats()` complet, fuzz du parseur (jamais d'exception non capturée), reprise après redémarrage du conteneur, `pbkdf2` en cache, matrice CI finale, job `node22-smoke` Linux **et Windows**.
 - ✅ Critères : redémarrage de la base sous charge → `CONNECTION_LOST` bornés puis reprise sans redémarrer la ressource ; 50 000 entrées de fuzz en CI, 1 million en nocturne ; recherche de sentinelle (mot de passe, params) négative dans tous les journaux ; couverture `bun test --coverage` ≥ 80 % sur `src/`.
 
 ### J13 : documentation (7–10 j)
 
 Voir §7. ✅ Critères : `bun run check:i18n`, `typecheck`, `build` verts dans `docs/` ; `lib/types/orvexorm.d.lua` à jour (dialecte, `conflict`, sessions, `OrvexDbError`).
+
+Points relevés par la revue J9 : `docs/docs/api/orm.md:232` et sa copie EN citent encore `OrvexMySQLDriver` ; le guide de migration explique que `ORM.rawExec` d'un `INSERT` sur PostgreSQL demande `RETURNING`, et qu'un pilote personnalisé lève `OrvexDriver.newError("QUERY_TIMEOUT" | "COMMIT_UNKNOWN", …)` quand sa requête a pu s'appliquer.
 
 ### J14 : RC et release (3–4 j + bêta)
 
@@ -466,10 +484,10 @@ Voir §7. ✅ Critères : `bun run check:i18n`, `typecheck`, `build` verts dans 
 ### 6.1 Lua (harness, mocks)
 
 - Les nouvelles suites utilisent `require("tests.support.harness")` et `T.finish()`. Ajout de `T.sql(actual, expected)` où `expected` est une chaîne ou `{ mysql = …, postgres = … }`.
-- `tests/support/dialects.lua` (`current()` lit `ORVEX_DIALECT`, `each(fn)`), `tests/support/driver_mock.lua`.
+- `tests/support/dialects.lua` (`each(fn)`, `golden(zone)`), `tests/support/driver_mock.lua`.
 - Suites de génération SQL pure (`test_query`, `test_builder_sql`, `test_migration_schema`, `test_dialect`) : sous les deux dialectes, comparaison exacte aux goldens. Suites de comportement : MySQL, plus des suites PG ciblées (`test_dialect_postgres.lua`, `test_dialect_mariadb.lua`). On évite de doubler la maintenance de 30 suites.
 - Nouvelles suites : `test_sql_lexer.lua` (corpus piégeux + fuzz à graine fixe), `test_driver_bridge.lua` (enveloppes, chien de garde, `DRIVER_NOT_LOADED`, entiers > 2^53).
-- Commande CI : `for d in mysql postgres; do for f in tests/test_*.lua; do ORVEX_DIALECT=$d lua "$f" || echo "FAIL $d $f"; done; done` (les suites non concernées ignorent `ORVEX_DIALECT`).
+- Commande CI : une seule passe, `for f in tests/test_*.lua; do lua "$f" || echo "FAIL $f"; done`. Les suites de génération SQL comparent les deux dialectes dans la même passe ; la passe `ORVEX_DIALECT=postgres` prévue ici a été retirée à la revue J9, aucune suite ne lisant la variable.
 
 ### 6.2 Pilote (bun test)
 
@@ -484,7 +502,7 @@ Voir §7. ✅ Critères : `bun run check:i18n`, `typecheck`, `build` verts dans 
 
 ### 6.4 Workflows
 
-- `test.yml` : inchangé sur le fond, plus la passe `ORVEX_DIALECT=postgres`.
+- `test.yml` : inchangé sur le fond (une passe, voir §6.1).
 - `driver.yml` (nouveau, `permissions: contents: read`, Actions épinglées par SHA complet avec version en commentaire) : `unit`, `bundle-fresh`, `node22-smoke` (ubuntu et windows), `integration` en matrice (mysql 8.0, 8.4, mariadb 10.4, 11.4, postgres 14, 17 ; images épinglées par digest dans `driver/tests/docker/images.env`). Les conteneurs sont lancés par `docker run` après génération d'une CA dans `$RUNNER_TEMP` ; les tests « distants » visent l'IP du conteneur sur le bridge. `timeout-minutes: 15`, `fail-fast: false`. `bundle-fresh` est un check obligatoire (l'auto-merge Dependabot en dépend).
 - `dependabot.yml` : écosystème `bun` sur `/driver` (cooldown 7, regroupement comme `/docs`).
 - Nocturne optionnel FXServer avec `CFX_LICENSE_KEY` : uniquement `schedule`/`workflow_dispatch` sur `main`, dans un environment protégé, jamais sur une PR de fork ni `pull_request_target`.

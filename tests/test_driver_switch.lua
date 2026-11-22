@@ -16,11 +16,22 @@ local Driver = require("database.driver")
 local Result = require("database.result")
 local Helpers = require("utils.helpers")
 
+local RUN_FROM_ROOT = "run the suite from the repository root"
+
 local function readFile(path)
-    local file = assert(io.open(path, "rb"))
+    local file = io.open(path, "rb")
+    if not file then error(("cannot read %s: %s"):format(path, RUN_FROM_ROOT), 0) end
     local text = file:read("a")
     file:close()
     return text
+end
+
+--- Shipped files: every Lua or HTML path of fxmanifest.lua, the manifest itself, the
+--- consumer entry point and the LuaLS types.
+local function shippedFiles(manifest)
+    local files = { "fxmanifest.lua", "studio.html", "lib/import.lua", "lib/types/orvexorm.d.lua" }
+    for path in manifest:gmatch("'([%w_/%.%-]+%.lua)'") do files[#files + 1] = path end
+    return files
 end
 
 local function exportNames()
@@ -38,6 +49,7 @@ T.eq(Result.fromLegacy, nil, "Result.fromLegacy is removed")
 T.eq(Helpers.quoteId, nil, "Helpers.quoteId is removed (the dialect quotes)")
 T.eq(Helpers.quoteColumnList, nil, "Helpers.quoteColumnList is removed (the dialect quotes)")
 T.eq(Helpers.placeholders, nil, "Helpers.placeholders is removed")
+T.eq(Helpers.quoteLiteral, nil, "Helpers.quoteLiteral is removed (the dialect quotes)")
 T.check(not Driver.isQueryTimeout("[OrvexORM] query timed out after 60000 ms: SELECT 1"),
     "the AutoDriver timeout text is no longer read as a timeout")
 
@@ -53,10 +65,16 @@ T.check(not readFile(".luarc.json"):find('"MySQL"', 1, true), ".luarc.json no lo
 
 T.section("no oxmysql or mysql-async left in the shipped Lua")
 
-local grep = io.popen("grep -rIil -e oxmysql -e mysql-async -e mysql_async core database utils lib fxmanifest.lua studio.html")
-local leftovers = grep and grep:read("a") or "grep unavailable"
-if grep then grep:close() end
-T.eq(leftovers, "", "no shipped file names oxmysql or mysql-async")
+local leftovers = {}
+local shipped = shippedFiles(manifest)
+for _, path in ipairs(shipped) do
+    local text = readFile(path):lower()
+    for _, name in ipairs({ "oxmysql", "mysql-async", "mysql_async" }) do
+        if text:find(name, 1, true) then leftovers[#leftovers + 1] = path .. " (" .. name .. ")" end
+    end
+end
+T.check(#shipped > 60, ("the manifest lists the shipped Lua files (%d read)"):format(#shipped))
+T.eq(table.concat(leftovers, ", "), "", "no shipped file names oxmysql or mysql-async")
 
 T.section("the default adapter runs on the bundled driver")
 
@@ -78,6 +96,29 @@ T.eq(ORM.rawExec("UPDATE switch_users SET money = ?", { 1 }), 3, "rawExec of an 
 Mock.reset()
 ORM.rawExec("INSERT INTO switch_files (blob) VALUES (?)", { ORM.binary("\0\255") })
 T.eq(Mock.log[1].params[1].__orvex_b64, "AP8=", "ORM.binary() works on the default adapter")
+
+T.section("raw SQL on PostgreSQL: RETURNING (J9 review)")
+
+local convars = {}
+function GetConvar(name, default) return convars[name] or default end
+convars.orvex_connection_string = "postgres://u:p@db/game"
+
+Mock.reset()
+Mock.results[1] = DriverMock.ok({ rows = { { id = 41 } }, columns = { "id" }, affectedRows = 1, warnings = 0 })
+local returned = ORM.raw("INSERT INTO switch_users (name) VALUES (?) RETURNING id", { "ana" })
+T.eq(returned[1] and returned[1].id, 41, "ORM.raw of an INSERT ... RETURNING returns the rows")
+
+Mock.reset()
+Mock.results[1] = DriverMock.ok({ rows = { { id = 42 } }, columns = { "id" }, affectedRows = 1, warnings = 0 })
+T.eq(ORM.rawExec("INSERT INTO switch_users (name) VALUES (?) RETURNING id", { "bob" }), 42,
+    "ORM.rawExec of an INSERT ... RETURNING returns the id")
+
+Mock.reset()
+Mock.results[1] = DriverMock.ok({ rows = {}, columns = {}, affectedRows = 1, warnings = 0 })
+T.eq(ORM.rawExec("INSERT INTO switch_users (name) VALUES (?)", { "cid" }), nil,
+    "without RETURNING, PostgreSQL gives rawExec no id (documented in the CHANGELOG)")
+
+GetConvar = nil
 
 T.section("ORM.transaction keeps its 1.x return values")
 

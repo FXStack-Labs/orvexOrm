@@ -222,7 +222,7 @@ T.eq(Dialect.fromConnectionString(""), MySQL, "an empty string falls back to mys
 T.eq(Dialect.resolve(nil), MySQL, "resolve(nil) is the default")
 T.eq(Dialect.resolve("postgres"), PG, "resolve accepts a name")
 T.eq(Dialect.resolve(PG), PG, "resolve accepts a dialect")
-T.eq(Dialect.forDriver({}), MySQL, "a driver without dialectName (1.x AutoDriver) is mysql")
+T.eq(Dialect.forDriver({}), MySQL, "a custom driver without dialectName is mysql")
 T.eq(Dialect.forDriver({ dialectName = function() return "postgres" end }), PG, "driver:dialectName() picks the dialect")
 
 T.section("Dialect.validate")

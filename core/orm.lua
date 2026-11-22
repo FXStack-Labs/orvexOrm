@@ -129,7 +129,6 @@ end
 ---@return any
 local function runRaw(method, sql, params)
     BoundValues.ensureBindableParams(params, method == "execute" and "ORM.raw()" or "ORM.rawExec()")
-    Logger.query(sql, params)
     local ok, result = pcall(defaultAdapter[method], defaultAdapter, sql, params)
     Transaction.invalidateWritten(globalCache, sql, defaultAdapter.dialect)
     if not ok then error(result, 0) end

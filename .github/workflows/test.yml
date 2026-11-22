@@ -62,9 +62,10 @@ jobs:
       - name: Lint
         run: luacheck .
 
-      # Plan 2.0 §6.1: every suite under both dialects. The SQL generation suites compare
-      # each dialect with tests/golden/*.json; the others ignore ORVEX_DIALECT.
-      - name: Run test suites (mysql and postgres)
+      # Plan 2.0 §6.1: one pass. The SQL generation suites compare both dialects with
+      # tests/golden/*.json inside the run (Dialects.each); the behaviour suites run on
+      # MySQL, plus targeted PostgreSQL suites (test_model_postgres.lua...).
+      - name: Run test suites
         run: |
           shopt -s nullglob
           suites=(tests/test_*.lua)
@@ -73,14 +74,12 @@ jobs:
             exit 1
           fi
           failed=()
-          for dialect in mysql postgres; do
-            for suite in "${suites[@]}"; do
-              echo "::group::$dialect $suite"
-              if ! ORVEX_DIALECT="$dialect" lua "$suite"; then
-                failed+=("$dialect $suite")
-              fi
-              echo "::endgroup::"
-            done
+          for suite in "${suites[@]}"; do
+            echo "::group::$suite"
+            if ! lua "$suite"; then
+              failed+=("$suite")
+            fi
+            echo "::endgroup::"
           done
           if [ ${#failed[@]} -gt 0 ]; then
             printf '::error::Failed suite: %s\n' "${failed[@]}"

@@ -2,8 +2,12 @@
 -- J9 check: `orvexj9` in the server console runs the ORM through import.lua and its default
 -- adapter (no ORM.setAdapter): the bundled driver is the only one, oxmysql is not running
 -- and no MySQL global exists. Migration, CRUD with the 2.0 counts (rows found), typed
--- errors, ORM.transaction and its 1.x return values, raw SQL, a binary round trip, 10
--- threads with the pool back at rest, then the rollback. Printing is the purpose.
+-- errors, ORM.transaction and its 1.x return values, raw SQL (the id of an INSERT, RETURNING
+-- on PostgreSQL), a binary round trip, 10 threads with the pool back at rest, then the
+-- rollback. `orvexj9 load|hang|conns` are the J4 runtime criteria (runtime.lua).
+-- Printing is the purpose.
+
+-- luacheck: read globals OrvexJ9Runtime
 
 local SELF = GetCurrentResourceName()
 local CONSOLE_SOURCE = 0
@@ -104,6 +108,15 @@ local function crudChecks()
         local found = ORM.rawExec("UPDATE " .. PLAYERS .. " SET money = money + 1 WHERE money >= ?", { 6 })
         return #rows == 1 and rows[1].name == "Bob" and found == 2
     end)
+    check("SQL brut : id d'un INSERT", function()
+        local insert = "INSERT INTO " .. PLAYERS .. " (identifier, name, money) VALUES (?, ?, ?)"
+        local postgres = ORM.dialect() == "postgres"
+        local id = ORM.rawExec(insert .. (postgres and " RETURNING id" or ""), { "license:raw", "Raw", 1 })
+        local rows = postgres and ORM.raw(insert .. " RETURNING id, name", { "license:raw2", "Raw2", 1 }) or { { id = 0 } }
+        ORM.rawExec("DELETE FROM " .. PLAYERS .. " WHERE identifier LIKE ?", { "license:raw%" })
+        return type(id) == "number" and id > 0 and type(rows[1]) == "table" and rows[1].id ~= nil,
+            ("rawExec -> %s, raw RETURNING -> %s"):format(tostring(id), tostring(rows[1] and rows[1].id))
+    end)
     return ana
 end
 
@@ -166,9 +179,9 @@ local function runAll()
     print(("[%s] critère J9 : %s (%d/%d)"):format(SELF, passed == #results and "OK" or "ÉCHEC", passed, #results))
 end
 
-RegisterCommand("orvexj9", function(source)
+RegisterCommand("orvexj9", function(source, args)
     if source ~= CONSOLE_SOURCE then return end
-    CreateThread(runAll)
+    CreateThread(OrvexJ9Runtime[args[1] or ""] or runAll)
 end, true)
 
-print(("[%s] prêt : tapez `orvexj9` dans la console"):format(SELF))
+print(("[%s] prêt : tapez `orvexj9` (ou `orvexj9 load|hang|conns`) dans la console"):format(SELF))

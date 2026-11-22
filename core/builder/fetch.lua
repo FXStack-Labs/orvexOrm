@@ -4,7 +4,6 @@
 
 local Helpers    = OrvexHelpers or require("utils.helpers")
 local CacheLib   = OrvexCache or require("utils.cache")
-local Logger     = OrvexLogger or require("utils.logger")
 local Conditions = OrvexBuilderConditions or require("core.builder.conditions")
 
 local assertId = Helpers.assertSafeIdentifier
@@ -65,7 +64,6 @@ Fetch.methods = Methods
 ---@return boolean shared true when the rows live in the cache
 function Methods.fetchRows(cache, adapter, sql, params)
     if not (cache and cache:isEnabled()) then
-        Logger.query(sql, params)
         return adapter:execute(sql, params) or {}, false
     end
 
@@ -76,7 +74,6 @@ function Methods.fetchRows(cache, adapter, sql, params)
     -- The driver call yields: a write may invalidate the table meanwhile,
     -- and the snapshot then keeps these pre-write rows out of the cache.
     local snapshot = cacheKey and cache:snapshot(cacheKey)
-    Logger.query(sql, params)
     local rows = adapter:execute(sql, params) or {}
     if not snapshot then return rows, false end
     return rows, cache:setIfFresh(cacheKey, rows, snapshot)

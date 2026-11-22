@@ -930,6 +930,20 @@ check(parsedOk and parsed.rows[1].note == 'quote " back \\ nl \n tab \t', "escap
 check(parsedOk and parsed.rows[1].name == "a\1b\0c\8\12\31\127", "control characters decode back to the original bytes")
 tableRows = {}
 
+-- ─── Dialect ────────────────────────────────────────────────────────
+
+print("\n== Studio refuses PostgreSQL until it speaks it (J9 review) ==")
+
+OrvexORM.dialect = function() return "postgres" end
+local pgOutput = activationOutput(configuredToken)
+check(request("/api/connection", "GET", AUTH).status == 404, "Studio does not start on a postgres:// connection")
+check(pgOutput:find("MySQL", 1, true) ~= nil and pgOutput:find("postgres", 1, true) ~= nil,
+    "the console says the Studio needs MySQL or MariaDB and names the dialect")
+OrvexORM.dialect = function() return "mysql" end
+activationOutput(configuredToken)
+check(request("/api/connection", "GET", AUTH).status == 200, "it starts on mysql")
+OrvexORM.dialect = nil
+
 studioCommand(0, { "stop" })
 Logger.setSink(nil)
 

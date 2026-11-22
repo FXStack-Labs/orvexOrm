@@ -1,8 +1,8 @@
 -- tests/test_dialect_parity.lua
 -- The builders declare the columns the 1.x DDL had (plan J6, J8): every column TableBuilder
 -- (schema:create) and core/migration/columns.lua (Model.sync) declare is compared, in MySQL,
--- with the OrvexColumnSpec it stands for. The 1.x SQL itself is pinned by the capture
--- baseline (tests/tools/sql_baseline.txt), which changed in J8 only where noted below.
+-- with the OrvexColumnSpec it stands for. The SQL itself is pinned by the goldens
+-- (tests/golden/ddl.json, migration.json), which replaced the 1.x capture baseline in J9.
 -- Run: docker run --rm -v "$(pwd)":/app -w /app nickblah/lua:5.4 lua tests/test_dialect_parity.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path

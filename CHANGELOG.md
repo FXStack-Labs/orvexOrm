@@ -229,6 +229,17 @@ version mineure avec des changements cassants, fait exception.
   sont retirés : les identifiants et les littéraux passent par le dialecte
   (`adapter.dialect:quoteId(nom)`). `OrvexDriver.isQueryTimeout` ne reconnaît plus que le code
   `QUERY_TIMEOUT`, plus le texte d'erreur de l'AutoDriver.
+  Un pilote personnalisé dont la requête a pu s'appliquer malgré l'erreur (délai dépassé, commit
+  incertain) doit lever `OrvexDriver.newError("QUERY_TIMEOUT", message)` ou `"COMMIT_UNKNOWN"` :
+  avec une autre erreur, une migration en échec libère sa réservation.
+- **SQL brut sur PostgreSQL : l'id d'un `INSERT` passe par `RETURNING`.** PostgreSQL ne renvoie
+  pas d'id généré sans `RETURNING`. Sur PostgreSQL, `ORM.rawExec("INSERT ...")` renvoie donc `nil` :
+  écrivez `INSERT ... RETURNING id` pour obtenir l'id (la première colonne de la ligne renvoyée).
+  `ORM.raw` renvoie les lignes de toute requête qui en produit, `INSERT ... RETURNING` compris, et
+  la réponse d'écriture (`affectedRows`, `insertId`, `changedRows`) sinon.
+- **Studio : MySQL et MariaDB seulement pour l'instant.** Sur une chaîne de connexion `postgres://`,
+  `orvexstudio` refuse de démarrer et l'explique dans la console. Le Studio écrit encore du SQL
+  propre à MySQL (`SHOW TABLES`, `DESCRIBE`) ; sa version pour PostgreSQL viendra avant la 2.0.0.
 
 - **`ORM.introspect()` et `ORM.fromTable()` lisent `information_schema`** au lieu de `DESCRIBE`.
   Une colonne `varchar` en collation binaire (`utf8mb4_bin`) devient un champ `exact_string`, et une

@@ -4,7 +4,6 @@ local Query   = OrvexQuery or require("core.query")
 local Builder = OrvexBuilder or require("core.builder")
 local Helpers = OrvexHelpers or require("utils.helpers")
 local BoundValues = OrvexBoundValues or require("utils.bound_values")
-local Logger  = OrvexLogger or require("utils.logger")
 
 ---@alias OrvexRelationType "hasOne"|"hasMany"|"belongsTo"|"belongsToMany"
 
@@ -172,7 +171,6 @@ end
 ---@param q OrvexQueryResult
 ---@param method string
 local function runPivotWrite(rel, q, method)
-    Logger.query(q.sql, q.params)
     local result = rel.model._adapter:scalar(q.sql, q.params)
     if result == nil then
         error(("[OrvexORM] %s() on '%s' failed: the driver returned no result"):format(method, rel.pivot), 0)

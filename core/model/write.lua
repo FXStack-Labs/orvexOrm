@@ -3,7 +3,6 @@
 
 local Validator = OrvexValidator or require("utils.validator")
 local Helpers   = OrvexHelpers or require("utils.helpers")
-local Logger    = OrvexLogger or require("utils.logger")
 local Query     = OrvexQuery or require("core.query")
 local Builder   = OrvexBuilder or require("core.builder")
 local Dialect   = OrvexDialect or require("database.dialect")
@@ -42,7 +41,6 @@ end
 ---@param opts? { insertIdColumn?: string }
 ---@return any result an OrvexResult for a full-result driver, the scalar() answer otherwise
 local function send(adapter, cache, tableName, q, opts)
-    Logger.query(q.sql, q.params)
     local full = hasFullResult(adapter)
     local ok, result
     if full then

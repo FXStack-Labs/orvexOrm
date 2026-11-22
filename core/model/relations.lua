@@ -6,7 +6,6 @@
 local Relations = OrvexRelations or require("core.relations")
 local Builder   = OrvexBuilder or require("core.builder")
 local Helpers   = OrvexHelpers or require("utils.helpers")
-local Logger    = OrvexLogger or require("utils.logger")
 
 local ensure = Helpers.ensure
 
@@ -103,7 +102,6 @@ local function loadThroughPivot(rel, keys)
     local byKey = {}
     forEachKeyBatch(keys, function(batch)
         local sql, params = Relations.relatedQuery(rel):whereIn(lookupColumn, batch):_buildSQL(selectExpr)
-        Logger.query(sql, params)
         for _, row in ipairs(rel.model._adapter:execute(sql, params) or {}) do
             local fk = row[PIVOT_KEY_ALIAS]
             row[PIVOT_KEY_ALIAS] = nil
@@ -306,7 +304,6 @@ function ModelRelations.installQueries(M, ctx)
                 :whereIn(lookupColumn, batch)
                 :groupBy(lookupColumn)
                 :_buildSQL(rel.model._query.dialect:quoteId(lookupColumn) .. " AS fk, COUNT(*) AS cnt")
-            Logger.query(sql, params)
             for _, row in ipairs(ctx.adapter:execute(sql, params) or {}) do
                 if row.fk ~= nil then
                     byKey[matchKey(row.fk)] = tonumber(row.cnt) or 0

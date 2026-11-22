@@ -1,9 +1,9 @@
 -- tests/support/dialects.lua
 -- Dialect helpers for the suites (plan 2.0 §6.1).
---   Dialects.current()    name from ORVEX_DIALECT ("mysql" by default)
 --   Dialects.get(name)    dialect object of database/dialect.lua
 --   Dialects.each(fn)     fn(dialect) for mysql then postgres (SQL generation suites)
 --   Dialects.golden(zone) cases of tests/golden/<zone>.json: { [case] = { mysql, postgres } }
+-- The golden suites compare both dialects inside one run: there is no per-dialect pass.
 
 local Dialect = require("database.dialect")
 local Json = require("tests.support.json")
@@ -12,17 +12,10 @@ local Dialects = {}
 
 Dialects.NAMES = { "mysql", "postgres" }
 
----@return "mysql"|"postgres"
-function Dialects.current()
-    local name = os.getenv("ORVEX_DIALECT")
-    if name == nil or name == "" then return "mysql" end
-    return Dialect.get(name).name
-end
-
----@param name? string current dialect when nil
+---@param name "mysql"|"postgres"
 ---@return OrvexDialect
 function Dialects.get(name)
-    return Dialect.get(name or Dialects.current())
+    return Dialect.get(name)
 end
 
 ---@param fn fun(dialect: OrvexDialect)

@@ -21,3 +21,7 @@ Le cœur Lua contient 221 sites spécifiques à MySQL (111 faciles, 91 moyens, 1
 - Tests : goldens JSON `{mysql, postgres}` pour les suites de génération SQL, suites de comportement en MySQL plus des suites PG ciblées, rejeu du corpus SQL Lua contre les vrais serveurs.
 - Écarts qui restent et se documentent : accents (collations MySQL/MariaDB insensibles, PG non), identifiants sensibles à la casse en SQL brut PG, `ON DUPLICATE KEY` qui réagit à toute clé unique, SQL brut non traduit.
 - `ORM.introspect` et le Studio passent à une forme normalisée (rupture).
+
+## Mise à jour J9 (2026-11-22)
+
+La bascule J9 a retiré les outils de transition prévus ici. `Result.fromLegacy` a disparu avec l'AutoDriver 1.x : un pilote personnalisé fournit `run` pour `adapter:run()`. Le filet de capture (`tests/tools/capture_sql.lua`, `sql_baseline.txt`) est remplacé par les goldens `tests/golden/*.json`, qui épinglent le SQL des deux dialectes.

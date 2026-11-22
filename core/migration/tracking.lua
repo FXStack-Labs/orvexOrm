@@ -2,7 +2,6 @@
 -- The orvex_migrations tracking table: creation, reads and checked writes, in the SQL
 -- of the adapter's dialect (database/dialects/*_schema.lua, TRACKING).
 
-local Logger = OrvexLogger or require("utils.logger")
 local Dialect = OrvexDialect or require("database.dialect")
 local Driver = OrvexDriver or require("database.driver")
 
@@ -49,7 +48,6 @@ end
 ---@return boolean ok
 ---@return any result the driver result, or the error as raised (typed errors kept)
 local function tryWrite(adapter, sql, params)
-    Logger.query(sql, params)
     local method = hasFullResult(adapter) and adapter.run or adapter.scalar
     local ok, result = pcall(method, adapter, sql, params)
     if ok and result == nil then return false, "driver returned no result" end
@@ -99,7 +97,6 @@ end
 ---@return boolean
 local function hasResourceColumn(adapter)
     local sql = trackingOf(adapter).resourceColumnExistsSQL
-    Logger.query(sql, {})
     local rows = adapter:execute(sql, {})
     return rows ~= nil and rows[1] ~= nil
 end
@@ -129,7 +126,6 @@ end
 ---@return OrvexMigrationRecord[]
 local function readRecords(adapter)
     local sql = trackingOf(adapter).readRecordsSQL
-    Logger.query(sql, {})
     local rows = adapter:execute(sql, {}) or {}
     local records = {}
     for i, row in ipairs(rows) do

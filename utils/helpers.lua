@@ -130,16 +130,21 @@ end
 local IDENTIFIER_CACHE_LIMIT = 4096
 Helpers.IDENTIFIER_CACHE_LIMIT = IDENTIFIER_CACHE_LIMIT
 
----@return { entries: table<string, any>, size: integer }
-local function boundedCache()
-    return { entries = {}, size = 0 }
+---@alias OrvexBoundedCache { entries: table<string, any>, size: integer, limit: integer }
+
+--- An empty cache for Helpers.cacheStore: read `cache.entries[key]`.
+---@param limit? integer entries kept before the cache is emptied (IDENTIFIER_CACHE_LIMIT)
+---@return OrvexBoundedCache
+function Helpers.boundedCache(limit)
+    return { entries = {}, size = 0, limit = limit or IDENTIFIER_CACHE_LIMIT }
 end
 
----@param cache { entries: table<string, any>, size: integer }
+--- Stores a value, after emptying the cache once it holds `cache.limit` entries.
+---@param cache OrvexBoundedCache
 ---@param key string
 ---@param value any
-local function cacheStore(cache, key, value)
-    if cache.size >= IDENTIFIER_CACHE_LIMIT then
+function Helpers.cacheStore(cache, key, value)
+    if cache.size >= cache.limit then
         cache.entries = {}
         cache.size = 0
     end
@@ -149,7 +154,7 @@ end
 
 -- ─── Safe identifier cache ─────────────────────────────────────────
 
-local _safeIdentifiers = boundedCache()
+local _safeIdentifiers = Helpers.boundedCache()
 
 --- Dot-separated segments of word characters, none of them empty: 'a..b',
 --- '.', '.a' or 'a.' would quote to empty `` parts.
@@ -167,7 +172,7 @@ end
 function Helpers.assertSafeIdentifier(name)
     if _safeIdentifiers.entries[name] then return end
     Helpers.ensure(isSafeIdentifier(name), ("Invalid SQL identifier: '%s'"):format(tostring(name)))
-    cacheStore(_safeIdentifiers, name, true)
+    Helpers.cacheStore(_safeIdentifiers, name, true)
 end
 
 ---@type table<string, boolean>

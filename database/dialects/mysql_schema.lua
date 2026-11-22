@@ -8,7 +8,6 @@ local Helpers = OrvexHelpers or require("utils.helpers")
 local Shared = OrvexDialectShared or require("database.dialects.shared")
 local RawSql = OrvexDialectRawSql or require("database.dialects.raw_sql")
 local SqlLexer = OrvexSqlLexer or require("utils.sql_lexer")
-local Logger = OrvexLogger or require("utils.logger")
 local Introspect = OrvexDialectMySQLIntrospect or require("database.dialects.mysql_introspect")
 
 local MYSQL_RULES = SqlLexer.RULES.mysql
@@ -140,7 +139,6 @@ end
 local function deferredRename(d, tableName, from, to)
     return function(adapter)
         local sql, params, read = d:columnsQuery(tableName)
-        Logger.query(sql, params)
         for _, column in ipairs(read(adapter:execute(sql, params) or {})) do
             if column.name == from then return d:changeColumn(tableName, from, to, column) end
         end

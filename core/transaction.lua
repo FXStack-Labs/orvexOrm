@@ -152,7 +152,7 @@ end
 --- every table the transaction touches is then invalidated, so no stale
 --- row can be served. A driver that raises may have committed before failing
 --- (timeout, connection reset): the cache is invalidated before re-raising.
---- Queries are logged here, when they are sent. A failure the adapter
+--- The adapter logs the queries when they are sent. A failure the adapter
 --- explains (`cause`) is logged as a warning.
 ---@return boolean success
 ---@return boolean partiallyCommitted true when a failed commit still applied some queries
@@ -160,9 +160,6 @@ end
 function Transaction:commit()
     if #self._queries == 0 then
         return true, false
-    end
-    for _, q in ipairs(self._queries) do
-        Logger.query(q.query, q.values)
     end
     local ok, success, partiallyCommitted, cause = pcall(self._adapter.transaction, self._adapter, self._queries)
     if not ok then

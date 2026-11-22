@@ -224,6 +224,26 @@ ensure orvexorm
 ensure orvex-j9-consumer
 ```
 
-Tapez `orvexj9` dans la console : les quatorze lignes doivent finir en `OK`, puis `critère J9 : OK (14/14)`. Elles couvrent `ORM.ready()`, une migration, `create`, `find`, `update` qui compte les lignes trouvées (1 même sans changement de valeur), l'erreur `UNIQUE_VIOLATION`, `ORM.binary`, le SQL brut, `ORM.transaction` réussie puis en échec (`false, false, "query 2 failed: …"`, rien d'écrit), 10 threads × 100 opérations avec le pool au repos, et le rollback de la migration. À refaire sur MySQL 8.0 et 8.4 (ports 33080 et 33084, `orvex_sha2`), MariaDB 11.4 (port 33114), PostgreSQL 14 et 17 (ports 35414 et 35417, `orvex_scram`). Puis `restart orvexorm`, `ensure orvex-j9-consumer` et `orvexj9` : même résultat.
+Tapez `orvexj9` dans la console : les quinze lignes doivent finir en `OK`, puis `critère J9 : OK (15/15)`. Elles couvrent `ORM.ready()`, une migration, `create`, `find`, `update` qui compte les lignes trouvées (1 même sans changement de valeur), l'erreur `UNIQUE_VIOLATION`, `ORM.binary`, le SQL brut, l'id d'un `INSERT` brut (avec `RETURNING` sur PostgreSQL), `ORM.transaction` réussie puis en échec (`false, false, "query 2 failed: …"`, rien d'écrit), 10 threads × 100 opérations avec le pool au repos, et le rollback de la migration. À refaire sur MySQL 8.0 et 8.4 (ports 33080 et 33084, `orvex_sha2`), MariaDB 11.4 (port 33114), PostgreSQL 14 et 17 (ports 35414 et 35417, `orvex_scram`). Puis `restart orvexorm`, `ensure orvex-j9-consumer` et `orvexj9` : même résultat.
 
 Résultat du 2026-11-22 (FXServer 38435, sans oxmysql) : 14/14 sur MySQL 8.0.46 et 8.4.13, MariaDB 10.4.34 et 11.4.13, PostgreSQL 14.25 et 17.10, et de nouveau 14/14 après `restart orvexorm` sur MySQL 8.4.
+
+`orvex-j9-consumer` ne déclare pas `dependencies { 'orvexorm' }`, exprès (même raison qu'en section 8) : `server.cfg` doit lancer `orvexorm` avant lui. Les critères runtime de J4 se rejouent avec l'ORM complet et l'adapter par défaut :
+
+1. **Charge et lag** : ajoutez `ensure orvex-j4-consumer` (pour `orvexlag`), puis `orvexlag start`, 10 s, `orvexlag stop` (référence au repos), et `orvexlag start`, `orvexj9 load`, `orvexlag stop`. `orvexj9 load` lance 10 threads × 1 000 lectures de modèle et vérifie que le pool revient au repos.
+2. **20 redémarrages** : `orvexj9 conns` affiche les connexions de l'utilisateur de la base. Après 20 `restart orvexorm`, le nombre ne doit pas dépasser la taille du pool plus une.
+3. **Arrêt pendant un appel** : `orvexj9 hang` lance un `ORM.raw` qui dort 30 s ; tapez `stop orvexorm` : la ligne `hang : après … ms : DRIVER_UNRESPONSIVE` doit s'afficher aussitôt.
+4. **Base démarrée 30 s après le serveur** : `set orvex_j9_boot 1` avant `ensure orvexorm`, base arrêtée au lancement puis démarrée 30 s plus tard. La console doit afficher `boot : base prête après … ms, 1 migration(s) appliquée(s), 1 annulée(s)`.
+5. **Banc comparé à oxmysql** : comme en section 8 (`orvexbench 6`).
+
+Résultats du 2026-11-22, après la revue J9 :
+
+| Critère | Résultat |
+|---|---|
+| `orvexj9` | 15/15 sur MySQL 8.0 et 8.4, MariaDB 10.4 et 11.4, PostgreSQL 14 et 17 |
+| `orvexj9 load` | 10 000 lectures en 4,9 s (MySQL 8.4) et 5,0 s (PostgreSQL 17), pool à `open=10 busy=0 waiting=0` |
+| Lag au repos, puis sous charge | repos p99 49,9 ms, max 50,1 ms ; MySQL 8.4 p99 59,1 ms, max 72,8 ms ; PostgreSQL 17 p99 62,3 ms, max 109,6 ms (un seul retard au-delà de 100 ms) |
+| 20 `restart orvexorm` | 10 connexions avant, 1 après, 2 après `stop` puis `ensure orvexorm` (MySQL 8.4 et PostgreSQL 17) |
+| `stop orvexorm` pendant `orvexj9 hang` | `DRIVER_UNRESPONSIVE` au moment de l'arrêt (MySQL 8.4 et PostgreSQL 17) |
+| Base démarrée 30 s plus tard | prête après 31,2 s (PostgreSQL 17) et 44,3 s (MySQL 8.4, démarrage du conteneur compris), migration appliquée puis annulée |
+| Banc en local, 6 tours (MySQL 8.4) | orvexorm 32 367 ms, oxmysql 29 468 ms : rapport 1,098 ; tours bruités (10 s pour les deux pilotes au 2e tour). Banc avec latence simulée non rejoué |

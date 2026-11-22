@@ -352,7 +352,19 @@ do
     collectgarbage("collect")
     local grownKb = collectgarbage("count") - before
     T.check(grownKb < 1024, ("identifier caches stay bounded (grew %.0f KB)"):format(grownKb))
-    T.check(type(Helpers.IDENTIFIER_CACHE_LIMIT) == "number", "Helpers.IDENTIFIER_CACHE_LIMIT is exposed")
+    local shared = Helpers.boundedCache()
+    for i = 1, Helpers.IDENTIFIER_CACHE_LIMIT + 10 do Helpers.cacheStore(shared, "k" .. i, true) end
+    T.check(shared.size <= Helpers.IDENTIFIER_CACHE_LIMIT, "Helpers.boundedCache starts over once full")
+    T.eq(shared.entries["k" .. (Helpers.IDENTIFIER_CACHE_LIMIT + 10)], true, "and keeps the latest entry")
+
+    local Typed = require("core.query.typed")
+    collectgarbage("collect")
+    local beforeLists = collectgarbage("count")
+    for count = 1, 2000 do Typed.inList(MySQLDialect, "`id`", "IN", count, false) end
+    collectgarbage("collect")
+    local listsKb = collectgarbage("count") - beforeLists
+    T.check(listsKb < 1024, ("IN placeholder lists stay bounded (grew %.0f KB for lengths 1..2000)"):format(listsKb))
+    T.eq(Typed.inList(MySQLDialect, "`id`", "IN", 3, false), "`id` IN (?, ?, ?)", "inList still writes the list")
     T.eq(MySQLDialect:quoteId("money"), "`money`", "quoteId still works after a cache reset")
 
     -- ─── Aggregates over reshaped queries ──────────────────────────────

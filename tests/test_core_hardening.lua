@@ -102,6 +102,32 @@ do
     stopLogs()
 end
 
+T.section("The adapter logs every statement it sends (J9 review)")
+
+do
+    local driver = newDriver()
+    driver.run = function(_, sql) driver.log[#driver.log + 1] = { sql = sql }; return { rows = {}, affectedRows = 1 } end
+    local adapter = Adapter.new(driver)
+    captureLogs()
+    adapter:execute("SELECT 1", {})
+    adapter:scalar("UPDATE t SET a = ?", { 1 })
+    adapter:run("DELETE FROM t", {})
+    T.eq(#logged, 3, "execute, scalar and run each emit one query event")
+    adapter:transaction({ { query = "UPDATE a SET v = 1", values = {} }, { query = "UPDATE b SET v = 2", values = {} } })
+    T.eq(#logged, 5, "a transaction emits one event per query")
+    stopLogs()
+
+    captureLogs()
+    ORM.setAdapter(adapter)
+    ORM.raw("SELECT 1")
+    ORM.rawExec("UPDATE t SET a = 1")
+    T.eq(#logged, 2, "ORM.raw and ORM.rawExec are logged once each, by the adapter")
+    local Item = newModel("adapter_log_items", { name = "string" }, driver)
+    Item.create({ name = "a" })
+    T.eq(#logged, 3, "a model write is logged once")
+    stopLogs()
+end
+
 T.section("Transactions log at commit, not when queued")
 
 do

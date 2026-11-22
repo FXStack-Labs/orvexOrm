@@ -7,7 +7,10 @@
 ---@class OrvexQueryTyped
 local Typed = {}
 
---- `?, ?, ?` lists by length: IN lists of the same size come back often.
+--- `?, ?, ?` lists by length: short IN lists of the same size come back often. Only
+--- those are kept: a client could otherwise grow the cache with every length up to
+--- Builder.MAX_IN_VALUES.
+local MAX_CACHED_PLACEHOLDERS = 64
 ---@type table<integer, string>
 local placeholderLists = {}
 
@@ -17,7 +20,7 @@ local function placeholders(count)
     local list = placeholderLists[count]
     if list then return list end
     list = string.rep("?, ", count):sub(1, -3)
-    placeholderLists[count] = list
+    if count <= MAX_CACHED_PLACEHOLDERS then placeholderLists[count] = list end
     return list
 end
 

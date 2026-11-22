@@ -11,6 +11,7 @@ local Shared = OrvexDialectShared or require("database.dialects.shared")
 local Schema = OrvexDialectPostgresSchema or require("database.dialects.postgres_schema")
 
 local LIKE_ESCAPE_CLAUSE = " ESCAPE '" .. Helpers.LIKE_ESCAPE_CHAR .. "'"
+--- Quoted identifiers kept; they can come from clients (where keys), so the cache is bounded.
 local QUOTED_CACHE_LIMIT = 1024
 
 --- Types a placeholder is cast to when PostgreSQL cannot infer it (`? IS NULL`, `SELECT ?`).
@@ -49,7 +50,7 @@ end
 
 -- ─── Identifiers and literals ─────────────────────────────────────
 
-local quotedCache, quotedCount = {}, 0
+local quoted = Helpers.boundedCache(QUOTED_CACHE_LIMIT)
 
 --- "a"."b", double quotes doubled, `*` kept. Quoted names are case-sensitive. A part
 --- longer than 63 bytes is refused: PostgreSQL would truncate it silently, and two
@@ -57,7 +58,7 @@ local quotedCache, quotedCount = {}, 0
 ---@param name string
 ---@return string
 function Postgres:quoteId(name)
-    local cached = quotedCache[name]
+    local cached = quoted.entries[name]
     if cached then return cached end
     Helpers.ensure(type(name) == "string" and name ~= "", ("Invalid SQL identifier: '%s'"):format(tostring(name)))
     local parts = {}
@@ -65,9 +66,9 @@ function Postgres:quoteId(name)
         Shared.checkNameLength(part, self.limits.maxIdentifierLength)
         parts[#parts + 1] = part == "*" and part or ('"' .. part:gsub('"', '""') .. '"')
     end
-    if quotedCount >= QUOTED_CACHE_LIMIT then quotedCache, quotedCount = {}, 0 end
-    quotedCache[name], quotedCount = table.concat(parts, "."), quotedCount + 1
-    return quotedCache[name]
+    local text = table.concat(parts, ".")
+    Helpers.cacheStore(quoted, name, text)
+    return text
 end
 
 ---@param columns string

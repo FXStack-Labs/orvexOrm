@@ -2,11 +2,14 @@
 
 local Helpers = OrvexHelpers or require("utils.helpers")
 local Dialect = OrvexDialect or require("database.dialect")
+local Logger = OrvexLogger or require("utils.logger")
 
 ---@class OrvexAdapterOptions
 ---@field allowNonAtomicTransactions? boolean run transactions query by query when the driver has no :transaction()
 ---@field dialect? OrvexDialect|string SQL dialect; by default driver:dialectName(), or mysql for a custom driver without it
 
+--- Every statement goes through one of the methods below, which log it (Logger.query, debug
+--- mode only): callers never log a statement themselves.
 ---@class OrvexAdapter
 ---@field driver OrvexDriver
 ---@field allowNonAtomicTransactions boolean
@@ -54,6 +57,7 @@ end
 ---@return OrvexResult
 function Adapter:run(query, params, opts)
     Helpers.ensure(self.driver.run, RUN_REQUIRED)
+    Logger.query(query, params)
     return self.driver:run(query, params, opts)
 end
 
@@ -61,6 +65,7 @@ end
 ---@param params any[]
 ---@return table[]
 function Adapter:execute(query, params)
+    Logger.query(query, params)
     return self.driver:execute(query, params)
 end
 
@@ -68,6 +73,7 @@ end
 ---@param params any[]
 ---@return any
 function Adapter:scalar(query, params)
+    Logger.query(query, params)
     return self.driver:scalar(query, params)
 end
 
@@ -81,6 +87,7 @@ end
 ---@return boolean partiallyCommitted false on success or when nothing was committed
 ---@return string? cause the failing query index and driver error (OrvexDriver, non-atomic fallback)
 function Adapter:transaction(queries)
+    for _, q in ipairs(queries) do Logger.query(q.query, q.values) end
     if self.driver.transaction then
         local success, partiallyCommitted, cause = self.driver:transaction(queries)
         return success, partiallyCommitted == true, cause

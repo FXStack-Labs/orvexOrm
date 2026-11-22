@@ -17,7 +17,6 @@ local Query      = OrvexQuery or require("core.query")
 local Serializer = OrvexSerializer or require("utils.serializer")
 local Helpers    = OrvexHelpers or require("utils.helpers")
 local Relations  = OrvexRelations or require("core.relations")
-local Logger     = OrvexLogger or require("utils.logger")
 local Hooks      = OrvexModelHooks or require("core.model.hooks")
 local Write      = OrvexModelWrite or require("core.model.write")
 
@@ -352,7 +351,6 @@ end
 ---@return boolean found
 function Instance:refresh()
     local q = self._query.select(self._tableName, identityOf(self, "refresh"), "*")
-    Logger.query(q.sql, q.params)
     local rows = self._adapter:execute(q.sql, q.params)
     local row = rows and rows[1]
     if not row then return false end

@@ -57,7 +57,6 @@ end
 local function plainUniqueColumns(adapter, d, tableName)
     if not (d.capabilities.loweredStringIndexes and type(d.plainUniqueColumnsQuery) == "function") then return {} end
     local sql, params, read = d:plainUniqueColumnsQuery(tableName)
-    Logger.query(sql, params)
     return read(adapter:execute(sql, params) or {})
 end
 
@@ -91,7 +90,6 @@ function Introspect.run(tableName, adapter)
     Step.ensureServerVariant(adapter)
     local d = adapter.dialect or Dialect.default()
     local sql, params, read = d:columnsQuery(tableName)
-    Logger.query(sql, params)
     local columns = read(adapter:execute(sql, params) or {})
     Helpers.ensure(#columns > 0, ("Table '%s' not found or empty"):format(tableName))
 
