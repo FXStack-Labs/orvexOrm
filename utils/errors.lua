@@ -49,6 +49,8 @@ function Errors.toResponse(appError, errorId)
         retryable = appError.retryable,
     } }
     if errorId then response.error.errorId = errorId end
+    -- A stable code (e.g. the driver's UNIQUE_VIOLATION), never a server message.
+    if type(appError.reason) == "string" then response.error.reason = appError.reason end
     return response
 end
 

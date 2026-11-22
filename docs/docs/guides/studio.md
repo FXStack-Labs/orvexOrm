@@ -1,8 +1,8 @@
 ---
 sidebar_position: 11
-title: "Studio — interface web MySQL pour FiveM"
+title: "Studio — interface web de base de données pour FiveM"
 sidebar_label: "OrvexORM Studio"
-description: "Lance OrvexORM Studio sur ton serveur FiveM pour parcourir et modifier ta base MySQL dans le navigateur : token, tunnel SSH, liste d'accès et protections."
+description: "Lance OrvexORM Studio sur ton serveur FiveM pour parcourir et modifier ta base MySQL, MariaDB ou PostgreSQL dans le navigateur : token, tunnel SSH, liste d'accès et protections."
 ---
 
 # OrvexORM Studio
@@ -11,7 +11,7 @@ OrvexORM Studio est une **interface web** pour consulter et modifier ta base de 
 
 ## Lancement
 
-Rien à installer : le Studio est écrit entièrement en Lua et intégré à la ressource orvexorm. Il fonctionne avec **oxmysql** comme avec **mysql-async**, car ses requêtes passent par l'adaptateur de l'ORM, quelle que soit la bibliothèque installée.
+Rien à installer : le Studio est écrit entièrement en Lua et intégré à la ressource orvexorm. Il fonctionne sur **MySQL**, **MariaDB** et **PostgreSQL** : ses requêtes passent par l'adaptateur par défaut de l'ORM et son dialecte, comme celles des modèles.
 
 ### Depuis la console txAdmin
 
@@ -157,6 +157,9 @@ Le nonce CSP de la page, qui ne protège que contre l'injection de script, est a
 - Les requêtes sans token valide sont limitées à **120 par minute et par adresse** : une page qui multiplie les requêtes ne bloque pas celles qui portent le bon token. Les corps sont limités à **1 Mio** (au-delà : `422`) et ne sont lus qu'après la vérification du token
 - La page ne répond qu'à `GET` et `HEAD`. Une autre méthode, ou une méthode non prévue sur une route `/api/*`, reçoit un `405` avec l'en-tête `Allow`
 - Une écriture (ajout, modification, suppression) n'accepte que des valeurs **chaîne, nombre, booléen ou `null`** pour les colonnes et la clé primaire : un objet ou un tableau JSON reçoit un `422`
+- **Clé primaire vérifiée par le serveur** : une modification ou une suppression doit nommer exactement la clé primaire de la table, lue dans `information_schema`. Une clé partielle (une seule colonne d'une clé composée), une colonne hors de la clé ou une table sans clé primaire reçoivent un `422`. Les colonnes écrites, filtrées ou triées doivent exister dans la table
+- **Une ligne au plus par écriture** : `LIMIT 1` sur MySQL et MariaDB ; sur PostgreSQL, qui n'a pas de `LIMIT` dans `UPDATE` et `DELETE`, l'écriture passe par une [transaction interactive](/docs/guides/transactions) annulée si elle touche plus d'une ligne (`409`). Il faut donc au moins 3 connexions dans le pool (`poolSize`), sinon l'écriture reçoit `503`
+- **Erreurs de la base** : le navigateur reçoit un code (`CONFLICT`, `VALIDATION_ERROR`, `TIMEOUT`…), un message générique et le code stable du pilote dans `reason` (`UNIQUE_VIOLATION`, `INVALID_VALUE`…), jamais le texte du serveur ni une valeur. Le journal du serveur garde le code et le message du pilote, sans valeur
 - Les refus pour limite de requêtes ou verrouillage sont journalisés **une fois** par fenêtre ou par verrouillage, pas à chaque requête
 - La page est servie avec une politique CSP stricte (scripts et styles limités à un nonce par chargement) et les données des lignes sont toujours insérées comme du texte : une valeur stockée par un joueur ne peut pas exécuter de script dans ton navigateur. Les réponses JSON et les `404` portent `Content-Security-Policy: default-src 'none'`, et toutes les réponses `Cross-Origin-Resource-Policy: same-origin` et `Cross-Origin-Opener-Policy: same-origin`
 
@@ -168,13 +171,15 @@ OrvexORM Studio est un **outil de développement**. Tant qu'il tourne, quiconque
 
 ### Voir toutes les tables
 
-Le panneau de gauche liste toutes les tables de ta base, avec leur nombre de lignes. Clique sur une table pour afficher son contenu.
+Le panneau de gauche liste les tables du schéma courant (la base de la chaîne de connexion sur MySQL, `current_schema()` sur PostgreSQL), avec leur nombre de lignes. Les vues n'y figurent pas. Clique sur une table pour afficher son contenu.
 
 ### Parcourir les données
 
 - **Pagination** : navigue page par page (10, 25, 50 ou 100 lignes par page)
 - **Tri** : clique sur un en-tête de colonne pour trier (ASC/DESC)
-- **Filtres** : filtre les données par colonne avec les opérateurs `=`, `!=`, `>`, `<`, `LIKE`, `IS NULL`, etc.
+- **Filtres** : filtre les données par colonne avec les opérateurs `=`, `!=`, `>`, `<`, `LIKE`, `IS NULL`, etc. `LIKE` cherche le texte tel quel (`%` et `_` comptent comme des caractères) **sans tenir compte de la casse**, sur les trois bases. `=` et `!=` sur une colonne texte ignorent aussi la casse, comme les modèles (`LOWER()` sur PostgreSQL)
+- **Dates** : affichées et saisies en `AAAA-MM-JJ HH:MM:SS`, à l'heure locale du serveur (le fuseau par défaut du pilote)
+- **Binaire** : une colonne `BLOB` ou `bytea` s'affiche `[binary, N bytes]` et ne se modifie pas dans le Studio
 
 ### Modifier les données
 
@@ -184,23 +189,26 @@ Le panneau de gauche liste toutes les tables de ta base, avec leur nombre de lig
 
 L'éditeur n'envoie que les colonnes que tu as **modifiées** (y compris une colonne qui passe à `NULL` ou qui en sort). Une colonne que le serveur de jeu change pendant que l'éditeur est ouvert n'est donc plus écrasée par l'ancienne valeur. Si rien n'a changé, aucune requête ne part et le message « No changes to save » s'affiche. Il n'y a pas de verrou : si deux personnes modifient la même colonne, la dernière écriture l'emporte.
 
-Si la ligne n'existe plus (supprimée entre-temps par le jeu ou par quelqu'un d'autre), la modification ou la suppression reçoit un `404` avec le code `NOT_FOUND` : le Studio affiche l'erreur, ferme l'éditeur et recharge la grille. Une modification qui ne change aucune valeur d'une ligne existante réussit toujours, avec `affectedRows = 0`.
+Si la ligne n'existe plus (supprimée entre-temps par le jeu ou par quelqu'un d'autre), la modification ou la suppression reçoit un `404` avec le code `NOT_FOUND` : le Studio affiche l'erreur, ferme l'éditeur et recharge la grille. Une modification qui ne change aucune valeur d'une ligne existante réussit toujours, avec `affectedRows = 1` : le pilote compte les lignes trouvées. Un ajout renvoie l'id généré (`RETURNING` sur PostgreSQL).
 
 Les champs du formulaire s'adaptent automatiquement au type de la colonne :
 
-| Type MySQL | Champ |
-|---|---|
-| VARCHAR, TEXT | Champ texte |
-| INT, BIGINT, FLOAT | Champ nombre |
-| TINYINT(1) | Case à cocher ; champ nombre si la valeur n'est pas 0, 1 ou `NULL` (par exemple 3 ou -1), pour ne pas la réécrire à 0 |
-| JSON | Zone de texte |
-| DATE | Sélecteur de date |
-| DATETIME | Sélecteur date + heure |
-| ENUM | Liste déroulante |
+| Type MySQL / MariaDB | Type PostgreSQL | Champ |
+|---|---|---|
+| VARCHAR, CHAR | `character varying`, `uuid` | Champ texte |
+| TEXT, JSON, SET | `text`, `json`, `jsonb` | Zone de texte |
+| INT, BIGINT, FLOAT, DOUBLE, DECIMAL | `integer`, `bigint`, `real`, `double precision`, `numeric` | Champ nombre |
+| TINYINT(1), BIT(1) | `boolean` | Case à cocher ; champ nombre si la valeur n'est pas 0, 1, `true`, `false` ou `NULL` (par exemple 3 ou -1), pour ne pas la réécrire à 0 |
+| DATE | `date` | Sélecteur de date |
+| DATETIME, TIMESTAMP | `timestamp`, `timestamptz` | Sélecteur date + heure |
+| ENUM | — | Liste déroulante (valeurs lues dans le type de la colonne) |
+| BLOB, BINARY | `bytea` | Lecture seule |
+
+Sur PostgreSQL, une colonne déclarée `ENUM` par une migration OrvexORM est un `VARCHAR` avec une contrainte `CHECK` : elle s'édite dans un champ texte, et une valeur hors de la liste reçoit `422`.
 
 ### Voir le schéma
 
-L'onglet « Schema » affiche la structure de la table (colonnes, types, clés, valeurs par défaut).
+L'onglet « Schema » affiche la structure de la table (colonnes, types, clés, valeurs par défaut), lue par la même introspection qu'[`ORM.introspect`](/docs/api/orm) : même forme sur les trois bases.
 
 ## Raccourcis clavier
 
@@ -215,3 +223,5 @@ La page est servie avec une politique CSP sans `'unsafe-inline'`. Si tu modifies
 - n'ajoute pas d'attributs `onclick` / `style` inline : ils seraient bloqués ;
 - garde le placeholder `{{NONCE}}` sur les balises `<script>` et `<style>` (`<script nonce="{{NONCE}}">`), remplacé à chaque chargement par un nonce aléatoire ;
 - n'insère jamais une valeur de ligne avec `innerHTML` : utilise `textContent` ou `.value`.
+
+Depuis la 2.0, `GET /api/tables/:table/schema` renvoie `{ schema, primaryKey }`. Chaque colonne a les champs `name`, `rawType`, `type` (type logique : `string`, `integer`, `boolean`, `datetime`…), `nullable`, `default`, `defaultIsExpression`, `primary`, `autoIncrement`, `generated` et `enumValues`, au lieu des champs de `DESCRIBE` (`Field`, `Type`, `Null`, `Key`, `Default`, `Extra`). Une erreur porte `error.code`, `error.message` et, pour une erreur de la base, `error.reason`.

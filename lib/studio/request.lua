@@ -83,9 +83,18 @@ end
 -- to req.setDataHandler, and only when the request has one (Content-Length
 -- > 0 or chunked). Without a body that callback never runs, so answer at once.
 -- A declared oversize is refused before buffering; a chunked one on delivery.
+--- FXServer passes its functions as function references, callable tables (type "table").
+---@param value any
+---@return boolean
+local function isCallable(value)
+    if type(value) == "function" then return true end
+    local meta = type(value) == "table" and getmetatable(value) or nil
+    return type(meta) == "table" and meta.__call ~= nil
+end
+
 local function readRequestBody(req, onBody, onTooLarge)
     local declared = declaredBodyLength(req.headers or {})
-    if (declared and declared <= 0) or type(req.setDataHandler) ~= "function" then return onBody("") end
+    if (declared and declared <= 0) or not isCallable(req.setDataHandler) then return onBody("") end
     if declared and declared > MAX_BODY_BYTES then return onTooLarge() end
     req.setDataHandler(function(data)
         if type(data) ~= "string" or #data > MAX_BODY_BYTES then return onTooLarge() end

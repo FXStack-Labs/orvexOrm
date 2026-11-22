@@ -1,8 +1,8 @@
 ---
 sidebar_position: 11
-title: "Studio — Web MySQL Interface for FiveM"
+title: "Studio — Web Database Interface for FiveM"
 sidebar_label: "OrvexORM Studio"
-description: "Launch OrvexORM Studio on your FiveM server to browse and edit your MySQL database in the browser: token, SSH tunnel, address allowlist and protections."
+description: "Launch OrvexORM Studio on your FiveM server to browse and edit your MySQL, MariaDB or PostgreSQL database in the browser: token, SSH tunnel, address allowlist and protections."
 ---
 
 # OrvexORM Studio
@@ -11,7 +11,7 @@ OrvexORM Studio is a **web interface** that lets you visualize and manage your d
 
 ## Launch
 
-No installation required. The studio is 100% Lua, built directly into the orvexorm resource. It works with **oxmysql** and **mysql-async**: its queries are routed through the ORM adapter, whichever library is installed.
+No installation required. The studio is 100% Lua, built directly into the orvexorm resource. It works on **MySQL**, **MariaDB** and **PostgreSQL**: its queries go through the ORM's default adapter and its dialect, like the models' queries.
 
 ### From the txAdmin console
 
@@ -157,6 +157,9 @@ The page's CSP nonce, which only guards against script injection, then comes fro
 - Requests without a valid token are limited to **120 per minute per address**: a page that floods requests does not block the ones carrying the right token. Request bodies are limited to **1 MiB** (beyond that: `422`) and are only read after the token is verified
 - The page only answers `GET` and `HEAD`. Another method, or a method a `/api/*` route does not expect, gets a `405` with an `Allow` header
 - A write (insert, update, delete) accepts only **string, number, boolean or `null`** values for the columns and the primary key: a JSON object or array gets a `422`
+- **Primary key checked by the server**: an edit or a deletion must name exactly the table's primary key, read from `information_schema`. A partial key (one column of a composite key), a column outside the key or a table without a primary key gets a `422`. The columns written, filtered or sorted must exist in the table
+- **One row at most per write**: `LIMIT 1` on MySQL and MariaDB; on PostgreSQL, which has no `LIMIT` in `UPDATE` and `DELETE`, the write runs in an [interactive transaction](/docs/guides/transactions) rolled back when it touches more than one row (`409`). The pool therefore needs at least 3 connections (`poolSize`), otherwise the write gets `503`
+- **Database errors**: the browser gets a code (`CONFLICT`, `VALIDATION_ERROR`, `TIMEOUT`...), a generic message and the driver's stable code in `reason` (`UNIQUE_VIOLATION`, `INVALID_VALUE`...), never the server's text nor a value. The server log keeps the driver's code and message, without values
 - Rejections for the request limit or the lockout are logged **once** per window or per lockout, not on every request
 - The page is served with a strict CSP (scripts and styles limited to a per-load nonce) and row data is always inserted as text: a value stored by a player cannot run a script in your browser. JSON responses and `404`s carry `Content-Security-Policy: default-src 'none'`, and every response carries `Cross-Origin-Resource-Policy: same-origin` and `Cross-Origin-Opener-Policy: same-origin`
 
@@ -168,13 +171,15 @@ OrvexORM Studio is a **development tool**. While it runs, anyone with the token 
 
 ### View all tables
 
-The left panel displays all tables in your database with the row count. Click on a table to view its contents.
+The left panel lists the tables of the current schema (the database of the connection string on MySQL, `current_schema()` on PostgreSQL), with their row counts. Views are not listed. Click a table to display its content.
 
 ### Browse data
 
 - **Pagination**: navigate page by page (10, 25, 50 or 100 rows per page)
 - **Sorting**: click on a column header to sort (ASC/DESC)
-- **Filters**: filter data by column with operators `=`, `!=`, `>`, `<`, `LIKE`, `IS NULL`, etc.
+- **Filters**: filter data by column with operators `=`, `!=`, `>`, `<`, `LIKE`, `IS NULL`, etc. `LIKE` searches the text as typed (`%` and `_` count as characters) **ignoring case**, on all three databases. `=` and `!=` on a text column ignore case too, like the models (`LOWER()` on PostgreSQL)
+- **Dates**: shown and typed as `YYYY-MM-DD HH:MM:SS`, in the server's local time (the driver's default zone)
+- **Binary**: a `BLOB` or `bytea` column shows `[binary, N bytes]` and cannot be edited in the Studio
 
 ### Edit data
 
@@ -184,23 +189,26 @@ The left panel displays all tables in your database with the row count. Click on
 
 The editor only sends the columns you **changed** (including a column that becomes `NULL` or stops being `NULL`). A column the game server changes while the editor is open is therefore no longer overwritten with the old value. If nothing changed, no request is sent and the "No changes to save" message is shown. There is no lock: if two people change the same column, the last write wins.
 
-If the row no longer exists (deleted in the meantime by the game or by someone else), the edit or the deletion gets a `404` with the `NOT_FOUND` code: the Studio shows the error, closes the editor and reloads the grid. An edit that changes no value of an existing row still succeeds, with `affectedRows = 0`.
+If the row no longer exists (deleted in the meantime by the game or by someone else), the edit or the deletion gets a `404` with the `NOT_FOUND` code: the Studio shows the error, closes the editor and reloads the grid. An edit that changes no value of an existing row still succeeds, with `affectedRows = 1`: the driver counts the rows found. An insert returns the generated id (`RETURNING` on PostgreSQL).
 
 Form fields automatically adapt to the column type:
 
-| MySQL Type | Field |
-|---|---|
-| VARCHAR, TEXT | Text input |
-| INT, BIGINT, FLOAT | Number input |
-| TINYINT(1) | Checkbox; number field if the value is not 0, 1 or `NULL` (for example 3 or -1), so it is not rewritten to 0 |
-| JSON | Text area |
-| DATE | Date picker |
-| DATETIME | Date + time picker |
-| ENUM | Dropdown |
+| MySQL / MariaDB type | PostgreSQL type | Field |
+|---|---|---|
+| VARCHAR, CHAR | `character varying`, `uuid` | Text input |
+| TEXT, JSON, SET | `text`, `json`, `jsonb` | Text area |
+| INT, BIGINT, FLOAT, DOUBLE, DECIMAL | `integer`, `bigint`, `real`, `double precision`, `numeric` | Number input |
+| TINYINT(1), BIT(1) | `boolean` | Checkbox; number field if the value is not 0, 1, `true`, `false` or `NULL` (for example 3 or -1), so it is not rewritten to 0 |
+| DATE | `date` | Date picker |
+| DATETIME, TIMESTAMP | `timestamp`, `timestamptz` | Date + time picker |
+| ENUM | — | Dropdown (values read from the column type) |
+| BLOB, BINARY | `bytea` | Read only |
+
+On PostgreSQL, a column declared `ENUM` by an OrvexORM migration is a `VARCHAR` with a `CHECK` constraint: it is edited in a text input, and a value outside the list gets `422`.
 
 ### View schema
 
-The "Schema" tab displays the table structure (columns, types, keys, default values).
+The "Schema" tab displays the table structure (columns, types, keys, default values), read by the same introspection as [`ORM.introspect`](/docs/api/orm): same shape on all three databases.
 
 ## Keyboard shortcuts
 
@@ -215,3 +223,5 @@ The page is served with a CSP without `'unsafe-inline'`. If you edit `studio.htm
 - do not add inline `onclick` / `style` attributes: they would be blocked;
 - keep the `{{NONCE}}` placeholder on the `<script>` and `<style>` tags (`<script nonce="{{NONCE}}">`), replaced on every load by a random nonce;
 - never insert a row value with `innerHTML`: use `textContent` or `.value`.
+
+Since 2.0, `GET /api/tables/:table/schema` returns `{ schema, primaryKey }`. Each column has the fields `name`, `rawType`, `type` (logical type: `string`, `integer`, `boolean`, `datetime`...), `nullable`, `default`, `defaultIsExpression`, `primary`, `autoIncrement`, `generated` and `enumValues`, instead of the `DESCRIBE` fields (`Field`, `Type`, `Null`, `Key`, `Default`, `Extra`). An error carries `error.code`, `error.message` and, for a database error, `error.reason`.

@@ -27,26 +27,38 @@ function GetResourcePath() return "." end
 
 json = require("tests.support.json")
 
--- ORM double: records every statement the Studio sends.
+-- ORM double on the MySQL dialect: records every statement the Studio sends, except
+-- the information_schema introspection, answered from `knownTables` (COLUMNS rows).
+-- tests/test_studio_dialects.lua runs the Studio on both dialects with the real ORM.
+local Dialect = require("database.dialect")
 local sentQueries = {}
 local failNextWrite = false
-local describedRows = {}
--- What the driver reports for the next write, and whether a row matches
--- the existence probe the Studio sends after an UPDATE that touched none.
+-- What the driver reports for the next write (rows found, plan 2.0 §2.2).
 local affectedRowsResult = 1
-local existingRows = {}
+
+local function columnRow(name, columnType, key, extra)
+    return { column_name = name, column_type = columnType, data_type = columnType:match("^%a+"),
+        is_nullable = key and "NO" or "YES", column_key = key and "PRI" or "", extra = extra or "" }
+end
+local knownTables = {
+    users = {
+        columnRow("id", "int", true, "auto_increment"), columnRow("name", "varchar(64)"), columnRow("money", "double"),
+        columnRow("bio", "text"), columnRow("active", "tinyint(1)"), columnRow("note", "text"), columnRow("float", "double"),
+    },
+    inventory = { columnRow("item_id", "int", true), columnRow("user_id", "int", true), columnRow("qty", "int") },
+}
 
 local function recordQuery(sql, params)
     sentQueries[#sentQueries + 1] = { sql = sql, params = params or {} }
 end
 
 OrvexORM = {
+    getAdapter = function() return { dialect = Dialect.get("mysql") } end,
     raw = function(sql, params)
+        if sql:find("information_schema.TABLES", 1, true) then return { { table_name = "users" } } end
+        if sql:find("information_schema.COLUMNS", 1, true) then return knownTables[params[1]] or {} end
         recordQuery(sql, params)
-        if sql == "SHOW TABLES" then return { { Tables_in_test = "users" } } end
         if sql:find("^SELECT %*") then return tableRows end
-        if sql:find("^DESCRIBE ") then return describedRows end
-        if sql:find("^SELECT 1 FROM ") then return existingRows end
         return {}
     end,
     rawExec = function(sql, params)
@@ -112,10 +124,12 @@ local function request(path, method, headers, body, address)
         method = method or "GET",
         headers = requestHeaders,
         address = address or "127.0.0.1:30120",
-        setDataHandler = function(callback)
+        -- FXServer passes its functions as callable tables (function references), not
+        -- Lua functions: type(req.setDataHandler) is "table" there (seen in J11).
+        setDataHandler = setmetatable({}, { __call = function(_, callback)
             response.bodyRead = true
             dataHandler = callback
-        end,
+        end }),
         setCancelHandler = function() end,
     }, {
         writeHead = function(status, responseHeaders)
@@ -495,18 +509,18 @@ check(#sentQueries == 0, "rejected deletes send no query")
 
 -- Composite primary keys: every key part must reach the WHERE clause.
 sentQueries = {}
-local compositeUpdate = request("/api/tables/users/rows", "PUT", AUTH,
+local compositeUpdate = request("/api/tables/inventory/rows", "PUT", AUTH,
     json.encode({ pk = { user_id = 1, item_id = 2 }, data = { qty = 3 } }))
 check(compositeUpdate.status == 200, "update accepts a composite primary key")
-check(lastQuery().sql == "UPDATE `users` SET `qty` = ? WHERE `item_id` = ? AND `user_id` = ? LIMIT 1",
+check(lastQuery().sql == "UPDATE `inventory` SET `qty` = ? WHERE `item_id` = ? AND `user_id` = ? LIMIT 1",
     "update matches every part of a composite key")
 check(lastQuery().params[1] == 3 and lastQuery().params[2] == 2 and lastQuery().params[3] == 1,
     "update binds the value then each key part in column order")
 
 sentQueries = {}
-local compositeDelete = request("/api/tables/users/rows", "DELETE", AUTH, json.encode({ pk = { user_id = 1, item_id = 2 } }))
+local compositeDelete = request("/api/tables/inventory/rows", "DELETE", AUTH, json.encode({ pk = { user_id = 1, item_id = 2 } }))
 check(compositeDelete.status == 200, "delete accepts a composite primary key")
-check(lastQuery().sql == "DELETE FROM `users` WHERE `item_id` = ? AND `user_id` = ? LIMIT 1",
+check(lastQuery().sql == "DELETE FROM `inventory` WHERE `item_id` = ? AND `user_id` = ? LIMIT 1",
     "delete matches every part of a composite key")
 check(lastQuery().params[1] == 2 and lastQuery().params[2] == 1, "delete binds each key part in column order")
 
@@ -517,6 +531,10 @@ check(request("/api/tables/users/rows", "DELETE", AUTH, json.encode({ pk = { id 
     "a composite key part must be a scalar")
 check(request("/api/tables/users/rows", "DELETE", AUTH, json.encode({ pk = {} })).status == 422,
     "an empty composite key is rejected")
+check(request("/api/tables/inventory/rows", "DELETE", AUTH, json.encode({ pk = { item_id = 2 } })).status == 422,
+    "a partial composite key is refused: the server checks the primary key")
+check(request("/api/tables/users/rows", "DELETE", AUTH, json.encode({ pk = "name", pkValue = "bob" })).status == 422,
+    "a column outside the primary key is refused as key")
 check(#sentQueries == 0, "rejected composite keys send no query")
 
 clearLogs()
@@ -556,18 +574,17 @@ sentQueries = {}
 request("/api/tables/users/rows?filter_col=name&filter_op=IS%20NULL", "GET", AUTH)
 check(sentQueries[1].sql == "SELECT * FROM `users` WHERE `name` IS NULL LIMIT ? OFFSET ?", "IS NULL filters bind no value")
 
-describedRows = {}
 check(request("/api/tables/ghost/schema", "GET", AUTH).status == 404, "the schema of a missing table answers 404")
-describedRows = { { Field = "id", Key = "PRI" } }
 local described = request("/api/tables/users/schema", "GET", AUTH)
-check(described.status == 200 and decodeBody(described).schema[1].Field == "id", "the schema lists the DESCRIBE rows")
+check(described.status == 200 and decodeBody(described).schema[1].name == "id", "the schema lists the introspected columns")
+check(described.status == 200 and decodeBody(described).primaryKey[1] == "id", "the schema names the primary key")
 
 sentQueries = {}
 request("/api/tables/users/rows?perPage=1000", "GET", AUTH)
 check(sentQueries[1].params[1] == 100, "page size is capped at 100")
 
 local tables = decodeBody(request("/api/tables", "GET", AUTH))
-check(tables.tables[1] == "users", "the table list is read from SHOW TABLES")
+check(tables.tables[1] == "users", "the table list is read from information_schema")
 
 -- ─── Session expiry and lockout expiry (controlled clock) ───────────
 
@@ -723,20 +740,14 @@ local function writeTo(method, body)
     return response, (response.body and json.decode(response.body)) or {}
 end
 
+-- The bundled driver counts the rows found, not the rows changed: 0 means no such row,
+-- so the 1.x existence probe is gone.
 affectedRowsResult = 0
-existingRows = {}
 local missingUpdate, missingUpdateBody = writeTo("PUT", { pk = "id", pkValue = 99, data = { name = "x" } })
 check(missingUpdate.status == 404, "an update that matches no row answers 404")
 check(missingUpdateBody.error and missingUpdateBody.error.code == "NOT_FOUND", "the missing-row update uses the NOT_FOUND error format")
-check(lastQuery().sql == "SELECT 1 FROM `users` WHERE `id` = ? LIMIT 1", "an update that touched no row probes for the row")
-check(lastQuery().params[1] == 99, "the existence probe binds the primary key")
+check(#sentQueries == 1, "an update that matches no row sends no existence probe")
 
-existingRows = { { ["1"] = 1 } }
-local unchangedUpdate, unchangedBody = writeTo("PUT", { pk = "id", pkValue = 3, data = { name = "same" } })
-check(unchangedUpdate.status == 200, "an update that changes nothing on an existing row still succeeds")
-check(unchangedBody.affectedRows == 0, "the unchanged update reports the driver's affected rows")
-
-existingRows = {}
 local missingDelete, missingDeleteBody = writeTo("DELETE", { pk = "id", pkValue = 99 })
 check(missingDelete.status == 404, "a delete that matches no row answers 404")
 check(missingDeleteBody.error and missingDeleteBody.error.code == "NOT_FOUND", "the missing-row delete uses the NOT_FOUND error format")
@@ -932,16 +943,11 @@ tableRows = {}
 
 -- ─── Dialect ────────────────────────────────────────────────────────
 
-print("\n== Studio refuses PostgreSQL until it speaks it (J9 review) ==")
+print("\n== Studio starts on PostgreSQL (J11) ==")
 
 OrvexORM.dialect = function() return "postgres" end
-local pgOutput = activationOutput(configuredToken)
-check(request("/api/connection", "GET", AUTH).status == 404, "Studio does not start on a postgres:// connection")
-check(pgOutput:find("MySQL", 1, true) ~= nil and pgOutput:find("postgres", 1, true) ~= nil,
-    "the console says the Studio needs MySQL or MariaDB and names the dialect")
-OrvexORM.dialect = function() return "mysql" end
 activationOutput(configuredToken)
-check(request("/api/connection", "GET", AUTH).status == 200, "it starts on mysql")
+check(request("/api/connection", "GET", AUTH).status == 200, "Studio starts on a postgres:// connection")
 OrvexORM.dialect = nil
 
 studioCommand(0, { "stop" })

@@ -48,24 +48,12 @@ local function printBanner(token, allowListLabel)
     print("")
 end
 
---- The Studio still writes MySQL SQL (SHOW TABLES, DESCRIBE, backticks): on another
---- dialect every route would fail, so it does not start (multi-dialect Studio: plan J11).
----@return boolean
-local function refuseOtherDialect()
-    local dialect = OrvexORM and OrvexORM.dialect and OrvexORM.dialect()
-    if dialect == nil or dialect == "mysql" then return false end
-    Logger.warn("Studio activation refused: unsupported dialect", { dialect = dialect })
-    print(("^1[OrvexORM Studio] The Studio needs MySQL or MariaDB for now; this server uses %s.^0"):format(dialect))
-    return true
-end
-
 local function start()
     if Session.isLive() then
         print("^3[OrvexORM Studio] Already running. Use 'orvexstudio stop' to stop.^0")
         return
     end
     Session.reset()
-    if refuseOtherDialect() then return end
 
     local token, tokenError = Token.generate()
     if not token then

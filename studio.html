@@ -566,11 +566,23 @@ let currentPage = 1, currentPerPage = 25, currentSort = null, currentDir = 'asc'
 let currentLastPage = 1;
 let allTables = [], currentRows = [];
 
+// The server sends a stable driver code (reason), never the database's own text.
+const REASON_MESSAGES = {
+    UNIQUE_VIOLATION: 'A row already uses this value for a unique column.',
+    FOREIGN_KEY_VIOLATION: 'This change breaks a link to another table.',
+    NOT_NULL_VIOLATION: 'A required column is empty.',
+    CHECK_VIOLATION: 'A value is not allowed by a check on this table.',
+    DATA_TOO_LONG: 'A value is too long for its column.',
+    OUT_OF_RANGE: 'A number is out of range for its column.',
+    INVALID_VALUE: 'A value does not match its column type.',
+};
+
 class ApiError extends Error {
     constructor(error, status) {
         const reference = error.errorId ? ` Reference: ${error.errorId}.` : '';
-        super((error.message || 'The request could not be completed.') + reference);
+        super((REASON_MESSAGES[error.reason] || error.message || 'The request could not be completed.') + reference);
         this.code = error.code || 'NETWORK_ERROR';
+        this.reason = error.reason;
         this.errorId = error.errorId;
         this.retryable = Boolean(error.retryable);
         this.status = status;
@@ -694,7 +706,10 @@ async function loadTables() {
         allTables = d.tables || [];
         renderTables(allTables);
         const connection = await api('/api/connection');
-        document.getElementById('connInfo').textContent = connection.connected ? 'database connected' : 'database unavailable';
+        const DIALECT_LABELS = { mysql: 'MySQL / MariaDB', postgres: 'PostgreSQL' };
+        document.getElementById('connInfo').textContent = connection.connected
+            ? (DIALECT_LABELS[connection.dialect] || 'database') + ' connected'
+            : 'database unavailable';
     } catch (error) {
         document.getElementById('connInfo').textContent = 'database unavailable';
     }
@@ -733,7 +748,7 @@ async function selectTable(name) {
         filterTables();
         const sd = await api('/api/tables/' + encodeURIComponent(name) + '/schema');
         currentSchema = sd.schema || [];
-        currentPK = currentSchema.filter(c => c.Key === 'PRI').map(c => c.Field);
+        currentPK = sd.primaryKey || currentSchema.filter(c => c.primary).map(c => c.name);
         renderMainArea();
         await loadRows();
     } catch (error) {
@@ -746,7 +761,7 @@ function renderMainArea() {
     main.replaceChildren(document.getElementById('mainAreaTemplate').content.cloneNode(true));
     main.querySelector('.page-title').textContent = String(currentTable);
     const sel = document.getElementById('filterCol');
-    currentSchema.forEach(c => sel.appendChild(h('option', { value: c.Field }, String(c.Field))));
+    currentSchema.forEach(c => sel.appendChild(h('option', { value: c.name }, String(c.name))));
     renderSkeleton();
 }
 
@@ -818,7 +833,7 @@ function renderGrid(rows, total) {
         document.getElementById('pagination').replaceChildren();
         return;
     }
-    const cols = currentSchema.map(c => c.Field);
+    const cols = currentSchema.map(c => c.name);
     const body = h('tbody', { className: 'fade-in' },
         rows.map((row, idx) => h('tr', {}, cols.map(c => gridCell(row[c])), rowActions(idx))));
     w.replaceChildren(h('table', { className: 'grid' }, gridHeader(cols), body));
@@ -887,14 +902,21 @@ function clearFilter() {
 
 const SCHEMA_HEADINGS = ['Column', 'Type', 'Nullable', 'Key', 'Default', 'Extra'];
 
+// Columns come normalized from the server (same shape on MySQL, MariaDB and PostgreSQL).
+function columnExtra(c) {
+    if (c.autoIncrement) return 'auto increment';
+    if (c.generated) return 'generated';
+    return '';
+}
+
 function schemaRow(c) {
     return h('tr', {},
-        h('td', {}, String(c.Field)),
-        h('td', {}, h('span', { className: 'type-badge' }, String(c.Type))),
-        h('td', {}, String(c.Null || '')),
-        h('td', {}, c.Key === 'PRI' ? h('span', { className: 'pk-badge' }, 'PRIMARY') : String(c.Key || '')),
-        h('td', {}, c.Default === null ? h('span', { className: 'null-val' }, 'null') : String(c.Default)),
-        h('td', {}, String(c.Extra || '')));
+        h('td', {}, String(c.name)),
+        h('td', {}, h('span', { className: 'type-badge' }, String(c.rawType))),
+        h('td', {}, c.nullable ? 'YES' : 'NO'),
+        h('td', {}, c.primary ? h('span', { className: 'pk-badge' }, 'PRIMARY') : ''),
+        h('td', {}, c.default == null ? h('span', { className: 'null-val' }, 'null') : String(c.default)),
+        h('td', {}, columnExtra(c)));
 }
 
 function showTab(tab, btn) {
@@ -918,25 +940,28 @@ function showTab(tab, btn) {
 
 /* ─── Forms ─────────────────────────────────────────────────────── */
 
-function getInputType(t) {
-    t = t.toLowerCase();
-    if (t.includes('tinyint(1)')) return 'checkbox';
-    if (t.includes('int') || t.includes('float') || t.includes('double') || t.includes('decimal')) return 'number';
-    if (t === 'date') return 'date';
-    if (t.includes('datetime') || t.includes('timestamp')) return 'datetime-local';
-    if (t.includes('json') || t.includes('text') || t.includes('blob')) return 'textarea';
-    if (t.startsWith('enum')) return 'enum';
-    return 'text';
+// Input of each logical column type (the server's normalized introspection).
+const INPUT_TYPES = {
+    boolean: 'checkbox',
+    integer: 'number', bigInteger: 'number', float: 'number', double: 'number', decimal: 'number',
+    date: 'date', datetime: 'datetime-local', timestamp: 'datetime-local',
+    json: 'textarea', text: 'textarea', binary: 'textarea', set: 'textarea',
+    enum: 'enum',
+};
+function getInputType(column) {
+    if (column.type === 'enum' && !(column.enumValues || []).length) return 'text';
+    return INPUT_TYPES[column.type] || 'text';
 }
-function getEnumValues(t) {
-    const m = t.match(/enum\((.+)\)/i);
-    if (!m) return [];
-    return m[1].split(',').map(v => v.trim().replace(/^'|'$/g, ''));
+
+// The server sends dates as 'YYYY-MM-DD HH:MM:SS[.mmm]'; datetime-local wants a 'T'.
+function toInputValue(type, value) {
+    if (type === 'datetime-local' && typeof value === 'string') return value.replace(' ', 'T').replace(/\.\d+$/, '');
+    return value;
 }
 
 function fieldValue(column, row) {
-    if (!row) return column.Default || '';
-    return row[column.Field] != null ? row[column.Field] : '';
+    if (!row) return column.default != null && !column.defaultIsExpression ? column.default : '';
+    return row[column.name] != null ? row[column.name] : '';
 }
 
 // tinyint(1) often stores a grade or an enum (0 to 5, -1…): only a value a
@@ -944,12 +969,14 @@ function fieldValue(column, row) {
 const CHECKBOX_VALUES = new Set(['', '0', '1', 'true', 'false']);
 function fitsCheckbox(value) { return value == null || CHECKBOX_VALUES.has(String(value)); }
 function inputTypeFor(column, value) {
-    const type = getInputType(column.Type);
+    const type = getInputType(column);
     return type === 'checkbox' && !fitsCheckbox(value) ? 'number' : type;
 }
 
 function buildInput(column, value, inputId) {
-    const common = { id: inputId, dataset: { col: column.Field } };
+    // Binary values and generated columns cannot be written from the Studio.
+    const readOnly = column.type === 'binary' || column.generated;
+    const common = { id: inputId, dataset: { col: column.name }, disabled: readOnly || undefined };
     const type = inputTypeFor(column, value);
     switch (type) {
         case 'checkbox':
@@ -957,25 +984,27 @@ function buildInput(column, value, inputId) {
         case 'textarea':
             return h('textarea', { ...common, spellcheck: false, value: typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value) });
         case 'enum':
-            return h('select', common, getEnumValues(column.Type).map(v => h('option', { value: v, selected: v === String(value) }, v)));
+            return h('select', common, column.enumValues.map(v => h('option', { value: v, selected: v === String(value) }, v)));
+        case 'number':
+            return h('input', { ...common, type, step: 'any', value: String(value) });
         default:
-            return h('input', { ...common, type, value: String(value) });
+            return h('input', { ...common, type, value: String(toInputValue(type, value)) });
     }
 }
 
 function nullToggle(column, row, inputId) {
-    const checked = Boolean(row) && row[column.Field] === null;
+    const checked = Boolean(row) && row[column.name] == null;
     return h('label', { className: 'null-toggle' },
-        h('input', { type: 'checkbox', checked, dataset: { nullCol: column.Field, nullFor: inputId } }), 'NULL');
+        h('input', { type: 'checkbox', checked, dataset: { nullCol: column.name, nullFor: inputId } }), 'NULL');
 }
 
 function fieldCaption(column) {
-    return [String(column.Field) + ' ', h('span', { className: 'type-hint' }, String(column.Type))];
+    return [String(column.name) + ' ', h('span', { className: 'type-hint' }, String(column.rawType))];
 }
 
 function buildField(column, row) {
-    const inputId = 'field-' + String(column.Field).replace(/[^a-zA-Z0-9_-]/g, '-');
-    const isAutoIncrement = Boolean(column.Extra && column.Extra.includes('auto_increment'));
+    const inputId = 'field-' + String(column.name).replace(/[^a-zA-Z0-9_-]/g, '-');
+    const isAutoIncrement = Boolean(column.autoIncrement);
     if (isAutoIncrement && !row) {
         // Nothing to type: the caption is plain text tied to the tag, not an orphan <label>.
         return h('div', { className: 'form-group', role: 'group', 'aria-labelledby': inputId + '-caption' },
@@ -983,7 +1012,7 @@ function buildField(column, row) {
             h('div', { id: inputId }, h('span', { className: 'auto-tag' }, 'auto increment')));
     }
     const input = buildInput(column, fieldValue(column, row), inputId);
-    const toggle = column.Null === 'YES' ? nullToggle(column, row, inputId) : null;
+    const toggle = column.nullable ? nullToggle(column, row, inputId) : null;
     if (toggle && toggle.firstChild.checked) input.disabled = true;
     return h('div', { className: 'form-group' }, h('label', { htmlFor: inputId }, fieldCaption(column)), input, toggle);
 }
@@ -1003,8 +1032,8 @@ function collectFormData() {
     document.querySelectorAll('.modal [data-col]').forEach(el => {
         const c = el.dataset.col;
         if (isNull.has(c)) return;
-        const column = currentSchema.find(s => s.Field === c);
-        const isText = column && TEXT_INPUT_TYPES.has(getInputType(column.Type));
+        const column = currentSchema.find(s => s.name === c);
+        const isText = column && TEXT_INPUT_TYPES.has(getInputType(column));
         if (el.type === 'checkbox') data[c] = el.checked ? 1 : 0;
         else if (el.value !== '' || (editingRow && isText)) data[c] = el.value;
     });
@@ -1154,7 +1183,7 @@ const CLICK_ACTIONS = {
     'add-row': () => openAddModal(),
     'apply-filter': () => applyFilter(),
     'clear-filter': () => clearFilter(),
-    'sort': el => sortBy(currentSchema[Number(el.dataset.colIndex)].Field),
+    'sort': el => sortBy(currentSchema[Number(el.dataset.colIndex)].name),
     'edit-row': el => openEditModal(rowAt(el)),
     'delete-row': el => confirmDelete(rowAt(el)),
     'go-page': el => goPage(Number(el.dataset.page)),

@@ -137,6 +137,13 @@ function ORM.setAdapter(adapter)
     defaultAdapter = adapter
 end
 
+--- The default adapter (the one ORM.setAdapter replaced, or the bundled driver's), and
+--- through it `adapter.dialect`. The Studio reads its dialect here (ADR 0002).
+---@return OrvexAdapter
+function ORM.getAdapter()
+    return defaultAdapter
+end
+
 --- Runs a raw statement, then invalidates what it may have written even
 --- when the driver raises: the server may have applied it before the error.
 --- Params must be strings, booleans or finite numbers, without nil holes.

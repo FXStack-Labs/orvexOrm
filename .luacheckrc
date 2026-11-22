@@ -47,7 +47,7 @@ local orvexGlobals = {
     -- lib/studio/*.lua building blocks of the Studio
     "OrvexStudioJson", "OrvexStudioRequest", "OrvexStudioToken", "OrvexStudioResponse",
     "OrvexStudioLimits", "OrvexStudioNetwork", "OrvexStudioApi", "OrvexStudioSession",
-    "OrvexStudioCommand",
+    "OrvexStudioCommand", "OrvexStudioDb", "OrvexStudioSchema", "OrvexStudioStatements",
 }
 
 local function concat(...)

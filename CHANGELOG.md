@@ -10,6 +10,18 @@ version mineure avec des changements cassants, fait exception.
 
 ### Ajouts
 
+- **Studio sur MySQL, MariaDB et PostgreSQL.** `orvexstudio` démarre sur les trois bases (il
+  refusait PostgreSQL depuis la bascule). Tables et colonnes sont lues par l'introspection du
+  dialecte (nom de table lié), les identifiants passent par la liste blanche `^[%w_]+$` puis par
+  `quoteId` du dialecte (une table `"Players"` garde sa casse sur PostgreSQL). La recherche `LIKE`
+  ignore la casse (`CAST(col AS TEXT) ILIKE` sur PostgreSQL) et l'égalité sur une colonne texte
+  aussi (`LOWER(col) = LOWER(?)`), comme les modèles (ADR 0007). Sur PostgreSQL, qui n'a pas de
+  `LIMIT` dans `UPDATE`/`DELETE`, chaque modification passe par une transaction interactive annulée
+  si plus d'une ligne est touchée (`409 CONFLICT`) ; il faut donc `poolSize` ≥ 3. L'ajout renvoie
+  l'id généré par `RETURNING`. `GET /api/connection` indique le dialecte.
+- **`ORM.getAdapter()`** renvoie l'adaptateur par défaut (celui que `ORM.setAdapter` remplace) et,
+  par lui, `adapter.dialect`.
+
 - **Travaux 2.0 en cours : couche Dialect côté Lua.** `database/dialect.lua` choisit le dialecte
   (`mysql` pour MySQL et MariaDB, `postgres` pour PostgreSQL) à partir de la chaîne de
   connexion ou du pilote, puis `ORM.ready()` lui ajoute le moteur et sa version. Chaque
@@ -263,9 +275,23 @@ version mineure avec des changements cassants, fait exception.
   écrivez `INSERT ... RETURNING id` pour obtenir l'id (la première colonne de la ligne renvoyée).
   `ORM.raw` renvoie les lignes de toute requête qui en produit, `INSERT ... RETURNING` compris, et
   la réponse d'écriture (`affectedRows`, `insertId`, `changedRows`) sinon.
-- **Studio : MySQL et MariaDB seulement pour l'instant.** Sur une chaîne de connexion `postgres://`,
-  `orvexstudio` refuse de démarrer et l'explique dans la console. Le Studio écrit encore du SQL
-  propre à MySQL (`SHOW TABLES`, `DESCRIBE`) ; sa version pour PostgreSQL viendra avant la 2.0.0.
+- **Studio : forme normalisée des colonnes.** `GET /api/tables/:t/schema` renvoie
+  `{ schema, primaryKey }`, où chaque colonne a la forme d'`ORM.introspect` (`name`, `rawType`,
+  `type`, `nullable`, `default`, `primary`, `autoIncrement`, `generated`, `enumValues`) au lieu des
+  lignes de `DESCRIBE` (`Field`, `Type`, `Null`, `Key`, `Default`, `Extra`). La liste des tables
+  vient d'`information_schema` (tables de base du schéma courant ; les vues n'y sont plus). Un
+  `studio.html` personnalisé doit lire ces nouveaux champs.
+- **Studio : clé primaire vérifiée par le serveur.** `PUT` et `DELETE /api/tables/:t/rows`
+  exigent que `pk` nomme exactement la clé primaire de la table : une clé partielle, une colonne
+  hors de la clé ou une table sans clé primaire reçoivent `422`. Les colonnes écrites, filtrées ou
+  triées doivent exister dans la table (`422` sinon). Une colonne binaire (`BLOB`, `bytea`) n'est
+  plus modifiable par le Studio et s'affiche `[binary, N bytes]` ; les dates s'affichent et
+  s'écrivent en `AAAA-MM-JJ HH:MM:SS`, heure locale du serveur.
+- **Studio : erreurs de la base.** Une erreur du pilote arrive au navigateur avec un code Studio,
+  un message générique et le code stable du pilote dans `error.reason` (`UNIQUE_VIOLATION`,
+  `INVALID_VALUE`…), jamais le texte du serveur : une valeur en double reçoit `409 CONFLICT`, une
+  valeur invalide `422`, un délai dépassé `504`, une base injoignable `503` (avant : `500` pour
+  toute erreur).
 
 - **`ORM.introspect()` et `ORM.fromTable()` lisent `information_schema`** au lieu de `DESCRIBE`.
   Une colonne `varchar` en collation binaire (`utf8mb4_bin`) devient un champ `exact_string`, et une
@@ -376,7 +402,8 @@ version mineure avec des changements cassants, fait exception.
 - **Studio : `404 NOT_FOUND` sur une ligne absente.** `PUT` ou `DELETE /api/tables/:t/rows` sur
   une ligne qui n'existe pas renvoie `404` avec le code `NOT_FOUND` au lieu de `200` avec
   `affectedRows = 0`. Un `UPDATE` qui ne change aucune valeur d'une ligne existante renvoie
-  toujours `200`.
+  toujours `200`, avec `affectedRows = 1` (lignes trouvées) : la requête de vérification qui
+  suivait un `UPDATE` sans effet est retirée.
 - **Studio : tokens périodiques refusés.** `orvex_studio_token` refuse un motif répété
   (`0123456789` quatre fois, un motif de 16 caractères doublé), même s'il passait le contrôle
   d'entropie : le Studio ne démarre pas. Régénère le token avec `openssl rand -hex 32`.
@@ -424,6 +451,11 @@ version mineure avec des changements cassants, fait exception.
   may still be written` : la migration n'est pas lancée.
 
 ### Corrections
+
+- **Studio : écritures refusées dans FXServer.** FXServer passe `req.setDataHandler` sous forme de
+  référence de fonction (une table appelable), que le Studio prenait pour une absence de corps :
+  tout ajout, modification ou suppression recevait `422 Missing JSON body`. Les doubles de test
+  passent désormais une table appelable, comme FXServer.
 
 - **Migration dont la réservation dépasse le délai.** Avec le pilote intégré, l'erreur
   `QUERY_TIMEOUT` de l'`INSERT` de réservation perdait son code en passant par le suivi des
