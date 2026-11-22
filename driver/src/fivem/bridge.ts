@@ -1,5 +1,8 @@
 // driver/src/fivem/bridge.ts
 // Wraps export handlers so no throw or rejection ever crosses the Lua bridge (ADR 0010).
+// The answer of a caller that stopped while it waited is dropped: FXServer would call its
+// function reference, which is gone, and log an unhandled rejection (seen in J10, a
+// consumer stopped during an interactive session query).
 
 import { DriverError, type Envelope, type Failure, fail, ok } from "../protocol/envelope";
 
@@ -39,14 +42,32 @@ function scheduleTick(resource: string): void {
   }
 }
 
-async function settle<T>(pending: PromiseLike<T>, resource: string): Promise<Envelope<T>> {
+const GONE_STATES: ReadonlySet<string> = new Set(["stopping", "stopped", "missing", "uninitialized"]);
+
+/** Best effort: when the native fails, the caller is taken as still there. */
+function callerGone(owner: string): boolean {
   try {
-    return ok(await pending);
-  } catch (error) {
-    return toFailure(error);
-  } finally {
-    scheduleTick(resource);
+    return GONE_STATES.has(GetResourceState(owner));
+  } catch {
+    return false;
   }
+}
+
+/** A promise that never settles: nothing will ever call the gone caller's reference. */
+function dropped<T>(): Promise<T> {
+  return new Promise<T>(() => undefined);
+}
+
+async function settle<T>(pending: PromiseLike<T>, resource: string, owner: string): Promise<Envelope<T>> {
+  let envelope: Envelope<T>;
+  try {
+    envelope = ok(await pending);
+  } catch (error) {
+    envelope = toFailure(error);
+  }
+  if (callerGone(owner)) return dropped();
+  scheduleTick(resource);
+  return envelope;
 }
 
 // ─── Public API ───
@@ -56,7 +77,7 @@ export function wrap<A extends unknown[], T>(handler: BridgeHandler<A, T>): Brid
     try {
       const context: BridgeContext = { owner: currentOwner() };
       const result = handler(context, ...args);
-      return isPromiseLike(result) ? settle(result, GetCurrentResourceName()) : ok(result);
+      return isPromiseLike(result) ? settle(result, GetCurrentResourceName(), context.owner) : ok(result);
     } catch (error) {
       return toFailure(error);
     }

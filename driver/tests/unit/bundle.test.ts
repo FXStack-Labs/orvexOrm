@@ -179,8 +179,19 @@ describe("buildBundle", () => {
   test("on Node 22, registers every export; without a convar they answer envelopes, never a throw", async () => {
     const registered = runRealBundle(built, "22.12.0");
 
-    expect([...registered.keys()]).toEqual(["query", "batch", "info", "stats", "ping"]);
+    expect([...registered.keys()]).toEqual([
+      "query",
+      "batch",
+      "begin",
+      "sessionQuery",
+      "commit",
+      "rollback",
+      "info",
+      "stats",
+      "ping",
+    ]);
     expect(await registered.get("ping")?.()).toMatchObject({ ok: false, error: { code: "CONFIG_MISSING" } });
+    expect(await registered.get("begin")?.()).toMatchObject({ ok: false, error: { code: "CONFIG_MISSING" } });
     expect(await registered.get("query")?.("SELECT 1", [], 0)).toMatchObject({
       ok: false,
       error: { code: "CONFIG_MISSING" },

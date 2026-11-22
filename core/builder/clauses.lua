@@ -200,5 +200,17 @@ function Methods:before(column, value, direction)
     return addCursor(self, "before", column, value, direction, "<", ">")
 end
 
+local LOCK_OUTSIDE = "[OrvexORM] lockForUpdate() works only inside ORM.interactive, on a model bound with "
+    .. "tx:model(Model): a lock taken outside a transaction ends with the statement"
+
+--- Locks the rows read (SELECT ... FOR UPDATE) until the interactive transaction ends.
+--- Only on a model bound with tx:model: the shared pool has no transaction to hold the lock.
+---@return OrvexBuilder
+function Methods:lockForUpdate()
+    Helpers.ensure(type(self._adapter) == "table" and self._adapter.interactive == true, LOCK_OUTSIDE)
+    self._lock = true
+    return self
+end
+
 OrvexBuilderClauses = Clauses
 return Clauses

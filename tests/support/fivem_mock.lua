@@ -20,6 +20,8 @@ local Mock = {
     txLog   = {}, ---@type table[] query batches sent to the batch export ({ query, values } each)
     calls   = {}, ---@type table[] every call to an orvexorm export
     hang    = {}, ---@type table<string, boolean> orvexorm exports that never answer
+    sessions = {}, ---@type table<string, table> interactive sessions by id
+    txEvents = {}, ---@type table[] begin / commit / rollback of interactive sessions
 }
 
 -- Real JSON codec: escaping and array round-trips are exercised for real.
@@ -71,6 +73,11 @@ function Mock.reset()
     clear(Mock.txLog)
     clear(Mock.calls)
     clear(Mock.hang)
+    clear(Mock.sessions)
+    clear(Mock.txEvents)
+    Mock.sessionCount = nil
+    Mock.beginResult = nil
+    Mock.commitResult = nil
     Mock.serverInfo = nil
     Mock.batchResult = nil
     Mock.pingResult = nil

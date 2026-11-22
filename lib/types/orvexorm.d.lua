@@ -62,6 +62,10 @@
 ---@field op fun(operator: OrvexWhereOperator, value: any): OrvexOpMarker `{ money = OrvexORM.op(">", 1000) }`; a nil value raises (use whereNull / ORM.op("IS", "NULL"))
 ---@field NULL OrvexNull write value that sets a column to SQL NULL; refused in a where (use whereNull)
 ---@field ready fun(timeoutMs?: integer): OrvexDriverInfo waits (in a thread) until the bundled driver reaches the database, checks the dialect and caches the info; raises an OrvexDbError (CONNECT_TIMEOUT, AUTH_FAILED, CONFIG_INVALID...)
+--- `interactive`: interactive transaction on one pinned connection (in a thread). Returns true and fn's value
+--- once committed, or false and the cause (OrvexDbError or Lua error) when nothing was written; raises
+--- COMMIT_UNKNOWN when the outcome of the COMMIT is unknown.
+---@field interactive fun(fn: fun(tx: OrvexInteractiveTx): any, opts?: OrvexInteractiveOpts): boolean, any
 ---@field dialect fun(): "mysql"|"postgres" dialect named by the connection string convar, without touching the database
 ---@field serverInfo fun(): OrvexDriverInfo|nil info cached by the last successful ORM.ready()
 ---@field binary fun(bytes: string): table binary value for a BLOB / bytea param (raw bytes do not survive the FiveM bridge); sent as base64 and decoded by the driver
@@ -74,7 +78,20 @@
 ---@field serverVersion string|nil
 ---@field ready boolean
 ---@field tls boolean|nil
----@field limits { acquireTimeoutMs: integer, queryTimeoutMs: integer }|nil effective timeouts of the driver (nil without a valid configuration)
+---@field limits { acquireTimeoutMs: integer, queryTimeoutMs: integer, transactionTimeoutMs: integer }|nil effective timeouts of the driver (nil without a valid configuration)
+
+---@class OrvexInteractiveOpts
+---@field isolation? "READ UNCOMMITTED"|"READ COMMITTED"|"REPEATABLE READ"|"SERIALIZABLE" level of this transaction (default: orvex_transaction_isolation_level)
+---@field readOnly? boolean refuse writes
+---@field timeoutMs? integer hard limit, capped by orvex_transaction_timeout (30 s by default, 300 s at most); past it the driver rolls back
+
+--- The transaction given to `ORM.interactive(fn)`. Use it only inside fn and in the thread
+--- that runs fn, one call at a time (a concurrent call answers SESSION_BUSY). After any
+--- failing statement the transaction is aborted: every later statement raises TX_ABORTED.
+---@class OrvexInteractiveTx
+---@field query fun(self: OrvexInteractiveTx, sql: string, params?: any[], opts?: OrvexRunOptions): OrvexResult runs one statement in the transaction (bound params, never interpolate)
+---@field model fun(self: OrvexInteractiveTx, model: OrvexModel): OrvexModel the model bound to the transaction (statements in the session, no cache reads, `query():lockForUpdate()` allowed); related models keep their own adapter
+---@field isOpen fun(self: OrvexInteractiveTx): boolean
 
 --- Error raised by the bundled driver: `tostring(err)` is `"[OrvexORM] CODE: message"`.
 --- Compare `err.code`, never the text. `dbMessage` is the raw server text: never show it to players.
@@ -219,3 +236,7 @@
 ---@field scalar fun(self: OrvexDriver, query: string, params: any[]): any insert id for INSERT (on PostgreSQL the first column of its RETURNING row, nil without), rows of a statement that returns some, else the affected rows
 ---@field run? fun(self: OrvexDriver, query: string, params: any[], opts?: OrvexRunOptions): OrvexResult full result; required by adapter:run, used by model writes and migrations when present
 ---@field transaction? fun(self: OrvexDriver, queries: OrvexTransactionQuery[]): boolean atomic; without it the adapter refuses transactions unless created with `{ allowNonAtomicTransactions = true }` (then one by one, NOT atomic)
+---@field begin? fun(self: OrvexDriver, opts?: OrvexInteractiveOpts): string bundled driver: opens an interactive session, returns its id (ORM.interactive needs it)
+---@field sessionQuery? fun(self: OrvexDriver, sessionId: string, query: string, params?: any[], opts?: OrvexRunOptions): OrvexResult bundled driver: one statement in the session
+---@field commit? fun(self: OrvexDriver, sessionId: string): true bundled driver
+---@field rollback? fun(self: OrvexDriver, sessionId: string): boolean bundled driver, idempotent: true when the session had already ended

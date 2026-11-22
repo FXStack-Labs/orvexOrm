@@ -137,3 +137,23 @@ describe("wrap: owner", () => {
     await expect(pending).resolves.toEqual({ ok: true, value: "qb-core" });
   });
 });
+
+describe("wrap: caller stopped before the answer", () => {
+  test("the answer of a caller that stopped meanwhile is dropped (its function reference is gone)", async () => {
+    shim.setInvokingResource("shop");
+    let finish: () => void = () => undefined;
+    const exported = wrap(() => new Promise<string>((resolve) => (finish = () => resolve("late"))));
+    const pending = exported() as Promise<unknown>;
+    shim.setResourceState("shop", "stopped");
+    finish();
+    const outcome = await Promise.race([pending, Bun.sleep(20).then(() => "never settled")]);
+    expect(outcome).toBe("never settled");
+  });
+
+  test("a caller still started gets its answer", async () => {
+    shim.setInvokingResource("shop");
+    shim.setResourceState("shop", "started");
+    const exported = wrap(async () => "done");
+    expect(await exported()).toEqual({ ok: true, value: "done" });
+  });
+});

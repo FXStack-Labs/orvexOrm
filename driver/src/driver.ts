@@ -20,13 +20,16 @@ import type { Connector, Lease, PoolConnection, PoolStats } from "./pool/types";
 import { postgresOpener } from "./postgres/pool-connector";
 import { DriverError } from "./protocol/envelope";
 import { readBatch, readQueryOptions, readSql } from "./request";
+import { readSessionId } from "./session/begin-options";
+import { type SessionConnection, SessionRegistry, type SessionStats } from "./session/sessions";
 import { altersSession, assertPoolSafe } from "./statement-guard";
 import { DRIVER_VERSION } from "./version";
 
 export type { QueryResult } from "./driver-results";
 
 export type DriverConnection = PoolConnection &
-  BatchConnection & {
+  BatchConnection &
+  SessionConnection & {
     readonly flavor: "mysql" | "mariadb" | "postgres";
     readonly serverVersion: string;
     readonly tls: boolean;
@@ -46,7 +49,7 @@ export type DriverDeps = {
 export type PingResult = { latencyMs: number };
 
 /** Effective bounds, so the Lua watchdog waits as long as the driver may take. */
-export type DriverLimits = { acquireTimeoutMs: number; queryTimeoutMs: number };
+export type DriverLimits = { acquireTimeoutMs: number; queryTimeoutMs: number; transactionTimeoutMs: number };
 
 export type DriverInfo = {
   version: string;
@@ -60,14 +63,16 @@ export type DriverInfo = {
 
 export type DriverStats = {
   pool: PoolStats | null;
-  /** Interactive sessions arrive with J10. */
-  sessions: { open: number; byResource: Record<string, number> };
+  sessions: SessionStats;
   counters: Counters;
   errors: Record<string, number>;
   resources: Record<string, number>;
 };
 
 type ServerFacts = Pick<DriverConnection, "flavor" | "serverVersion" | "tls">;
+
+/** Connections kept out of interactive sessions (ADR 0006: sessions <= poolSize - 2). */
+const POOL_RESERVE = 2;
 
 /** Plan §3.7: a warning above this many rows in one result (or in one batch, all results together). */
 const LARGE_RESULT_ROWS = 10_000;
@@ -89,6 +94,7 @@ function openersFor(config: DriverConfig, resourceDir: string): Openers {
 export class Driver {
   private readonly pool: Pool<DriverConnection> | null = null;
   private readonly canceller: Canceller | null = null;
+  private readonly sessions: SessionRegistry<DriverConnection> | null = null;
   private readonly failure: DriverError | null = null;
   private readonly observer = new Observer();
   private readonly warnedOwners = new Set<string>();
@@ -107,6 +113,25 @@ export class Driver {
     const open = deps.connector ?? (openers?.open as Connector<DriverConnection>);
     this.canceller = deps.canceller ?? openers?.canceller ?? null;
     this.pool = this.createPool(config.config, open);
+    this.sessions = this.createSessions(config.config, this.pool);
+  }
+
+  private createSessions(config: DriverConfig, pool: Pool<DriverConnection>): SessionRegistry<DriverConnection> {
+    const { options, settings } = config;
+    return new SessionRegistry<DriverConnection>({
+      dialect: config.connection.dialect,
+      logger: this.deps.logger,
+      canceller: this.canceller ?? undefined,
+      limits: {
+        total: options.poolSize - POOL_RESERVE,
+        perResource: settings.sessionsPerResource,
+        acquireTimeoutMs: options.acquireTimeoutMs,
+        transactionTimeoutMs: settings.transactionTimeoutMs,
+        queryTimeoutMs: settings.queryTimeoutMs,
+      },
+      acquire: () => pool.acquire(),
+      release: (connection) => pool.release(connection),
+    });
   }
 
   private createPool(config: DriverConfig, open: Connector<DriverConnection>): Pool<DriverConnection> {
@@ -194,6 +219,43 @@ export class Driver {
     });
   }
 
+  // ─── Interactive sessions (ADR 0006) ───
+
+  begin(owner: string, rawOptions: unknown): Promise<{ sessionId: string }> {
+    return this.observer.track("sessions", owner, async () => this.requireSessions().begin(owner, rawOptions));
+  }
+
+  sessionQuery(
+    owner: string,
+    rawId: unknown,
+    rawSql: unknown,
+    rawParams: unknown,
+    rawCount: unknown,
+    rawOptions: unknown,
+  ): Promise<QueryResult> {
+    return this.observer.track("queries", owner, async () => {
+      const sessions = this.requireSessions();
+      const id = readSessionId(rawId);
+      const startedAt = performance.now();
+      const result = await sessions.query(owner, id, rawSql, rawParams, rawCount, rawOptions);
+      this.warnLargeResult(owner, result.rows.length);
+      return queryResult(result, performance.now() - startedAt, 0);
+    });
+  }
+
+  commit(owner: string, rawId: unknown): Promise<Record<string, never>> {
+    return this.observer.track(null, owner, async () => this.requireSessions().commit(owner, readSessionId(rawId)));
+  }
+
+  rollback(owner: string, rawId: unknown): Promise<{ alreadyClosed: boolean }> {
+    return this.observer.track(null, owner, async () => this.requireSessions().rollback(owner, readSessionId(rawId)));
+  }
+
+  /** A consumer resource stopped: ROLLBACK of its sessions, started synchronously. */
+  releaseOwner(owner: string): void {
+    this.sessions?.releaseOwner(owner);
+  }
+
   ping(): Promise<PingResult> {
     return this.observer.track("pings", null, async () => {
       const pool = this.requirePool();
@@ -217,7 +279,11 @@ export class Driver {
       ready: !this.stopped && this.pool?.isBooted === true,
       tls: server?.tls ?? null,
       limits: this.config.ok
-        ? { acquireTimeoutMs: this.config.config.options.acquireTimeoutMs, queryTimeoutMs: this.queryTimeoutMs() }
+        ? {
+            acquireTimeoutMs: this.config.config.options.acquireTimeoutMs,
+            queryTimeoutMs: this.queryTimeoutMs(),
+            transactionTimeoutMs: this.config.config.settings.transactionTimeoutMs,
+          }
         : null,
     };
   }
@@ -225,7 +291,7 @@ export class Driver {
   stats(): DriverStats {
     return {
       pool: this.pool?.stats() ?? null,
-      sessions: { open: 0, byResource: {} },
+      sessions: this.sessions?.stats() ?? { open: 0, pinned: 0, waiting: 0, byResource: {} },
       counters: this.observer.counters(),
       errors: this.observer.errorsByCode(),
       resources: this.observer.callsByResource(),
@@ -235,6 +301,7 @@ export class Driver {
   /** Resource stop: synchronous (an async onResourceStop never completes, spike S1). */
   shutdown(): void {
     this.stopped = true;
+    this.sessions?.closeAll();
     this.pool?.close();
     this.canceller?.close();
   }
@@ -245,6 +312,12 @@ export class Driver {
     if (this.failure !== null) throw this.failure;
     if (this.pool === null) throw new DriverError("INTERNAL_ERROR", "the driver has no connection pool");
     return this.pool;
+  }
+
+  private requireSessions(): SessionRegistry<DriverConnection> {
+    this.requirePool();
+    if (this.sessions === null) throw new DriverError("INTERNAL_ERROR", "the driver has no session registry");
+    return this.sessions;
   }
 
   private queryTimeoutMs(): number {

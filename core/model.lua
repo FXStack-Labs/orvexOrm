@@ -53,6 +53,7 @@ Model.HOOK_EVENTS = Hooks.EVENTS
 ---@field _eagerLoad fun(instance: OrvexInstance, relationNames: string[])
 ---@field _eagerLoadMany fun(instances: OrvexInstance[], relationNames: string[])
 ---@field _pendingRelations? fun(model: OrvexModel)
+---@field _definition { tableName: string, fields: table, opts: OrvexModelOpts } what Model.bind rebuilds from
 
 ---@param tableName string
 ---@param fields table<string, OrvexFieldType>
@@ -107,6 +108,7 @@ function Model.new(tableName, fields, adapter, opts, cache)
         _cache      = ctx.cache,
         _softDelete = ctx.softDelete,
         _query      = ctx.query,
+        _definition = { tableName = tableName, fields = fields, opts = opts },
     }
     ---@diagnostic enable: missing-fields
 
@@ -126,6 +128,17 @@ function Model.new(tableName, fields, adapter, opts, cache)
     Querying.install(M, ctx)
 
     return M
+end
+
+--- The same model on another adapter and cache: an interactive transaction binds a model
+--- to its session this way (tx:model). Hooks, scopes and relations are declared again.
+---@param M OrvexModel
+---@param adapter OrvexAdapter
+---@param cache OrvexCache|table
+---@return OrvexModel
+function Model.bind(M, adapter, cache)
+    local definition = M._definition
+    return Model.new(definition.tableName, definition.fields, adapter, definition.opts, cache)
 end
 
 OrvexModelFactory = Model

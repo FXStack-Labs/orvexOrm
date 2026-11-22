@@ -46,6 +46,7 @@ local assertId = Helpers.assertSafeIdentifier
 ---@field private _primaryKey? string unique key that makes OFFSET paging deterministic
 ---@field private _limit? integer
 ---@field private _offset? integer
+---@field private _lock? boolean SELECT ... FOR UPDATE (lockForUpdate, interactive transactions only)
 ---@field private _cache? OrvexCache
 ---@field private _fields? table<string, OrvexFieldType> declared column types, checked against where values
 local Builder = {}

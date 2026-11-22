@@ -29,6 +29,8 @@ export const DEFAULT_SETTINGS: DriverSettings = {
 };
 
 const DAY_MS = 86_400_000;
+/** ADR 0006: an interactive transaction lasts 300 s at most. */
+const MAX_TRANSACTION_TIMEOUT_MS = 300_000;
 const SIGNED_INTEGER = /^-?[0-9]+$/;
 
 const ISOLATION_NAMES: ReadonlySet<string> = new Set([
@@ -113,7 +115,7 @@ export function readSettings(readConvar: ReadConvar): SettingsResult {
       "orvex_transaction_timeout",
       DEFAULT_SETTINGS.transactionTimeoutMs,
       1000,
-      600_000,
+      MAX_TRANSACTION_TIMEOUT_MS,
     ),
     isolationLevel: isolation.value,
     sessionsPerResource: DEFAULT_SETTINGS.sessionsPerResource,

@@ -8,19 +8,21 @@ export type Counters = {
   readonly queries: number;
   readonly batches: number;
   readonly pings: number;
+  /** Interactive sessions opened (begin). */
+  readonly sessions: number;
   readonly failures: number;
 };
 
-export type CallKind = "queries" | "batches" | "pings";
+export type CallKind = "queries" | "batches" | "pings" | "sessions";
 
 export class Observer {
-  private counts = { queries: 0, batches: 0, pings: 0, failures: 0 };
+  private counts = { queries: 0, batches: 0, pings: 0, sessions: 0, failures: 0 };
   private readonly errors = new Map<ErrorCode, number>();
   private readonly resources = new Map<string, number>();
 
-  /** Counts one call and, when it fails, its error code. */
-  async track<T>(kind: CallKind, owner: string | null, run: () => Promise<T>): Promise<T> {
-    this.counts = { ...this.counts, [kind]: this.counts[kind] + 1 };
+  /** Counts one call (kind null: commit, rollback) and, when it fails, its error code. */
+  async track<T>(kind: CallKind | null, owner: string | null, run: () => Promise<T>): Promise<T> {
+    if (kind !== null) this.counts = { ...this.counts, [kind]: this.counts[kind] + 1 };
     if (owner !== null) this.resources.set(owner, (this.resources.get(owner) ?? 0) + 1);
     try {
       return await run();

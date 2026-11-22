@@ -11,6 +11,11 @@
 --   state.driverLoaded = false makes every export fail like FiveM's "No such export"
 --   state.hang[name]  = true makes that export never answer (it yields forever)
 --   state.calls       = every export call, as { name, ... }
+-- Interactive sessions (begin / sessionQuery / commit / rollback) follow the driver's rules:
+--   state.log[n].session = id of the session a sessionQuery ran in (same log and results)
+--   state.sessions[id]   = { status = "open" | "failed" | "closed", opts, owner }
+--   state.txEvents[n]    = { "begin" | "commit" | "rollback", id }
+--   state.beginResult / state.commitResult = envelope answered by the next begin / commit
 
 local DriverMock = {}
 
@@ -116,6 +121,8 @@ end
 function DriverMock.exports(state)
     state.calls = state.calls or {}
     state.hang = state.hang or {}
+    state.sessions = state.sessions or {}
+    state.txEvents = state.txEvents or {}
     local driver = {}
     function driver.query(_, sql, params, n, opts)
         enter(state, "query", sql, params, n, opts)
@@ -135,6 +142,53 @@ function DriverMock.exports(state)
         local results = {}
         for i, q in ipairs(queries) do results[i] = writeResult(1, q.sql) end
         return DriverMock.ok({ results = results })
+    end
+    function driver.begin(_, opts)
+        enter(state, "begin", opts)
+        if state.beginResult then return state.beginResult end
+        state.sessionCount = (state.sessionCount or 0) + 1
+        local id = ("session-%d"):format(state.sessionCount)
+        state.sessions[id] = { status = "open", opts = opts }
+        state.txEvents[#state.txEvents + 1] = { "begin", id }
+        return DriverMock.ok({ sessionId = id })
+    end
+    local function sessionFailure(session)
+        if session == nil then return DriverMock.failure("SESSION_NOT_FOUND", "no session has this id") end
+        if session.status == "closed" then return DriverMock.failure("SESSION_NOT_FOUND", "the session already ended") end
+        if session.status == "failed" then
+            return DriverMock.failure("TX_ABORTED", "the transaction is aborted after an error; only rollback is accepted")
+        end
+        return nil
+    end
+    function driver.sessionQuery(_, id, sql, params, n, opts)
+        enter(state, "sessionQuery", id, sql, params, n, opts)
+        local session = state.sessions[id]
+        local refused = sessionFailure(session)
+        if refused then return refused end
+        state.log[#state.log + 1] = { sql = sql, params = params, n = n, opts = opts, session = id }
+        local result = state.results[#state.log]
+        if type(result) == "function" then result = result(sql, params) end
+        local envelope = toEnvelope(result, sql, opts)
+        if not envelope.ok then session.status = "failed" end
+        return envelope
+    end
+    function driver.commit(_, id)
+        enter(state, "commit", id)
+        local session = state.sessions[id]
+        local refused = sessionFailure(session)
+        if refused then return refused end
+        state.txEvents[#state.txEvents + 1] = { "commit", id }
+        session.status = "closed"
+        return state.commitResult or DriverMock.ok({})
+    end
+    function driver.rollback(_, id)
+        enter(state, "rollback", id)
+        local session = state.sessions[id]
+        if session == nil then return DriverMock.failure("SESSION_NOT_FOUND", "no session has this id") end
+        state.txEvents[#state.txEvents + 1] = { "rollback", id }
+        local already = session.status == "closed"
+        session.status = "closed"
+        return DriverMock.ok({ alreadyClosed = already })
     end
     function driver.info()
         enter(state, "info")

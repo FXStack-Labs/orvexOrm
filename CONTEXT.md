@@ -104,6 +104,12 @@ Vocabulaire commun pour le code, les docs, les ADR et les discussions. Un terme 
 **Session avortée**
 : Session qui a reçu une erreur SQL : toute requête suivante échoue en `TX_ABORTED`, seul `rollback` est accepté. Même règle sur les trois bases.
 
+**Modèle lié** (`tx:model(M)`)
+: Copie d'un modèle dont les requêtes passent par la session d'une transaction interactive, sans lecture du cache. Seul un modèle lié accepte `lockForUpdate()`.
+
+**Quota de sessions**
+: Nombre de sessions ouvertes en même temps : 2 par ressource et `poolSize - 2` en tout. Au-delà, `begin` attend une place puis échoue en `POOL_TIMEOUT`.
+
 **Commit incertain** (`COMMIT_UNKNOWN`)
 : Perte de connexion pendant un `COMMIT` : on ne sait pas si les données sont écrites.
 

@@ -31,6 +31,7 @@ server_scripts {
     'database/dialect.lua',
     'database/driver_await.lua',
     'database/driver.lua',
+    'database/driver_session.lua',
     'database/adapter.lua',
 
     'core/schema.lua',
@@ -61,6 +62,7 @@ server_scripts {
     'core/model/relations.lua',
     'core/model/nested.lua',
     'core/model.lua',
+    'core/interactive.lua',
     'core/orm.lua',
 
     'lib/export.lua',

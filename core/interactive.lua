@@ -1,0 +1,194 @@
+-- core/interactive.lua
+-- ORM.interactive(fn, opts) (plan J10, ADR 0006, decision §8): fn(tx) reads, decides and
+-- writes on one pinned connection, then the transaction commits. Returns (true, value) after
+-- the commit, or (false, cause) when nothing was written: a Lua error in fn, a failing query
+-- (the session is then aborted), a begin that found no slot, a COMMIT the server refused.
+-- A commit whose outcome is unknown is raised as COMMIT_UNKNOWN. Models bound with
+-- tx:model(M) run their statements in the session and skip the cache; what they and
+-- tx:query write is invalidated once the commit succeeds (or may have succeeded).
+
+local Adapter = OrvexAdapter or require("database.adapter")
+local Driver  = OrvexDriver or require("database.driver")
+local Query   = OrvexQuery or require("core.query")
+local Logger  = OrvexLogger or require("utils.logger")
+local Helpers = OrvexHelpers or require("utils.helpers")
+local ModelFactory = OrvexModelFactory or require("core.model")
+-- Adds begin / sessionQuery / commit / rollback / session to OrvexDriver.
+if not Driver.session then require("database.driver_session") end
+
+---@class OrvexInteractiveModule
+local Interactive = {}
+
+local NESTED = "[OrvexORM] already inside ORM.interactive in this thread: use the tx you have"
+local NEEDS_SESSIONS = "[OrvexORM] ORM.interactive needs a driver with sessions (driver:begin), "
+    .. "such as the bundled OrvexDriver"
+local COMMIT_UNANSWERED = "the driver did not answer the COMMIT: the transaction may or may not have been written; "
+    .. "check before retrying"
+--- Failures the caller must see as errors, not as a rolled back transaction.
+local RAISED_AT_BEGIN = { THREAD_REQUIRED = true, PARAMS_INVALID = true }
+
+--- Threads running an interactive transaction.
+local active = setmetatable({}, { __mode = "k" })
+
+-- ─── Cache stand-in of the bound models ──────────────────────────
+
+--- Reads miss (a transaction must see its own writes and take its locks); invalidations are
+--- recorded and applied to the real cache after the commit.
+---@class OrvexTxCache
+local Recorder = {}
+Recorder.__index = Recorder
+
+function Recorder.new(cache) return setmetatable({ _cache = cache, _tables = {}, _all = false }, Recorder) end
+-- Methods without state are plain functions: called with `:`, they ignore their receiver.
+function Recorder.isEnabled() return false end
+function Recorder.get() return nil, false end
+function Recorder.set() end
+function Recorder.snapshot() return { tables = {}, generations = {}, epoch = 0 } end
+function Recorder.setIfFresh() return false end
+function Recorder:invalidateTable(name) self._tables[name] = true end
+function Recorder:invalidate() self._all = true end
+function Recorder:invalidatePrefix() self._all = true end
+function Recorder:flush() self._all = true end
+function Recorder.purgeExpired() return 0 end
+function Recorder.setEnabled() end
+function Recorder.size() return 0 end
+
+function Recorder:apply()
+    if not self._cache then return end
+    if self._all then
+        self._cache:flush()
+        return
+    end
+    for name in pairs(self._tables) do self._cache:invalidateTable(name) end
+end
+
+-- ─── The tx object ────────────────────────────────────────────────
+
+---@class OrvexInteractiveTx
+---@field private _adapter OrvexAdapter bound to the session
+---@field private _state { open: boolean }
+---@field private _recorders table<table, OrvexTxCache>
+---@field private _cache? OrvexCache cache of tx:query writes
+---@field private _models table<OrvexModel, OrvexModel>
+local Tx = {}
+Tx.__index = Tx
+
+---@param self OrvexInteractiveTx
+---@param cache? OrvexCache
+---@return OrvexTxCache
+local function recorderFor(self, cache)
+    local key = cache or self
+    local recorder = self._recorders[key]
+    if not recorder then
+        recorder = Recorder.new(cache)
+        self._recorders[key] = recorder
+    end
+    return recorder
+end
+
+--- Runs one statement in the transaction: NEVER interpolate user input into it.
+---@param sql string
+---@param params? any[]
+---@param opts? { columns?: boolean, insertIdColumn?: string, timeoutMs?: integer }
+---@return OrvexResult
+function Tx:query(sql, params, opts)
+    Helpers.ensure(self._state.open, "[OrvexORM] this interactive transaction is finished: "
+        .. "use the tx only inside its ORM.interactive function")
+    local recorder = recorderFor(self, self._cache)
+    local tables = Query.with(self._adapter.dialect).writtenTables(sql)
+    if tables then
+        for _, name in ipairs(tables) do recorder:invalidateTable(name) end
+    else
+        recorder:flush()
+    end
+    return self._adapter:run(sql, params or {}, opts)
+end
+
+--- The model `M` bound to this transaction: same fields, hooks, scopes and relations, its
+--- statements in the session, no cache reads. Related models (eager loading) keep their own
+--- adapter: bind them too when their reads must see this transaction.
+---@param M OrvexModel
+---@return OrvexModel
+function Tx:model(M)
+    Helpers.ensure(type(M) == "table" and M._definition, "[OrvexORM] tx:model(M): M must be a model of ORM.model")
+    local bound = self._models[M]
+    if not bound then
+        bound = ModelFactory.bind(M, self._adapter, recorderFor(self, M._cache))
+        self._models[M] = bound
+    end
+    return bound
+end
+
+---@return boolean
+function Tx:isOpen()
+    return self._state.open
+end
+
+function Tx:_invalidate()
+    for _, recorder in pairs(self._recorders) do recorder:apply() end
+end
+
+-- ─── Running a transaction ───────────────────────────────────────
+
+local function rollBack(driver, sessionId)
+    local ok, err = pcall(driver.rollback, driver, sessionId)
+    if not ok then Logger.warn("[OrvexORM] interactive rollback failed", { cause = tostring(err) }) end
+end
+
+--- After fn returned: COMMIT. An unknown outcome is raised, a refused one returned.
+local function finish(tx, driver, sessionId, value)
+    local ok, err = pcall(driver.commit, driver, sessionId)
+    if ok then
+        tx:_invalidate()
+        return true, value
+    end
+    local code = Driver.errorCode(err)
+    if code == "COMMIT_UNKNOWN" or code == "DRIVER_UNRESPONSIVE" then
+        tx:_invalidate()
+        if code == "COMMIT_UNKNOWN" then error(err, 0) end
+        error(Driver.newError("COMMIT_UNKNOWN", COMMIT_UNANSWERED), 0)
+    end
+    -- An aborted session refused the COMMIT and is still open: roll it back.
+    if code == "TX_ABORTED" then rollBack(driver, sessionId) end
+    Logger.warn("[OrvexORM] interactive transaction not committed", { cause = tostring(err) })
+    return false, err
+end
+
+---@param adapter OrvexAdapter
+---@param cache? OrvexCache invalidated after the commit for what tx:query writes
+---@param fn fun(tx: OrvexInteractiveTx): any
+---@param opts? { isolation?: string, readOnly?: boolean, timeoutMs?: integer }
+---@return boolean ok
+---@return any valueOrCause
+function Interactive.run(adapter, cache, fn, opts)
+    Helpers.ensure(type(fn) == "function", "[OrvexORM] ORM.interactive(fn, opts): fn must be a function")
+    local driver = adapter.driver
+    Helpers.ensure(type(driver) == "table" and driver.begin and driver.session, NEEDS_SESSIONS)
+    Driver.beginOptions(opts)
+    local thread = coroutine.running()
+    Helpers.ensure(not active[thread], NESTED)
+
+    local began, sessionId = pcall(driver.begin, driver, opts)
+    if not began then
+        if RAISED_AT_BEGIN[Driver.errorCode(sessionId)] then error(sessionId, 0) end
+        return false, sessionId
+    end
+    local state = { open = true }
+    local bound = Adapter.new(driver:session(sessionId, state), { dialect = adapter.dialect })
+    bound.interactive = true
+    local tx = setmetatable({ _adapter = bound, _state = state, _recorders = {}, _cache = cache, _models = {} }, Tx)
+
+    active[thread] = true
+    local outcome = table.pack(pcall(fn, tx))
+    active[thread] = nil
+    state.open = false
+    if not outcome[1] then
+        rollBack(driver, sessionId)
+        Logger.warn("[OrvexORM] interactive transaction rolled back", { cause = tostring(outcome[2]) })
+        return false, outcome[2]
+    end
+    return finish(tx, driver, sessionId, outcome[2])
+end
+
+OrvexInteractive = Interactive
+return Interactive

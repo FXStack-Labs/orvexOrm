@@ -23,6 +23,8 @@ registerExports(fivemExports, driver);
 reportConfig(config, consoleLogger);
 driver.start();
 
+// The stop of orvexorm tears everything down; the stop of a consumer rolls back its sessions.
 on("onResourceStop", (resource: unknown) => {
   if (resource === resourceName) driver.shutdown();
+  else if (typeof resource === "string") driver.releaseOwner(resource);
 });

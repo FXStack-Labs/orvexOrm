@@ -235,7 +235,7 @@ describe("Driver.info, stats, ping", () => {
       ready: true,
       tls: false,
     });
-    expect(info.limits).toEqual({ acquireTimeoutMs: 10_000, queryTimeoutMs: 60_000 });
+    expect(info.limits).toEqual({ acquireTimeoutMs: 10_000, queryTimeoutMs: 60_000, transactionTimeoutMs: 30_000 });
     expect(JSON.stringify(info)).not.toContain("S3ntinel-Pa55");
     expect(JSON.stringify(info)).not.toContain("127.0.0.1");
   });
@@ -257,7 +257,7 @@ describe("Driver.info, stats, ping", () => {
     expect(stats.counters).toMatchObject({ queries: 2, failures: 1 });
     expect(stats.errors).toEqual({ UNIQUE_VIOLATION: 1 });
     expect(stats.resources).toEqual({ res_a: 1, res_b: 1 });
-    expect(stats.sessions).toEqual({ open: 0, byResource: {} });
+    expect(stats.sessions).toEqual({ open: 0, pinned: 0, waiting: 0, byResource: {} });
     expect(JSON.stringify(stats)).not.toContain("secret-param");
   });
 });

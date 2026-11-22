@@ -458,6 +458,27 @@ rawset(exports, "orvexorm_dev", nil)
 T.eq(Driver.errorCode(devStopped), "DRIVER_UNRESPONSIVE", "the stop of the driver's own resource releases its calls")
 T.check(clock - devStartedAt < 1000, "at once, whatever the resource is named")
 
+T.section("Interactive sessions under the watchdog")
+
+require("database.driver_session")
+
+reset()
+convars.orvex_transaction_timeout = "2000"
+local sessionDriver = Driver.new()
+local sid = sessionDriver:begin()
+Mock.hang.sessionQuery = true
+local sessionStart = clock
+local hung = caught(function() sessionDriver:sessionQuery(sid, "SELECT 1") end)
+T.eq(Driver.errorCode(hung), "DRIVER_UNRESPONSIVE", "a session query the driver never answers releases the thread")
+T.check(clock - sessionStart >= 2000 + 5000 + 5000 and clock - sessionStart < 60000,
+    "its deadline is the transaction timeout + cancel grace + 5 s, not the pool wait")
+
+reset()
+ORM.setAdapter(Adapter.new(Driver.new()))
+Mock.hang.commit = true
+local unknown = caught(function() ORM.interactive(function() end) end)
+T.eq(Driver.errorCode(unknown), "COMMIT_UNKNOWN", "an unanswered COMMIT is raised as COMMIT_UNKNOWN")
+
 T.section("Result stays reachable")
 T.eq(Driver.binary("x").__orvex_b64, Result.binary("x").__orvex_b64, "Driver.binary is Result.binary")
 

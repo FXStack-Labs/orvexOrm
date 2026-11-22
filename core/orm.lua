@@ -12,6 +12,7 @@ local Logger        = OrvexLogger or require("utils.logger")
 local Helpers       = OrvexHelpers or require("utils.helpers")
 local BoundValues   = OrvexBoundValues or require("utils.bound_values")
 local Introspect    = OrvexIntrospect or require("core.introspect")
+local Interactive   = OrvexInteractive or require("core.interactive")
 
 ---@class OrvexORM
 local ORM = {}
@@ -91,6 +92,22 @@ function ORM.transaction(adapterOrFn, adapter)
     end
 
     return Transaction.new(adapterOrFn or defaultAdapter, globalCache)
+end
+
+--- Interactive transaction: fn(tx) reads, decides and writes on one connection, then it
+--- commits. `tx:query(sql, params)` runs a statement, `tx:model(Model)` gives the model bound
+--- to the transaction (and `:lockForUpdate()` on its queries locks the rows read).
+--- Returns true and fn's value once committed, or false and the cause when nothing was
+--- written (Lua error in fn, failing query, no session slot, COMMIT refused). Raises
+--- COMMIT_UNKNOWN when the outcome of the COMMIT is unknown. The session is rolled back
+--- by the driver past opts.timeoutMs (orvex_transaction_timeout at most, 30 s by default)
+--- and when the calling resource stops.
+---@param fn fun(tx: OrvexInteractiveTx): any
+---@param opts? { isolation?: "READ UNCOMMITTED"|"READ COMMITTED"|"REPEATABLE READ"|"SERIALIZABLE", readOnly?: boolean, timeoutMs?: integer }
+---@return boolean ok
+---@return any valueOrCause
+function ORM.interactive(fn, opts)
+    return Interactive.run(defaultAdapter, globalCache, fn, opts)
 end
 
 ---@param opts? { ttl?: number }

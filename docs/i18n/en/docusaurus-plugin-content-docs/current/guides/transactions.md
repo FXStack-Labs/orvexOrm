@@ -15,7 +15,7 @@ An OrvexORM transaction is a **list of queries**: you add them with the `tx:*` m
 
 Two important consequences:
 
-1. **Nothing runs before the commit.** So you cannot read a value or check the result of a query in the middle of a transaction.
+1. **Nothing runs before the commit.** So you cannot read a value or check the result of a query in the middle of a transaction. To read then write, use an [interactive transaction](#interactive-transactions).
 2. **A query that matches no row is not a failure.** An `UPDATE ... WHERE money >= ?` that finds nothing succeeds (0 rows changed): the next queries still run and `commit()` returns `true`. See [Money transfer](#money-transfer) for the right way to do it.
 
 ### Callback syntax (recommended)
@@ -162,6 +162,78 @@ Returns the list of pending queries (`{ query = "...", values = {...} }`), usefu
 ### Custom adapter
 
 `OrvexORM.transaction(fn, adapter)` and `OrvexORM.transaction(adapter)` use the given adapter instead of the default one. If its driver does not implement `transaction`, `commit()` **raises an error**, unless the adapter was created with `OrvexAdapter.new(driver, { allowNonAtomicTransactions = true })`: the queries then run **one by one, without atomicity**; if one fails after others were applied, `commit()` returns `false` but still invalidates the cache of the tables it touched. See [setAdapter](/docs/api/orm#ormsetadapteradapter).
+
+## Interactive transactions
+
+Since 2.0, `OrvexORM.interactive` opens a transaction on **one reserved connection**: you read a value, decide, then write, and everything is committed when the function returns. Rows read with `lockForUpdate()` stay locked until the commit or the rollback: no other purchase can change the balance between your read and your write.
+
+```lua
+local ok, result = OrvexORM.interactive(function(tx)
+    local Accounts = tx:model(Account)
+    local buyer = Accounts.query():where("owner", identifier):lockForUpdate():first()
+    if buyer.balance < price then
+        error("not enough money", 0)  -- rollback, nothing is written
+    end
+    Accounts.update({ balance = buyer.balance - price }, { owner = identifier })
+    tx:query("INSERT INTO vehicles (owner, model) VALUES (?, ?)", { identifier, model })
+    return buyer.balance - price
+end)
+
+if ok then
+    print("New balance: " .. result)
+else
+    print("Purchase cancelled: " .. tostring(result))
+end
+```
+
+Like every query, `OrvexORM.interactive` must run in a thread (`CreateThread`, an event or command handler).
+
+### What `OrvexORM.interactive(fn, opts)` returns
+
+| Situation | Returns |
+|---|---|
+| `fn` returns and the commit succeeds | `true`, then the value `fn` returned |
+| `fn` raises an error | `false`, then the error; the transaction is rolled back |
+| A query fails (duplicate, deadlock...) | `false`, then the typed error (`err.code`); the transaction is rolled back |
+| No room for a session (quota) | `false`, then the `POOL_TIMEOUT` error |
+| The database refuses the `COMMIT` (`SERIALIZATION_FAILURE`...) | `false`, then the error; nothing is written |
+| Connection lost during the `COMMIT` | **raised** `COMMIT_UNKNOWN` error: nobody knows whether the data was written |
+
+In the `false` cases, nothing was written. `COMMIT_UNKNOWN` is raised on purpose: before retrying, check in the database whether the write happened.
+
+### The `tx` methods
+
+- `tx:query(sql, params, opts)` runs a query in the transaction and returns the full result (`rows`, `affectedRows`, `insertId`). Values **always** go through `?` params, never into the SQL text.
+- `tx:model(Model)` returns the model bound to the transaction: same fields, hooks and scopes, but its queries run on the reserved connection and never read the cache. Its queries accept `lockForUpdate()`.
+- `tx:isOpen()` tells whether the transaction is still running.
+
+`lockForUpdate()` adds `FOR UPDATE` to the query. It is only accepted on a model obtained with `tx:model`: outside a transaction the lock would be released at the end of the query, so the call raises an error. It is refused with `distinct`, `groupBy` and `having`.
+
+Relations loaded by `include` keep the related model as it was declared: their reads run outside the transaction. Bind that model with `tx:model` too when its reads must see the transaction's writes.
+
+### Options
+
+```lua
+OrvexORM.interactive(fn, {
+    isolation = "SERIALIZABLE",  -- READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ or SERIALIZABLE
+    readOnly = true,             -- refuse every write
+    timeoutMs = 10000,           -- time limit of the transaction
+})
+```
+
+Without `isolation`, the transaction uses the level of `orvex_transaction_isolation_level` (`READ COMMITTED` by default).
+
+### Limits and safety
+
+- **Time limit**: `orvex_transaction_timeout`, 30 s by default and 300 s at most. Past it, the driver interrupts the running query and rolls the transaction back; the next call gets `SESSION_EXPIRED`. `opts.timeoutMs` can only shorten it.
+- **After an error**, the transaction is aborted on all three databases: every later query fails with `TX_ABORTED`, even if you caught the error with `pcall`. There are no savepoints.
+- **One query at a time**: two threads using the same `tx` at once get `SESSION_BUSY`. An `OrvexORM.interactive` nested in another one is refused.
+- **Quota**: 2 interactive transactions open at once per resource, and at most `poolSize - 2` in all. A third one waits for a free slot, up to the pool wait (`acquireTimeout`, 10 s by default), then returns `POOL_TIMEOUT` with the list of open sessions.
+- **Resource stop**: its open transactions are rolled back at once and their locks released. Another resource cannot use a resource's transaction (`SESSION_FOREIGN`).
+- **`COMMIT`, `ROLLBACK`, `SAVEPOINT` and `LOCK TABLES`** are refused in `tx:query`: ending the transaction belongs to `OrvexORM.interactive`.
+- **Cache**: the tables written by `tx:query` and by the bound models are invalidated after the commit, and after a `COMMIT_UNKNOWN` too. A rolled back transaction leaves the cache as it was.
+
+Keep the function short: while it runs, it holds a pool connection and its locks block other queries on the same rows. Never wait for a player (`Wait`, a network event) inside a transaction.
 
 ## Real-world examples
 

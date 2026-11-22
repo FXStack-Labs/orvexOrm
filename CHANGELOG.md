@@ -147,6 +147,26 @@ version mineure avec des changements cassants, fait exception.
   s'arrête. `ORM.ready(timeoutMs)` attend que la base réponde et vérifie le dialecte ;
   `ORM.dialect()` le lit dans la chaîne de connexion. Depuis la bascule, c'est le pilote de
   l'adapter par défaut (voir les changements cassants).
+- **Travaux 2.0 en cours : transactions interactives (`OrvexORM.interactive`).**
+  `OrvexORM.interactive(function(tx) … end, opts)` ouvre une transaction sur une connexion
+  réservée : on lit, on décide, puis on écrit, et le `COMMIT` part à la fin de la fonction.
+  Retour : `true` et la valeur renvoyée par la fonction, ou `false` et la cause quand rien n'est
+  écrit (erreur Lua, requête en échec, quota atteint, `COMMIT` refusé par la base). Une connexion
+  perdue pendant le `COMMIT` lève `COMMIT_UNKNOWN`. `tx:query(sql, params)` exécute une requête,
+  `tx:model(Model)` donne le modèle lié à la transaction (sans lecture du cache), et
+  `query():lockForUpdate()` verrouille les lignes lues (`FOR UPDATE`), seulement dans une
+  transaction interactive. Options : `isolation`, `readOnly`, `timeoutMs`. Après une erreur, la
+  transaction est avortée sur les trois bases (`TX_ABORTED`). Limites : `orvex_transaction_timeout`
+  (30 s par défaut, 300 s au plus), au-delà de quoi le pilote interrompt la requête en cours et
+  annule (`SESSION_EXPIRED`) ; 2 transactions ouvertes par ressource et `poolSize - 2` en tout
+  (sinon `POOL_TIMEOUT`, avec la liste des sessions ouvertes) ; une requête à la fois
+  (`SESSION_BUSY`) ; une ressource ne peut pas toucher la transaction d'une autre
+  (`SESSION_FOREIGN`). À l'arrêt d'une ressource, ses transactions sont annulées et leurs
+  verrous libérés tout de suite. Le cache est invalidé pour les tables écrites après le commit.
+  Côté pilote, nouveaux exports `begin`, `sessionQuery`, `commit` et `rollback` (idempotent) ;
+  `stats()` compte les sessions par ressource et `info().limits` donne
+  `transactionTimeoutMs`. La réponse d'un export à une ressource arrêtée entre-temps n'est plus
+  envoyée (FXServer journalisait une promesse rejetée).
 - **Travaux 2.0 en cours : configuration du pilote.** Le pilote lit sa chaîne de connexion dans
   la convar `orvex_connection_string`, ou à défaut dans `mysql_connection_string`. Il accepte les
   URL `mysql://`, `mariadb://`, `postgres://` et `postgresql://` (identifiants en encodage pourcent,

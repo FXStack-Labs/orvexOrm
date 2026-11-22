@@ -34,7 +34,7 @@ local orvexGlobals = {
     "OrvexDialectMySQLIntrospect",
     "OrvexDialectPostgres", "OrvexDialectPostgresSchema",
     "OrvexAdapter", "OrvexSchema", "OrvexQuery", "OrvexQueryTyped", "OrvexQueryStatements", "OrvexRelations",
-    "OrvexBuilder", "OrvexTransaction", "OrvexMigration", "OrvexModelFactory",
+    "OrvexBuilder", "OrvexTransaction", "OrvexInteractive", "OrvexMigration", "OrvexModelFactory",
     -- core/builder/*.lua building blocks of the query builder
     "OrvexBuilderConditions", "OrvexBuilderWhere", "OrvexBuilderClauses", "OrvexBuilderSQL",
     "OrvexBuilderFetch", "OrvexBuilderScan",

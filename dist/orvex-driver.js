@@ -11,7 +11,7 @@
     var unsupported = function () {
       return { ok: false, error: { code: "RUNTIME_UNSUPPORTED", message: message, retryable: false } };
     };
-    var names = ["query","batch","info","stats","ping"];
+    var names = ["query","batch","begin","sessionQuery","commit","rollback","info","stats","ping"];
     for (var i = 0; i < names.length; i++) {
       root.exports(names[i], unsupported);
     }
@@ -697,6 +697,7 @@ var DEFAULT_SETTINGS = {
   sessionsPerResource: 2
 };
 var DAY_MS = 86400000;
+var MAX_TRANSACTION_TIMEOUT_MS = 300000;
 var SIGNED_INTEGER = /^-?[0-9]+$/;
 var ISOLATION_NAMES = new Set([
   "READ UNCOMMITTED",
@@ -761,7 +762,7 @@ function readSettings(readConvar) {
   const settings = {
     queryTimeoutMs: queryTimeout.value,
     bootWaitMs: readInteger(readConvar, "orvex_boot_wait_ms", DEFAULT_SETTINGS.bootWaitMs, 0, 600000),
-    transactionTimeoutMs: readInteger(readConvar, "orvex_transaction_timeout", DEFAULT_SETTINGS.transactionTimeoutMs, 1000, 600000),
+    transactionTimeoutMs: readInteger(readConvar, "orvex_transaction_timeout", DEFAULT_SETTINGS.transactionTimeoutMs, 1000, MAX_TRANSACTION_TIMEOUT_MS),
     isolationLevel: isolation.value,
     sessionsPerResource: DEFAULT_SETTINGS.sessionsPerResource
   };
@@ -928,30 +929,28 @@ function reportConfig(result, logger) {
     logger.error(`${result.error.code}: ${result.error.message}`);
 }
 
-// src/batch.ts
-var BATCH_TIMEOUT_FACTOR = 2;
-var UNEXPECTED_MESSAGE2 = "unexpected driver error while running the batch";
-var COMMIT_UNKNOWN_MESSAGE = "the connection was lost during COMMIT: the batch may or may not have been written; check before retrying";
+// src/transaction-steps.ts
+var DEFAULT_START = { isolation: null, readOnly: false };
+var UNEXPECTED_MESSAGE2 = "unexpected driver error while running the transaction";
+var COMMIT_UNKNOWN_MESSAGE = "the connection was lost during COMMIT: the transaction may or may not have been written; check before retrying";
 function typed(error) {
   return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE2);
-}
-function withIndex(error, index) {
-  const failure = typed(error);
-  return new DriverError(failure.code, failure.message, { ...failure.details, index });
-}
-function implicitCommit(index) {
-  return new DriverError("COMMIT_UNKNOWN", `query ${index} of the batch ended its transaction (implicit commit, as DDL or LOCK TABLES do): ` + `the queries before it were written, the next ones did not run; keep such statements out of a batch`, { retryable: false });
-}
-function batchTooLarge(limits, index) {
-  return new DriverError("RESULT_TOO_LARGE", `the batch results exceed ${limits.maxRows} rows or ${limits.maxResultBytes} bytes in total; ` + "split the batch or paginate its reads", { index });
-}
-function batchTimeout(timeoutMs, index) {
-  return new DriverError("QUERY_TIMEOUT", `the batch did not finish within ${BATCH_TIMEOUT_FACTOR * timeoutMs} ms (${BATCH_TIMEOUT_FACTOR} x the query timeout)`, { retryable: true, index });
 }
 function isServerAnswer(error) {
   if (error.code === "CONNECTION_LOST")
     return false;
   return error.details.dbCode !== undefined || error.details.sqlState !== undefined;
+}
+function startStatements(dialect, options = DEFAULT_START) {
+  if (dialect === "postgres") {
+    const modes = [
+      ...options.isolation === null ? [] : [`ISOLATION LEVEL ${options.isolation}`],
+      ...options.readOnly ? ["READ ONLY"] : []
+    ];
+    return [modes.length === 0 ? "START TRANSACTION" : `START TRANSACTION ${modes.join(", ")}`];
+  }
+  const level = options.isolation === null ? [] : [`SET TRANSACTION ISOLATION LEVEL ${options.isolation}`];
+  return [...level, options.readOnly ? "START TRANSACTION READ ONLY" : "START TRANSACTION"];
 }
 async function abort(connection, options) {
   if (connection.state !== "idle") {
@@ -964,9 +963,10 @@ async function abort(connection, options) {
     connection.destroy();
   }
 }
-async function begin(connection, options) {
+async function begin(connection, options, statements = ["START TRANSACTION"]) {
   try {
-    await connection.query("START TRANSACTION", [], options);
+    for (const statement of statements)
+      await connection.query(statement, [], options);
   } catch (error) {
     await abort(connection, options);
     throw typed(error);
@@ -984,6 +984,22 @@ async function commit(connection, options) {
     connection.destroy();
     throw new DriverError("COMMIT_UNKNOWN", COMMIT_UNKNOWN_MESSAGE, { retryable: false });
   }
+}
+
+// src/batch.ts
+var BATCH_TIMEOUT_FACTOR = 2;
+function withIndex(error, index) {
+  const failure = typed(error);
+  return new DriverError(failure.code, failure.message, { ...failure.details, index });
+}
+function implicitCommit(index) {
+  return new DriverError("COMMIT_UNKNOWN", `query ${index} of the batch ended its transaction (implicit commit, as DDL or LOCK TABLES do): ` + `the queries before it were written, the next ones did not run; keep such statements out of a batch`, { retryable: false });
+}
+function batchTooLarge(limits, index) {
+  return new DriverError("RESULT_TOO_LARGE", `the batch results exceed ${limits.maxRows} rows or ${limits.maxResultBytes} bytes in total; ` + "split the batch or paginate its reads", { index });
+}
+function batchTimeout(timeoutMs, index) {
+  return new DriverError("QUERY_TIMEOUT", `the batch did not finish within ${BATCH_TIMEOUT_FACTOR * timeoutMs} ms (${BATCH_TIMEOUT_FACTOR} x the query timeout)`, { retryable: true, index });
 }
 function queryOptions(options, deadline, used, index) {
   const { limits } = options;
@@ -1281,6 +1297,159 @@ function lazyRootCert(resourceDir, policy) {
     });
     return pending;
   };
+}
+
+// src/protocol/command-cycle.ts
+var DEFAULT_CANCEL_GRACE_MS = 5000;
+var BUSY_MESSAGE = "the connection is already running a command";
+function queryTimeoutError(timeoutMs) {
+  return new DriverError("QUERY_TIMEOUT", `query timed out after ${timeoutMs} ms`, { retryable: true });
+}
+function commandTimeoutError(timeoutMs) {
+  return new DriverError("CONNECTION_LOST", `the database server did not answer within ${timeoutMs} ms`, {
+    retryable: true
+  });
+}
+function delay(ms, value) {
+  let timer;
+  let settle = () => {
+    return;
+  };
+  const promise = new Promise((resolve) => {
+    settle = resolve;
+    timer = setTimeout(() => resolve(value), ms);
+  });
+  return {
+    promise,
+    cancel: () => clearTimeout(timer),
+    fire: (early) => {
+      clearTimeout(timer);
+      settle(early);
+    }
+  };
+}
+
+class CommandCycle {
+  transport;
+  cancelGraceMs;
+  current = "idle";
+  idleWaiters = [];
+  stopWait = null;
+  constructor(transport, cancelGraceMs = DEFAULT_CANCEL_GRACE_MS) {
+    this.transport = transport;
+    this.cancelGraceMs = cancelGraceMs;
+  }
+  get state() {
+    return this.current;
+  }
+  idle() {
+    if (this.current === "idle")
+      return Promise.resolve(true);
+    if (this.current === "closed")
+      return Promise.resolve(false);
+    return new Promise((resolve) => this.idleWaiters.push(resolve));
+  }
+  claim() {
+    if (this.current === "closed") {
+      throw new DriverError("CONNECTION_LOST", "the database connection is closed", { retryable: true });
+    }
+    if (this.current !== "idle")
+      throw new DriverError("INTERNAL_ERROR", BUSY_MESSAGE);
+    this.current = "busy";
+  }
+  release() {
+    if (this.current === "closed")
+      return;
+    if (!this.transport.healthy()) {
+      this.markClosed();
+      return;
+    }
+    this.current = "idle";
+    this.settle(true);
+  }
+  markClosed() {
+    this.current = "closed";
+    this.transport.teardown();
+    this.settle(false);
+  }
+  markClosedPolitely() {
+    this.current = "closed";
+    this.settle(false);
+  }
+  interrupt(error) {
+    const stop = this.stopWait;
+    if (stop === null)
+      return false;
+    stop(error);
+    return true;
+  }
+  async withDeadline(command, timeoutMs, abort2) {
+    let timer;
+    const deadline = new Promise((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const error = commandTimeoutError(timeoutMs);
+        abort2(error);
+        reject(error);
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([command, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  async untimed(work) {
+    try {
+      return await work;
+    } finally {
+      this.release();
+    }
+  }
+  async timed(work, timeoutMs, query) {
+    const settled = work.then(() => true, () => true);
+    const end = await this.waitFor(settled, timeoutMs);
+    if (end.inTime) {
+      this.release();
+      return work;
+    }
+    query.onExpire?.(end.error);
+    this.current = "cancelling";
+    this.cancel(settled, query);
+    throw end.error;
+  }
+  async waitFor(settled, timeoutMs) {
+    const expiry = delay(timeoutMs, { inTime: false, error: queryTimeoutError(timeoutMs) });
+    this.stopWait = (error) => expiry.fire({ inTime: false, error });
+    try {
+      return await Promise.race([settled.then(() => ({ inTime: true })), expiry.promise]);
+    } finally {
+      this.stopWait = null;
+      expiry.cancel();
+    }
+  }
+  async cancel(settled, query) {
+    const cancelling = query.requestCancel();
+    if (cancelling === null) {
+      this.markClosed();
+      return;
+    }
+    const finished = Promise.all([settled, cancelling.catch(() => {
+      return;
+    })]).then(() => true);
+    const grace = delay(this.cancelGraceMs, false);
+    const stopped = await Promise.race([finished, grace.promise]);
+    grace.cancel();
+    if (stopped)
+      this.release();
+    else
+      this.markClosed();
+  }
+  settle(reusable) {
+    const waiters = this.idleWaiters;
+    this.idleWaiters = [];
+    for (const resolve of waiters)
+      resolve(reusable);
+  }
 }
 
 // src/transport/connect-attempt.ts
@@ -3400,28 +3569,11 @@ class StatementCache {
 }
 
 // src/mysql/connection.ts
-function commandTimeoutError(timeoutMs) {
-  return new DriverError("CONNECTION_LOST", `the database server did not answer within ${timeoutMs} ms`, {
-    retryable: true
-  });
-}
-var DEFAULT_CANCEL_GRACE_MS = 5000;
 var CONNECTION_ID_SQL = "SELECT CONNECTION_ID()";
 var CONNECTION_ID_COLUMN = "CONNECTION_ID()";
-var BUSY_MESSAGE = "the connection is already running a command";
 function defaultResults() {
   const { timezone, maxRows, maxResultBytes } = DEFAULT_OPTIONS;
   return { timezone, maxRows, maxResultBytes };
-}
-function queryTimeoutError(timeoutMs) {
-  return new DriverError("QUERY_TIMEOUT", `query timed out after ${timeoutMs} ms`, { retryable: true });
-}
-function delay(ms, value) {
-  let timer;
-  const promise = new Promise((resolve) => {
-    timer = setTimeout(() => resolve(value), ms);
-  });
-  return { promise, cancel: () => clearTimeout(timer) };
 }
 
 class MysqlConnection {
@@ -3430,9 +3582,7 @@ class MysqlConnection {
   channel;
   context;
   statements;
-  cancelGraceMs;
-  current = "idle";
-  idleWaiters = [];
+  cycle;
   status = SERVER_STATUS.AUTOCOMMIT;
   resultBytes = 0;
   serverVersion;
@@ -3452,13 +3602,19 @@ class MysqlConnection {
     const results = options.results ?? defaultResults();
     this.context = { channel: this.channel, settings: { timezone: results.timezone }, limits: results };
     this.statements = new StatementCache(options.statementCacheSize);
-    this.cancelGraceMs = options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS;
+    this.cycle = new CommandCycle({
+      healthy: () => this.channel.isOpen,
+      teardown: () => {
+        this.statements.clear();
+        this.socket.destroy();
+      }
+    }, options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS);
   }
   get state() {
-    return this.current;
+    return this.cycle.state;
   }
   get isOpen() {
-    return this.current !== "closed" && this.channel.isOpen;
+    return this.cycle.state !== "closed" && this.channel.isOpen;
   }
   get holdsTransaction() {
     const inTransaction = (this.status & SERVER_STATUS.IN_TRANSACTION) !== 0;
@@ -3476,63 +3632,20 @@ class MysqlConnection {
     this.threadId = typeof id === "number" ? id : null;
   }
   idle() {
-    if (this.current === "idle")
-      return Promise.resolve(true);
-    if (this.current === "closed")
-      return Promise.resolve(false);
-    return new Promise((resolve) => this.idleWaiters.push(resolve));
+    return this.cycle.idle();
   }
-  settle(reusable) {
-    const waiters = this.idleWaiters;
-    this.idleWaiters = [];
-    for (const resolve of waiters)
-      resolve(reusable);
+  interrupt(error) {
+    return this.cycle.interrupt(error);
   }
-  claim() {
-    if (this.current === "closed") {
-      throw new DriverError("CONNECTION_LOST", "the database connection is closed", { retryable: true });
-    }
-    if (this.current !== "idle")
-      throw new DriverError("INTERNAL_ERROR", BUSY_MESSAGE);
-    this.current = "busy";
-  }
-  release() {
-    if (this.current === "closed")
-      return;
-    if (!this.channel.isOpen) {
-      this.markClosed();
-      return;
-    }
-    this.current = "idle";
-    this.settle(true);
-  }
-  markClosed() {
-    this.current = "closed";
-    this.statements.clear();
-    this.socket.destroy();
-    this.settle(false);
-  }
-  async withDeadline(command) {
-    let timer;
-    const deadline = new Promise((_resolve, reject) => {
-      timer = setTimeout(() => {
-        const error = commandTimeoutError(this.commandTimeoutMs);
-        this.channel.abort(error);
-        reject(error);
-      }, this.commandTimeoutMs);
-    });
-    try {
-      return await Promise.race([command, deadline]);
-    } finally {
-      clearTimeout(timer);
-    }
+  withDeadline(command) {
+    return this.cycle.withDeadline(command, this.commandTimeoutMs, (error) => this.channel.abort(error));
   }
   async exchange(payload) {
     await this.channel.write(payload);
     return this.channel.read();
   }
   async ping() {
-    this.claim();
+    this.cycle.claim();
     try {
       this.channel.beginCommand();
       const reply = await this.withDeadline(this.exchange(Buffer.from([COMMAND.PING])));
@@ -3546,22 +3659,20 @@ class MysqlConnection {
       }
       this.status = parseOkPacket(reply).statusFlags;
     } finally {
-      this.release();
+      this.cycle.release();
     }
   }
   async query(sql, params = [], options = {}) {
-    this.claim();
+    this.cycle.claim();
     const stop = new AbortController;
     const work = this.run(sql, params, options, stop.signal);
     const timeoutMs = options.timeoutMs ?? 0;
-    if (timeoutMs <= 0) {
-      try {
-        return await work;
-      } finally {
-        this.release();
-      }
-    }
-    return this.withQueryTimeout(work, timeoutMs, stop, options.canceller);
+    if (timeoutMs <= 0)
+      return this.cycle.untimed(work);
+    return this.cycle.timed(work, timeoutMs, {
+      onExpire: (error) => stop.abort(error),
+      requestCancel: () => this.threadId === null ? null : options.canceller?.cancel(this.threadId) ?? null
+    });
   }
   async run(sql, params, options, signal) {
     const context = options.limits === undefined ? this.context : { ...this.context, limits: options.limits };
@@ -3574,50 +3685,17 @@ class MysqlConnection {
     this.status = end.statusFlags;
     this.resultBytes = response.kind === "ok" ? 0 : response.bytes;
   }
-  async withQueryTimeout(work, timeoutMs, stop, canceller) {
-    const settled = work.then(() => true, () => true);
-    const expiry = delay(timeoutMs, false);
-    const inTime = await Promise.race([settled, expiry.promise]);
-    expiry.cancel();
-    if (inTime) {
-      this.release();
-      return work;
-    }
-    const error = queryTimeoutError(timeoutMs);
-    stop.abort(error);
-    this.current = "cancelling";
-    this.cancel(settled, canceller);
-    throw error;
-  }
-  async cancel(settled, canceller) {
-    const killing = this.threadId === null ? null : canceller?.cancel(this.threadId) ?? null;
-    if (killing === null) {
-      this.markClosed();
-      return;
-    }
-    const finished = Promise.all([settled, killing.catch(() => {
-      return;
-    })]).then(() => true);
-    const grace = delay(this.cancelGraceMs, false);
-    const stopped = await Promise.race([finished, grace.promise]);
-    grace.cancel();
-    if (stopped)
-      this.release();
-    else
-      this.markClosed();
-  }
   close() {
-    this.current = "closed";
+    this.cycle.markClosedPolitely();
     this.statements.clear();
     this.channel.resetSequence();
     this.channel.write(Buffer.from([COMMAND.QUIT])).catch(() => {
       return;
     });
     this.socket.end();
-    this.settle(false);
   }
   destroy() {
-    this.markClosed();
+    this.cycle.markClosed();
   }
 }
 async function open2(params, track) {
@@ -3682,11 +3760,12 @@ function mysqlOpeners(config, resourceDir) {
 
 // src/observe.ts
 class Observer {
-  counts = { queries: 0, batches: 0, pings: 0, failures: 0 };
+  counts = { queries: 0, batches: 0, pings: 0, sessions: 0, failures: 0 };
   errors = new Map;
   resources = new Map;
   async track(kind, owner, run) {
-    this.counts = { ...this.counts, [kind]: this.counts[kind] + 1 };
+    if (kind !== null)
+      this.counts = { ...this.counts, [kind]: this.counts[kind] + 1 };
     if (owner !== null)
       this.resources.set(owner, (this.resources.get(owner) ?? 0) + 1);
     try {
@@ -5366,24 +5445,7 @@ function toPgQueryResult(response, warnings, options) {
 }
 
 // src/postgres/connection.ts
-var DEFAULT_CANCEL_GRACE_MS2 = 5000;
-var BUSY_MESSAGE2 = "the connection is already running a command";
 var SHARED_REWRITER = new PlaceholderRewriter;
-function queryTimeoutError2(timeoutMs) {
-  return new DriverError("QUERY_TIMEOUT", `query timed out after ${timeoutMs} ms`, { retryable: true });
-}
-function commandTimeoutError2(timeoutMs) {
-  return new DriverError("CONNECTION_LOST", `the database server did not answer within ${timeoutMs} ms`, {
-    retryable: true
-  });
-}
-function delay2(ms, value) {
-  let timer;
-  const promise = new Promise((resolve) => {
-    timer = setTimeout(() => resolve(value), ms);
-  });
-  return { promise, cancel: () => clearTimeout(timer) };
-}
 
 class PostgresConnection {
   params;
@@ -5396,9 +5458,7 @@ class PostgresConnection {
   session;
   target;
   limits;
-  cancelGraceMs;
-  current = "idle";
-  idleWaiters = [];
+  cycle;
   status;
   resultBytes = 0;
   constructor(established, params) {
@@ -5413,13 +5473,16 @@ class PostgresConnection {
     this.target = { processId: established.processId, secretKey: established.secretKey };
     const { maxRows, maxResultBytes } = params.results ?? DEFAULT_OPTIONS;
     this.limits = { maxRows, maxResultBytes };
-    this.cancelGraceMs = params.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS2;
+    this.cycle = new CommandCycle({
+      healthy: () => this.channel.isOpen && this.session.broken === null,
+      teardown: () => this.socket.destroy()
+    }, params.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS);
   }
   get state() {
-    return this.current;
+    return this.cycle.state;
   }
   get isOpen() {
-    return this.current !== "closed" && this.channel.isOpen && this.session.broken === null;
+    return this.cycle.state !== "closed" && this.channel.isOpen && this.session.broken === null;
   }
   get holdsTransaction() {
     return this.status !== "I";
@@ -5437,78 +5500,31 @@ class PostgresConnection {
     return this.session.parameters.get(name);
   }
   idle() {
-    if (this.current === "idle")
-      return Promise.resolve(true);
-    if (this.current === "closed")
-      return Promise.resolve(false);
-    return new Promise((resolve) => this.idleWaiters.push(resolve));
+    return this.cycle.idle();
   }
-  settle(reusable) {
-    const waiters = this.idleWaiters;
-    this.idleWaiters = [];
-    for (const resolve of waiters)
-      resolve(reusable);
+  interrupt(error) {
+    return this.cycle.interrupt(error);
   }
-  claim() {
-    if (this.current === "closed") {
-      throw new DriverError("CONNECTION_LOST", "the database connection is closed", { retryable: true });
-    }
-    if (this.current !== "idle")
-      throw new DriverError("INTERNAL_ERROR", BUSY_MESSAGE2);
-    this.current = "busy";
-  }
-  release() {
-    if (this.current === "closed")
-      return;
-    if (!this.channel.isOpen || this.session.broken !== null) {
-      this.markClosed();
-      return;
-    }
-    this.current = "idle";
-    this.settle(true);
-  }
-  markClosed() {
-    this.current = "closed";
-    this.socket.destroy();
-    this.settle(false);
-  }
-  async withDeadline(command) {
+  withDeadline(command) {
     const timeoutMs = this.params.commandTimeoutMs ?? this.params.connectTimeoutMs;
-    let timer;
-    const deadline = new Promise((_resolve, reject) => {
-      timer = setTimeout(() => {
-        const error = commandTimeoutError2(timeoutMs);
-        this.channel.abort(error);
-        reject(error);
-      }, timeoutMs);
-    });
-    try {
-      return await Promise.race([command, deadline]);
-    } finally {
-      clearTimeout(timer);
-    }
+    return this.cycle.withDeadline(command, timeoutMs, (error) => this.channel.abort(error));
   }
   async ping() {
-    this.claim();
+    this.cycle.claim();
     try {
       this.status = await this.withDeadline(runSync(this.channel));
     } finally {
-      this.release();
+      this.cycle.release();
     }
   }
   async query(sql, params = [], options = {}) {
     const text = SHARED_REWRITER.rewrite(sql, params.length);
-    this.claim();
+    this.cycle.claim();
     const work = this.run(text, params, options);
     const timeoutMs = options.timeoutMs ?? 0;
-    if (timeoutMs <= 0) {
-      try {
-        return await work;
-      } finally {
-        this.release();
-      }
-    }
-    return this.withQueryTimeout(work, timeoutMs);
+    if (timeoutMs <= 0)
+      return this.cycle.untimed(work);
+    return this.cycle.timed(work, timeoutMs, { requestCancel: () => sendCancel(this.params, this.target) });
   }
   async run(sql, params, options) {
     this.session.warnings = 0;
@@ -5529,39 +5545,14 @@ class PostgresConnection {
       throw outcome.error;
     return toPgQueryResult(outcome.value, this.session.warnings, options);
   }
-  async withQueryTimeout(work, timeoutMs) {
-    const settled = work.then(() => true, () => true);
-    const expiry = delay2(timeoutMs, false);
-    const inTime = await Promise.race([settled, expiry.promise]);
-    expiry.cancel();
-    if (inTime) {
-      this.release();
-      return work;
-    }
-    this.current = "cancelling";
-    this.cancel(settled);
-    throw queryTimeoutError2(timeoutMs);
-  }
-  async cancel(settled) {
-    const cancelling = sendCancel(this.params, this.target);
-    const finished = Promise.all([settled, cancelling]).then(() => true);
-    const grace = delay2(this.cancelGraceMs, false);
-    const stopped = await Promise.race([finished, grace.promise]);
-    grace.cancel();
-    if (stopped)
-      this.release();
-    else
-      this.markClosed();
-  }
   close() {
-    if (this.current !== "closed")
+    if (this.cycle.state !== "closed")
       this.channel.writeAndForget(terminate());
-    this.current = "closed";
+    this.cycle.markClosedPolitely();
     this.socket.end();
-    this.settle(false);
   }
   destroy() {
-    this.markClosed();
+    this.cycle.markClosed();
   }
 }
 async function open3(params, track) {
@@ -5690,10 +5681,453 @@ function readBatch(raw) {
   return raw.map((query, position) => readBatchQuery(query, position + 1));
 }
 
+// src/session/begin-options.ts
+var KEYS = new Set(["isolation", "readOnly", "timeoutMs"]);
+var LEVELS = new Set(["READ UNCOMMITTED", "READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"]);
+function invalid6(message2) {
+  return new DriverError("PARAMS_INVALID", message2);
+}
+function readIsolation2(raw) {
+  if (raw === undefined)
+    return null;
+  const level = typeof raw === "string" ? raw.trim().toUpperCase().replace(/[-_\s]+/g, " ") : "";
+  if (!LEVELS.has(level)) {
+    throw invalid6("option isolation must be READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ or SERIALIZABLE");
+  }
+  return level;
+}
+function readTimeout2(raw, maxMs) {
+  if (raw === undefined)
+    return maxMs;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw <= 0) {
+    throw invalid6("option timeoutMs must be a positive integer (ms)");
+  }
+  return Math.min(raw, maxMs);
+}
+function readBeginOptions(raw, transactionTimeoutMs) {
+  if (raw === undefined || raw === null || Array.isArray(raw) && raw.length === 0) {
+    return { isolation: null, readOnly: false, timeoutMs: transactionTimeoutMs };
+  }
+  if (typeof raw !== "object" || Array.isArray(raw))
+    throw invalid6("begin options must be a table");
+  const options = raw;
+  for (const key of Object.keys(options)) {
+    if (!KEYS.has(key))
+      throw invalid6("unknown begin option (expected isolation, readOnly, timeoutMs)");
+  }
+  if (options.readOnly !== undefined && typeof options.readOnly !== "boolean") {
+    throw invalid6("option readOnly must be a boolean");
+  }
+  return {
+    isolation: readIsolation2(options.isolation),
+    readOnly: options.readOnly === true,
+    timeoutMs: readTimeout2(options.timeoutMs, transactionTimeoutMs)
+  };
+}
+function readSessionId(raw) {
+  if (typeof raw !== "string" || raw === "" || raw.length > 64)
+    throw invalid6("sessionId must be a session id string");
+  return raw;
+}
+
+// src/session/sessions.ts
+var import_node_crypto6 = require("node:crypto");
+
+// src/session/slots.ts
+class SlotQueue {
+  limits;
+  describeOpen;
+  held = new Map;
+  count = 0;
+  queue = [];
+  closedWith = null;
+  constructor(limits, describeOpen) {
+    this.limits = limits;
+    this.describeOpen = describeOpen;
+  }
+  get waiting() {
+    return this.queue.length;
+  }
+  reserve(owner) {
+    if (this.closedWith !== null)
+      return Promise.reject(this.closedWith);
+    if (this.limits.total <= 0) {
+      return Promise.reject(new DriverError("POOL_BUSY", "interactive transactions need a pool of at least 3 connections (poolSize - 2 sessions at most): raise poolSize"));
+    }
+    if (this.queue.length === 0 && this.fits(owner)) {
+      this.take(owner);
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.queue = this.queue.filter((entry) => entry !== waiter);
+        reject(this.quotaError(owner));
+      }, this.limits.acquireTimeoutMs);
+      timer.unref?.();
+      const waiter = {
+        owner,
+        grant: () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        fail: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        }
+      };
+      this.queue.push(waiter);
+    });
+  }
+  free(owner) {
+    const held = this.held.get(owner) ?? 0;
+    if (held <= 0)
+      return;
+    if (held === 1)
+      this.held.delete(owner);
+    else
+      this.held.set(owner, held - 1);
+    this.count -= 1;
+    this.serve();
+  }
+  dropOwner(owner) {
+    const dropped = this.queue.filter((entry) => entry.owner === owner);
+    this.queue = this.queue.filter((entry) => entry.owner !== owner);
+    for (const waiter of dropped) {
+      waiter.fail(new DriverError("SESSION_EXPIRED", "the resource that asked for the session stopped"));
+    }
+    this.serve();
+  }
+  close(error) {
+    this.closedWith = error;
+    const waiting = this.queue;
+    this.queue = [];
+    for (const waiter of waiting)
+      waiter.fail(error);
+  }
+  fits(owner) {
+    return this.count < this.limits.total && (this.held.get(owner) ?? 0) < this.limits.perResource;
+  }
+  take(owner) {
+    this.held.set(owner, (this.held.get(owner) ?? 0) + 1);
+    this.count += 1;
+  }
+  serve() {
+    for (const waiter of [...this.queue]) {
+      if (!this.fits(waiter.owner))
+        continue;
+      this.queue = this.queue.filter((entry) => entry !== waiter);
+      this.take(waiter.owner);
+      waiter.grant();
+    }
+  }
+  quotaError(owner) {
+    return new DriverError("POOL_TIMEOUT", `no interactive session slot became free within ${this.limits.acquireTimeoutMs} ms for resource ${owner} ` + `(at most ${this.limits.perResource} per resource, ${this.limits.total} in all); open sessions: ` + this.describeOpen(), { retryable: true });
+  }
+}
+
+// src/session/tombstones.ts
+var MAX_TOMBSTONES = 4096;
+var TOMBSTONE_TTL_MS = 600000;
+
+class Tombstones {
+  now;
+  entries = new Map;
+  constructor(now) {
+    this.now = now;
+  }
+  add(id, owner, reason) {
+    this.entries.delete(id);
+    this.entries.set(id, { owner, reason, at: this.now() });
+    while (this.entries.size > MAX_TOMBSTONES) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined)
+        break;
+      this.entries.delete(oldest);
+    }
+  }
+  get(id) {
+    const entry = this.entries.get(id);
+    if (entry === undefined)
+      return;
+    if (this.now() - entry.at > TOMBSTONE_TTL_MS) {
+      this.entries.delete(id);
+      return;
+    }
+    return entry;
+  }
+  clear() {
+    this.entries.clear();
+  }
+}
+
+// src/session/sessions.ts
+var STATEMENT_TIMEOUT_MS = 30000;
+var IN_SESSION = "transaction control and table locks (COMMIT, ROLLBACK, SAVEPOINT, LOCK TABLES...) are not allowed inside " + "an interactive session: end it with commit or rollback";
+function sessionError(code, reason) {
+  if (code === "SESSION_FOREIGN")
+    return new DriverError(code, "the session belongs to another resource");
+  if (code === "SESSION_NOT_FOUND") {
+    return new DriverError(code, reason === "closed" ? "the session already ended" : "no session has this id");
+  }
+  return new DriverError(code, reason === "ownerStopped" ? "the resource that opened the session stopped: the transaction was rolled back" : "the session exceeded its time limit: the transaction was rolled back");
+}
+var busy = () => new DriverError("SESSION_BUSY", "the session is already running a call: run its queries one after the other");
+var aborted = () => new DriverError("TX_ABORTED", "the transaction is aborted after an error; only rollback is accepted");
+var rolledBackMeanwhile = () => new DriverError("TX_ABORTED", "the session was rolled back while this query was running");
+function unexpected(error) {
+  return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", "unexpected session error");
+}
+
+class SessionRegistry {
+  host;
+  active = new Map;
+  tombstones;
+  slots;
+  now;
+  stops = new Map;
+  closed = false;
+  constructor(host) {
+    this.host = host;
+    this.now = host.now ?? Date.now;
+    this.tombstones = new Tombstones(this.now);
+    this.slots = new SlotQueue(host.limits, () => this.describeOpen());
+  }
+  async begin(owner, rawOptions) {
+    this.assertOpen();
+    const options = readBeginOptions(rawOptions, this.host.limits.transactionTimeoutMs);
+    const stopEpoch = this.stops.get(owner) ?? 0;
+    await this.slots.reserve(owner);
+    let lease;
+    try {
+      lease = await this.host.acquire();
+    } catch (error) {
+      this.slots.free(owner);
+      throw unexpected(error);
+    }
+    const { connection } = lease;
+    try {
+      await begin(connection, this.statementOptions(), startStatements(this.host.dialect, options));
+    } catch (error) {
+      this.giveBack(connection, owner, false);
+      throw unexpected(error);
+    }
+    if (this.closed || (this.stops.get(owner) ?? 0) !== stopEpoch) {
+      await abort(connection, this.statementOptions());
+      this.giveBack(connection, owner, false);
+      throw this.closed ? closedError() : sessionError("SESSION_EXPIRED", "ownerStopped");
+    }
+    return { sessionId: this.register(owner, connection, options.timeoutMs).id };
+  }
+  async query(owner, id, rawSql, rawParams, rawCount, rawOptions) {
+    const session = this.lookup(owner, id);
+    if (session.status === "busy" || session.status === "closing")
+      throw busy();
+    if (session.status === "failed")
+      throw aborted();
+    session.status = "busy";
+    const work = this.run(session, rawSql, rawParams, rawCount, rawOptions);
+    session.inflight = work;
+    try {
+      const result = await work;
+      if (session.endedBy === null)
+        session.status = "open";
+      return result;
+    } catch (error) {
+      if (session.endedBy !== null)
+        throw sessionError("SESSION_EXPIRED", session.endedBy);
+      session.status = "failed";
+      throw unexpected(error);
+    } finally {
+      session.inflight = null;
+    }
+  }
+  async commit(owner, id) {
+    const session = this.lookup(owner, id);
+    if (session.status === "busy" || session.status === "closing")
+      throw busy();
+    if (session.status === "failed")
+      throw aborted();
+    session.status = "closing";
+    try {
+      await commit(session.connection, this.statementOptions());
+    } finally {
+      this.end(session, "closed");
+    }
+    return {};
+  }
+  async rollback(owner, id) {
+    const session = this.active.get(id);
+    if (session === undefined) {
+      const tombstone = this.tombstones.get(id);
+      if (tombstone === undefined)
+        throw sessionError("SESSION_NOT_FOUND");
+      if (tombstone.owner !== owner)
+        throw sessionError("SESSION_FOREIGN");
+      return { alreadyClosed: true };
+    }
+    if (session.owner !== owner)
+      throw sessionError("SESSION_FOREIGN");
+    if (session.status === "closing")
+      throw busy();
+    session.status = "closing";
+    await this.rollBack(session);
+    this.end(session, "closed");
+    return { alreadyClosed: false };
+  }
+  releaseOwner(owner) {
+    this.stops.set(owner, (this.stops.get(owner) ?? 0) + 1);
+    this.slots.dropOwner(owner);
+    for (const session of [...this.active.values()]) {
+      if (session.owner === owner)
+        this.terminate(session, "ownerStopped");
+    }
+  }
+  closeAll() {
+    this.closed = true;
+    this.slots.close(closedError());
+    for (const session of this.active.values()) {
+      clearTimeout(session.timer);
+      session.connection.destroy();
+      this.host.release(session.connection);
+    }
+    this.active.clear();
+    this.tombstones.clear();
+  }
+  stats() {
+    const byResource = {};
+    for (const session of this.active.values())
+      byResource[session.owner] = (byResource[session.owner] ?? 0) + 1;
+    return { open: this.active.size, pinned: this.active.size, waiting: this.slots.waiting, byResource };
+  }
+  assertOpen() {
+    if (this.closed)
+      throw closedError();
+  }
+  statementOptions() {
+    const { queryTimeoutMs } = this.host.limits;
+    return { timeoutMs: queryTimeoutMs > 0 ? queryTimeoutMs : STATEMENT_TIMEOUT_MS, canceller: this.host.canceller };
+  }
+  register(owner, connection, timeoutMs) {
+    const startedAt = this.now();
+    const session = {
+      id: import_node_crypto6.randomUUID(),
+      owner,
+      connection,
+      startedAt,
+      deadline: performance.now() + timeoutMs,
+      status: "open",
+      discard: false,
+      endedBy: null,
+      inflight: null,
+      timer: undefined
+    };
+    const timer = setTimeout(() => this.terminate(session, "expired"), timeoutMs);
+    timer.unref?.();
+    session.timer = timer;
+    this.active.set(session.id, session);
+    return session;
+  }
+  lookup(owner, id) {
+    const key = typeof id === "string" ? id : "";
+    const session = this.active.get(key);
+    if (session !== undefined) {
+      if (session.owner !== owner)
+        throw sessionError("SESSION_FOREIGN");
+      return session;
+    }
+    const tombstone = this.tombstones.get(key);
+    if (tombstone === undefined)
+      throw sessionError("SESSION_NOT_FOUND");
+    if (tombstone.owner !== owner)
+      throw sessionError("SESSION_FOREIGN");
+    if (tombstone.reason === "closed")
+      throw sessionError("SESSION_NOT_FOUND", "closed");
+    throw sessionError("SESSION_EXPIRED", tombstone.reason);
+  }
+  async run(session, rawSql, rawParams, rawCount, rawOptions) {
+    const sql = readSql(rawSql);
+    try {
+      assertPoolSafe(sql);
+    } catch {
+      throw new DriverError("STATEMENT_UNSUPPORTED", IN_SESSION);
+    }
+    const params = readParams(rawParams, typeof rawCount === "number" ? rawCount : Number.NaN);
+    const options = readQueryOptions(rawOptions, this.host.limits.queryTimeoutMs);
+    if (altersSession(sql))
+      session.discard = true;
+    const left = Math.floor(session.deadline - performance.now());
+    if (left <= 0)
+      throw sessionError("SESSION_EXPIRED", "expired");
+    return session.connection.query(sql, params, {
+      timeoutMs: options.timeoutMs > 0 ? Math.min(options.timeoutMs, left) : left,
+      columns: options.columns,
+      insertIdColumn: options.insertIdColumn,
+      canceller: this.host.canceller
+    });
+  }
+  terminate(session, reason) {
+    if (this.active.get(session.id) !== session || session.status === "closing")
+      return;
+    session.endedBy = reason;
+    const running = session.inflight;
+    session.status = "closing";
+    if (running !== null)
+      session.connection.interrupt?.(sessionError("SESSION_EXPIRED", reason));
+    this.forget(session, reason);
+    (async () => {
+      if (running !== null)
+        await running.catch(() => {
+          return;
+        });
+      await this.rollBack(session);
+      this.giveBack(session.connection, session.owner, session.discard);
+    })();
+  }
+  async rollBack(session) {
+    const { connection } = session;
+    if (session.inflight !== null)
+      connection.interrupt?.(rolledBackMeanwhile());
+    if (connection.state === "cancelling" || connection.state === "busy")
+      await connection.idle();
+    await abort(connection, this.statementOptions());
+  }
+  end(session, reason) {
+    if (this.active.get(session.id) !== session)
+      return;
+    this.forget(session, reason);
+    this.giveBack(session.connection, session.owner, session.discard);
+  }
+  forget(session, reason) {
+    clearTimeout(session.timer);
+    this.active.delete(session.id);
+    this.tombstones.add(session.id, session.owner, reason);
+  }
+  giveBack(connection, owner, discard) {
+    if (discard)
+      connection.destroy();
+    this.host.release(connection);
+    this.slots.free(owner);
+  }
+  describeOpen() {
+    const now = this.now();
+    const byOwner = new Map;
+    for (const session of this.active.values()) {
+      const ages = byOwner.get(session.owner) ?? [];
+      byOwner.set(session.owner, [...ages, Math.round((now - session.startedAt) / 1000)]);
+    }
+    const parts = [...byOwner].map(([owner, ages]) => `${owner}: ${ages.length} (open for ${ages.join(", ")} s)`);
+    return parts.length === 0 ? "none" : parts.join("; ");
+  }
+}
+function closedError() {
+  return new DriverError("POOL_CLOSED", "the orvexorm driver is stopping");
+}
+
 // src/version.ts
 var DRIVER_VERSION = "2.0.0-dev";
 
 // src/driver.ts
+var POOL_RESERVE = 2;
 var LARGE_RESULT_ROWS = 1e4;
 function openersFor(config, resourceDir) {
   if (config.connection.dialect === "postgres") {
@@ -5708,6 +6142,7 @@ class Driver {
   deps;
   pool = null;
   canceller = null;
+  sessions = null;
   failure = null;
   observer = new Observer;
   warnedOwners = new Set;
@@ -5724,6 +6159,24 @@ class Driver {
     const open4 = deps.connector ?? openers?.open;
     this.canceller = deps.canceller ?? openers?.canceller ?? null;
     this.pool = this.createPool(config.config, open4);
+    this.sessions = this.createSessions(config.config, this.pool);
+  }
+  createSessions(config, pool) {
+    const { options, settings } = config;
+    return new SessionRegistry({
+      dialect: config.connection.dialect,
+      logger: this.deps.logger,
+      canceller: this.canceller ?? undefined,
+      limits: {
+        total: options.poolSize - POOL_RESERVE,
+        perResource: settings.sessionsPerResource,
+        acquireTimeoutMs: options.acquireTimeoutMs,
+        transactionTimeoutMs: settings.transactionTimeoutMs,
+        queryTimeoutMs: settings.queryTimeoutMs
+      },
+      acquire: () => pool.acquire(),
+      release: (connection) => pool.release(connection)
+    });
   }
   createPool(config, open4) {
     const { options, settings } = config;
@@ -5778,6 +6231,28 @@ class Driver {
       }, discard);
     });
   }
+  begin(owner, rawOptions) {
+    return this.observer.track("sessions", owner, async () => this.requireSessions().begin(owner, rawOptions));
+  }
+  sessionQuery(owner, rawId, rawSql, rawParams, rawCount, rawOptions) {
+    return this.observer.track("queries", owner, async () => {
+      const sessions = this.requireSessions();
+      const id = readSessionId(rawId);
+      const startedAt = performance.now();
+      const result = await sessions.query(owner, id, rawSql, rawParams, rawCount, rawOptions);
+      this.warnLargeResult(owner, result.rows.length);
+      return queryResult(result, performance.now() - startedAt, 0);
+    });
+  }
+  commit(owner, rawId) {
+    return this.observer.track(null, owner, async () => this.requireSessions().commit(owner, readSessionId(rawId)));
+  }
+  rollback(owner, rawId) {
+    return this.observer.track(null, owner, async () => this.requireSessions().rollback(owner, readSessionId(rawId)));
+  }
+  releaseOwner(owner) {
+    this.sessions?.releaseOwner(owner);
+  }
   ping() {
     return this.observer.track("pings", null, async () => {
       const pool = this.requirePool();
@@ -5798,13 +6273,17 @@ class Driver {
       serverVersion: server?.serverVersion ?? null,
       ready: !this.stopped && this.pool?.isBooted === true,
       tls: server?.tls ?? null,
-      limits: this.config.ok ? { acquireTimeoutMs: this.config.config.options.acquireTimeoutMs, queryTimeoutMs: this.queryTimeoutMs() } : null
+      limits: this.config.ok ? {
+        acquireTimeoutMs: this.config.config.options.acquireTimeoutMs,
+        queryTimeoutMs: this.queryTimeoutMs(),
+        transactionTimeoutMs: this.config.config.settings.transactionTimeoutMs
+      } : null
     };
   }
   stats() {
     return {
       pool: this.pool?.stats() ?? null,
-      sessions: { open: 0, byResource: {} },
+      sessions: this.sessions?.stats() ?? { open: 0, pinned: 0, waiting: 0, byResource: {} },
       counters: this.observer.counters(),
       errors: this.observer.errorsByCode(),
       resources: this.observer.callsByResource()
@@ -5812,6 +6291,7 @@ class Driver {
   }
   shutdown() {
     this.stopped = true;
+    this.sessions?.closeAll();
     this.pool?.close();
     this.canceller?.close();
   }
@@ -5821,6 +6301,12 @@ class Driver {
     if (this.pool === null)
       throw new DriverError("INTERNAL_ERROR", "the driver has no connection pool");
     return this.pool;
+  }
+  requireSessions() {
+    this.requirePool();
+    if (this.sessions === null)
+      throw new DriverError("INTERNAL_ERROR", "the driver has no session registry");
+    return this.sessions;
   }
   queryTimeoutMs() {
     return this.config.ok ? this.config.config.settings.queryTimeoutMs : 0;
@@ -5867,21 +6353,37 @@ function scheduleTick(resource) {
     ScheduleResourceTick(resource);
   } catch {}
 }
-async function settle(pending, resource) {
+var GONE_STATES = new Set(["stopping", "stopped", "missing", "uninitialized"]);
+function callerGone(owner) {
   try {
-    return ok(await pending);
-  } catch (error) {
-    return toFailure(error);
-  } finally {
-    scheduleTick(resource);
+    return GONE_STATES.has(GetResourceState(owner));
+  } catch {
+    return false;
   }
+}
+function dropped() {
+  return new Promise(() => {
+    return;
+  });
+}
+async function settle(pending, resource, owner) {
+  let envelope;
+  try {
+    envelope = ok(await pending);
+  } catch (error) {
+    envelope = toFailure(error);
+  }
+  if (callerGone(owner))
+    return dropped();
+  scheduleTick(resource);
+  return envelope;
 }
 function wrap(handler) {
   return (...args) => {
     try {
       const context = { owner: currentOwner() };
       const result = handler(context, ...args);
-      return isPromiseLike(result) ? settle(result, GetCurrentResourceName()) : ok(result);
+      return isPromiseLike(result) ? settle(result, GetCurrentResourceName(), context.owner) : ok(result);
     } catch (error) {
       return toFailure(error);
     }
@@ -5889,11 +6391,25 @@ function wrap(handler) {
 }
 
 // src/exports.ts
-var EXPORT_NAMES = ["query", "batch", "info", "stats", "ping"];
+var EXPORT_NAMES = [
+  "query",
+  "batch",
+  "begin",
+  "sessionQuery",
+  "commit",
+  "rollback",
+  "info",
+  "stats",
+  "ping"
+];
 function buildHandlers(driver) {
   return {
     query: wrap((context, sql, params, count, options) => driver.query(context.owner, sql, params, count, options)),
     batch: wrap((context, queries, options) => driver.batch(context.owner, queries, options)),
+    begin: wrap((context, options) => driver.begin(context.owner, options)),
+    sessionQuery: wrap((context, sessionId, sql, params, count, options) => driver.sessionQuery(context.owner, sessionId, sql, params, count, options)),
+    commit: wrap((context, sessionId) => driver.commit(context.owner, sessionId)),
+    rollback: wrap((context, sessionId) => driver.rollback(context.owner, sessionId)),
     info: wrap(() => driver.info()),
     stats: wrap(() => driver.stats()),
     ping: wrap(() => driver.ping())
@@ -5933,5 +6449,7 @@ driver.start();
 on("onResourceStop", (resource) => {
   if (resource === resourceName)
     driver.shutdown();
+  else if (typeof resource === "string")
+    driver.releaseOwner(resource);
 });
 })();

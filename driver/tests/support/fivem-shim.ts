@@ -11,6 +11,8 @@ export type FiveMShim = {
   /** Calls every handler of an event, as FXServer would. */
   emit(event: string, ...args: unknown[]): void;
   setInvokingResource(resource: string | null): void;
+  /** GetResourceState of a resource ("started" when never set). */
+  setResourceState(resource: string, state: string): void;
   /** Makes every later ScheduleResourceTick call throw this error. */
   failResourceTick(error: Error): void;
   /** Sets the value GetConvar returns for a convar (unset convars return the default). */
@@ -25,6 +27,7 @@ const SHIMMED_GLOBALS = [
   "GetConvar",
   "GetCurrentResourceName",
   "GetInvokingResource",
+  "GetResourceState",
   "GetResourcePath",
   "ScheduleResourceTick",
   "on",
@@ -40,6 +43,7 @@ export function installFiveMShim(): FiveMShim {
   let invokingResource: string | null = null;
   let tickError: Error | null = null;
   const convars = new Map<string, string>();
+  const resourceStates = new Map<string, string>();
   const eventHandlers = new Map<string, Array<(...args: unknown[]) => void>>();
 
   bag.exports = (name: string, handler: RegisteredExport) => {
@@ -49,6 +53,7 @@ export function installFiveMShim(): FiveMShim {
   bag.GetCurrentResourceName = () => CURRENT_RESOURCE;
   bag.GetInvokingResource = () => invokingResource;
   bag.GetResourcePath = () => "/resources/orvexorm";
+  bag.GetResourceState = (resource: string) => resourceStates.get(resource) ?? "started";
   bag.on = (event: string, handler: (...args: unknown[]) => void) => {
     eventHandlers.set(event, [...(eventHandlers.get(event) ?? []), handler]);
   };
@@ -66,6 +71,9 @@ export function installFiveMShim(): FiveMShim {
     },
     setInvokingResource(resource) {
       invokingResource = resource;
+    },
+    setResourceState(resource, state) {
+      resourceStates.set(resource, state);
     },
     failResourceTick(error) {
       tickError = error;

@@ -200,6 +200,7 @@ describe("loadDriverConfig: settings from convars", () => {
     { orvex_boot_wait_ms: "-5" },
     { orvex_boot_wait_ms: "99999999" },
     { orvex_transaction_timeout: "0" },
+    { orvex_transaction_timeout: "300001" },
     { orvex_transaction_isolation_level: "chaos" },
     { orvex_transaction_isolation_level: "9" },
   ])("%o → CONFIG_INVALID naming the convar", (values) => {

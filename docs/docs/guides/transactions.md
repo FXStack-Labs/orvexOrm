@@ -15,7 +15,7 @@ Une transaction OrvexORM est une **liste de requêtes** : tu les ajoutes avec le
 
 Ce fonctionnement a deux conséquences :
 
-1. **Rien n'est exécuté avant le commit.** Tu ne peux donc pas lire une valeur ni vérifier le résultat d'une requête au milieu d'une transaction.
+1. **Rien n'est exécuté avant le commit.** Tu ne peux donc pas lire une valeur ni vérifier le résultat d'une requête au milieu d'une transaction. Pour lire puis écrire, utilise une [transaction interactive](#transactions-interactives).
 2. **Une requête qui ne touche aucune ligne n'est pas un échec.** Un `UPDATE ... WHERE money >= ?` qui ne trouve rien réussit (0 ligne modifiée) : les requêtes suivantes s'exécutent quand même et `commit()` retourne `true`. Voir [Transfert d'argent](#transfert-dargent) pour la bonne façon de faire.
 
 ### Syntaxe callback (recommandée)
@@ -162,6 +162,78 @@ Retourne la liste des requêtes en attente (`{ query = "...", values = {...} }`)
 ### Adaptateur personnalisé
 
 `OrvexORM.transaction(fn, adapter)` et `OrvexORM.transaction(adapter)` utilisent l'adaptateur donné au lieu de celui par défaut. Si son driver n'implémente pas `transaction`, `commit()` **lève une erreur**, sauf si l'adaptateur a été créé avec `OrvexAdapter.new(driver, { allowNonAtomicTransactions = true })` : les requêtes partent alors **une par une, sans atomicité** ; si l'une échoue après d'autres déjà appliquées, `commit()` retourne `false` mais invalide le cache des tables touchées. Voir [setAdapter](/docs/api/orm#ormsetadapteradapter).
+
+## Transactions interactives
+
+Depuis la 2.0, `OrvexORM.interactive` ouvre une transaction sur **une connexion réservée** : tu lis une valeur, tu décides, puis tu écris, et tout part au `COMMIT` à la fin de la fonction. Les lignes lues avec `lockForUpdate()` restent verrouillées jusqu'au commit ou au rollback : aucun autre achat ne peut modifier le solde entre ta lecture et ton écriture.
+
+```lua
+local ok, result = OrvexORM.interactive(function(tx)
+    local Accounts = tx:model(Account)
+    local buyer = Accounts.query():where("owner", identifier):lockForUpdate():first()
+    if buyer.balance < price then
+        error("solde insuffisant", 0)  -- rollback, rien n'est écrit
+    end
+    Accounts.update({ balance = buyer.balance - price }, { owner = identifier })
+    tx:query("INSERT INTO vehicles (owner, model) VALUES (?, ?)", { identifier, model })
+    return buyer.balance - price
+end)
+
+if ok then
+    print("Nouveau solde : " .. result)
+else
+    print("Achat annulé : " .. tostring(result))
+end
+```
+
+Comme toute requête, `OrvexORM.interactive` doit tourner dans un thread (`CreateThread`, un handler d'événement ou de commande).
+
+### Ce que renvoie `OrvexORM.interactive(fn, opts)`
+
+| Situation | Retour |
+|---|---|
+| `fn` se termine et le commit réussit | `true`, puis la valeur renvoyée par `fn` |
+| `fn` lève une erreur | `false`, puis l'erreur ; la transaction est annulée |
+| Une requête échoue (doublon, deadlock...) | `false`, puis l'erreur typée (`err.code`) ; la transaction est annulée |
+| Pas de place pour une session (quota) | `false`, puis l'erreur `POOL_TIMEOUT` |
+| La base refuse le `COMMIT` (`SERIALIZATION_FAILURE`...) | `false`, puis l'erreur ; rien n'est écrit |
+| Connexion perdue pendant le `COMMIT` | erreur **levée** `COMMIT_UNKNOWN` : on ne sait pas si les données sont écrites |
+
+Dans les cas `false`, rien n'a été écrit. `COMMIT_UNKNOWN` est levé exprès : avant de recommencer, vérifie en base si l'écriture a eu lieu.
+
+### Les méthodes de `tx`
+
+- `tx:query(sql, params, opts)` exécute une requête dans la transaction et renvoie le résultat complet (`rows`, `affectedRows`, `insertId`). Les valeurs passent **toujours** par les paramètres `?`, jamais dans le texte SQL.
+- `tx:model(Model)` renvoie le modèle lié à la transaction : mêmes champs, hooks et scopes, mais ses requêtes partent sur la connexion réservée et ne lisent jamais le cache. Ses requêtes acceptent `lockForUpdate()`.
+- `tx:isOpen()` indique si la transaction est encore en cours.
+
+`lockForUpdate()` ajoute `FOR UPDATE` à la requête. Il n'est accepté que sur un modèle obtenu par `tx:model` : hors transaction, le verrou serait relâché à la fin de la requête, et l'appel lève une erreur. Il est refusé avec `distinct`, `groupBy` et `having`.
+
+Les relations chargées par `include` gardent le modèle lié tel qu'il a été déclaré : leurs lectures passent hors de la transaction. Lie aussi le modèle concerné avec `tx:model` quand ses lectures doivent voir les écritures de la transaction.
+
+### Options
+
+```lua
+OrvexORM.interactive(fn, {
+    isolation = "SERIALIZABLE",  -- READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ ou SERIALIZABLE
+    readOnly = true,             -- refuse toute écriture
+    timeoutMs = 10000,           -- délai maximal de la transaction
+})
+```
+
+Sans `isolation`, la transaction prend le niveau de `orvex_transaction_isolation_level` (`READ COMMITTED` par défaut).
+
+### Limites et sécurité
+
+- **Délai maximal** : `orvex_transaction_timeout`, 30 s par défaut et 300 s au plus. Au-delà, le pilote interrompt la requête en cours et annule la transaction ; l'appel suivant reçoit `SESSION_EXPIRED`. `opts.timeoutMs` peut seulement raccourcir ce délai.
+- **Après une erreur**, la transaction est avortée sur les trois bases : toute requête suivante échoue avec `TX_ABORTED`, même si tu as rattrapé l'erreur avec `pcall`. Il n'y a pas de savepoint.
+- **Une requête à la fois** : deux threads qui utilisent le même `tx` en même temps reçoivent `SESSION_BUSY`. Un `OrvexORM.interactive` imbriqué dans un autre est refusé.
+- **Quota** : 2 transactions interactives ouvertes à la fois par ressource, et au plus `poolSize - 2` en tout. Une troisième attend qu'une place se libère, jusqu'au délai d'attente du pool (`acquireTimeout`, 10 s par défaut), puis renvoie `POOL_TIMEOUT` avec la liste des sessions ouvertes.
+- **Arrêt d'une ressource** : ses transactions ouvertes sont annulées tout de suite et leurs verrous libérés. Une autre ressource ne peut pas utiliser la transaction d'une ressource (`SESSION_FOREIGN`).
+- **`COMMIT`, `ROLLBACK`, `SAVEPOINT` et `LOCK TABLES`** sont refusés dans `tx:query` : la fin de la transaction appartient à `OrvexORM.interactive`.
+- **Cache** : les tables écrites par `tx:query` et par les modèles liés sont invalidées après le commit, et aussi après un `COMMIT_UNKNOWN`. Une transaction annulée laisse le cache tel quel.
+
+Garde la fonction courte : tant qu'elle tourne, elle occupe une connexion du pool et ses verrous bloquent les autres requêtes sur les mêmes lignes. N'attends pas un joueur (`Wait`, événement réseau) au milieu d'une transaction.
 
 ## Exemples concrets
 

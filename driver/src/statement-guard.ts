@@ -1,7 +1,8 @@
 // driver/src/statement-guard.ts
 // Pooled connections are shared by every resource (ADR 0006): a statement must not leave
 // a transaction or a table lock open for the next caller. Transaction control is refused
-// (a batch is the transaction; interactive sessions come with J10). Statements that change
+// (a batch is the transaction; an interactive session ends with its commit or rollback
+// exports, and refuses these statements too). Statements that change
 // the session (variables, current database, temporary tables, named or advisory locks,
 // LISTEN, cursors WITH HOLD) are allowed, but the connection is dropped after use instead of
 // going back to the pool. The lists cover MySQL / MariaDB and PostgreSQL spellings.

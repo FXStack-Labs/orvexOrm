@@ -1,6 +1,8 @@
 -- core/builder/sql.lua
 -- SQL assembly of the query builder: WHERE (constraints first), FROM and
--- joins, GROUP BY / HAVING, paging, and the count / aggregate wrappers.
+-- joins, GROUP BY / HAVING, paging, FOR UPDATE, and the count / aggregate wrappers.
+
+local Helpers = OrvexHelpers or require("utils.helpers")
 
 ---@class OrvexBuilderSQL
 ---@field methods table<string, function> installed on the Builder class
@@ -108,7 +110,12 @@ end
 ---@return any[] params
 function Methods:_buildSQL(selectExpr)
     local body, params = self:_buildBody()
-    return self:_selectClause(selectExpr or self:_defaultSelect()) .. body .. self:_buildPaging(), params
+    local sql = self:_selectClause(selectExpr or self:_defaultSelect()) .. body .. self:_buildPaging()
+    if not self._lock then return sql, params end
+    -- PostgreSQL refuses FOR UPDATE over DISTINCT, GROUP BY and HAVING: no lock on reshaped rows.
+    Helpers.ensure(not self:_reshapesRows(), "[OrvexORM] lockForUpdate(): FOR UPDATE cannot lock rows "
+        .. "reshaped by distinct, groupBy or having")
+    return sql .. " FOR UPDATE", params
 end
 
 --- A model query wraps every row as an instance of its own table, keyed by

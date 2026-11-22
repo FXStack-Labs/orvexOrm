@@ -6,9 +6,10 @@
 import type { Socket } from "node:net";
 import { DEFAULT_OPTIONS } from "../config/options";
 import type { BindValue } from "../fivem/params";
-import type { ConnectionState, QueryOptions } from "../mysql/connection";
+import type { QueryOptions } from "../mysql/connection";
 import type { ResultLimits } from "../mysql/result-set";
-import { DriverError } from "../protocol/envelope";
+import { CommandCycle, type ConnectionState, DEFAULT_CANCEL_GRACE_MS } from "../protocol/command-cycle";
+import type { DriverError } from "../protocol/envelope";
 import { PlaceholderRewriter } from "../protocol/placeholders";
 import type { DbQueryResult } from "../protocol/query-result";
 import { attemptConnection } from "../transport/connect-attempt";
@@ -23,29 +24,8 @@ import { establishPostgres, type PgConnectParams, type PgEstablished, type Sessi
 
 export type { PgConnectParams } from "./startup";
 
-const DEFAULT_CANCEL_GRACE_MS = 5000;
-const BUSY_MESSAGE = "the connection is already running a command";
-
 /** One scan cache for the whole driver: every connection sees the same SQL texts. */
 const SHARED_REWRITER = new PlaceholderRewriter();
-
-function queryTimeoutError(timeoutMs: number): DriverError {
-  return new DriverError("QUERY_TIMEOUT", `query timed out after ${timeoutMs} ms`, { retryable: true });
-}
-
-function commandTimeoutError(timeoutMs: number): DriverError {
-  return new DriverError("CONNECTION_LOST", `the database server did not answer within ${timeoutMs} ms`, {
-    retryable: true,
-  });
-}
-
-function delay<T>(ms: number, value: T): { promise: Promise<T>; cancel: () => void } {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const promise = new Promise<T>((resolve) => {
-    timer = setTimeout(() => resolve(value), ms);
-  });
-  return { promise, cancel: () => clearTimeout(timer) };
-}
 
 export class PostgresConnection {
   readonly flavor = "postgres" as const;
@@ -57,9 +37,7 @@ export class PostgresConnection {
   private readonly session: SessionState;
   private readonly target: CancelTarget;
   private readonly limits: ResultLimits;
-  private readonly cancelGraceMs: number;
-  private current: ConnectionState = "idle";
-  private idleWaiters: Array<(reusable: boolean) => void> = [];
+  private readonly cycle: CommandCycle;
   private status: TxStatus;
   private resultBytes = 0;
 
@@ -77,15 +55,21 @@ export class PostgresConnection {
     this.target = { processId: established.processId, secretKey: established.secretKey };
     const { maxRows, maxResultBytes } = params.results ?? DEFAULT_OPTIONS;
     this.limits = { maxRows, maxResultBytes };
-    this.cancelGraceMs = params.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS;
+    this.cycle = new CommandCycle(
+      {
+        healthy: () => this.channel.isOpen && this.session.broken === null,
+        teardown: () => this.socket.destroy(),
+      },
+      params.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS,
+    );
   }
 
   get state(): ConnectionState {
-    return this.current;
+    return this.cycle.state;
   }
 
   get isOpen(): boolean {
-    return this.current !== "closed" && this.channel.isOpen && this.session.broken === null;
+    return this.cycle.state !== "closed" && this.channel.isOpen && this.session.broken === null;
   }
 
   /** Inside a transaction block ("T") or a failed one ("E"), as the last ReadyForQuery said. */
@@ -112,66 +96,27 @@ export class PostgresConnection {
   }
 
   idle(): Promise<boolean> {
-    if (this.current === "idle") return Promise.resolve(true);
-    if (this.current === "closed") return Promise.resolve(false);
-    return new Promise((resolve) => this.idleWaiters.push(resolve));
+    return this.cycle.idle();
   }
 
-  private settle(reusable: boolean): void {
-    const waiters = this.idleWaiters;
-    this.idleWaiters = [];
-    for (const resolve of waiters) resolve(reusable);
-  }
-
-  private claim(): void {
-    if (this.current === "closed") {
-      throw new DriverError("CONNECTION_LOST", "the database connection is closed", { retryable: true });
-    }
-    if (this.current !== "idle") throw new DriverError("INTERNAL_ERROR", BUSY_MESSAGE);
-    this.current = "busy";
-  }
-
-  private release(): void {
-    if (this.current === "closed") return;
-    if (!this.channel.isOpen || this.session.broken !== null) {
-      this.markClosed();
-      return;
-    }
-    this.current = "idle";
-    this.settle(true);
-  }
-
-  private markClosed(): void {
-    this.current = "closed";
-    this.socket.destroy();
-    this.settle(false);
+  /** Ends the wait of the running query now with `error`, then cancels it as a timeout does. */
+  interrupt(error: DriverError): boolean {
+    return this.cycle.interrupt(error);
   }
 
   /** A command the server does not answer in time closes the connection (its state is unknown). */
-  private async withDeadline<T>(command: Promise<T>): Promise<T> {
+  private withDeadline<T>(command: Promise<T>): Promise<T> {
     const timeoutMs = this.params.commandTimeoutMs ?? this.params.connectTimeoutMs;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        const error = commandTimeoutError(timeoutMs);
-        this.channel.abort(error);
-        reject(error);
-      }, timeoutMs);
-    });
-    try {
-      return await Promise.race([command, deadline]);
-    } finally {
-      clearTimeout(timer);
-    }
+    return this.cycle.withDeadline(command, timeoutMs, (error) => this.channel.abort(error));
   }
 
   /** Sync: resolves once the backend answers ReadyForQuery, within the command timeout. */
   async ping(): Promise<void> {
-    this.claim();
+    this.cycle.claim();
     try {
       this.status = await this.withDeadline(runSync(this.channel));
     } finally {
-      this.release();
+      this.cycle.release();
     }
   }
 
@@ -182,17 +127,13 @@ export class PostgresConnection {
    */
   async query(sql: string, params: readonly BindValue[] = [], options: QueryOptions = {}): Promise<DbQueryResult> {
     const text = SHARED_REWRITER.rewrite(sql, params.length);
-    this.claim();
+    this.cycle.claim();
     const work = this.run(text, params, options);
     const timeoutMs = options.timeoutMs ?? 0;
-    if (timeoutMs <= 0) {
-      try {
-        return await work;
-      } finally {
-        this.release();
-      }
-    }
-    return this.withQueryTimeout(work, timeoutMs);
+    if (timeoutMs <= 0) return this.cycle.untimed(work);
+    // The interrupted command ends with 57014 then ReadyForQuery; until then (and until the
+    // cancel request is done) the connection stays out of use.
+    return this.cycle.timed(work, timeoutMs, { requestCancel: () => sendCancel(this.params, this.target) });
   }
 
   private async run(sql: string, params: readonly BindValue[], options: QueryOptions): Promise<DbQueryResult> {
@@ -214,49 +155,16 @@ export class PostgresConnection {
     return toPgQueryResult(outcome.value, this.session.warnings, options);
   }
 
-  private async withQueryTimeout(work: Promise<DbQueryResult>, timeoutMs: number): Promise<DbQueryResult> {
-    const settled = work.then(
-      () => true,
-      () => true,
-    );
-    const expiry = delay(timeoutMs, false);
-    const inTime = await Promise.race([settled, expiry.promise]);
-    expiry.cancel();
-    if (inTime) {
-      this.release();
-      return work;
-    }
-    this.current = "cancelling";
-    void this.cancel(settled);
-    throw queryTimeoutError(timeoutMs);
-  }
-
-  /**
-   * After a timeout the connection stays out of use until the interrupted command has ended
-   * (the server answers 57014 then ReadyForQuery) and the cancel request is done, so a late
-   * cancel cannot hit the next query; for cancelGraceMs at most, then the socket is destroyed.
-   */
-  private async cancel(settled: Promise<boolean>): Promise<void> {
-    const cancelling = sendCancel(this.params, this.target);
-    const finished = Promise.all([settled, cancelling]).then(() => true);
-    const grace = delay(this.cancelGraceMs, false);
-    const stopped = await Promise.race([finished, grace.promise]);
-    grace.cancel();
-    if (stopped) this.release();
-    else this.markClosed();
-  }
-
   /** Terminate without waiting for the server, then the socket is ended. */
   close(): void {
-    if (this.current !== "closed") this.channel.writeAndForget(terminate());
-    this.current = "closed";
+    if (this.cycle.state !== "closed") this.channel.writeAndForget(terminate());
+    this.cycle.markClosedPolitely();
     this.socket.end();
-    this.settle(false);
   }
 
   /** Immediate, synchronous teardown (resource stop). */
   destroy(): void {
-    this.markClosed();
+    this.cycle.markClosed();
   }
 }
 

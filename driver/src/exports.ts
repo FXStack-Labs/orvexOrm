@@ -7,7 +7,17 @@ import { type BridgeExport, wrap } from "./fivem/bridge";
 import type { ExportHandler, FiveMExports } from "./fivem/natives";
 
 /** Single source for the export names, also used by the Node version guard of the bundle. */
-export const EXPORT_NAMES = ["query", "batch", "info", "stats", "ping"] as const;
+export const EXPORT_NAMES = [
+  "query",
+  "batch",
+  "begin",
+  "sessionQuery",
+  "commit",
+  "rollback",
+  "info",
+  "stats",
+  "ping",
+] as const;
 
 export type ExportName = (typeof EXPORT_NAMES)[number];
 
@@ -20,6 +30,12 @@ function buildHandlers(driver: Driver): Readonly<Record<ExportName, AnyExport>> 
       driver.query(context.owner, sql, params, count, options),
     ),
     batch: wrap((context, queries: unknown, options: unknown) => driver.batch(context.owner, queries, options)),
+    begin: wrap((context, options: unknown) => driver.begin(context.owner, options)),
+    sessionQuery: wrap((context, sessionId: unknown, sql: unknown, params: unknown, count: unknown, options: unknown) =>
+      driver.sessionQuery(context.owner, sessionId, sql, params, count, options),
+    ),
+    commit: wrap((context, sessionId: unknown) => driver.commit(context.owner, sessionId)),
+    rollback: wrap((context, sessionId: unknown) => driver.rollback(context.owner, sessionId)),
     info: wrap(() => driver.info()),
     stats: wrap(() => driver.stats()),
     ping: wrap(() => driver.ping()),

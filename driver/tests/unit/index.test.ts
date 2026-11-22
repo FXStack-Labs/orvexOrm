@@ -22,9 +22,10 @@ function callExport(name: string): unknown {
 }
 
 describe("index", () => {
-  test("registers exactly the J4 exports, synchronously at load", () => {
-    expect([...shim.registered.keys()].sort()).toEqual(["batch", "info", "ping", "query", "stats"]);
-    expect([...EXPORT_NAMES].sort()).toEqual(["batch", "info", "ping", "query", "stats"]);
+  test("registers exactly the J4 and J10 exports, synchronously at load", () => {
+    const names = ["batch", "begin", "commit", "info", "ping", "query", "rollback", "sessionQuery", "stats"];
+    expect([...shim.registered.keys()].sort()).toEqual(names);
+    expect([...EXPORT_NAMES].sort() as string[]).toEqual(names);
   });
 
   test("without a connection string, ping answers CONFIG_MISSING (ADR 0004: on every call)", async () => {
@@ -49,5 +50,13 @@ describe("index", () => {
       tls: null,
       limits: null,
     });
+  });
+});
+
+describe("index: resource stops", () => {
+  test("the stop of another resource releases its sessions, not the driver", () => {
+    expect(() => shim.emit("onResourceStop", "some-consumer")).not.toThrow();
+    const envelope = callExport("info") as { ok: true; value: Record<string, unknown> };
+    expect(envelope.ok).toBe(true);
   });
 });

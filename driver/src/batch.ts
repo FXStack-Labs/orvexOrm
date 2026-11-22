@@ -9,37 +9,21 @@
 // queries share BATCH_TIMEOUT_FACTOR x the query timeout (START TRANSACTION and COMMIT keep
 // their own query timeout each).
 
-import type { BindValue } from "./fivem/params";
-import type { ConnectionState, QueryOptions } from "./mysql/connection";
+import type { QueryOptions } from "./mysql/connection";
 import type { ResultLimits } from "./mysql/result-set";
 import { DriverError } from "./protocol/envelope";
 import type { DbQueryResult } from "./protocol/query-result";
 import type { BatchQuery } from "./request";
+import { abort, begin, commit, type TxConnection, typed } from "./transaction-steps";
 
-export type BatchConnection = {
-  readonly state: ConnectionState;
-  /** Still inside the transaction the batch opened. */
-  readonly holdsTransaction: boolean;
-  /** Size of the last result read, counted against the batch's maxResultBytes. */
-  readonly lastResultBytes: number;
-  query(sql: string, params?: readonly BindValue[], options?: QueryOptions): Promise<DbQueryResult>;
-  destroy(): void;
-};
+export type BatchConnection = TxConnection;
 
 export type TimedResult = DbQueryResult & { durationMs: number };
 
 /** The queries of a batch share this many times the query timeout. */
 export const BATCH_TIMEOUT_FACTOR = 2;
 
-const UNEXPECTED_MESSAGE = "unexpected driver error while running the batch";
-const COMMIT_UNKNOWN_MESSAGE =
-  "the connection was lost during COMMIT: the batch may or may not have been written; check before retrying";
-
 type Used = { readonly rows: number; readonly bytes: number };
-
-function typed(error: unknown): DriverError {
-  return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE);
-}
 
 function withIndex(error: unknown, index: number): DriverError {
   const failure = typed(error);
@@ -70,49 +54,6 @@ function batchTimeout(timeoutMs: number, index: number): DriverError {
     `the batch did not finish within ${BATCH_TIMEOUT_FACTOR * timeoutMs} ms (${BATCH_TIMEOUT_FACTOR} x the query timeout)`,
     { retryable: true, index },
   );
-}
-
-/** The server answered (MySQL errno or PostgreSQL SQLSTATE), as opposed to a lost connection. */
-function isServerAnswer(error: DriverError): boolean {
-  if (error.code === "CONNECTION_LOST") return false;
-  return error.details.dbCode !== undefined || error.details.sqlState !== undefined;
-}
-
-/** ROLLBACK on an idle connection; anything else is destroyed (the server then rolls back). */
-async function abort(connection: BatchConnection, options: QueryOptions): Promise<void> {
-  if (connection.state !== "idle") {
-    connection.destroy();
-    return;
-  }
-  try {
-    await connection.query("ROLLBACK", [], options);
-  } catch {
-    connection.destroy();
-  }
-}
-
-async function begin(connection: BatchConnection, options: QueryOptions): Promise<void> {
-  try {
-    await connection.query("START TRANSACTION", [], options);
-  } catch (error) {
-    await abort(connection, options);
-    throw typed(error);
-  }
-}
-
-async function commit(connection: BatchConnection, options: QueryOptions): Promise<void> {
-  try {
-    await connection.query("COMMIT", [], options);
-  } catch (error) {
-    const failure = typed(error);
-    // A server error answers the COMMIT: the transaction was not written.
-    if (isServerAnswer(failure)) {
-      await abort(connection, options);
-      throw failure;
-    }
-    connection.destroy();
-    throw new DriverError("COMMIT_UNKNOWN", COMMIT_UNKNOWN_MESSAGE, { retryable: false });
-  }
 }
 
 /** Options of one query: the time and the result budget the batch has left. */

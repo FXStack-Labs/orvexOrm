@@ -36,7 +36,7 @@ function registerWith(connectionString: string, connector = fakeDriverConnector(
 }
 
 describe("registration", () => {
-  test("registers query, batch, info, stats and ping", () => {
+  test("registers the query, batch, session, info, stats and ping exports", () => {
     expect([...registerWith("mysql://root@localhost/es").keys()]).toEqual([...EXPORT_NAMES]);
   });
 });
