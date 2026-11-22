@@ -227,6 +227,8 @@ Passe **toujours** les valeurs via `params`, jamais par concaténation de chaîn
 
 Les `params` sont contrôlés comme les valeurs d'un `where` : une table, une fonction ou `OrvexORM.NULL` lèvent une erreur, de même qu'un tableau avec un trou (`{ 1, nil, 3 }`), qui décalerait tous les paramètres suivants.
 
+La clause part telle quelle, sans traduction d'une base à l'autre : `JSON_EXTRACT` n'existe pas sur PostgreSQL, par exemple. Sur PostgreSQL, le pilote numérote les `?` en `$1…$n` et `??` donne un `?` littéral, pour les opérateurs `jsonb` (`whereRaw("data ?? ?", { "vip" })`). Voir [Bases de données](/docs/guides/databases#sql-brut).
+
 ---
 
 ## OR WHERE (ou)

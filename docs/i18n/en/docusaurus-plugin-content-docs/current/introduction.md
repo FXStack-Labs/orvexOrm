@@ -3,7 +3,7 @@ sidebar_position: 1
 slug: /introduction
 title: "Introduction — Lua ORM for FiveM Servers"
 sidebar_label: "Introduction"
-description: "Discover OrvexORM, a Lua ORM for FiveM servers: define a model, read and write MySQL data without hand-written SQL, and check the requirements."
+description: "Discover OrvexORM, a Lua ORM for FiveM servers: define a model, read and write MySQL, MariaDB or PostgreSQL data without hand-written SQL, and check the requirements."
 ---
 
 # Introduction
@@ -63,7 +63,7 @@ local User = ORM.model("users", {
 })
 ```
 
-**Step 2**: You use this model to interact with the database (in an event, a command or a `CreateThread`: every call waits for MySQL's answer):
+**Step 2**: You use this model to interact with the database (in an event, a command or a `CreateThread`: every call waits for the database's answer):
 
 ```lua
 -- Create a player
@@ -87,8 +87,7 @@ It's as simple as that. No SQL, no complicated callbacks.
 
 To use OrvexORM, you need:
 
-- A working **FiveM** server
-- **[oxmysql](https://github.com/overextended/oxmysql)** or **[mysql-async](https://github.com/brouznouf/fivem-mysql-async)** installed and configured
-- A **MySQL** or **MariaDB** database connected to your server
+- a **FiveM** server running **FXServer 12913 or later** (it embeds Node 22);
+- a **MySQL 8.0+**, **MariaDB 10.4+** or **PostgreSQL 14+** database.
 
-OrvexORM uses oxmysql when it is started, otherwise mysql-async (3.3+ for transactions), with no configuration. Head over to the [Installation](/docs/installation) page.
+OrvexORM connects to the database by itself, with its own driver: no need for oxmysql or mysql-async. You point at your database in a convar, and the same Lua code works on all three. Head over to the [Installation](/docs/installation) page.

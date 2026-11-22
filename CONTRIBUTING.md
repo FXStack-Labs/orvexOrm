@@ -13,7 +13,10 @@ respecter les conventions du code et publier une version.
   luarocks install luacheck 1.2.0
   ```
 
-- **Bun**, uniquement pour la documentation (`docs/`). N'utilise ni npm, ni npx, ni pnpm, ni yarn.
+- **Bun** pour le pilote (`driver/`) et la documentation (`docs/`). N'utilise ni npm, ni npx, ni
+  pnpm, ni yarn. Node 22 ne sert que de runtime aux tests du bundle.
+- **Docker**, pour les bases de test du pilote (MySQL, MariaDB, PostgreSQL) :
+  `driver/tests/docker/up.sh`.
 
 ## Lancer les tests et le lint
 
@@ -66,6 +69,24 @@ lancé par la CI.
   - les valeurs passent **toujours** en paramètres liés (`?`), jamais interpolées dans le SQL ;
   - une condition avec opérateur dans un `where` exige `ORM.op(...)`.
 - **Types publics** : une nouvelle API publique se déclare aussi dans `lib/types/orvexorm.d.lua`.
+
+## Le pilote (`driver/`)
+
+Le pilote est écrit en TypeScript et construit en `dist/orvex-driver.js`, qui est commité : c'est
+ce fichier que FXServer charge. Après toute modification de `driver/src`, reconstruis-le et commite
+le résultat avec le code.
+
+```bash
+cd driver
+bun ci
+bun run typecheck && bun run lint && bun run test
+bun run build                 # deux builds successifs donnent le même fichier
+bun run test:integration      # bases Docker démarrées par tests/docker/up.sh
+bun run test:conformance
+```
+
+Aucune dépendance d'exécution n'entre dans le bundle (`mysql2` et `pg` ne servent que d'oracles de
+test), et la cryptographie passe uniquement par `node:crypto`.
 
 ## Documentation
 

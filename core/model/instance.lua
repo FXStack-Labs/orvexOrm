@@ -6,12 +6,8 @@
 -- all its instances; its __index is the model context (`_tableName`,
 -- `_schema`, `_adapter`...) chained to the instance methods. The per-row
 -- private state (the key that identifies the row) lives in a weak table,
--- outside the instance.
---
--- Columns named like an instance method (update, get, delete, refresh...)
--- are kept in that private state instead of on the instance, so
--- `inst:update()` always reaches the method. Read them with
--- `inst:getAttribute(name)`; toTable() includes them.
+-- outside the instance: see core/model/instance_columns.lua, which also keeps
+-- the columns named like a method and builds the shared metatable.
 
 local Query      = OrvexQuery or require("core.query")
 local Serializer = OrvexSerializer or require("utils.serializer")
@@ -19,20 +15,14 @@ local Helpers    = OrvexHelpers or require("utils.helpers")
 local Relations  = OrvexRelations or require("core.relations")
 local Hooks      = OrvexModelHooks or require("core.model.hooks")
 local Write      = OrvexModelWrite or require("core.model.write")
+local Columns    = OrvexModelInstanceColumns or require("core.model.instance_columns")
 
 local ensure = Helpers.ensure
 local raise  = Helpers.raise
+local states = Columns.states
 
 ---@class OrvexModelInstanceLib
 local InstanceLib = {}
-
----@class OrvexInstanceState
----@field where table<string, any> identifies the row in UPDATE / DELETE statements
----@field methodColumns? table<string, any> columns whose name is an instance method
-
---- Private state of every live instance, keyed by instance.
----@type table<OrvexInstance, OrvexInstanceState>
-local states = setmetatable({}, { __mode = "k" })
 
 ---@class OrvexInstance
 ---@field [string] any
@@ -45,35 +35,12 @@ local states = setmetatable({}, { __mode = "k" })
 ---@field _hooks table
 ---@field _softDelete boolean
 ---@field _timestamps boolean
----@field _query OrvexBoundQuery statements of the model's dialect and columns
+---@field _query OrvexBoundQuery statements of the adapter's dialect, typed by the model's fields
+---@field getAttribute fun(self: OrvexInstance, name: string): any reads a column, including one named like an instance method
+---@field toTable fun(self: OrvexInstance): table<string, any> plain copy of the columns, safe to json.encode or send to a client
 local Instance = {}
 
----@param key any
----@return boolean
-local function isMethodName(key)
-    return Instance[key] ~= nil
-end
-
----@param value any
----@return boolean
-function InstanceLib.isInstance(value)
-    return type(value) == "table" and states[value] ~= nil
-end
-
---- __newindex: method-named columns go to the private state, so assigning
---- them never replaces the method; any other new key is a plain field.
----@param self OrvexInstance
----@param key any
----@param value any
-local function assignField(self, key, value)
-    if not isMethodName(key) then
-        rawset(self, key, value)
-        return
-    end
-    local state = states[self]
-    state.methodColumns = state.methodColumns or {}
-    state.methodColumns[key] = value
-end
+InstanceLib.isInstance = Columns.isInstance
 
 -- ─── Writes ────────────────────────────────────────────────────────
 
@@ -278,74 +245,7 @@ function Instance:detach(name, relatedInstance)
     return result
 end
 
--- ─── Columns / serialization ───────────────────────────────────────
-
---- Reads a column, including one named like an instance method, which
---- `inst[name]` would resolve to the method.
----@param name string
----@return any
-function Instance:getAttribute(name)
-    if isMethodName(name) then
-        local methodColumns = states[self].methodColumns
-        return methodColumns and methodColumns[name]
-    end
-    return rawget(self, name)
-end
-
----@param value any
----@return boolean
-local function isInstanceList(value)
-    return type(value) == "table" and getmetatable(value) == nil and InstanceLib.isInstance(value[1])
-end
-
----@param value any
----@return any
-local function plainValue(value)
-    if InstanceLib.isInstance(value) then
-        return value:toTable()
-    elseif isInstanceList(value) then
-        local list = {}
-        for i, item in ipairs(value) do
-            list[i] = item:toTable()
-        end
-        return list
-    end
-    return value
-end
-
---- Returns a plain table copy of the columns, without metatable.
---- Safe to json.encode or send through TriggerClientEvent.
---- Eager-loaded relations are converted recursively.
----@return table<string, any>
-function Instance:toTable()
-    local out = {}
-    for k, v in pairs(self) do
-        out[k] = plainValue(v)
-    end
-    local methodColumns = states[self].methodColumns
-    if methodColumns then
-        for k, v in pairs(methodColumns) do
-            out[k] = plainValue(v)
-        end
-    end
-    return out
-end
-
---- Decodes the json / auto and date columns of a raw row in place (pre-computed
---- list, skips string / number / boolean columns).
----@param row table<string, any>
----@param schema OrvexSchema
-function InstanceLib.decodeRow(row, schema)
-    local decodeFields = schema.decodeFields
-    if not decodeFields then return end
-    for i = 1, #decodeFields do
-        local df = decodeFields[i]
-        local val = row[df.name]
-        if val ~= nil then
-            row[df.name] = Serializer.decode(val, df.type, df.name)
-        end
-    end
-end
+-- ─── Reload ───────────────────────────────────────────────────────
 
 --- Reloads this instance's columns from the database.
 ---@return boolean found
@@ -355,82 +255,19 @@ function Instance:refresh()
     local row = rows and rows[1]
     if not row then return false end
 
-    InstanceLib.decodeRow(row, self._schema)
+    Columns.decodeRow(row, self._schema)
     assignColumns(self, row)
     return true
 end
 
 -- ─── Classes ───────────────────────────────────────────────────────
 
---- Method names, as a set: a row's columns are checked against them.
----@type table<string, true>
-local METHOD_NAMES = {}
-for _, name in ipairs(Helpers.sortedKeys(Instance)) do METHOD_NAMES[name] = true end
+Columns.install(Instance)
 
---- Moves the columns named like a method out of a raw row (no metatable yet). Walks its few
---- columns, not the dozens of methods (J12 benchmark); clearing a field during next() is allowed.
----@param row table<string, any>
----@return table<string, any>|nil
-local function takeMethodColumns(row)
-    local taken
-    for name, value in next, row do
-        if METHOD_NAMES[name] then
-            taken = taken or {}
-            taken[name] = value
-            row[name] = nil
-        end
-    end
-    return taken
-end
-
----@class OrvexInstanceContext
----@field tableName string
----@field schema OrvexSchema
----@field adapter OrvexAdapter
----@field cache OrvexCache
----@field primaryKey string
----@field relations table<string, OrvexRelationDef>
----@field hooks table<string, function[]>
----@field softDelete boolean
----@field timestamps boolean
----@field query OrvexBoundQuery statements of the adapter's dialect, typed by the model's fields
-
---- Builds the metatable shared by every instance of one model.
----@param ctx OrvexInstanceContext
----@return table class
-function InstanceLib.newClass(ctx)
-    local context = setmetatable({
-        _tableName  = ctx.tableName,
-        _schema     = ctx.schema,
-        _adapter    = ctx.adapter,
-        _cache      = ctx.cache,
-        _primaryKey = ctx.primaryKey,
-        _relations  = ctx.relations,
-        _hooks      = ctx.hooks,
-        _softDelete = ctx.softDelete,
-        _timestamps = ctx.timestamps,
-        _query      = ctx.query,
-    }, { __index = Instance })
-    return { __index = context, __newindex = assignField }
-end
-
---- Turns a raw row into an instance of `class`, in place: decodes its
---- json / auto columns and records the key that identifies it.
----@param row table<string, any>
----@param class table from `InstanceLib.newClass`
----@return OrvexInstance
-function InstanceLib.wrap(row, class)
-    local context = class.__index
-    InstanceLib.decodeRow(row, context._schema)
-    local primaryKey = context._primaryKey
-    states[row] = {
-        where         = { [primaryKey] = rawget(row, primaryKey) },
-        methodColumns = takeMethodColumns(row),
-    }
-    return setmetatable(row, class)
-end
-
-InstanceLib.methods = Instance
+InstanceLib.decodeRow = Columns.decodeRow
+InstanceLib.newClass  = Columns.newClass
+InstanceLib.wrap      = Columns.wrap
+InstanceLib.methods   = Instance
 
 OrvexModelInstance = InstanceLib
 return InstanceLib

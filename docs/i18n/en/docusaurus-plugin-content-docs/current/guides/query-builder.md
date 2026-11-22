@@ -227,6 +227,8 @@ User.query()
 
 `params` are checked like the values of a `where`: a table, a function or `OrvexORM.NULL` raise an error, and so does an array with a hole (`{ 1, nil, 3 }`), which would shift every later parameter.
 
+The clause is sent as written, with no translation from one database to another: `JSON_EXTRACT` does not exist on PostgreSQL, for example. On PostgreSQL, the driver numbers the `?` as `$1…$n` and `??` gives a literal `?`, for the `jsonb` operators (`whereRaw("data ?? ?", { "vip" })`). See [Databases](/docs/guides/databases#raw-sql).
+
 ---
 
 ## OR WHERE

@@ -157,7 +157,7 @@ assert_eq(type(OrvexTransaction), "table", "OrvexTransaction is a table")
 assert_eq(type(OrvexMigration), "table", "OrvexMigration is a table")
 assert_eq(type(OrvexModelFactory), "table", "OrvexModelFactory is a table")
 for _, name in ipairs({
-    "OrvexModelHooks", "OrvexModelWrite", "OrvexModelInstance", "OrvexModelQuerying",
+    "OrvexModelHooks", "OrvexModelWrite", "OrvexModelInstanceColumns", "OrvexModelInstance", "OrvexModelQuerying",
     "OrvexModelCrud", "OrvexModelRelations", "OrvexModelNested",
 }) do
     assert_eq(type(_G[name]), "table", name .. " is a table")

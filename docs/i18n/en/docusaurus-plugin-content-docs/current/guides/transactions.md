@@ -1,8 +1,8 @@
 ---
 sidebar_position: 7
-title: "Atomic MySQL transactions — FiveM Lua ORM"
+title: "Atomic and interactive transactions — FiveM Lua ORM"
 sidebar_label: "Transactions"
-description: "Group atomic MySQL writes with OrvexORM on FiveM: callback and builder syntaxes, tx:* methods, their limits, and a safe money transfer in Lua."
+description: "Group atomic writes with OrvexORM on FiveM (MySQL, MariaDB, PostgreSQL): callback and builder syntaxes, tx:* methods, interactive transactions and a safe money transfer in Lua."
 ---
 
 # Transactions
@@ -11,7 +11,7 @@ A **transaction** runs several queries **atomically**: either they all succeed, 
 
 ## How it works
 
-An OrvexORM transaction is a **list of queries**: you add them with the `tx:*` methods, then they are sent together to the driver (oxmysql's `transactionSync`, mysql-async's `MySQL.Async.transaction`) on `commit()`. If one of them **fails** (SQL error), MySQL rolls back all the others.
+An OrvexORM transaction is a **list of queries**: you add them with the `tx:*` methods, then they are sent together to the driver on `commit()`, on a single connection, between a `BEGIN` and a `COMMIT`. If one of them **fails** (SQL error), the database rolls back all the others.
 
 Two important consequences:
 
@@ -135,7 +135,7 @@ Executes all the queries at once and returns three values:
 
 1. `success` (`boolean`): `true` if the driver applied everything, `false` otherwise;
 2. `partiallyCommitted` (`boolean`): `true` when a failed commit still applied some of the queries. This only happens in non-atomic mode (adapter created with `allowNonAtomicTransactions`);
-3. `cause` (`string?`): why the commit failed, when the adapter knows it, for example `query 2 failed: <MySQL error>`.
+3. `cause` (`string?`): why the commit failed, when the adapter knows it, for example `query 2 failed: UNIQUE_VIOLATION: duplicate value on constraint users_pkey`.
 
 An empty transaction returns `true, false` without sending anything. A failure whose cause is known is also logged as a warning (`[OrvexORM] transaction commit failed`). The first value is unchanged: code that only reads `success` keeps working. `OrvexORM.transaction(fn)` returns the same three values.
 
@@ -147,7 +147,7 @@ end
 ```
 
 :::caution[A failure can also raise an error]
-Depending on the driver, a failure can surface as a **Lua error** instead of `false` (oxmysql's `transactionSync` export raises the SQL error; mysql-async < 3.3 raises `atomic transactions need mysql-async >= 3.3`). If you always need a boolean, wrap the call in `pcall`:
+A failing query of the batch gives `false`. An outage that prevents the transaction itself raises a [typed error](/docs/guides/errors): unreachable database (`CONNECT_FAILED`), saturated pool (`POOL_TIMEOUT`), timeout (`QUERY_TIMEOUT`), or connection lost during the `COMMIT` (`COMMIT_UNKNOWN`: nobody knows whether the data is written). If you always need a boolean, wrap the call in `pcall`:
 
 ```lua
 local ok, result = pcall(OrvexORM.transaction, function(tx) ... end)
@@ -264,7 +264,31 @@ local function transferMoney(fromId, toId, amount)
 end
 ```
 
-`OrvexORM.rawExec` returns what the driver returns for an `UPDATE`: the number of changed rows (oxmysql and mysql-async). It also invalidates the shared cache: here the whole cache, because OrvexORM cannot tell the table of an `UPDATE ... JOIN` (a simple statement only invalidates its table).
+`OrvexORM.rawExec` returns, for an `UPDATE`, the number of rows matched by the condition, on the three databases. It also invalidates the shared cache: here the whole cache, because OrvexORM cannot tell the table of an `UPDATE ... JOIN` (a simple statement only invalidates its table).
+
+`UPDATE ... JOIN` only exists on MySQL and MariaDB. On PostgreSQL, or if you prefer a readable version for the three databases, run the transfer in an [interactive transaction](#interactive-transactions) that locks both rows:
+
+```lua
+local function transferMoney(fromId, toId, amount)
+    if fromId == toId or type(amount) ~= "number" or amount <= 0 then
+        return false
+    end
+    local ok, done = OrvexORM.interactive(function(tx)
+        local Users = tx:model(User)
+        local rows = Users.query():whereIn("identifier", { fromId, toId })
+            :orderBy("identifier"):lockForUpdate():get()  -- same order everywhere: no deadlock
+        local sender, receiver
+        for _, row in ipairs(rows) do
+            if row.identifier == fromId then sender = row else receiver = row end
+        end
+        if not sender or not receiver or sender.money < amount then return false end
+        Users.update({ money = sender.money - amount }, { identifier = fromId })
+        Users.update({ money = receiver.money + amount }, { identifier = toId })
+        return true
+    end)
+    return ok and done
+end
+```
 
 ### Buying a vehicle
 

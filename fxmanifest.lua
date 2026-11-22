@@ -56,6 +56,7 @@ server_scripts {
     'core/introspect.lua',
     'core/model/hooks.lua',
     'core/model/write.lua',
+    'core/model/instance_columns.lua',
     'core/model/instance.lua',
     'core/model/querying.lua',
     'core/model/crud.lua',

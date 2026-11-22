@@ -1,0 +1,262 @@
+---
+sidebar_position: 1
+title: "Database connection, TLS and convars — FiveM Lua ORM"
+sidebar_label: "Connection and TLS"
+description: "Configure how OrvexORM 2.0 connects to MySQL, MariaDB or PostgreSQL: connection string, local and remote TLS, self-signed certificate, pool, timeouts, socket, XAMPP and convars."
+---
+
+# Connection and TLS
+
+OrvexORM 2.0 connects to the database by itself, with its own driver: it no longer needs oxmysql or mysql-async. Everything is set in `server.cfg`, with a connection string and a few convars.
+
+## The connection string
+
+The driver reads the `orvex_connection_string` convar. When it is empty, it reads `mysql_connection_string`, the one most FiveM servers already have: a server that went through oxmysql keeps its configuration.
+
+```cfg title="server.cfg"
+set orvex_connection_string "mysql://fivem:password@127.0.0.1/fivem"
+```
+
+The start of the URL picks the database:
+
+| URL start | Database | Default port |
+|---|---|---|
+| `mysql://` | MySQL 8.0 or later, or MariaDB 10.4 or later | 3306 |
+| `mariadb://` | MariaDB 10.4 or later (same dialect as `mysql://`) | 3306 |
+| `postgres://` or `postgresql://` | PostgreSQL 14 or later | 5432 |
+
+The driver reads the real engine when it connects: a `mysql://` that points at MariaDB (XAMPP, for example) works with no other setting. `OrvexORM.dialect()` returns `"mysql"` or `"postgres"` from the string, without touching the database.
+
+When both convars are empty, every call fails with `CONFIG_MISSING`. A malformed string gives `CONFIG_INVALID`, with the position and the name of the faulty key, never its value.
+
+:::danger[`set`, never `setr` or `sets`]
+Always write `set orvex_connection_string ...`. `setr` sends the value to **every connected player**, and `sets` publishes it in the server list: your password would be public. The same rule applies to `orvex_studio_token`.
+:::
+
+### URL form
+
+```
+scheme://user:password@host:port/database?option=value&option=value
+```
+
+- The password is percent-decoded: a `%` is written `%25`, an `@` `%40`, a `/` `%2F`. A password that holds both an unencoded `@` and `/` is refused as ambiguous.
+- A user without a password is written `mysql://root@localhost/fivem`.
+- An IPv6 address goes between brackets: `postgres://app:pw@[::1]/game`.
+- A local socket goes through `socketPath`, or through `host` followed by an absolute path:
+
+```cfg
+set orvex_connection_string "mysql://fivem:pw@localhost/fivem?socketPath=/var/run/mysqld/mysqld.sock"
+set orvex_connection_string "postgres://fivem:pw@/fivem?host=/var/run/postgresql"
+```
+
+### Key=value form
+
+The oxmysql form is still accepted, with its aliases (`server`, `ip`, `hostname`, `uid`, `user id`, `pwd`, `pass`, `db`, `dbname`, `initial catalog`, `socket`...). It always means MySQL or MariaDB:
+
+```cfg
+set mysql_connection_string "user=fivem;password=secret;host=127.0.0.1;port=3306;database=fivem"
+```
+
+In this form the password is taken as written, spaces included, as oxmysql does. The other values lose their spaces.
+
+### Options
+
+Options go after `?` in a URL, or as extra keys in the key=value form.
+
+| Option | Default | Purpose |
+|---|---|---|
+| `sslmode` (aliases `ssl-mode`, `ssl_mode`, `ssl`) | depends on the host | TLS policy, see [TLS](#tls) |
+| `sslrootcert` | none | Certificate of the authority that signed the server's, as a path relative to the `orvexorm` resource, or `system` |
+| `poolSize` (alias `connectionLimit`) | 10 | Open connections at most (1 to 100) |
+| `connectTimeout` (ms) or `connect_timeout` (s) | 10,000 ms | Time to open a connection |
+| `acquireTimeout` (ms) | 10,000 | Wait for a free pooled connection, then `POOL_TIMEOUT` |
+| `maxWaiting` | 1,000 | Requests waiting for a connection, then `POOL_BUSY` |
+| `maxRows` | 50,000 | Rows in a result, then `RESULT_TOO_LARGE` |
+| `maxResultBytes` | 128 MiB | Size of a result (1 MiB to 1 GiB) |
+| `timezone` | `local` | Time zone of dates without one: `local`, `utc` or an offset such as `+02:00` |
+| `allowCleartextPassword` | `false` | Cleartext password, only over verified TLS |
+
+The oxmysql or mysql2 options that no longer have an effect (`multipleStatements`, `charset`, `namedPlaceholders`, `supportBigNumbers`, `dateStrings`, `waitForConnections`...) are ignored with a warning at startup. An unknown option is ignored too, and its text is never copied into the log.
+
+:::caution[Memory]
+`maxResultBytes` applies to each result. In the worst case the driver holds `poolSize × maxResultBytes` in memory. On a machine short of memory, lower one of the two values.
+:::
+
+## TLS
+
+### The rule
+
+| Host | Default encryption | Without TLS |
+|---|---|---|
+| `localhost`, `127.0.0.1`, `::1`, local socket | none | accepted |
+| Any other host | TLS with full certificate verification (`verify-full`) | refused |
+
+Everything else is a **remote** host: a LAN IP, `10.x`, `192.168.x`, a Docker service name, but also `localhost.` (with a trailing dot), `127.1` or `0.0.0.0`. The driver makes no DNS lookup to decide. For `localhost`, it checks after connecting that the address reached is a loopback address, before sending any credential.
+
+Towards a remote host, there is never a fallback to clear text:
+
+- when the server cannot encrypt, the connection fails with `TLS_UNAVAILABLE`;
+- when the string asks for clear text (`sslmode=disable`, `allow` or `prefer`), it fails with `TLS_REQUIRED`;
+- when the certificate does not verify, it fails with `TLS_CERT_INVALID`.
+
+TLS 1.2 at least. On a local host, TLS stays possible when you ask for it with an `sslmode`.
+
+### The modes
+
+| `sslmode` | Encrypted | Certificate verified | Host name verified |
+|---|---|---|---|
+| `verify-full` (remote default; aliases `verify-identity`, `ssl=true`) | Yes | Yes | Yes |
+| `verify-ca` (with `sslrootcert`) | Yes | Yes | No |
+| `require` (aliases `required`, `ssl={"rejectUnauthorized":false}`) | Yes | No | No |
+| `disable`, `allow`, `prefer` | No | — | — |
+
+As with libpq: `verify-ca` requires an `sslrootcert` file, and `sslrootcert=system` (the system certificate store) is only accepted with `verify-full`. `require` with an `sslrootcert` file means `verify-ca`.
+
+### Self-signed certificate: `verify-ca`
+
+A database hosted on another machine often has a self-signed certificate. Copy the certificate of the authority that signed it into the `orvexorm` resource (for example `orvexorm/certs/ca.pem`) and point at it:
+
+```cfg
+set orvex_connection_string "mysql://fivem:pw@10.0.0.5/fivem?sslmode=verify-ca&sslrootcert=certs/ca.pem"
+```
+
+The path is relative to the `orvexorm` resource folder; an absolute path or one that holds `..` is refused.
+
+`sslmode=require` encrypts without verifying: a server in the middle could read the traffic and downgrade the authentication (md5, or none at all on PostgreSQL). The driver writes a warning to the log. Prefer `verify-ca`.
+
+:::caution[MySQL 8, `caching_sha2_password` and `require`]
+The driver never sends the password over unverified TLS. Yet MySQL 8 asks for that password on the first connection of a `caching_sha2_password` user (the MySQL 8 default) after every server restart or `FLUSH PRIVILEGES`. With `sslmode=require` towards a remote host, the connection can therefore fail with `AUTH_UNSUPPORTED` now and then, until another client fills that cache. The lasting fix: `sslmode=verify-ca` with `sslrootcert`.
+:::
+
+### Enabling TLS on the server
+
+- **MySQL 8** generates a self-signed certificate and its authority (`ca.pem`, in the data directory) on first start. Copy that `ca.pem` into the resource and use `sslmode=verify-ca`.
+- **MariaDB**: set `ssl_cert`, `ssl_key` and `ssl_ca` in the `[mariadb]` section of the configuration, then restart. Without a configured certificate, MariaDB 11.4 and later generates one at each start, which no `sslrootcert` can verify: only `require` accepts it.
+- **PostgreSQL**: `ssl = on`, `ssl_cert_file` and `ssl_key_file` in `postgresql.conf`, and `hostssl` lines in `pg_hba.conf`.
+
+### Docker and local network
+
+A database in another container, on the local network or behind a private IP is remote: without TLS it is refused. Two ways out:
+
+- enable TLS on the database, as above;
+- when FXServer runs on the same machine as the container, publish the database port on the loopback (`127.0.0.1:3306:3306`) and connect to `127.0.0.1`.
+
+## Authentication
+
+| Database | Accepted methods |
+|---|---|
+| MySQL | `caching_sha2_password`, `mysql_native_password` |
+| MariaDB | `mysql_native_password` |
+| PostgreSQL | SCRAM-SHA-256, md5, `trust`; cleartext password only with `allowCleartextPassword=true` over verified TLS |
+
+Any other method (`client_ed25519`, `sha256_password`, Kerberos, GSS, SSPI, SCRAM-PLUS...) gives `AUTH_UNSUPPORTED`, with the `ALTER USER` statement that fits your server. A refused password gives `AUTH_FAILED`.
+
+Servers older than MySQL 8.0, MariaDB 10.4 or PostgreSQL 14 are refused at connection time, before any credential is sent.
+
+## Pool and startup
+
+The pool belongs to the `orvexorm` resource and serves every resource that imports the ORM. It opens its connections one at a time, on demand, up to `poolSize`. A connection idle for 30 s is checked with a ping before it serves again; a connection unused for 10 min is closed.
+
+- **Startup**: as long as the database has never answered, requests wait up to `orvex_boot_wait_ms` (60 s by default). The database may therefore start after `orvexorm`.
+- **Outage**: after three connection failures in a row, the pool opens no connection until the next attempt, and a request with no connection available fails at once with `CONNECT_FAILED`. A refused password or a TLS problem spaces the attempts by 5 min and is logged only once.
+- **Recovery**: after a database restart, the running requests fail with `CONNECTION_LOST`, then the pool reopens its connections without restarting the resource. The driver never replays a request by itself.
+- **Shutdown**: `stop orvexorm` closes every connection at once; the database rolls back the transactions that were not committed.
+
+Wait for the database before your migrations with `OrvexORM.ready()`:
+
+```lua
+CreateThread(function()
+    local info = OrvexORM.ready()   -- raises a typed error if the database stays unreachable
+    print(("Database %s %s, TLS: %s"):format(info.flavor, info.serverVersion, tostring(info.tls)))
+    OrvexORM.migrate()
+end)
+```
+
+If oxmysql stays started for a framework (ESX, QBCore, Qbox), the two pools live side by side: check that the database's `max_connections` covers both.
+
+## The convars
+
+| Convar | Default | Purpose |
+|---|---|---|
+| `orvex_connection_string` | — (falls back to `mysql_connection_string`) | Connection string |
+| `orvex_query_timeout` | 60,000 | Longest a query may run, in ms. `0` disables it (not recommended) |
+| `orvex_transaction_timeout` | 30,000 | Longest an [interactive transaction](/docs/guides/transactions#interactive-transactions) may run, in ms (1,000 to 300,000) |
+| `orvex_transaction_isolation_level` | `READ COMMITTED` (falls back to `mysql_transaction_isolation_level`) | Isolation level: a name, or `1` to `4` as in oxmysql |
+| `orvex_boot_wait_ms` | 60,000 | Wait for the first connection at startup, in ms (0 to 600,000) |
+| `orvex_slow_query_ms` | 0 (disabled) | Threshold of the slow query log, in ms |
+| `orvex_studio_token`, `orvex_studio_allow`, `orvex_studio_host` | — | [Studio](/docs/guides/studio) settings |
+
+The driver reads its convars when the `orvexorm` resource starts: after a change, run `restart orvexorm`. Only `orvex_slow_query_ms`, read by the ORM, applies within a second.
+
+`orvex_transaction_isolation_level` is strict: an unknown value prevents startup (`CONFIG_INVALID`). `mysql_transaction_isolation_level` behaves as in oxmysql: a value outside 1 to 4 falls back to `READ COMMITTED` with a warning.
+
+These oxmysql convars have no effect on OrvexORM: `mysql_slow_query_warning`, `mysql_debug`, `mysql_ui`, `mysql_log_size`.
+
+## Timeouts and cancellation
+
+When `orvex_query_timeout` runs out, the call raises `QUERY_TIMEOUT` (`query timed out after N ms: <start of the query>`) and the driver cancels the query on the server (`KILL QUERY` on MySQL and MariaDB, `CancelRequest` on PostgreSQL). A write that timed out may have been applied despite the error: check before trying again.
+
+A call can only **shorten** this timeout, never extend it: `tx:query(sql, params, { timeoutMs = 2000 })`.
+
+## Slow query log
+
+```cfg
+set orvex_slow_query_ms 200
+```
+
+Any query that lasts at least 200 ms is logged as a warning, with the first 80 characters of the SQL (spaces collapsed), its duration and the threshold, never its parameters. Models, raw SQL, transactions and interactive transactions are covered. A failed query is logged too.
+
+Values passed as parameters never show up. A literal written straight into raw SQL, however, shows up in the excerpt, except the passwords of the `IDENTIFIED BY '…'`, `PASSWORD('…')` and `PASSWORD '…'` forms, which are masked.
+
+## Monitoring the driver
+
+The `orvexorm` resource exposes two read exports. Like all its exports, they answer with an envelope `{ ok = true, value = ... }` or `{ ok = false, error = ... }`:
+
+```lua
+local info = exports.orvexorm:info().value
+-- version, dialect ("mysql" or "postgres"), flavor ("mysql", "mariadb", "postgres"),
+-- serverVersion, ready, tls, limits; never the host or the credentials
+
+local stats = exports.orvexorm:stats().value
+```
+
+`stats()` gives:
+
+- `pool`: `size`, `open`, `idle`, `busy`, `waiting`, circuit breaker state (`breaker`, `consecutiveFailures`);
+- `sessions`: open interactive transactions (`open`, `pinned`, `waiting`, `byResource`);
+- `counters`, `errors` (error count per code), `resources` (calls per resource);
+- `latency`: for `queries` (interactive transactions included), `batches`, `pings` and `sessions` (opening an interactive transaction), the number of calls (`count`), the total duration (`totalMs`) and the longest (`maxMs`) since startup, pool wait included. `commit` and `rollback` are not measured;
+- `statements`: hits and misses of the prepared statement cache, on MySQL and MariaDB; `nil` on PostgreSQL;
+- `bridge.droppedAnswers`: answers not sent to a resource that stopped in the meantime.
+
+Neither SQL nor parameters appear in it.
+
+## Trust boundary
+
+Any server resource can call the `orvexorm` exports (`query`, `batch`, `begin`...) and therefore read or write the database, as with oxmysql. Only install resources you trust. Between resources, the driver isolates the interactive transactions (a resource cannot touch another one's session) and the session quotas.
+
+## Common setups
+
+### XAMPP or local MariaDB
+
+```cfg
+set orvex_connection_string "mysql://root@localhost/fivem"
+```
+
+XAMPP ships MariaDB 10.4 or later, accepted as is. On a local host, no TLS by default.
+
+### Remote database at a host
+
+```cfg
+set orvex_connection_string "mysql://fivem:pw@db.host.example/fivem"
+```
+
+If the host presents a certificate signed by a public authority, `verify-full` (the default) is enough. Otherwise, ask for the certificate of its authority and switch to `verify-ca`.
+
+### PostgreSQL
+
+```cfg
+set orvex_connection_string "postgres://fivem:pw@127.0.0.1:5432/fivem"
+```
+
+The differences between the databases are described in [Databases](/docs/guides/databases).

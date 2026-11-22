@@ -42,7 +42,7 @@ local orvexGlobals = {
     "OrvexMigrationColumns", "OrvexMigrationTableBuilder", "OrvexMigrationSchema",
     "OrvexMigrationTracking", "OrvexMigrationStep", "OrvexIntrospect",
     -- core/model/*.lua building blocks of the model factory
-    "OrvexModelHooks", "OrvexModelInstance", "OrvexModelQuerying", "OrvexModelCrud",
+    "OrvexModelHooks", "OrvexModelInstanceColumns", "OrvexModelInstance", "OrvexModelQuerying", "OrvexModelCrud",
     "OrvexModelRelations", "OrvexModelNested", "OrvexModelWrite",
     -- lib/studio/*.lua building blocks of the Studio
     "OrvexStudioJson", "OrvexStudioRequest", "OrvexStudioToken", "OrvexStudioResponse",

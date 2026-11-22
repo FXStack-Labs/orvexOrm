@@ -14,7 +14,7 @@ Ce guide parcourt OrvexORM de bout en bout sur un exemple concret : **gérer les
 
 Un **modèle**, c'est comme un plan qui décrit une table de ta base de données.
 
-Imagine ta table `users` dans MySQL. Elle a des colonnes : `identifier`, `money`, `job`. Le modèle décrit la même chose, en Lua :
+Imagine ta table `users` dans ta base. Elle a des colonnes : `identifier`, `money`, `job`. Le modèle décrit la même chose, en Lua :
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -28,7 +28,7 @@ Dans le détail :
 
 | Partie | Signification |
 |---|---|
-| `"users"` | Le nom de ta table dans MySQL |
+| `"users"` | Le nom de ta table dans la base |
 | `identifier = "string"` | La colonne `identifier` contient du texte |
 | `money = "number"` | La colonne `money` contient un nombre |
 | `primaryKey = "identifier"` | La colonne qui identifie chaque joueur de façon unique |
@@ -43,7 +43,7 @@ Sans `primaryKey`, OrvexORM prend `id` par défaut.
 
 ## Async et threads
 
-Chaque appel qui touche la base (`create`, `find`, `update`, `query():get()`, `sync()`, `migrate()`, `transaction`...) **attend la réponse de MySQL** : il suspend (*yield*) la coroutine FiveM courante jusqu'au résultat. Il doit donc tourner dans un contexte qui peut être suspendu :
+Chaque appel qui touche la base (`create`, `find`, `update`, `query():get()`, `sync()`, `migrate()`, `transaction`...) **attend la réponse de la base** : il suspend (*yield*) la coroutine FiveM courante jusqu'au résultat. Il doit donc tourner dans un contexte qui peut être suspendu :
 
 | Contexte | Appels à l'ORM ? |
 |---|---|
@@ -72,6 +72,7 @@ local ready = false
 
 -- 2. Un thread de démarrage : migrations / sync une seule fois, avant le reste
 CreateThread(function()
+    OrvexORM.ready()     -- attend que la base réponde (lève une erreur sinon)
     OrvexORM.migrate()   -- ou User.sync()
     ready = true
 end)
@@ -108,6 +109,19 @@ end)
 :::
 
 Dans la suite de la documentation, on suppose que les extraits de code tournent dans l'un de ces contextes.
+
+### Quand une requête échoue
+
+Une requête qui échoue (doublon, base injoignable, délai dépassé...) **lève une erreur**. Cette erreur porte un code stable, le même sur MySQL, MariaDB et PostgreSQL : rattrape-la avec `pcall` et compare son code, jamais son texte.
+
+```lua
+local ok, err = pcall(User.create, { identifier = license, money = 500 })
+if not ok and OrvexDriver.errorCode(err) == "UNIQUE_VIOLATION" then
+    print("Ce joueur existe déjà")
+end
+```
+
+La liste des codes est dans [Codes d'erreur](/docs/guides/errors).
 
 ---
 
@@ -208,6 +222,7 @@ local User = OrvexORM.model("users", {
 
 -- Créer la table au démarrage, dans un thread
 CreateThread(function()
+    OrvexORM.ready()
     User.sync()
 end)
 
@@ -252,12 +267,15 @@ Les bases sont posées. Chaque guide approfondit ensuite un sujet :
 
 | Guide | Description |
 |---|---|
+| **[Connexion et TLS](/docs/guides/connection)** | Chaîne de connexion, TLS, pool, délais et convars |
+| **[Bases de données](/docs/guides/databases)** | MySQL, MariaDB et PostgreSQL : types renvoyés et écarts |
 | **[Les Models](/docs/guides/models)** | Tout sur la création et la configuration des modèles |
 | **[CRUD](/docs/guides/crud)** | Créer, lire, modifier, supprimer en détail |
 | **[Query Builder](/docs/guides/query-builder)** | Requêtes avancées : filtres, tri, pagination, jointures |
 | **[Relations](/docs/guides/relations)** | Lier des tables entre elles (véhicules d'un joueur, etc.) |
 | **[Migrations](/docs/guides/migrations)** | Créer tes tables automatiquement ou faire évoluer ton schéma |
-| **[Transactions](/docs/guides/transactions)** | Exécuter plusieurs requêtes de manière atomique (avec auto-commit) |
+| **[Transactions](/docs/guides/transactions)** | Exécuter plusieurs requêtes de manière atomique, ou lire puis écrire dans une transaction interactive |
+| **[Codes d'erreur](/docs/guides/errors)** | Rattraper une erreur et lire son code |
 | **[Cache](/docs/guides/cache)** | Réduire les requêtes SQL avec un cache TTL |
 | **[JSON](/docs/guides/json-columns)** | Stocker des tables Lua dans des colonnes JSON, sans conversion manuelle |
 | **[Studio](/docs/guides/studio)** | Interface web pour visualiser et gérer ta base de données |

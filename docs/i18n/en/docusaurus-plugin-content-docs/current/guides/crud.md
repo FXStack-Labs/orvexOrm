@@ -477,7 +477,7 @@ p:update({ money = 1000 })
 -- updated_at is updated automatically
 ```
 
-You do not need to declare `created_at` / `updated_at` (nor `deleted_at` with `softDelete`) in the model's fields: validation accepts them when the option is on. Dates are written in UTC, as `YYYY-MM-DD HH:MM:SS`. On reads, these columns (and every `date`, `datetime` or `timestamp` field) always come back as a string in the same format, even if the driver returns them as a number (oxmysql returns milliseconds): `p.created_at` is for example `"2026-11-19 10:00:00"`. A row inserted with raw SQL must provide `created_at` and `updated_at` itself: the columns have no default value on the MySQL side.
+You do not need to declare `created_at` / `updated_at` (nor `deleted_at` with `softDelete`) in the model's fields: validation accepts them when the option is on. Dates are written in UTC, as `YYYY-MM-DD HH:MM:SS`. On reads, these columns (and every `date`, `datetime` or `timestamp` field) always come back as a string in the same format, even if the driver returns them as a number (milliseconds): `p.created_at` is for example `"2026-11-19 10:00:00"`. A row inserted with raw SQL must provide `created_at` and `updated_at` itself: the columns have no default value in the database.
 
 ---
 

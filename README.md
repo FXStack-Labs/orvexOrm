@@ -9,8 +9,9 @@ Zéro SQL. Zéro galère. Juste du Lua propre.
 [![Lua](https://img.shields.io/badge/Lua-5.4-blue?logo=lua&logoColor=white)](https://www.lua.org/)
 [![FiveM](https://img.shields.io/badge/FiveM-Compatible-orange)](https://fivem.net/)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
-[![oxmysql](https://img.shields.io/badge/oxmysql-Compatible-purple)](https://github.com/overextended/oxmysql)
-[![mysql-async](https://img.shields.io/badge/mysql--async-Compatible-purple)](https://github.com/brouznouf/fivem-mysql-async)
+[![MySQL](https://img.shields.io/badge/MySQL-8.0%2B-purple)](https://slayercode1.github.io/orvexOrm/docs/guides/databases)
+[![MariaDB](https://img.shields.io/badge/MariaDB-10.4%2B-purple)](https://slayercode1.github.io/orvexOrm/docs/guides/databases)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14%2B-purple)](https://slayercode1.github.io/orvexOrm/docs/guides/databases)
 
 [Documentation](https://slayercode1.github.io/orvexOrm/) | [GitHub](https://github.com/slayercode1/orvexOrm) | [Installation](#installation) | [Exemples](#exemples-rapides)
 
@@ -45,20 +46,28 @@ player:update({ money = 1000 })
 
 ## Installation
 
+Il te faut **FXServer 12913 ou plus récent** (runtime Node 22) et une base **MySQL 8.0+**,
+**MariaDB 10.4+** ou **PostgreSQL 14+**. OrvexORM a son propre pilote : oxmysql et mysql-async ne
+sont plus nécessaires.
+
 1. Télécharge la dernière release sur [GitHub Releases](https://github.com/slayercode1/orvexOrm/releases).
 2. Extrais le dossier `orvexorm` dans le dossier `resources/` de ton serveur.
 3. Ajoute dans ton `server.cfg` :
 
 ```cfg
-ensure oxmysql    # ou mysql-async
+set orvex_connection_string "mysql://user:motdepasse@127.0.0.1/fivem"   # ou postgres://...
 ensure orvexorm
 ```
 
-> OrvexORM choisit le driver au premier appel, sans configuration : **oxmysql** (via ses exports
-> `executeSync`/`insertSync`/`updateSync`/`transactionSync`) s'il est démarré, sinon **mysql-async**
-> (via `exports['mysql-async']`). Si les deux tournent, oxmysql l'emporte. La librairie MySQL doit être
-> démarrée **avant** `orvexorm`. Sous mysql-async, les transactions demandent la version **3.3 ou plus**.
-> Détails : [Installation](https://slayercode1.github.io/orvexOrm/docs/installation#driver-mysql).
+> Le début de l'URL choisit la base (`mysql://`, `mariadb://`, `postgres://`). Sans
+> `orvex_connection_string`, OrvexORM lit la `mysql_connection_string` que tu as peut-être déjà pour
+> oxmysql. Écris-la avec `set`, jamais `setr` ni `sets`, qui la rendraient publique. Une base qui
+> n'est pas sur la machine (autre conteneur, réseau local, hébergeur) doit accepter TLS.
+> Détails : [Connexion et TLS](https://slayercode1.github.io/orvexOrm/docs/guides/connection).
+>
+> Tu passes de la 1.x à la 2.0 ? Lis d'abord le
+> [guide de migration](https://slayercode1.github.io/orvexOrm/docs/migration-2.0). Les serveurs qui
+> ne peuvent pas passer à FXServer 12913 restent sur le tag `v1.3.0`.
 
 4. Dans chaque ressource qui utilise l'ORM, charge OrvexORM avant tes scripts serveur :
 
@@ -71,13 +80,14 @@ server_script 'server/**/*.lua'
 
 `lib/import.lua` charge l'ORM **dans ta ressource** : `OrvexORM` y est une vraie table Lua, et les
 instances, les query builders et les `tx` gardent leurs méthodes. Chaque ressource a donc sa propre
-instance de l'ORM, avec son cache, son `debug` et son adaptateur. L'ancien
+instance de l'ORM, avec son cache, son `debug` et son adaptateur ; le pilote et son pool de
+connexions, eux, restent dans `orvexorm` et servent toutes les ressources. L'ancien
 `exports.orvexorm:lib()` existe toujours mais **ne transmet pas les méthodes**, car les exports FiveM
 perdent les métatables : ne t'en sers plus.
 
 ### À savoir : les appels attendent la base
 
-Chaque appel à l'ORM attend la réponse de MySQL (il *yield* la coroutine courante). Appelle-le
+Chaque appel à l'ORM attend la réponse de la base (il *yield* la coroutine courante). Appelle-le
 depuis un handler d'event, une commande ou un `Citizen.CreateThread`, jamais au niveau supérieur
 d'un script :
 
@@ -87,10 +97,16 @@ local User = OrvexORM.model("users", { identifier = "string", money = "number" }
     { primaryKey = "identifier" })  -- OK : définir un modèle ne touche pas la base
 
 CreateThread(function()
+    OrvexORM.ready()                 -- attend que la base réponde
     OrvexORM.migrate()               -- une fois, au démarrage
     print(User.count() .. " joueurs")
 end)
 ```
+
+Une requête qui échoue lève une erreur avec un code stable, le même sur les trois bases
+(`UNIQUE_VIOLATION`, `QUERY_TIMEOUT`...). Rattrape-la avec `pcall` et compare
+`OrvexDriver.errorCode(err)`, jamais le texte. Voir
+[Codes d'erreur](https://slayercode1.github.io/orvexOrm/docs/guides/errors).
 
 Hors thread, l'ORM lève une erreur explicite (`database calls yield and must run inside
 Citizen.CreateThread...`). Voir [Async et threads](https://slayercode1.github.io/orvexOrm/docs/getting-started#async-et-threads).
@@ -244,8 +260,20 @@ end)
 Seules les méthodes `tx:*` font partie de la transaction : un `User.create` dans la callback part
 tout de suite, en dehors. Ces méthodes sautent aussi la validation, le JSON, les timestamps et les
 hooks. Une transaction ne peut ni lire ni vérifier le nombre de lignes touchées entre deux requêtes.
-Pour un transfert d'argent, utilise donc **une seule requête conditionnelle** et vérifie son
-résultat. Voir le [guide Transactions](https://slayercode1.github.io/orvexOrm/docs/guides/transactions).
+Pour lire puis écrire dans la même transaction, passe par une transaction interactive :
+
+```lua
+local ok, nouveauSolde = OrvexORM.interactive(function(tx)
+    local Accounts = tx:model(Account)
+    local acc = Accounts.query():where("owner", id):lockForUpdate():first()  -- ligne verrouillée
+    if acc.balance < prix then error("solde insuffisant", 0) end               -- rollback
+    Accounts.update({ balance = acc.balance - prix }, { owner = id })
+    return acc.balance - prix
+end)
+```
+
+Elle tient une connexion réservée jusqu'au commit (30 s au plus par défaut) : garde-la courte. Voir le
+[guide Transactions](https://slayercode1.github.io/orvexOrm/docs/guides/transactions).
 
 ### Migrations
 
@@ -279,17 +307,21 @@ end)
 
 ## Types disponibles
 
-| Type | MySQL | Lua |
-|---|---|---|
-| `"string"` | `VARCHAR(255)` | `"texte"` |
-| `"number"` | `INT` | `42` |
-| `"float"` | `DOUBLE` | `19.99` |
-| `"boolean"` | `TINYINT(1)` | `true/false` |
-| `"json"` | `JSON` | `{ x = 1 }` (encodage et décodage automatiques) |
-| `"date"` | `DATE` | `"2024-03-15"` |
-| `"datetime"` | `DATETIME` | `"2024-03-15 14:30:00"` |
-| `"timestamp"` | `TIMESTAMP` | `"2024-03-15 14:30:00"` |
-| `"auto"` | `TEXT` | table encodée en JSON, chaîne JSON décodée à la lecture |
+| Type | MySQL / MariaDB | PostgreSQL | Lua |
+|---|---|---|---|
+| `"string"` | `VARCHAR(255)` | `VARCHAR(255)` | `"texte"`, comparé sans casse |
+| `"exact_string"` | `VARCHAR(255)` en `utf8mb4_bin` | `VARCHAR(255)` | `"texte"`, comparé avec sa casse (jetons, licences) |
+| `"number"` | `INT` | `INTEGER` | `42` |
+| `"float"` | `DOUBLE` | `DOUBLE PRECISION` | `19.99` |
+| `"boolean"` | `TINYINT(1)` | `BOOLEAN` | `true/false` |
+| `"json"` | `JSON` | `JSONB` | `{ x = 1 }` (encodage et décodage automatiques) |
+| `"date"` | `DATE` | `DATE` | `"2024-03-15"` |
+| `"datetime"` | `DATETIME` | `TIMESTAMP` | `"2024-03-15 14:30:00"` |
+| `"timestamp"` | `TIMESTAMP` | `TIMESTAMPTZ` | `"2024-03-15 14:30:00"` |
+| `"auto"` | `TEXT` | `TEXT` | table encodée en JSON, chaîne JSON décodée à la lecture |
+
+Pour écrire dans une colonne binaire (`BLOB`, `bytea`), enveloppe la valeur avec
+`OrvexORM.binary(octets)` ; à la lecture, tu reçois une chaîne Lua.
 
 Une clé absente du schéma est refusée (`Unknown field 'x'`). Seules exceptions, gérées par l'ORM :
 `created_at` / `updated_at` (avec `timestamps = true`) et `deleted_at` (avec `softDelete = true`).
@@ -298,22 +330,25 @@ Une clé absente du schéma est refusée (`Unknown field 'x'`). Seules exception
 
 ## Performance
 
-Coût côté Lua (hors aller-retour MySQL), mesuré par `tests/benchmark.lua` sur Lua 5.4 avec une base simulée :
+Coût côté Lua (hors aller-retour vers la base), mesuré par `tests/benchmark.lua` sur Lua 5.4 avec une
+base simulée, meilleur temps de cinq passages :
 
-| Opération | Temps | Requêtes |
-|---|---|---|
-| `Model.find()` | **0.007 ms** | 1 |
-| `Model.create()` | **0.006 ms** | 1 |
-| `Model.update()` | **0.009 ms** | 1 |
-| `Model.delete()` | **0.006 ms** | 1 |
-| `instance:increment()` | **0.003 ms** | 1 |
-| `Model.findAll()` 1000 lignes | **1.3 ms** | 1 |
-| `findAll()` 1000 lignes + `include` hasMany | **3.7 ms** | 2 |
-| Query builder (simple) | **0.007 ms** | 0 |
-| Cache hit | **0.006 ms** | 0 |
+| Opération | 1.3.0 | 2.0 | Requêtes |
+|---|---|---|---|
+| `Model.find()` | 0,008 ms | 0,018 ms | 1 |
+| `Model.create()` | 0,007 ms | 0,017 ms | 1 |
+| `Model.update()` | 0,006 ms | 0,018 ms | 1 |
+| `Model.delete()` | 0,004 ms | 0,013 ms | 1 |
+| `Model.upsert()` | 0,006 ms | 0,020 ms | 1 |
+| `Model.findAll()` 1000 lignes | 1,35 ms | 1,38 ms | 1 |
+| `findAll()` 1000 lignes + `include` hasMany | 3,6 ms | 5,2 ms | 2 |
+| Cache hit | 0,006 ms | 0,011 ms | 0 |
+| Transaction (2 opérations) | 0,015 ms | 0,065 ms | 1 lot |
 
-> Ce qui coûte vraiment, c'est le nombre d'allers-retours vers la base : les requêtes sont paramétrées
-> et les relations se chargent en groupe (1 requête par relation). Mesure sur ta propre charge.
+La 2.0 ajoute environ 0,01 ms par requête côté Lua : passage par le pont vers le pilote, contrôle des
+paramètres, repérage des tables écrites pour le cache, dialecte. C'est peu devant un aller-retour réel
+vers la base (0,3 à 1 ms en local). Le nombre d'allers-retours, lui, ne change pas : les requêtes sont
+paramétrées et les relations se chargent en groupe (1 requête par relation). Mesure sur ta propre charge.
 
 ---
 
@@ -339,7 +374,7 @@ versions d'instance) retournent le **nombre de lignes touchées** (`0` = rien n'
 | `Model.pluck(col, where?)` | Extraire une colonne |
 | `Model.update(data, where)` | Modifier (**data d'abord**) |
 | `Model.updateWhere(where, data)` | Modifier (alias, **where d'abord**) |
-| `Model.upsert(data)` | Insert ou update |
+| `Model.upsert(data, opts?)` | Insert ou update (`opts.conflict` : colonnes de la cible) |
 | `Model.delete(where)` | Supprimer |
 | `Model.deleteWhere(where)` | Supprimer (alias) |
 | `Model.forceDelete(where)` | Supprimer définitivement |
@@ -449,7 +484,7 @@ http://localhost:30120/orvexorm/?token=a1b2c3d4...
 - Verrouillage anti-bruteforce (5 échecs = IP bloquée 5 min), 120 requêtes/min par adresse, corps limité à 1 Mio
 - Filtrage et verrouillage portent sur l'adresse TCP : derrière un reverse proxy sur la même machine, tout le monde est `127.0.0.1`
 - Session en mémoire limitée à 30 minutes, sans cookie persistant
-- Fonctionne avec oxmysql **et** mysql-async (même détection que l'ORM)
+- Fonctionne sur MySQL, MariaDB et PostgreSQL, par le même pilote que l'ORM
 
 Depuis ton PC, passe par un **tunnel SSH** plutôt que d'ouvrir le Studio au réseau : le trafic circule en HTTP clair.
 
@@ -474,13 +509,32 @@ set orvex_studio_allow "127.0.0.1, ::1, 10.0.0.0/24"   # IP, plages IPv4 CIDR, o
 
 | | Supporté |
 |---|---|
-| FiveM | Lua 5.4 |
-| oxmysql | Détecté (exports, ou `@oxmysql/lib/MySQL.lua`) |
-| mysql-async | Détecté (exports, ou `@mysql-async/lib/MySQL.lua`) ; 3.3+ pour les transactions |
-| MySQL | 5.7+ |
-| MariaDB | 10.2+ |
+| FXServer | 12913 ou plus récent (Node 22), Lua 5.4 |
+| MySQL | 8.0+ |
+| MariaDB | 10.4+ (XAMPP compris) |
+| PostgreSQL | 14+ |
+| oxmysql, mysql-async | Plus utilisés par OrvexORM ; d'autres ressources peuvent les garder |
+
+Les serveurs plus anciens restent sur la 1.x (tag `v1.3.0`, MySQL 5.7+ et MariaDB 10.2+ par oxmysql
+ou mysql-async).
 
 ---
+
+## Nouveautés 2.0
+
+La 2.0 se connecte elle-même à la base. La liste complète est dans le [CHANGELOG](CHANGELOG.md) et
+les ruptures dans le [guide de migration](https://slayercode1.github.io/orvexOrm/docs/migration-2.0).
+
+- **Pilote intégré** : plus d'oxmysql ni de mysql-async, `ensure orvexorm` et une convar suffisent.
+- **Trois bases** : MySQL, MariaDB et PostgreSQL, avec le même code Lua.
+- **TLS** obligatoire vers une base distante, certificat vérifié par défaut.
+- **Transactions interactives** (`OrvexORM.interactive`) : lire, décider puis écrire sur une même
+  connexion, avec `lockForUpdate()`.
+- **Erreurs typées** avec un code stable, levées au lieu de renvoyer `nil`.
+- **Upsert avec cible** (`conflict`), type `exact_string`, `OrvexORM.binary`, journal des requêtes
+  lentes (`orvex_slow_query_ms`).
+- **À vérifier avant de mettre à jour** : `update`/`delete` comptent les lignes trouvées, les BLOB
+  reviennent en chaîne, les paramètres `@nom` et les requêtes multiples sont refusés.
 
 ## Nouveautés v1.3.0
 

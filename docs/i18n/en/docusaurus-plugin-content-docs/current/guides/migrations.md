@@ -143,21 +143,21 @@ Limits to know about:
 
 - if the server stops during an `up`, the row stays recorded: the migration counts as applied, maybe partly, and is not run again. Check the database and delete the row by hand if needed;
 - if it stops during a `down`, the row keeps a negative batch number: the migration still counts as applied, but `rollback()` no longer targets it until you give its number back by hand;
-- under mysql-async, a query that exceeds `orvex_query_timeout` (see [Installation](/docs/installation#mysql-driver)) fails the migration, while MySQL may still run it. The tracking row is then **kept** and `migrate()` raises `[OrvexORM] migration '<name>' timed out and may still be running on the database server (N migration(s) applied before it): its tracking row is kept, check the schema and delete the row to retry if the migration did not complete: <cause>`. If the reservation `INSERT` itself times out, the migration is not run and the error starts with `[OrvexORM] the reservation of migration '<name>' timed out and may still be written`: if the row shows up later, delete it before retrying. Raise this convar before a long migration.
+- a query that exceeds `orvex_query_timeout` (see [Connection and TLS](/docs/guides/connection#timeouts-and-cancellation)) fails the migration, while the database may still run it. The same goes for a `COMMIT_UNKNOWN` or a `DRIVER_UNRESPONSIVE`. The tracking row is then **kept** and `migrate()` raises `[OrvexORM] migration '<name>' timed out and may still be running on the database server (N migration(s) applied before it): its tracking row is kept, check the schema and delete the row to retry if the migration did not complete: <cause>`. If the reservation `INSERT` itself times out, the migration is not run and the error starts with `[OrvexORM] the reservation of migration '<name>' timed out and may still be written`: if the row shows up later, delete it before retrying. Raise this convar before a long migration.
 
 ### When a migration fails
 
 `migrate()` stops at the **first** failing migration and **raises an error**:
 
 ```
-[OrvexORM] Migration of migration 'myresource_003_create_roles' failed (2 migration(s) applied before it): <MySQL error>
+[OrvexORM] Migration of migration 'myresource_003_create_roles' failed (2 migration(s) applied before it): <database error>
 ```
 
 - the failing migration is **not** recorded in `orvex_migrations` (its reservation is deleted): it will be retried on the next `migrate()`. If that deletion fails too, the error ends with `the tracking row of migration '<name>' could not be removed, delete it before retrying`: delete the row by hand before retrying;
 - the following migrations are **not** run;
 - the earlier migrations of the same call stay applied and recorded.
 
-A statement for which the driver returns `nil` (oxmysql does on a SQL error, without raising) counts as a failure. So does an error raised in your `up` function.
+A failing statement (the driver raises a [typed error](/docs/guides/errors)) counts as a failure, and so does a statement for which a custom driver returns `nil`. So does an error raised in your `up` function.
 
 If the tracking row cannot be written, the migration is not run at all and `migrate()` raises `[OrvexORM] migration '<name>' could not be recorded, so it was not run (N migration(s) applied before it): <cause>`.
 

@@ -5,6 +5,7 @@
 --   core/model/hooks.lua      lifecycle hooks (event table and dispatch)
 --   core/model/write.lua      shared write helpers (affected rows, validation)
 --   core/model/instance.lua   instances: one shared metatable per model
+--   core/model/instance_columns.lua   private row state, method-named columns, toTable
 --   core/model/querying.lua   builders, scopes, aggregates, read shortcuts
 --   core/model/crud.lua       create / find / update / delete / upsert...
 --   core/model/relations.lua  relation definitions, eager loading, whereHas

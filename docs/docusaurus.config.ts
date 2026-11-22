@@ -12,12 +12,12 @@ const LLMS_TXT_OPTIONS = isEnglishBuild
   ? {
       docsDir: 'i18n/en/docusaurus-plugin-content-docs/current',
       description:
-        'Lua 5.4 ORM for FiveM servers (oxmysql or mysql-async): models, CRUD, query builder, relations, migrations, caching and transactions.',
+        'Lua 5.4 ORM for FiveM servers with its own MySQL, MariaDB and PostgreSQL driver: models, CRUD, query builder, relations, migrations, caching and transactions.',
     }
   : {
       docsDir: 'docs',
       description:
-        'ORM Lua 5.4 pour serveurs FiveM (oxmysql ou mysql-async) : modèles, CRUD, query builder, relations, migrations, cache et transactions.',
+        'ORM Lua 5.4 pour serveurs FiveM, avec son propre pilote MySQL, MariaDB et PostgreSQL : modèles, CRUD, query builder, relations, migrations, cache et transactions.',
     };
 
 const config: Config = {

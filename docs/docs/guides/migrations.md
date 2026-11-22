@@ -143,21 +143,21 @@ Limites à connaître :
 
 - si le serveur s'arrête pendant un `up`, la ligne reste enregistrée : la migration est considérée comme appliquée, peut-être en partie, et ne sera pas rejouée. Vérifie la base et supprime la ligne à la main si besoin ;
 - si l'arrêt survient pendant un `down`, la ligne garde un numéro de lot négatif : la migration reste considérée comme appliquée, mais `rollback()` ne la vise plus tant que tu ne lui rends pas son numéro à la main ;
-- sous mysql-async, une requête qui dépasse `orvex_query_timeout` (voir [Installation](/docs/installation#driver-mysql)) fait échouer la migration, alors que MySQL peut encore l'exécuter. La ligne de suivi est alors **conservée** et `migrate()` lève `[OrvexORM] migration '<nom>' timed out and may still be running on the database server (N migration(s) applied before it): its tracking row is kept, check the schema and delete the row to retry if the migration did not complete: <cause>`. Si c'est l'`INSERT` de réservation qui expire, la migration n'est pas lancée et l'erreur commence par `[OrvexORM] the reservation of migration '<nom>' timed out and may still be written` : si la ligne apparaît ensuite, supprime-la avant de relancer. Augmente ce convar avant une migration longue.
+- une requête qui dépasse `orvex_query_timeout` (voir [Connexion et TLS](/docs/guides/connection#délais-et-annulation)) fait échouer la migration, alors que la base peut encore l'exécuter. Il en va de même pour un `COMMIT_UNKNOWN` ou un `DRIVER_UNRESPONSIVE`. La ligne de suivi est alors **conservée** et `migrate()` lève `[OrvexORM] migration '<nom>' timed out and may still be running on the database server (N migration(s) applied before it): its tracking row is kept, check the schema and delete the row to retry if the migration did not complete: <cause>`. Si c'est l'`INSERT` de réservation qui expire, la migration n'est pas lancée et l'erreur commence par `[OrvexORM] the reservation of migration '<nom>' timed out and may still be written` : si la ligne apparaît ensuite, supprime-la avant de relancer. Augmente ce convar avant une migration longue.
 
 ### Quand une migration échoue
 
 `migrate()` s'arrête à la **première** migration en échec et **lève une erreur** :
 
 ```
-[OrvexORM] Migration of migration 'maressource_003_create_roles' failed (2 migration(s) applied before it): <erreur MySQL>
+[OrvexORM] Migration of migration 'maressource_003_create_roles' failed (2 migration(s) applied before it): <erreur de la base>
 ```
 
 - la migration en échec n'est **pas** enregistrée dans `orvex_migrations` (sa réservation est supprimée) : elle sera retentée au prochain `migrate()`. Si cette suppression échoue elle aussi, l'erreur se termine par `the tracking row of migration '<nom>' could not be removed, delete it before retrying` : supprime la ligne à la main avant de relancer ;
 - les migrations suivantes ne sont **pas** lancées ;
 - les migrations précédentes du même appel restent appliquées et enregistrées.
 
-Une requête pour laquelle le driver retourne `nil` (oxmysql le fait sur une erreur SQL, sans lever d'erreur) compte comme un échec. Une erreur levée dans ta fonction `up` aussi.
+Une requête en erreur (le pilote lève une [erreur typée](/docs/guides/errors)) compte comme un échec, de même qu'une requête pour laquelle un pilote personnalisé retourne `nil`. Une erreur levée dans ta fonction `up` aussi.
 
 Si la ligne de suivi ne peut pas être écrite, la migration n'est pas lancée du tout et `migrate()` lève `[OrvexORM] migration '<nom>' could not be recorded, so it was not run (N migration(s) applied before it): <cause>`.
 

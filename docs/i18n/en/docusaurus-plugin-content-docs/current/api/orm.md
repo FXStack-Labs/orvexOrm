@@ -2,7 +2,7 @@
 sidebar_position: 1
 title: "ORM Module: Main API — Lua ORM for FiveM"
 sidebar_label: "ORM"
-description: "Reference for the main OrvexORM module on FiveM: model, transaction, cache, migrations, raw SQL, introspection and the MySQL adapter in Lua."
+description: "Reference for the main OrvexORM module on FiveM: model, transaction, cache, migrations, raw SQL, introspection, connection, interactive transactions and the adapter in Lua."
 ---
 
 # ORM
@@ -16,20 +16,20 @@ print(OrvexORM.version)  -- version read from orvexorm's fxmanifest.lua
 ```
 
 :::info[Async]
-Every function that touches the database (`transaction`, `migrate`, `rollback`, `raw`, `rawExec`, `seed` depending on its content, `introspect`, `fromTable`) waits for MySQL's answer: call them from a thread, an event or a command. See [Async and threads](/docs/getting-started#async-and-threads). `model`, `enableCache`, `debug`, `setAdapter`, `migrations` and `schema` run no query.
+Every function that touches the database (`ready`, `transaction`, `interactive`, `migrate`, `rollback`, `raw`, `rawExec`, `seed` depending on its content, `introspect`, `fromTable`) waits for the database's answer: call them from a thread, an event or a command. See [Async and threads](/docs/getting-started#async-and-threads). `model`, `enableCache`, `debug`, `setAdapter`, `getAdapter`, `dialect`, `serverInfo`, `binary`, `migrations` and `schema` run no query.
 :::
 
 ---
 
 ## `ORM.model(tableName, fields, opts?)`
 
-Creates a new model linked to a MySQL table.
+Creates a new model linked to a database table.
 
 ### Parameters
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `tableName` | `string` | Yes | Name of the MySQL table |
+| `tableName` | `string` | Yes | Name of the table |
 | `fields` | `table` | Yes | Schema: `{ column = "type", ... }` |
 | `opts` | `table` | No | Options (see below) |
 
@@ -51,7 +51,8 @@ Creates a new model linked to a MySQL table.
 
 | Type | Description |
 |---|---|
-| `"string"` | Text |
+| `"string"` | Text, compared without case on the three databases |
+| `"exact_string"` | Text compared with its case (tokens, licenses, hashes) |
 | `"number"` | Number |
 | `"float"` | Decimal number |
 | `"boolean"` | True/false |
@@ -61,9 +62,9 @@ Creates a new model linked to a MySQL table.
 | `"timestamp"` | Timestamp (`"2024-03-15 14:30:00"`) |
 | `"auto"` | Automatic detection (table → JSON, JSON string → table) |
 
-Any other type (a typo such as `"int"` or `"text"`) raises an error as soon as the model is defined: `[OrvexORM] Field 'x': unknown type 'int' (supported: string, number, float, boolean, json, auto, date, datetime, timestamp)`.
+Any other type (a typo such as `"int"` or `"text"`) raises an error as soon as the model is defined: `[OrvexORM] Field 'x': unknown type 'int' (supported: string, exact_string, number, float, boolean, json, auto, date, datetime, timestamp)`.
 
-`date`, `datetime` and `timestamp` fields are decoded on every read: if the driver returns a number (epoch in milliseconds or seconds, as oxmysql does), the model turns it into a `"YYYY-MM-DD"` or `"YYYY-MM-DD HH:MM:SS"` string, in the server's local time, identical to the stored value. A string is kept as is. `created_at`, `updated_at` and `deleted_at` are decoded too. A value you read can therefore be written back as is.
+`date`, `datetime` and `timestamp` fields are decoded on every read: if the driver returns a number (epoch in milliseconds, or in seconds for a custom driver), the model turns it into a `"YYYY-MM-DD"` or `"YYYY-MM-DD HH:MM:SS"` string, in the server's local time, identical to the stored value. A string is kept as is. `created_at`, `updated_at` and `deleted_at` are decoded too. A value you read can therefore be written back as is.
 
 ### Return
 
@@ -114,10 +115,84 @@ local success = tx:commit()
 
 ### Return
 
-- Callback mode: `boolean, boolean, string?` — `success` (`true` if the transaction succeeded), `partiallyCommitted` (`true` if a failed non-atomic commit applied some of the queries) and `cause` (why it failed, when the adapter knows it). Depending on the driver, a failure can also raise an error (see [commit](/docs/guides/transactions#txcommit--boolean)).
+- Callback mode: `boolean, boolean, string?` — `success` (`true` if the transaction succeeded), `partiallyCommitted` (`true` if a failed non-atomic commit applied some of the queries) and `cause` (why it failed, when the adapter knows it). A failing query gives `false`; a database outage or a `COMMIT_UNKNOWN` raises a typed error (see [commit](/docs/guides/transactions#txcommit--boolean)).
 - Builder mode: `OrvexTransaction` — A transaction object with the `insert`, `update`, `delete`, `upsert`, `addRaw`, `getQueries`, `commit` methods
 
 After a successful commit, the global cache is invalidated for every table written.
+
+---
+
+## `ORM.interactive(fn, opts?)`
+
+Opens a transaction on a reserved connection: `fn(tx)` reads, decides, then writes, and the `COMMIT` goes at the end of the function. Details, limits and examples: [Interactive transactions](/docs/guides/transactions#interactive-transactions).
+
+```lua
+local ok, result = OrvexORM.interactive(function(tx)
+    local Accounts = tx:model(Account)
+    local acc = Accounts.query():where("owner", id):lockForUpdate():first()
+    if acc.balance < price then error("insufficient balance", 0) end
+    Accounts.update({ balance = acc.balance - price }, { owner = id })
+    return acc.balance - price
+end, { timeoutMs = 5000 })
+```
+
+### Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `fn` | `function(tx)` | Yes | Transaction body. `tx:query(sql, params, opts)`, `tx:model(Model)`, `tx:isOpen()` |
+| `opts.isolation` | `string` | No | `READ UNCOMMITTED`, `READ COMMITTED`, `REPEATABLE READ` or `SERIALIZABLE` |
+| `opts.readOnly` | `boolean` | No | Refuses any write |
+| `opts.timeoutMs` | `integer` | No | Longest duration, capped by `orvex_transaction_timeout` (30 s by default) |
+
+### Return
+
+`true` and the value returned by `fn` once committed, or `false` and the cause (Lua error or [typed error](/docs/guides/errors)) when nothing was written. A connection lost during the `COMMIT` **raises** `COMMIT_UNKNOWN`. A nested call, a missing `fn` or invalid options raise an error too.
+
+---
+
+## `ORM.ready(timeoutMs?)`
+
+Waits until the database answers, checks that the driver speaks the dialect of the connection string, and keeps its info. Call it in a thread before the first migration. It raises a [typed error](/docs/guides/errors) when the database stays unreachable (`CONNECT_TIMEOUT`, `AUTH_FAILED`, `TLS_REQUIRED`, `CONFIG_INVALID`...).
+
+```lua
+CreateThread(function()
+    local info = OrvexORM.ready()
+    print(info.dialect, info.flavor, info.serverVersion, info.tls)
+    OrvexORM.migrate()
+end)
+```
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `timeoutMs` | `integer` | `orvex_boot_wait_ms` + 5 s | Longest wait |
+
+Returns `{ version, dialect, flavor, serverVersion, ready, tls, limits }`. `flavor` is `"mysql"`, `"mariadb"` or `"postgres"`. The default adapter then learns the real engine, which DDL needs (MariaDB before 10.5.2, for example).
+
+---
+
+## `ORM.dialect()`
+
+Returns `"mysql"` (MySQL and MariaDB) or `"postgres"`, from the start of the connection string. No query is sent: usable at the top level of a script.
+
+---
+
+## `ORM.serverInfo()`
+
+Returns the info kept by the last successful `ORM.ready()`, or `nil` when it has not succeeded yet.
+
+---
+
+## `ORM.binary(bytes)`
+
+Wraps a byte string to write into a binary column (`BLOB`, `bytea`). Raw bytes do not cross the FiveM bridge intact: the value travels encoded and the driver decodes it. On read, a binary column comes back as a Lua string.
+
+```lua
+Avatar.create({ owner = id, image = OrvexORM.binary(pngBytes) })
+OrvexORM.rawExec("UPDATE avatars SET image = ? WHERE owner = ?", { OrvexORM.binary(pngBytes), id })
+```
+
+Only a value created by `ORM.binary` in your resource is read as binary: a table of the same shape coming from a client is refused.
 
 ---
 
@@ -190,22 +265,30 @@ print(("Cache: %d hits, %d misses (%.0f%% hit rate), %d entries")
 Replaces the default database adapter (used by models created **after** the call, transactions, `raw`, `rawExec` and migrations). An adapter is built with the global `OrvexAdapter` class, available in orvexorm and in every resource that uses `lib/import.lua`: `OrvexAdapter.new(driver, opts?)`.
 
 ```lua
+-- A driver that logs every statement before passing it to the bundled driver
+local inner = OrvexDriver.new()
 local MyDriver = {}
 MyDriver.__index = MyDriver
 
-function MyDriver:execute(sql, params)   -- SELECT: returns a list of rows
-    return exports.oxmysql:executeSync(sql, params) or {}
+function MyDriver:execute(sql, params)   -- rows of a read
+    print("[sql] " .. sql)
+    return inner:execute(sql, params)
 end
 
-function MyDriver:scalar(sql, params)    -- INSERT: inserted id; UPDATE / DELETE: affected rows
-    if sql:match("^%s*[Ii][Nn][Ss][Ee][Rr][Tt]") then
-        return exports.oxmysql:insertSync(sql, params)
-    end
-    return exports.oxmysql:updateSync(sql, params)
+function MyDriver:scalar(sql, params)    -- INSERT: inserted id; UPDATE / DELETE: matched rows
+    return inner:scalar(sql, params)
 end
 
-function MyDriver:transaction(queries)   -- optional: { { query = "...", values = {...} }, ... }
-    return exports.oxmysql:transactionSync(queries) == true
+function MyDriver:run(sql, params, opts) -- full result (rows, affectedRows, insertId)
+    return inner:run(sql, params, opts)
+end
+
+function MyDriver:transaction(queries)   -- { { query = "...", values = {...} }, ... }
+    return inner:transaction(queries)
+end
+
+function MyDriver:dialectName()          -- "mysql" or "postgres": the adapter's dialect
+    return inner:dialectName()
 end
 
 OrvexORM.setAdapter(OrvexAdapter.new(setmetatable({}, MyDriver)))
@@ -217,7 +300,8 @@ OrvexORM.setAdapter(OrvexAdapter.new(setmetatable({}, MyDriver)))
 |---|---|---|---|
 | `driver:execute(sql, params)` | Yes | query and parameter array | `table[]`: the rows (`{}` if none) |
 | `driver:scalar(sql, params)` | Yes | write query | `INSERT`: the inserted id; `UPDATE`/`DELETE`: the affected row count (`number` or `{ affectedRows = n }`) |
-| `driver:transaction(queries)` | No | `{ { query, values }, ... }` | `boolean`: `true` if everything was applied |
+| `driver:run(sql, params, opts)` | For `adapter:run()` | query, parameters, options (`insertIdColumn`, `timeoutMs`...) | `{ rows, affectedRows, changedRows, insertId }`; also used by model writes and migrations |
+| `driver:transaction(queries)` | No | `{ { query, values }, ... }` | `boolean, boolean?, string?`: success, partial commit, cause |
 
 Without `transaction`, the adapter **refuses** transactions: `OrvexORM.transaction`, `createMany` with several key sets and `createWith` raise an error (`this driver has no :transaction(), so a transaction cannot be atomic`). To accept a query-by-query, **non-atomic** run anyway, opt in explicitly:
 
@@ -229,7 +313,7 @@ OrvexORM.setAdapter(OrvexAdapter.new(setmetatable({}, MyDriver), {
 
 In this mode, a failure returns `false`. If queries already ran before the failure (partial commit), the transaction still invalidates the cache of every table it touches (the whole cache for a raw statement whose tables cannot be told): no read can serve a stale row. The database keeps those partial changes. Driver methods may *yield* (`Citizen.Await`).
 
-The shipped driver is `OrvexMySQLDriver` (`OrvexAdapter.new(OrvexMySQLDriver.new())`), see [MySQL driver](/docs/installation#mysql-driver).
+The shipped driver is `OrvexDriver`: the default adapter is `OrvexAdapter.new(OrvexDriver.new())`, see [Connection and TLS](/docs/guides/connection). A custom driver whose statement may have been applied despite the error (timeout, unknown commit) must raise `OrvexDriver.newError("QUERY_TIMEOUT", message)` or `OrvexDriver.newError("COMMIT_UNKNOWN", message)`: with any other error, a failed migration releases its reservation. Without `dialectName`, the adapter takes the dialect of the connection string.
 
 ---
 
@@ -303,8 +387,8 @@ CreateThread(function()
 end)
 ```
 
-:::caution[DDL is not transactional]
-MySQL commits each `CREATE` / `ALTER` immediately: if a migration has several statements and the 3rd one fails, the first 2 stay applied. Fix the database by hand or write single-statement migrations.
+:::caution[DDL is not transactional on MySQL and MariaDB]
+MySQL and MariaDB commit each `CREATE` / `ALTER` immediately: if a migration has several statements and the 3rd one fails, the first 2 stay applied. Fix the database by hand or write single-statement migrations. On PostgreSQL, the statements of a migration go in a single transaction (see [Migrations](/docs/guides/migrations#when-a-migration-fails)).
 :::
 
 ---
@@ -361,7 +445,7 @@ end
 
 ## `ORM.raw(sql, params?)`
 
-Runs a raw SQL query (SELECT) and returns the rows (`{}` if none). The rows are plain tables, not instances.
+Runs a raw SQL query and returns the rows (`{}` if none) of a statement that produces some (`SELECT`, `INSERT ... RETURNING`), otherwise the write response (`affectedRows`, `insertId`, `changedRows`). The rows are plain tables, not instances. Dates stay in milliseconds there.
 
 ```lua
 local rows = OrvexORM.raw("SELECT * FROM users WHERE money > ?", { 1000 })
@@ -369,13 +453,15 @@ local rows = OrvexORM.raw("SELECT * FROM users WHERE money > ?", { 1000 })
 
 If the query writes (`INSERT`, `UPDATE`, `DELETE`...), the global cache is invalidated for the written table, or flushed entirely when the table cannot be told (joins, complex subqueries). Leading comments of the query are skipped to find out.
 
-`params` must be a table, and each value a string, a boolean or a finite number. Named keys (`{ ["@id"] = 1 }`) are accepted. A table or a function as a param raise `[OrvexORM] ORM.raw() param <n>: the value must be a string, number or boolean, got table`, and `OrvexORM.NULL` raises `[OrvexORM] ORM.raw() param <n>: ORM.NULL is only a write value; use whereNull() in a where, or write NULL in raw SQL`; `NaN` and infinity are refused with a `finite number` message. An array with a hole (`{ 1, nil, 3 }`) raises `[OrvexORM] ORM.raw(): the params array has a nil hole`. For a `NULL`, write it directly in the SQL (`SET job = NULL`). The same rules apply to `ORM.rawExec`, `tx:addRaw` and the raw methods of the query builder.
+`params` must be a table, and each value a string, a boolean or a finite number. Named parameters (`{ ["@id"] = 1 }`) are refused: write `?` and pass an array. A table or a function as a param raise `[OrvexORM] ORM.raw() param <n>: the value must be a string, number or boolean, got table`, and `OrvexORM.NULL` raises `[OrvexORM] ORM.raw() param <n>: ORM.NULL is only a write value; use whereNull() in a where, or write NULL in raw SQL`; `NaN` and infinity are refused with a `finite number` message. An array with a hole (`{ 1, nil, 3 }`) raises `[OrvexORM] ORM.raw(): the params array has a nil hole`. For a `NULL`, write it directly in the SQL (`SET job = NULL`). The same rules apply to `ORM.rawExec`, `tx:addRaw` and the raw methods of the query builder.
 
 ---
 
 ## `ORM.rawExec(sql, params?)`
 
-Runs a raw SQL query (INSERT/UPDATE/DELETE) and returns what the driver returns: the inserted id for an `INSERT`, the affected row count for an `UPDATE` / `DELETE`. Invalidates the global cache like `ORM.raw`.
+Runs a raw SQL query (INSERT/UPDATE/DELETE) and returns the inserted id for an `INSERT`, the matched row count for an `UPDATE` / `DELETE`. Invalidates the global cache like `ORM.raw`.
+
+On PostgreSQL, an `INSERT` only returns an id with `RETURNING`: `OrvexORM.rawExec("INSERT INTO logs (msg) VALUES (?) RETURNING id", { msg })` returns the first column of the row, and without `RETURNING` the call returns `nil`. Raw SQL is not translated from one database to another: see [Databases](/docs/guides/databases#raw-sql).
 
 ```lua
 local affected = OrvexORM.rawExec("UPDATE users SET money = money + ? WHERE job = ?", { 100, "police" })

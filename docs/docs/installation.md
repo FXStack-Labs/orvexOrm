@@ -3,19 +3,20 @@ sidebar_position: 2
 slug: /installation
 title: "Installation sur un serveur FiveM — ORM Lua"
 sidebar_label: "Installation"
-description: "Installe OrvexORM sur ton serveur FiveM : prérequis oxmysql ou mysql-async, ordre de démarrage, détection du driver MySQL, import et création des tables."
+description: "Installe OrvexORM 2.0 sur ton serveur FiveM : prérequis FXServer et Node 22, chaîne de connexion MySQL, MariaDB ou PostgreSQL, import dans ta ressource et création des tables."
 ---
 
 # Installation
 
 ## Prérequis
 
-- Un serveur **FiveM** fonctionnel
-- **oxmysql** ou **mysql-async** installé et configuré (l'un des deux suffit)
-- Une base de données **MySQL** ou **MariaDB**
+- Un serveur **FiveM** avec **FXServer 12913 ou plus récent** (runtime **Node 22**)
+- Une base **MySQL 8.0+**, **MariaDB 10.4+** (XAMPP compris) ou **PostgreSQL 14+**
 
-:::info[Compatibilité]
-OrvexORM choisit le driver MySQL tout seul, au premier appel. Le détail est dans [Driver MySQL](#driver-mysql).
+OrvexORM 2.0 se connecte lui-même à la base, avec son propre pilote : **oxmysql et mysql-async ne sont plus nécessaires**. Les autres ressources de ton serveur peuvent continuer à les utiliser.
+
+:::info[Serveur plus ancien]
+Sur un FXServer antérieur à 12913, la ressource ne démarre pas. Reste alors sur la version 1.x (tag `v1.3.0`). Tu viens de la 1.x ? Lis [Migrer vers la 2.0](/docs/migration-2.0).
 :::
 
 ---
@@ -30,6 +31,7 @@ OrvexORM choisit le driver MySQL tout seul, au premier appel. Le détail est dan
 ton-serveur/
 └── resources/
     └── orvexorm/
+        ├── dist/orvex-driver.js   ← le pilote, déjà construit
         ├── core/*.lua
         ├── database/*.lua
         ├── utils/*.lua
@@ -39,43 +41,48 @@ ton-serveur/
 
 ---
 
+## Configurer la connexion
+
+Indique ta base dans le `server.cfg`, **avant** `ensure orvexorm` :
+
+```cfg title="server.cfg"
+set orvex_connection_string "mysql://user:motdepasse@127.0.0.1/nom_de_ta_base"
+```
+
+Le début de l'URL choisit la base : `mysql://` (MySQL ou MariaDB), `mariadb://` ou `postgres://`. Si tu as déjà une `mysql_connection_string` pour oxmysql, OrvexORM la lit quand `orvex_connection_string` est absente : tu n'as rien à changer.
+
+```cfg
+# MariaDB de XAMPP, utilisateur root sans mot de passe
+set orvex_connection_string "mysql://root@localhost/fivem"
+
+# PostgreSQL
+set orvex_connection_string "postgres://fivem:motdepasse@127.0.0.1:5432/fivem"
+```
+
+:::danger[`set`, jamais `setr` ni `sets`]
+`setr` envoie la valeur à tous les joueurs et `sets` la publie dans la liste des serveurs : ton mot de passe serait public.
+:::
+
+:::caution[Base sur une autre machine]
+Vers un hôte qui n'est pas `localhost`, `127.0.0.1`, `::1` ou un socket local, TLS est **obligatoire** et le certificat est vérifié. Une base dans un autre conteneur Docker ou sur le réseau local est concernée. Voir [Connexion et TLS](/docs/guides/connection#tls).
+:::
+
+Toutes les options (pool, délais, fuseau, TLS, socket) sont dans [Connexion et TLS](/docs/guides/connection).
+
 ## Démarrer la ressource
 
 ```cfg title="server.cfg"
-# Avec oxmysql :
-ensure oxmysql
-ensure orvexorm
+set orvex_connection_string "mysql://user:motdepasse@127.0.0.1/fivem"
 
-# OU avec mysql-async :
-ensure mysql-async
 ensure orvexorm
+ensure ta-ressource      # les ressources qui importent l'ORM, après orvexorm
 ```
 
-:::caution[Important]
-Ta librairie MySQL (`oxmysql` ou `mysql-async`) doit **toujours** être démarrée avant `orvexorm` : la détection a lieu au premier appel, et si aucune des deux ne tourne, l'appel échoue avec `[OrvexORM] No MySQL library found. Ensure oxmysql or mysql-async is started before orvexorm.`
-:::
+`orvexorm` doit démarrer **avant** les ressources qui l'importent : sinon leurs appels échouent avec `DRIVER_NOT_LOADED`. La base, elle, peut démarrer après : les requêtes attendent la première connexion jusqu'à `orvex_boot_wait_ms` (60 s).
 
-## Driver MySQL
+Au démarrage, la console affiche `[OrvexORM] vX.Y.Z loaded — ready to use`. Si la chaîne est absente ou mal écrite, le message d'erreur donne la cause (`CONFIG_MISSING`, `CONFIG_INVALID`) sans jamais recopier ton mot de passe. Pour vérifier que la base répond, appelle `OrvexORM.ready()` (voir [Vérifier l'installation](#vérifier-linstallation)).
 
-Au premier appel, OrvexORM essaie, dans cet ordre (le premier trouvé gagne). La détection a lieu **dans chaque ressource qui importe l'ORM** : avec `lib/import.lua`, l'ORM s'exécute dans ta ressource et lit les globales de ta ressource.
-
-| Ordre | Condition | Mode | Fonctions utilisées |
-|---|---|---|---|
-| 1 | Global `MySQL` d'oxmysql (`@oxmysql/lib/MySQL.lua` chargé dans la ressource) | `oxmysql_global` | `MySQL.query.await`, `MySQL.insert.await`, `MySQL.update.await`, `MySQL.transaction.await` |
-| 2 | Global `MySQL.Async` (`@mysql-async/lib/MySQL.lua` chargé dans la ressource) | `mysql-async` | `MySQL.Async.fetchAll`, `execute`, `insert`, `transaction` |
-| 3 | Ressource `oxmysql` démarrée | `oxmysql_export` | `exports.oxmysql:executeSync`, `insertSync`, `updateSync`, `transactionSync` |
-| 4 | Ressource `mysql-async` démarrée | `mysql-async` | `exports['mysql-async']:mysql_fetch_all`, `mysql_execute`, `mysql_insert`, `mysql_transaction` |
-
-C'est donc le `fxmanifest.lua` de ta ressource qui décide. S'il charge `@oxmysql/lib/MySQL.lua` avant `@orvexorm/lib/import.lua`, comme le font la plupart des ressources ESX et QBCore, ton instance de l'ORM passe en mode 1 (`oxmysql_global`). S'il charge `@mysql-async/lib/MySQL.lua`, elle passe en mode 2. Sinon, ce sont les **exports** (lignes 3 et 4) qui servent. Deux ressources peuvent donc utiliser deux modes différents. Si oxmysql et mysql-async sont démarrés tous les deux sans `MySQL.lua` chargé, **oxmysql est choisi**. Avec l'ancien `exports.orvexorm:lib()`, l'ORM tourne dans la ressource orvexorm, dont le `fxmanifest.lua` livré ne charge aucun `MySQL.lua` : ce sont alors les exports.
-
-Bon à savoir :
-
-- Les lectures passent par `MySQL.query` / `executeSync` (protocole texte), pas par `MySQL.prepare`, qui aplatit les résultats d'une seule ligne et interprète une table de paramètres comme un lot.
-- En mode `oxmysql_global`, une erreur SQL lève une erreur Lua (la forme `.await` est utilisée). Dans les versions précédentes, le thread pouvait rester bloqué.
-- **mysql-async 3.3 ou plus** est nécessaire pour les transactions : OrvexORM utilise sa transaction native (`MySQL.Async.transaction`), seule façon atomique sous mysql-async. Sur une version plus ancienne, `commit()` lève `atomic transactions need mysql-async >= 3.3` sans rien envoyer.
-- Sous mysql-async, les requêtes qui commencent par `SELECT`, `SHOW`, `DESCRIBE` / `DESC`, `EXPLAIN` ou `CALL` (y compris un `(SELECT ...) UNION (SELECT ...)` entre parenthèses) passent par `fetchAll` et retournent des lignes. Les commentaires placés en tête (`/* ... */`, `-- ` suivi d'un espace, `#`) sont ignorés pour ce choix, sauf `/*! ... */`, que MySQL exécute. Un `WITH` suit la requête qui vient après ses CTE : `WITH ... SELECT` est une lecture, `WITH ... UPDATE` ou `WITH ... DELETE` une écriture ; si cette requête ne peut pas être repérée, le `WITH` reste traité comme une lecture. Une lecture pour laquelle mysql-async ne retourne rien (`nil`, la requête a échoué) lève une erreur au lieu d'être prise pour un résultat vide (et mise en cache comme tel).
-- Sous mysql-async, une erreur SQL hors transaction peut ne jamais rappeler le callback (limite de mysql-async). Pour ne pas bloquer le thread indéfiniment, chaque requête mysql-async, transactions comprises, a un délai maximal fixé par le convar `orvex_query_timeout`, en millisecondes : 60000 par défaut, `0` ou une valeur négative le désactive. Le convar est relu à chaque requête. Passé ce délai, l'appel lève `[OrvexORM] query timed out after 60000 ms: <les 80 premiers caractères de la requête>`. Une réponse qui arrive plus tard est ignorée, mais la requête a pu s'exécuter côté MySQL : une écriture expirée n'est pas forcément annulée. Une migration dont le DDL dure plus longtemps échoue de la même façon (voir [Migrations](/docs/guides/migrations)) : augmente le convar avant de lancer une migration longue. Ce délai ne concerne pas oxmysql. Préfère oxmysql quand c'est possible.
-- Tous les appels **attendent** la base : voir [Async et threads](/docs/getting-started#async-et-threads).
+---
 
 ## Utiliser dans ta ressource
 
@@ -106,27 +113,13 @@ Chaque ressource FiveM a son propre état Lua. `lib/import.lua` lit la liste des
 
 - `OrvexORM` est une vraie table Lua chez toi : les instances (`player:update()`), les query builders (`User.query():where()`) et les transactions (`tx:insert()`) gardent leurs méthodes. Toutes les fonctionnalités (migrations, schema builder, introspection, `OrvexAdapter`, `OrvexCache`) sont disponibles.
 - **Chaque ressource a sa propre instance de l'ORM** : son cache, son `OrvexORM.debug()`, son `enableCache()` et son adaptateur. Activer le cache dans la ressource A ne l'active pas dans la ressource B, et une écriture faite par B n'invalide pas le cache de A. Si plusieurs ressources écrivent dans les mêmes tables, garde le cache désactivé ou un TTL court.
+- **Le pilote, lui, est unique** : il tourne dans la ressource `orvexorm`, et toutes les ressources partagent son pool de connexions. Ta ressource l'appelle par les exports de `orvexorm`.
 - Importer deux fois ne recharge rien. Inclus côté client (`shared_script`), le fichier ne fait rien : l'ORM est serveur uniquement.
 - Si la ressource `orvexorm` est absente, l'import échoue avec un message qui demande d'ajouter `dependency 'orvexorm'`.
 
 :::danger[N'utilise plus `exports.orvexorm:lib()`]
 L'export existe encore pour la compatibilité, mais les exports FiveM passent par msgpack, qui **supprime les metatables** : les lignes renvoyées par `find`/`findAll`, les builders de `User.query()` et le `tx` des transactions arrivent **sans leurs méthodes** (`player:update` vaut `nil`). Le premier appel affiche un avertissement dans la console. Remplace-le par `server_script '@orvexorm/lib/import.lua'`.
 :::
-
----
-
-## Configuration de la base de données
-
-Si ce n'est pas déjà fait, configure la connexion dans ton `server.cfg` :
-
-```cfg title="server.cfg"
-set mysql_connection_string "mysql://user:password@localhost/nom_de_ta_base?charset=utf8mb4"
-```
-
-Remplace :
-- `user` par ton nom d'utilisateur MySQL
-- `password` par ton mot de passe
-- `nom_de_ta_base` par le nom de ta base de données
 
 ---
 
@@ -184,7 +177,7 @@ Si ta table existe déjà, OrvexORM peut lire sa structure et en tirer le modèl
 
 ```lua
 CreateThread(function()
-    -- Génère le modèle depuis la table MySQL existante (lance un DESCRIBE)
+    -- Génère le modèle depuis la table existante (lit information_schema)
     local User = OrvexORM.fromTable("users")
 
     -- Ou récupère juste les champs
@@ -216,6 +209,8 @@ Ajoute ce code dans ta ressource pour vérifier que tout fonctionne :
 ```lua
 Citizen.CreateThread(function()
     local ORM = OrvexORM  -- chargé par @orvexorm/lib/import.lua
+    local info = ORM.ready()  -- attend la base, lève une erreur typée si elle est injoignable
+    print(("[OrvexORM] %s %s, TLS : %s"):format(info.flavor, info.serverVersion, tostring(info.tls)))
     ORM.debug(true)  -- Active les logs SQL
 
     local User = ORM.model("users", {

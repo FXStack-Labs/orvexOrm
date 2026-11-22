@@ -403,6 +403,8 @@ Ajoute une clause SQL libre, entourée de parenthèses et combinée en AND avec 
 Passe **toujours** les valeurs via `params`, jamais par concaténation de chaîne. `:whereRaw("name = '" .. input .. "'")` est une porte ouverte à l'injection SQL.
 :::
 
+La clause est envoyée telle quelle : écris-la pour ta base (voir [Bases de données](/docs/guides/databases#sql-brut)). Sur PostgreSQL, `??` donne un `?` littéral, pour les opérateurs `jsonb` : `:whereRaw("data ?? ?", { "vip" })` produit `data ? $1`.
+
 ---
 
 ### `:after(column, value, direction?)`
@@ -434,6 +436,18 @@ Pagination par curseur : récupère les lignes avant une valeur donnée.
 ```lua
 User.query():before("id", 50):limit(10):get()
 -- SQL: WHERE `id` < ? ORDER BY `id` ASC LIMIT 10
+```
+
+---
+
+### `:lockForUpdate()`
+
+Ajoute `FOR UPDATE` : les lignes lues restent verrouillées jusqu'à la fin de la transaction. Accepté seulement sur un modèle lié à une [transaction interactive](/docs/guides/transactions#transactions-interactives) (`tx:model(Model)`) ; ailleurs, l'appel lève une erreur. Refusé avec `distinct`, `groupBy`, `having`, une jointure externe et les agrégats (`count`, `sum`, `avg`, `min`, `max`).
+
+```lua
+OrvexORM.interactive(function(tx)
+    local acc = tx:model(Account).query():where("owner", id):lockForUpdate():first()
+end)
 ```
 
 ---

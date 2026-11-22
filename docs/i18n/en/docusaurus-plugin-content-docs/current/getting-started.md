@@ -14,7 +14,7 @@ This guide will show you how to use OrvexORM from start to finish with a concret
 
 A **model** is like a blueprint that describes a table in your database.
 
-Imagine your `users` table in MySQL. It has columns: `identifier`, `money`, `job`. The model is the same thing but in Lua:
+Imagine your `users` table in your database. It has columns: `identifier`, `money`, `job`. The model is the same thing but in Lua:
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -28,7 +28,7 @@ Let's break down this code:
 
 | Part | Meaning |
 |---|---|
-| `"users"` | The name of your table in MySQL |
+| `"users"` | The name of your table in the database |
 | `identifier = "string"` | The `identifier` column contains text |
 | `money = "number"` | The `money` column contains a number |
 | `primaryKey = "identifier"` | The column that uniquely identifies each player |
@@ -43,7 +43,7 @@ If you don't set a `primaryKey`, OrvexORM will use `id` by default.
 
 ## Async and threads
 
-Every call that touches the database (`create`, `find`, `update`, `query():get()`, `sync()`, `migrate()`, `transaction`...) **waits for MySQL's answer**: it suspends (*yields*) the current FiveM coroutine until the result arrives. So it must run in a context that can be suspended:
+Every call that touches the database (`create`, `find`, `update`, `query():get()`, `sync()`, `migrate()`, `transaction`...) **waits for the database's answer**: it suspends (*yields*) the current FiveM coroutine until the result arrives. So it must run in a context that can be suspended:
 
 | Context | ORM calls? |
 |---|---|
@@ -72,6 +72,7 @@ local ready = false
 
 -- 2. A startup thread: migrations / sync once, before the rest
 CreateThread(function()
+    OrvexORM.ready()     -- waits until the database answers (raises otherwise)
     OrvexORM.migrate()   -- or User.sync()
     ready = true
 end)
@@ -108,6 +109,19 @@ end)
 :::
 
 In the rest of the documentation, code snippets assume they run in one of these contexts.
+
+### When a query fails
+
+A failing query (duplicate, unreachable database, timeout...) **raises an error**. That error carries a stable code, the same on MySQL, MariaDB and PostgreSQL: catch it with `pcall` and compare its code, never its text.
+
+```lua
+local ok, err = pcall(User.create, { identifier = license, money = 500 })
+if not ok and OrvexDriver.errorCode(err) == "UNIQUE_VIOLATION" then
+    print("This player already exists")
+end
+```
+
+The list of codes is in [Error codes](/docs/guides/errors).
 
 ---
 
@@ -210,6 +224,7 @@ local User = OrvexORM.model("users", {
 
 -- Create the table at startup, in a thread
 CreateThread(function()
+    OrvexORM.ready()
     User.sync()
 end)
 
@@ -254,12 +269,15 @@ Now that you know the basics, you can explore the guides:
 
 | Guide | Description |
 |---|---|
+| **[Connection and TLS](/docs/guides/connection)** | Connection string, TLS, pool, timeouts and convars |
+| **[Databases](/docs/guides/databases)** | MySQL, MariaDB and PostgreSQL: returned types and differences |
 | **[Models](/docs/guides/models)** | Everything about creating and configuring models |
 | **[CRUD](/docs/guides/crud)** | Create, read, update, delete in detail |
 | **[Query Builder](/docs/guides/query-builder)** | Advanced queries: filters, sorting, pagination, joins |
 | **[Relations](/docs/guides/relations)** | Link tables together (a player's vehicles, etc.) |
 | **[Migrations](/docs/guides/migrations)** | Create your tables automatically or manage database evolution |
-| **[Transactions](/docs/guides/transactions)** | Execute multiple queries atomically |
+| **[Transactions](/docs/guides/transactions)** | Execute multiple queries atomically, or read then write in an interactive transaction |
+| **[Error codes](/docs/guides/errors)** | Catch an error and read its code |
 | **[Cache](/docs/guides/cache)** | Reduce SQL queries with a TTL cache |
 | **[JSON](/docs/guides/json-columns)** | Store Lua tables as JSON automatically |
 | **[Studio](/docs/guides/studio)** | Web interface to browse and edit your database |

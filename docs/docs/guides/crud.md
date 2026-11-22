@@ -481,7 +481,7 @@ p:update({ money = 1000 })
 -- updated_at est mis à jour automatiquement
 ```
 
-Tu n'as pas besoin de déclarer `created_at` / `updated_at` (ni `deleted_at` avec `softDelete`) dans les champs du modèle : la validation les accepte quand l'option est active. Les dates sont écrites en UTC, au format `AAAA-MM-JJ HH:MM:SS`. À la lecture, ces colonnes (et tous les champs `date`, `datetime` ou `timestamp`) reviennent toujours sous forme de chaîne au même format, même si le driver les renvoie en nombre (oxmysql renvoie des millisecondes) : `p.created_at` vaut par exemple `"2026-11-19 10:00:00"`. Une ligne insérée en SQL brut doit fournir `created_at` et `updated_at` elle-même : les colonnes n'ont pas de valeur par défaut côté MySQL.
+Tu n'as pas besoin de déclarer `created_at` / `updated_at` (ni `deleted_at` avec `softDelete`) dans les champs du modèle : la validation les accepte quand l'option est active. Les dates sont écrites en UTC, au format `AAAA-MM-JJ HH:MM:SS`. À la lecture, ces colonnes (et tous les champs `date`, `datetime` ou `timestamp`) reviennent toujours sous forme de chaîne au même format, même si le pilote les renvoie en nombre (des millisecondes) : `p.created_at` vaut par exemple `"2026-11-19 10:00:00"`. Une ligne insérée en SQL brut doit fournir `created_at` et `updated_at` elle-même : les colonnes n'ont pas de valeur par défaut dans la base.
 
 ---
 

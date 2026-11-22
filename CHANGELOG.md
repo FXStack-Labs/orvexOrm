@@ -8,8 +8,20 @@ version mineure avec des changements cassants, fait exception.
 
 ## [Non publié]
 
+OrvexORM 2.0 se connecte lui-même à MySQL, MariaDB et PostgreSQL, sans oxmysql ni mysql-async.
+Avant de mettre à jour, lis le guide [Migrer vers la 2.0](https://slayercode1.github.io/orvexOrm/docs/migration-2.0) :
+il reprend chacun des changements cassants ci-dessous.
+
 ### Ajouts
 
+- **Documentation 2.0.** Nouvelles pages, en français et en anglais : « Connexion et TLS » (formats
+  de la chaîne de connexion, politique TLS, certificat auto-signé avec `verify-ca`, pool, délais,
+  socket, XAMPP, Docker, convars, `set` et jamais `setr` ni `sets`, journal des requêtes lentes,
+  `stats()`), « Bases de données » (versions, types renvoyés, écarts entre MySQL, MariaDB et
+  PostgreSQL, passage à PostgreSQL), « Codes d'erreur » et le guide « Migrer vers la 2.0 ».
+  Installation, introduction, premiers pas, transactions, query builder, migrations et référence de
+  l'API (`ORM.ready`, `ORM.dialect`, `ORM.serverInfo`, `ORM.interactive`, `ORM.binary`,
+  `lockForUpdate`) décrivent le pilote intégré. Le README donne les temps du banc Lua de la 2.0.
 - **Journal des requêtes lentes.** La convar `orvex_slow_query_ms` (désactivée par défaut, `0`)
   fait journaliser en avertissement toute requête qui dure au moins ce nombre de millisecondes :
   les 80 premiers caractères du SQL, espaces regroupés, la durée et le seuil, jamais les
@@ -277,10 +289,10 @@ version mineure avec des changements cassants, fait exception.
   `partiallyCommitted` (un commit non atomique en échec a appliqué une partie des requêtes) et
   `cause` (par exemple `query 2 failed: <erreur>`). La première valeur ne change pas. Un échec dont
   la cause est connue est journalisé en avertissement (`[OrvexORM] transaction commit failed`).
-- **Convar `orvex_query_timeout`** (mysql-async) : délai maximal d'une requête en millisecondes,
-  60000 par défaut, `0` ou moins pour le désactiver. Une requête dont la callback ne revient jamais
-  lève `[OrvexORM] query timed out after N ms: <début de la requête>` au lieu de bloquer le thread
-  indéfiniment. S'applique aussi aux transactions mysql-async ; oxmysql n'est pas concerné.
+- **Convar `orvex_query_timeout`** : délai maximal d'une requête en millisecondes, 60000 par
+  défaut, `0` ou moins pour le désactiver. Au-delà, l'appel lève `QUERY_TIMEOUT`
+  (`query timed out after N ms: <début de la requête>`) et le pilote annule la requête sur le
+  serveur. S'applique à toutes les requêtes, transactions comprises.
 - **Guide de contribution** (`CONTRIBUTING.md`) : prérequis, tests, lint, conventions, documentation
   et procédure de release.
 
@@ -386,8 +398,8 @@ version mineure avec des changements cassants, fait exception.
 - **Écritures sans résultat.** Une écriture de modèle (`create`, `update`, `delete`, `increment`,
   `restore`...) dont le driver retourne `nil` lève maintenant
   `[OrvexORM] write on '<table>' failed: the driver returned no result`, au lieu de renvoyer une
-  instance ou un succès fictifs. oxmysql et mysql-async retournent toujours un nombre pour ces
-  requêtes : seul un driver personnalisé est concerné.
+  instance ou un succès fictifs. Le pilote intégré renvoie toujours un résultat pour ces
+  requêtes : seul un pilote personnalisé est concerné.
 - **`createMany` lève une erreur** si la transaction d'un lot (au-delà de 1000 lignes) échoue.
 - **`include` avec une relation inconnue** lève une erreur au lieu d'être ignoré.
 - **`update()` sans colonne à modifier** lève une erreur au lieu d'envoyer un `SET` vide.
@@ -444,9 +456,9 @@ version mineure avec des changements cassants, fait exception.
 - **Studio : tokens périodiques refusés.** `orvex_studio_token` refuse un motif répété
   (`0123456789` quatre fois, un motif de 16 caractères doublé), même s'il passait le contrôle
   d'entropie : le Studio ne démarre pas. Régénère le token avec `openssl rand -hex 32`.
-- **Requêtes longues sous mysql-async** : une requête de plus de 60 secondes lève maintenant
-  l'erreur de `orvex_query_timeout`. Une migration longue doit relever ce convar ; la requête a pu
-  s'exécuter côté MySQL malgré l'erreur.
+- **Requêtes longues** : une requête de plus de 60 secondes lève maintenant `QUERY_TIMEOUT`
+  (`orvex_query_timeout`). Une migration longue doit relever ce convar ; la requête a pu
+  s'exécuter sur le serveur malgré l'erreur.
 - **Migrations : ordre des requêtes et messages.** La ligne de suivi est écrite **avant** le `up`
   (et supprimée s'il échoue) ; `rollback()` passe le lot de la ligne en négatif avant le `down`.
   Si la ligne de suivi ne peut pas être écrite, la migration n'est plus exécutée du tout :
@@ -481,8 +493,8 @@ version mineure avec des changements cassants, fait exception.
   d'une migration lève `[OrvexORM] migration '<nom>' is recorded but its run could not be confirmed
   ...` au lieu de renvoyer un compte partiel sans erreur, puisqu'il ne sait pas si le `up` du
   gagnant a abouti.
-- **Migrations : un délai dépassé garde la ligne de suivi.** Sous mysql-async, un `up` qui dépasse
-  `orvex_query_timeout` ne supprime plus sa réservation, car MySQL peut encore exécuter le DDL ; il
+- **Migrations : un délai dépassé garde la ligne de suivi.** Un `up` qui dépasse
+  `orvex_query_timeout` ne supprime plus sa réservation, car la base peut encore exécuter le DDL ; il
   lève `[OrvexORM] migration '<nom>' timed out and may still be running on the MySQL server ...`.
   Une réservation dont l'`INSERT` expire lève `the reservation of migration '<nom>' timed out and
   may still be written` : la migration n'est pas lancée.
@@ -551,11 +563,6 @@ version mineure avec des changements cassants, fait exception.
   JSON décodée) ne corrompt plus l'entrée du cache.
 - Les caches internes d'identifiants SQL sont bornés (4096 entrées) : des clés de `where`
   distinctes envoyées par des clients ne font plus grossir la mémoire sans limite.
-- Sous mysql-async, une requête précédée d'un commentaire (`/* ... */`, `-- `, `#`), un `CALL` et
-  un `WITH ... SELECT` passent par `fetchAll` et retournent leurs lignes (avant : `{}`) ;
-  `WITH ... UPDATE` / `DELETE` passe par `execute`. Une écriture précédée d'un commentaire invalide
-  bien le cache de sa table. Un commentaire exécutable (`/*! ... */`, `/*M! ... */` de MariaDB)
-  n'est pas sauté : la requête est traitée comme une écriture.
 - `whereLike` et `OrvexORM.op("LIKE" / "NOT LIKE")` produisent `LIKE ? ESCAPE '!'` : l'échappement
   de `escapeLike` tient sous tous les modes SQL, `NO_BACKSLASH_ESCAPES` compris.
 - Studio : l'éditeur n'envoie plus que les colonnes modifiées, ce qui n'écrase plus une valeur
@@ -572,8 +579,7 @@ version mineure avec des changements cassants, fait exception.
   30 minutes d'expiration, `orvexstudio` démarre une nouvelle session au lieu de répondre
   « Already running », et efface les verrouillages de l'ancienne.
 - Documentation : `t:timestamps()` n'est plus décrit comme rempli par MySQL ; message exact de
-  l'erreur de type inconnu (préfixe `[OrvexORM]` et `float`) ; détection du driver MySQL dans
-  chaque ressource qui importe l'ORM ; `groupBy` signalé parmi les méthodes qui insèrent leur
+  l'erreur de type inconnu (préfixe `[OrvexORM]` et `float`) ; `groupBy` signalé parmi les méthodes qui insèrent leur
   argument tel quel.
 - `paginate()` et `chunk()` trient par clé primaire quand aucun ordre ne la contient, pour ne plus
   sauter ni répéter de lignes d'une page à l'autre. Les requêtes avec `groupBy`, `distinct` ou
@@ -586,7 +592,7 @@ version mineure avec des changements cassants, fait exception.
   respectent `MAX_IN_VALUES`.
 - Migrations : colonnes entières non signées, clés primaires composées, valeurs par défaut des
   colonnes TEXT/JSON, longueur de VARCHAR vérifiée.
-- Les dates en millisecondes renvoyées par oxmysql sont converties correctement.
+- Les dates en millisecondes renvoyées par le pilote sont converties correctement.
 - Studio : édition et suppression sur les tables à clé composée, champ vidable et case `NULL`
   dans le formulaire, rechargement de la page qui ne compte plus comme une tentative de token ratée,
   accessibilité (focus de la fenêtre de confirmation, contrastes, onglets, annonces d'erreur).
