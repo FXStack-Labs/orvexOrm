@@ -90,4 +90,4 @@ To use OrvexORM, you need:
 - a **FiveM** server running **FXServer 12913 or later** (it embeds Node 22);
 - a **MySQL 8.0+**, **MariaDB 10.4+** or **PostgreSQL 14+** database.
 
-OrvexORM connects to the database by itself, with its own driver: no need for oxmysql or mysql-async. You point at your database in a convar, and the same Lua code works on all three. Head over to the [Installation](/docs/installation) page.
+OrvexORM connects to the database by itself, with its own driver: no other database resource is needed. You point at your database in a convar, and the same Lua code works on all three. Head over to the [Installation](/docs/installation) page.

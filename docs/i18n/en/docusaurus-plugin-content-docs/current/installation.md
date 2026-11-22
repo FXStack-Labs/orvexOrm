@@ -13,7 +13,7 @@ description: "Install OrvexORM 2.0 on your FiveM server: FXServer and Node 22 re
 - A **FiveM** server running **FXServer 12913 or later** (**Node 22** runtime)
 - A **MySQL 8.0+**, **MariaDB 10.4+** (XAMPP included) or **PostgreSQL 14+** database
 
-OrvexORM 2.0 connects to the database by itself, with its own driver: **oxmysql and mysql-async are no longer needed**. The other resources of your server may keep using them.
+OrvexORM 2.0 connects to the database by itself, with its own driver: **no other database resource is needed**. The other resources of your server may keep theirs.
 
 :::info[Older server]
 On an FXServer older than 12913, the resource does not start. Stay on version 1.x (tag `v1.3.0`) then. Coming from 1.x? Read [Upgrade to 2.0](/docs/migration-2.0).
@@ -23,7 +23,7 @@ On an FXServer older than 12913, the resource does not start. Stay on version 1.
 
 ## Method 1: GitHub Release (recommended)
 
-1. Download the latest release from [GitHub Releases](https://github.com/slayercode1/orvexOrm/releases)
+1. Download the `orvexorm-2.x.y.zip` file of a 2.x release from [GitHub Releases](https://github.com/slayercode1/orvexOrm/releases). During the beta, that is the `2.0.0-rc.N` pre-release ("Pre-release" label): GitHub still marks 1.3.0 as "Latest", and 1.3.0 does not read `orvex_connection_string`.
 2. Extract the `orvexorm` folder into your `resources/` directory
 3. That's it!
 
@@ -49,7 +49,7 @@ Point at your database in `server.cfg`, **before** `ensure orvexorm`:
 set orvex_connection_string "mysql://user:password@127.0.0.1/your_database_name"
 ```
 
-The start of the URL picks the database: `mysql://` (MySQL or MariaDB), `mariadb://` or `postgres://`. If you already have a `mysql_connection_string` for oxmysql, OrvexORM reads it when `orvex_connection_string` is missing: there is nothing to change.
+The start of the URL picks the database: `mysql://` (MySQL or MariaDB), `mariadb://` or `postgres://`. If you already have a `mysql_connection_string`, OrvexORM reads it when `orvex_connection_string` is missing: there is nothing to change.
 
 ```cfg
 # XAMPP MariaDB, root user without a password

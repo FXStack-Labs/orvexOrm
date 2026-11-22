@@ -1,6 +1,8 @@
-# Checklist FXServer : jalon J0 et spike S1
+# Checklist FXServer : recette d'une RC (et historique des jalons)
 
-Ce dossier sert aux vérifications manuelles sur un vrai FXServer (plan 2.0, jalon J0, spike S1). Ni la ressource `orvexorm` ni la CI Lua ne le chargent : la CI ne lance que `tests/test_*.lua`.
+Ce dossier sert aux vérifications manuelles sur un vrai FXServer : la recette de chaque préversion `2.0.0-rc.N` (section 13, à rejouer par quelqu'un d'autre que l'auteur), et l'historique des jalons du plan 2.0 (J0 et spike S1 en sections 1 à 7, J4 à J12 ensuite). Ni la ressource `orvexorm` ni la CI Lua ne le chargent : la CI ne lance que `tests/test_*.lua`.
+
+Résultats de la dernière recette : [RESULTS-2.0.0-rc.1.md](RESULTS-2.0.0-rc.1.md). Chaque RC ajoute son propre fichier `RESULTS-<version>.md`, sur le même modèle.
 
 | Dossier | Ressource | Rôle |
 |---|---|---|
@@ -8,9 +10,18 @@ Ce dossier sert aux vérifications manuelles sur un vrai FXServer (plan 2.0, jal
 | `spike-probe/` | `orvex-spike-probe` | Sonde Lua, commande console `orvexspike` |
 | `j0-consumer/` | `orvex-j0-consumer` | Consommateur via `@orvexorm/lib/import.lua`, commande console `orvexj0` |
 | `j4-consumer/` | `orvex-j4-consumer` | Critères J4 avec une vraie base, commande console `orvexj4` (section 8) |
+| `j4-bench/` | `orvex-j4-bench` | Banc comparé à oxmysql (MySQL seulement, oxmysql démarré à côté), commande console `orvexbench N` (section 8) |
 | `j5-consumer/` | `orvex-j5-consumer` | Critères J5 sur PostgreSQL, commande console `orvexj5` (section 9) |
 | `j6-consumer/` | `orvex-j6-consumer` | Couche Dialect sur une vraie base, commande console `orvexj6` (section 10) |
+| `j7-consumer/` | `orvex-j7-consumer` | ORM complet par le dialecte (modèles, builder, relations, upsert, transactions), commande console `orvexj7` (16 contrôles, section 13) |
+| `j8-consumer/` | `orvex-j8-consumer` | DDL, migrations et introspection, contrôle « à froid » au démarrage puis commande console `orvexj8` (section 13) |
+| `j9-consumer/` | `orvex-j9-consumer` | Bascule sur le pilote intégré (adapter par défaut), commande console `orvexj9` (15 contrôles), `orvexj9 load`, `orvexj9 hang`, `orvexj9 conns` ; `set orvex_j9_boot 1` migre au démarrage (section 11) |
+| `j10-consumer/` | `orvex-j10-consumer` | Transactions interactives, commande console `orvexj10` (10 contrôles), `orvexj10 hold` et `orvexj10 holdsleep` (section 13) |
+| `j10-observer/` | `orvex-j10-observer` | Observe les verrous pendant l'arrêt d'un consommateur, commande console `orvexj10watch` (section 13) |
+| `j10-spoof/` | `orvex-j10-spoof` | Déclenche un faux `onResourceStop` par `TriggerEvent`, qui ne doit rien changer, commande console `orvexj10spoof` (section 13) |
+| `j11-studio/` | `orvex-j11-studio` | API du Studio sur les trois bases, commande console `orvexj11` (42 contrôles, section 13) |
 | `j12-consumer/` | `orvex-j12-consumer` | Durcissement : requêtes lentes, `stats()`, journaux sans texte du serveur, commande console `orvexj12` (section 12) |
+| `big-bench/` | `orvex-big-bench` | Gros résultats et `maxRows`, commande console `orvexbig 1000 5000 10000 10001` (section 13) |
 | `spec/` | — | Tests des fonctions pures de la sonde et du pont (hors serveur) |
 
 ## 1. Prérequis
@@ -307,3 +318,76 @@ oxmysql n'est pas comparé ici (le banc FXServer de la section 8 le fait). `test
 | Builder complexe (3 where, join, tri, limit) | 0,0133 | 0,0269 | ×2,02 |
 
 Le nombre d'allers-retours par opération est identique. Avant les deux corrections de J12 (colonnes nommées comme une méthode, binaires), `findAll` de 1 000 lignes était à ×1,21 et avec `include` à ×1,82. Le surcoût restant par requête (environ 0,01 ms : enveloppe du pont, contrôle des paramètres, lexer qui trouve les tables écrites pour le cache, dialecte) reste petit devant un aller-retour réel (0,3 à 1 ms en local, section 8), mais c'est la référence 2.0 à surveiller.
+
+## 13. Recette d'une RC
+
+À rejouer pour chaque `2.0.0-rc.N`, sur le commit qui sera tagué, puis à consigner dans `RESULTS-2.0.0-rc.N.md` (modèle : [RESULTS-2.0.0-rc.1.md](RESULTS-2.0.0-rc.1.md)). Avant de commencer, `ORVEX_RELEASE_TAG=v2.0.0-rc.N lua tests/test_release.lua` doit passer sur ce commit (voir `CONTRIBUTING.md`, « Publier une version »).
+
+### 13.1 Montage
+
+- FXServer **12913 ou plus récent** (la recette rc.1 : build 38435, Linux). Windows avec txAdmin et MariaDB de XAMPP restent à couvrir pendant la bêta (plan 2.0, §6.5).
+- Bases : `bash driver/tests/docker/up.sh` démarre les sept serveurs de test (ports 33080, 33084, 33104, 33114, 33115, 35414, 35417 ; tableau dans `CONTRIBUTING.md`). `bash driver/tests/docker/down.sh` les arrête.
+- `orvexorm` installé depuis l'arbre du commit (`git archive HEAD`, ou une copie sans `.git`, `node_modules`, `docs/build` ni `driver/coverage`), sous le nom de dossier `orvexorm`. Le bundle installé doit avoir l'empreinte du build (`sha256sum dist/orvex-driver.js`).
+- Ressources de test copiées sous leur nom de ressource, par exemple :
+
+```bash
+mkdir -p "$RESOURCES/[orvex-test]"
+for r in j7-consumer j8-consumer j9-consumer j10-consumer j10-observer j10-spoof j11-studio j12-consumer big-bench; do
+  cp -r "tests/fivem/$r" "$RESOURCES/[orvex-test]/orvex-$r"
+done
+```
+
+### 13.2 `server.cfg` par base
+
+Une configuration par base, avec `set` (jamais `setr` ni `sets`, qui publieraient la chaîne et son mot de passe) :
+
+```cfg
+# MySQL 8.4 (même forme pour 8.0 sur 33080)
+set orvex_connection_string "mysql://orvex_sha2:<mot de passe>@127.0.0.1:33084/orvex_test"
+# MariaDB 10.4 (même forme pour 11.4 sur 33114)
+set orvex_connection_string "mysql://orvex_native:<mot de passe>@127.0.0.1:33104/orvex_test"
+# PostgreSQL 17 (même forme pour 14 sur 35414)
+set orvex_connection_string "postgres://orvex_scram:<mot de passe>@127.0.0.1:35417/orvex_test"
+
+ensure orvexorm
+ensure orvex-j7-consumer
+ensure orvex-j8-consumer
+ensure orvex-j9-consumer
+ensure orvex-j10-consumer
+ensure orvex-j10-observer
+ensure orvex-j10-spoof
+ensure orvex-j11-studio
+ensure orvex-j12-consumer
+ensure orvex-big-bench
+```
+
+Les utilisateurs de test et leurs mots de passe sont créés par `driver/tests/docker/init/*.sql` ; le fichier de résultats cite les chaînes sans mot de passe. oxmysql n'est pas démarré.
+
+### 13.3 Commandes et résultats attendus
+
+| Commande console | Attendu |
+|---|---|
+| (démarrage) | `[OrvexORM] v2.0.0-rc.N loaded — ready to use`, aucun `SCRIPT ERROR` ; `orvex-j8-consumer` affiche son contrôle « à froid » |
+| `orvexj7` | 16/16 |
+| `orvexj8` | 7/7 (plus `token = exact_string` et `caseSensitiveUnique`) |
+| `orvexj9` | 15/15 ; puis `orvexj9 conns` : pool au repos |
+| `orvexj10` | 10/10 ; `orvexj10 hold` puis `orvexj10spoof` : la session survit ; `orvexj10watch` pendant `stop orvex-j10-consumer` : verrou libéré en moins d'une seconde |
+| `orvexj11` | 42/42 |
+| `orvexj12` | 6/6 |
+| `orvexbig 1000 5000 10000 10001` | trois lectures, puis `RESULT_TOO_LARGE` pour 10 001 lignes |
+| 20 × `restart orvexorm`, puis `orvexj9 conns` | autant de connexions qu'au départ, aucune fuite |
+| `quit` | connexions retombées à 0 côté base (l'erreur de segmentation de l'artefact au `quit` est connue) |
+
+### 13.4 Distant et TLS
+
+Joindre une base par une adresse non locale (le conteneur `mysql84` par son adresse sur le bridge Docker, ou un vrai serveur) avec un utilisateur `REQUIRE SSL` :
+
+| Chaîne | Attendu |
+|---|---|
+| `…?sslrootcert=certs/ca.pem` (CA copiée dans `orvexorm/certs/`) | connexion, `tls=true` |
+| `…?sslmode=disable` | `TLS_REQUIRED` au chargement |
+| sans CA | `TLS_CERT_INVALID`, nouvelle tentative différée |
+| serveur sans TLS (`mariadb114-notls`, port 33115) | `TLS_UNAVAILABLE` |
+
+Un vrai nom DNS, porté par le certificat, reste à vérifier : la recette rc.1 n'a pu passer que par une adresse IP (pas de droit d'écrire dans `/etc/hosts`).
+

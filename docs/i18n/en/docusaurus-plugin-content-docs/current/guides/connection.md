@@ -7,11 +7,11 @@ description: "Configure how OrvexORM 2.0 connects to MySQL, MariaDB or PostgreSQ
 
 # Connection and TLS
 
-OrvexORM 2.0 connects to the database by itself, with its own driver: it no longer needs oxmysql or mysql-async. Everything is set in `server.cfg`, with a connection string and a few convars.
+OrvexORM 2.0 connects to the database by itself, with its own driver: it needs no other database resource ([Migrating to 2.0](/docs/migration-2.0) covers the move from 1.x). Everything is set in `server.cfg`, with a connection string and a few convars.
 
 ## The connection string
 
-The driver reads the `orvex_connection_string` convar. When it is empty, it reads `mysql_connection_string`, the one most FiveM servers already have: a server that went through oxmysql keeps its configuration.
+The driver reads the `orvex_connection_string` convar. When it is empty, it reads `mysql_connection_string`, the one most FiveM servers already have: a server that already has it keeps its configuration.
 
 ```cfg title="server.cfg"
 set orvex_connection_string "mysql://fivem:password@127.0.0.1/fivem"
@@ -53,13 +53,13 @@ A socket never goes through TLS, so it must stay local. On Windows, a path that 
 
 ### Key=value form
 
-The oxmysql form is still accepted, with its aliases (`server`, `ip`, `hostname`, `uid`, `user id`, `pwd`, `pass`, `db`, `dbname`, `initial catalog`, `socket`...). It always means MySQL or MariaDB:
+The usual key=value form of FiveM servers is still accepted, with its aliases (`server`, `ip`, `hostname`, `uid`, `user id`, `pwd`, `pass`, `db`, `dbname`, `initial catalog`, `socket`...). It always means MySQL or MariaDB:
 
 ```cfg
 set mysql_connection_string "user=fivem;password=secret;host=127.0.0.1;port=3306;database=fivem"
 ```
 
-In this form the password is taken as written, spaces included, as oxmysql does. The other values lose their spaces.
+In this form the password is taken as written, spaces included, as in existing FiveM strings. The other values lose their spaces.
 
 ### Options
 
@@ -78,7 +78,7 @@ Options go after `?` in a URL, or as extra keys in the key=value form.
 | `timezone` | `local` | Time zone of dates without one: `local`, `utc` or an offset such as `+02:00`. With `utc` or an offset, the driver also sets the session time zone (`SET time_zone` on MySQL and MariaDB, `TimeZone` on PostgreSQL). MariaDB accepts an offset from `-12:59` to `+13:00`, MySQL from `-13:59` to `+14:00`; beyond that, opening fails with `CONFIG_INVALID`. Keep `local` with models, which read dates back in that time zone |
 | `allowCleartextPassword` | `false` | Cleartext password, only over verified TLS |
 
-The oxmysql or mysql2 options that no longer have an effect (`multipleStatements`, `charset`, `namedPlaceholders`, `supportBigNumbers`, `dateStrings`, `waitForConnections`...) are ignored with a warning at startup. An unknown option is ignored too, and its text is never copied into the log.
+The options of older MySQL connectors that have no effect here (`multipleStatements`, `charset`, `namedPlaceholders`, `supportBigNumbers`, `dateStrings`, `waitForConnections`...) are ignored with a warning at startup. An unknown option is ignored too, and its text is never copied into the log.
 
 :::caution[Memory]
 `maxResultBytes` applies to each result. In the worst case the driver holds `poolSize × maxResultBytes` in memory. On a machine short of memory, lower one of the two values.
@@ -182,7 +182,7 @@ CreateThread(function()
 end)
 ```
 
-If oxmysql stays started for a framework (ESX, QBCore, Qbox), the two pools live side by side: check that the database's `max_connections` covers both.
+If another database resource stays started for a framework (ESX, QBCore, Qbox), the two pools live side by side: check that the database's `max_connections` covers both.
 
 ## The convars
 
@@ -191,16 +191,16 @@ If oxmysql stays started for a framework (ESX, QBCore, Qbox), the two pools live
 | `orvex_connection_string` | — (falls back to `mysql_connection_string`) | Connection string |
 | `orvex_query_timeout` | 60,000 | Longest a query may run, in ms. `0` disables it (not recommended) |
 | `orvex_transaction_timeout` | 30,000 | Longest an [interactive transaction](/docs/guides/transactions#interactive-transactions) may run, in ms (1,000 to 300,000) |
-| `orvex_transaction_isolation_level` | `READ COMMITTED` (falls back to `mysql_transaction_isolation_level`) | Isolation level: a name, or `1` to `4` as in oxmysql |
+| `orvex_transaction_isolation_level` | `READ COMMITTED` (falls back to `mysql_transaction_isolation_level`) | Isolation level: a name, or `1` to `4` |
 | `orvex_boot_wait_ms` | 60,000 | Wait for the first connection at startup, in ms (0 to 600,000) |
 | `orvex_slow_query_ms` | 0 (disabled) | Threshold of the slow query log, in ms |
 | `orvex_studio_token`, `orvex_studio_allow`, `orvex_studio_host` | — | [Studio](/docs/guides/studio) settings |
 
 The driver reads its convars when the `orvexorm` resource starts: after a change, run `restart orvexorm`. Only `orvex_slow_query_ms`, read by the ORM, applies within a second.
 
-`orvex_transaction_isolation_level` is strict: an unknown value prevents startup (`CONFIG_INVALID`). `mysql_transaction_isolation_level` behaves as in oxmysql: a value outside 1 to 4 falls back to `READ COMMITTED` with a warning.
+`orvex_transaction_isolation_level` is strict: an unknown value prevents startup (`CONFIG_INVALID`). `mysql_transaction_isolation_level` stays lenient: a value outside 1 to 4 falls back to `READ COMMITTED` with a warning.
 
-These oxmysql convars have no effect on OrvexORM: `mysql_slow_query_warning`, `mysql_debug`, `mysql_ui`, `mysql_log_size`.
+These `mysql_*` convars have no effect on OrvexORM: `mysql_slow_query_warning`, `mysql_debug`, `mysql_ui`, `mysql_log_size`.
 
 ## Timeouts and cancellation
 
@@ -276,7 +276,7 @@ After the fix, `orvexorm reset` then a new `orvexorm status` a few minutes later
 
 ## Trust boundary
 
-Any server resource can call the `orvexorm` exports (`query`, `batch`, `begin`...) and therefore read or write the database, as with oxmysql. Only install resources you trust. Between resources, the driver isolates the interactive transactions (a resource cannot touch another one's session) and the session quotas.
+Any server resource can call the `orvexorm` exports (`query`, `batch`, `begin`...) and therefore read or write the database, as with any FiveM database connector. Only install resources you trust. Between resources, the driver isolates the interactive transactions (a resource cannot touch another one's session) and the session quotas.
 
 ## Common setups
 

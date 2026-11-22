@@ -27,24 +27,52 @@ const REPOSITORY_URL = 'https://github.com/slayercode1/orvexOrm';
 function homepageDescription(): string {
   return translate({
     id: 'homepage.layout.description',
-    message: 'OrvexORM est un ORM Lua 5.4 open source pour FiveM : modèles, CRUD, query builder, relations, migrations et cache, sur oxmysql ou mysql-async.',
+    message: 'OrvexORM est un ORM Lua 5.4 open source pour FiveM, avec son propre pilote MySQL, MariaDB et PostgreSQL : modèles, CRUD, query builder, relations, migrations, transactions et cache.',
   });
 }
 
-function useOrvexVersion(): string {
+type OrvexRelease = {
+  version: string;
+  isPreRelease: boolean;
+  stableVersion: string;
+};
+
+function useOrvexRelease(): OrvexRelease {
   const {siteConfig} = useDocusaurusContext();
-  return String(siteConfig.customFields?.orvexVersion ?? '');
+  const fields = siteConfig.customFields ?? {};
+  return {
+    version: String(fields.orvexVersion ?? ''),
+    isPreRelease: fields.orvexPreRelease === true,
+    stableVersion: String(fields.orvexStableVersion ?? ''),
+  };
 }
 
 function HeroFacts() {
-  const version = useOrvexVersion();
+  const {version, isPreRelease, stableVersion} = useOrvexRelease();
   return (
     <ul className={styles.heroFacts}>
-      <li>v{version}</li>
+      <li>
+        v{version}
+        {isPreRelease && (
+          <>
+            {' '}
+            <Translate id="homepage.facts.preRelease">(préversion)</Translate>
+          </>
+        )}
+      </li>
+      {isPreRelease && (
+        <li>
+          <Link to={`/docs/${stableVersion}/introduction`}>
+            <Translate id="homepage.facts.stableDocs" values={{version: stableVersion}}>
+              {'Doc de la {version} stable'}
+            </Translate>
+          </Link>
+        </li>
+      )}
       <li>
         <Translate id="homepage.facts.license">Licence MIT</Translate>
       </li>
-      <li>oxmysql · mysql-async</li>
+      <li>MySQL · MariaDB · PostgreSQL</li>
       <li>
         <Link href={REPOSITORY_URL}>GitHub</Link>
       </li>
@@ -53,7 +81,7 @@ function HeroFacts() {
 }
 
 function StructuredData() {
-  const version = useOrvexVersion();
+  const {version} = useOrvexRelease();
   const siteUrl = useBaseUrl('/', {absolute: true});
   const imageUrl = useBaseUrl('/img/social-card.jpg', {absolute: true});
   const description = homepageDescription();
@@ -79,7 +107,7 @@ function StructuredData() {
         runtimePlatform: 'FiveM',
         version,
         license: 'https://opensource.org/licenses/MIT',
-        keywords: 'FiveM, ORM, Lua, oxmysql, mysql-async, MySQL',
+        keywords: 'FiveM, ORM, Lua, MySQL, MariaDB, PostgreSQL, TLS',
       },
     ],
   };
@@ -100,7 +128,7 @@ function About() {
           </Heading>
           <p className={styles.aboutText}>
             <Translate id="homepage.about.text">
-              OrvexORM est un ORM (Object-Relational Mapping) open source, sous licence MIT, pour les serveurs FiveM. Écrit en Lua 5.4, il tourne côté serveur et s'appuie sur oxmysql ou mysql-async, détectés automatiquement. Tu décris une table sous forme de modèle Lua et OrvexORM génère le SQL : création, lecture, mise à jour et suppression, query builder chaînable, relations entre modèles, agrégations, transactions, migrations versionnées et cache avec invalidation automatique. Les valeurs passent par des paramètres liés au lieu d'être concaténées dans la requête. Un studio web intégré permet aussi d'explorer la base depuis le navigateur.
+              OrvexORM est un ORM (Object-Relational Mapping) open source, sous licence MIT, pour les serveurs FiveM. Écrit en Lua 5.4, il tourne côté serveur et se connecte lui-même à MySQL 8, MariaDB 10.4 ou PostgreSQL 14 et plus récents, avec son propre pilote, sans autre ressource de base de données. Une base distante passe obligatoirement par TLS. Tu décris une table sous forme de modèle Lua et OrvexORM génère le SQL : création, lecture, mise à jour et suppression, query builder chaînable, relations entre modèles, agrégations, transactions (y compris interactives), migrations versionnées et cache avec invalidation automatique. Les valeurs passent par des paramètres liés au lieu d'être concaténées dans la requête. Un studio web intégré permet aussi d'explorer la base depuis le navigateur.
             </Translate>
           </p>
         </div>
@@ -206,7 +234,7 @@ function QuickStart() {
 export default function Home(): ReactNode {
   return (
     <Layout
-      title={translate({id: 'homepage.layout.title', message: 'ORM Lua pour FiveM (oxmysql, mysql-async)'})}
+      title={translate({id: 'homepage.layout.title', message: 'ORM Lua pour FiveM (MySQL, MariaDB, PostgreSQL)'})}
       description={homepageDescription()}>
       <StructuredData />
       <main>

@@ -4,19 +4,28 @@
  * For every page under docs/docs, the English copy under
  * i18n/en/docusaurus-plugin-content-docs/current must exist and contain the same
  * number of "##" and "###" headings. Headings inside fenced code blocks are ignored.
- * A translated version label, if any, must match the version in fxmanifest.lua.
+ * A translated version label, if any, must match the label orvex-version.ts derives
+ * from fxmanifest.lua. While the manifest is a pre-release, the latest stable docs
+ * must be kept as a version snapshot (docs/versions.json) with its English copy.
  *
  * Usage: bun run check:i18n   (exits with 1 when a page drifts)
  */
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readOrvexVersion } from "./orvex-version";
+import {
+  currentDocsLabel,
+  readLatestStableVersion,
+  readManifestVersion,
+  readVersionSnapshots,
+  stableVersionsToKeep,
+} from "./orvex-version";
 
 const DOCS_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE_DIR = join(DOCS_ROOT, "docs");
 const TRANSLATION_DIR = join(DOCS_ROOT, "i18n/en/docusaurus-plugin-content-docs/current");
-const VERSION_LABELS_PATH = join(DOCS_ROOT, "i18n/en/docusaurus-plugin-content-docs/current.json");
+const EN_DOCS_DIR = join(DOCS_ROOT, "i18n/en/docusaurus-plugin-content-docs");
+const VERSION_LABELS_PATH = join(EN_DOCS_DIR, "current.json");
 const CHECKED_LEVELS = [2, 3] as const;
 
 type HeadingCounts = Record<(typeof CHECKED_LEVELS)[number], number>;
@@ -64,11 +73,22 @@ function describeOrphans(sourcePages: string[]): string[] {
 function describeStaleVersionLabel(): string[] {
   const labels = JSON.parse(readFileSync(VERSION_LABELS_PATH, "utf8")) as Record<string, { message: string }>;
   const translated = labels["version.label"]?.message;
-  const expected = readOrvexVersion();
+  const expected = currentDocsLabel(readManifestVersion(), "en");
   if (translated === undefined || translated === expected) return [];
   return [
-    `${relative(DOCS_ROOT, VERSION_LABELS_PATH)}: version label is ${translated}, fxmanifest.lua says ${expected}`,
+    `${relative(DOCS_ROOT, VERSION_LABELS_PATH)}: version label is ${translated}, fxmanifest.lua implies ${expected}`,
   ];
+}
+
+function describeMissingSnapshots(): string[] {
+  const snapshots = readVersionSnapshots();
+  const missingStable = stableVersionsToKeep(readManifestVersion(), readLatestStableVersion(), snapshots).map(
+    (version) => `versions.json: the stable ${version} docs must stay published while fxmanifest.lua is a pre-release`,
+  );
+  const missingEnglish = snapshots
+    .filter((version) => !existsSync(join(EN_DOCS_DIR, `version-${version}`)))
+    .map((version) => `version ${version}: missing English copy (i18n/en/docusaurus-plugin-content-docs/version-${version})`);
+  return [...missingStable, ...missingEnglish];
 }
 
 const pages = listMarkdownPages(SOURCE_DIR);
@@ -76,6 +96,7 @@ const problems = [
   ...pages.flatMap(describeDrift),
   ...describeOrphans(pages),
   ...describeStaleVersionLabel(),
+  ...describeMissingSnapshots(),
 ];
 
 if (problems.length > 0) {

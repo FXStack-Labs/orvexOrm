@@ -401,10 +401,10 @@
     "message": "Choose your starting point."
   },
   "homepage.layout.title": {
-    "message": "Lua ORM for FiveM (oxmysql, mysql-async)"
+    "message": "Lua ORM for FiveM (MySQL, MariaDB, PostgreSQL)"
   },
   "homepage.layout.description": {
-    "message": "OrvexORM is an open-source Lua 5.4 ORM for FiveM: models, CRUD, query builder, relations, migrations and caching on top of oxmysql or mysql-async."
+    "message": "OrvexORM is an open-source Lua 5.4 ORM for FiveM with its own MySQL, MariaDB and PostgreSQL driver: models, CRUD, query builder, relations, migrations, transactions and caching."
   },
   "homepage.eyebrow": {
     "message": "Open source · FiveM · Lua 5.4"
@@ -419,10 +419,10 @@
     "message": "What is OrvexORM?"
   },
   "homepage.about.text": {
-    "message": "OrvexORM is an open-source Object-Relational Mapping (ORM) library for FiveM servers, released under the MIT license. Written in Lua 5.4, it runs server-side on top of oxmysql or mysql-async, detected automatically. You describe a table as a Lua model and OrvexORM generates the SQL: create, read, update and delete, a chainable query builder, relations between models, aggregates, transactions, versioned migrations and a cache with automatic invalidation. Values go through bound parameters instead of being concatenated into the query. A built-in web studio also lets you browse the database from your browser."
+    "message": "OrvexORM is an open-source Object-Relational Mapping (ORM) library for FiveM servers, released under the MIT license. Written in Lua 5.4, it runs server-side and connects by itself to MySQL 8, MariaDB 10.4 or PostgreSQL 14 and newer, with its own driver and no other database resource. A remote database always goes through TLS. You describe a table as a Lua model and OrvexORM generates the SQL: create, read, update and delete, a chainable query builder, relations between models, aggregates, transactions (interactive ones included), versioned migrations and a cache with automatic invalidation. Values go through bound parameters instead of being concatenated into the query. A built-in web studio also lets you browse the database from your browser."
   },
   "homepage.capabilities.title": {
-    "message": "Between your Lua code and MySQL"
+    "message": "Between your Lua code and your database"
   },
   "homepage.capabilities.subtitle": {
     "message": "What OrvexORM handles, in a few lines."
@@ -456,5 +456,11 @@
   },
   "homepage.capability.cache.desc": {
     "message": "A TTL cache invalidated on every write, and transactions that commit automatically."
+  },
+  "homepage.facts.preRelease": {
+    "message": "(pre-release)"
+  },
+  "homepage.facts.stableDocs": {
+    "message": "Docs for the stable {version}"
   }
 }

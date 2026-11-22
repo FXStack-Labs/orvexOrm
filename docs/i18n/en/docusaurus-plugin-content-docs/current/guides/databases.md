@@ -48,7 +48,7 @@ What the driver returns, before the models decode it:
 | `BLOB`, `BINARY` | `bytea` | binary Lua string |
 | `NULL` | `NULL` | missing key (`nil`) |
 
-- **Dates**: a date without a time zone is read in the zone of the `timezone` option (`local` by default, as oxmysql). A model turns these milliseconds into a `"YYYY-MM-DD HH:MM:SS"` string; `OrvexORM.raw` leaves them as numbers. On PostgreSQL, `infinity` and dates beyond the year 275760 come back as strings.
+- **Dates**: a date without a time zone is read in the zone of the `timezone` option (`local` by default, as in 1.x). A model turns these milliseconds into a `"YYYY-MM-DD HH:MM:SS"` string; `OrvexORM.raw` leaves them as numbers. On PostgreSQL, `infinity` and dates beyond the year 275760 come back as strings.
 - **Large integers**: a Lua integer outside ±2^53 (Discord, Steam64 identifier) is sent as a string so it is not rounded. Keep these identifiers as strings in your code. Compared with a `BIGINT` column (`WHERE id = ?`, in a read, update or delete), that string does point to the one row meant: a conformance test checks it on MySQL 8.0 and 8.4 and MariaDB 10.4 and 11.4, with and without an index.
 - **Binary**: raw bytes do not cross the FiveM bridge intact. To write binary, wrap the value: `OrvexORM.binary(bytes)`. On read, you get a binary Lua string.
 
@@ -104,4 +104,4 @@ What you must adapt:
 2. **Tokens and secrets**: declare them `exact_string`, otherwise they compare without case.
 3. **Text primary keys and `enum`s**: case-sensitive on PostgreSQL.
 4. **The data**: the ORM does not copy one database into another. Use a dedicated tool (pgloader, for example), then check the types (`TINYINT(1)` becomes `boolean`, `DATETIME` becomes `timestamp`).
-5. **Other resources**: a framework that keeps oxmysql stays on MySQL; only the resources that go through OrvexORM change database.
+5. **Other resources**: a framework that keeps its own MySQL connector stays on MySQL; only the resources that go through OrvexORM change database.

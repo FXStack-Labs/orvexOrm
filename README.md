@@ -50,7 +50,7 @@ Il te faut **FXServer 12913 ou plus récent** (runtime Node 22) et une base **My
 **MariaDB 10.4+** ou **PostgreSQL 14+**. OrvexORM a son propre pilote : oxmysql et mysql-async ne
 sont plus nécessaires.
 
-1. Télécharge la dernière release sur [GitHub Releases](https://github.com/slayercode1/orvexOrm/releases).
+1. Télécharge le fichier `orvexorm-2.x.y.zip` d'une release 2.x sur [GitHub Releases](https://github.com/slayercode1/orvexOrm/releases). Pendant la bêta, c'est la préversion `2.0.0-rc.N` (étiquette « Pre-release ») : GitHub marque encore la 1.3.0 comme « Latest », et la 1.3.0 ne lit pas `orvex_connection_string`.
 2. Extrais le dossier `orvexorm` dans le dossier `resources/` de ton serveur.
 3. Ajoute dans ton `server.cfg` :
 
@@ -67,7 +67,8 @@ ensure orvexorm
 >
 > Tu passes de la 1.x à la 2.0 ? Lis d'abord le
 > [guide de migration](https://slayercode1.github.io/orvexOrm/docs/migration-2.0). Les serveurs qui
-> ne peuvent pas passer à FXServer 12913 restent sur le tag `v1.3.0`.
+> ne peuvent pas passer à FXServer 12913 restent sur le tag `v1.3.0`, documenté à part :
+> [documentation 1.3.0](https://slayercode1.github.io/orvexOrm/docs/1.3.0/introduction/).
 
 4. Dans chaque ressource qui utilise l'ORM, charge OrvexORM avant tes scripts serveur :
 

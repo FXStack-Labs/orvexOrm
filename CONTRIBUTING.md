@@ -5,18 +5,15 @@ respecter les conventions du code et publier une version.
 
 ## Prérequis
 
-- **Lua 5.4** (l'interpréteur `lua` dans le `PATH`). Le code tourne sous FiveM, mais les tests se
-  lancent hors du jeu, avec un Lua standard.
-- **luacheck 1.2.0**, la version utilisée par la CI :
-
-  ```bash
-  luarocks install luacheck 1.2.0
-  ```
+- **Lua 5.4** (l'interpréteur `lua` dans le `PATH`) et **luacheck 1.2.0**, la version de la CI
+  (`luarocks install luacheck 1.2.0`). Le code tourne sous FiveM, mais les tests se lancent hors du
+  jeu, avec un Lua standard. **Sans Lua local**, Docker suffit : voir plus bas
+  `scripts/lua-tests.sh` et `scripts/luacheck.sh`.
 
 - **Bun** pour le pilote (`driver/`) et la documentation (`docs/`). N'utilise ni npm, ni npx, ni
   pnpm, ni yarn. Node 22 ne sert que de runtime aux tests du bundle.
-- **Docker**, pour les bases de test du pilote (MySQL, MariaDB, PostgreSQL) :
-  `driver/tests/docker/up.sh`.
+- **Docker**, pour les bases de test du pilote (MySQL, MariaDB, PostgreSQL) et pour les images
+  d'outillage (Lua, luacheck, Node 22).
 
 ## Lancer les tests et le lint
 
@@ -33,6 +30,18 @@ lua tests/test_core_builder.lua
 # Lint
 luacheck .
 ```
+
+Sans Lua ni luacheck installés, les mêmes contrôles passent par Docker :
+
+```bash
+sh scripts/lua-tests.sh                          # toutes les suites, image Lua épinglée par digest
+sh scripts/lua-tests.sh tests/test_release.lua   # une suite, sortie complète
+sh scripts/luacheck.sh                           # luacheck 1.2.0 (image construite depuis scripts/luacheck/Dockerfile)
+```
+
+`scripts/lua-tests.sh` lit l'image dans `driver/tests/docker/compose.yml` (profil `tools`) et monte
+le dépôt en lecture seule. `scripts/luacheck.sh` construit l'image `orvex-luacheck:1.2.0` au premier
+appel (accès réseau nécessaire une fois).
 
 Une suite qui échoue se termine avec un code de sortie non nul. `tests/benchmark.lua` n'est pas
 lancé par la CI.
@@ -79,15 +88,36 @@ le résultat avec le code.
 ```bash
 cd driver
 bun ci
-bun run typecheck && bun run lint && bun run test
-bun run build                 # deux builds successifs donnent le même fichier
-bun run test:integration      # bases Docker démarrées par tests/docker/up.sh
+bun run typecheck && bun run lint
+bun run test                  # unitaires
+bun run test:coverage         # unitaires avec le seuil de bunfig.toml (rapport lcov dans coverage/)
+bun run build                 # deux builds successifs donnent le même sha256 de dist/orvex-driver.js
+bun run test:smoke            # le bundle construit, chargé comme dans FXServer
+bun run test:node22           # code de connexion bundlé sous Node 22 (image node22 de compose.yml)
+
+# Tests contre de vraies bases
+sh tests/docker/up.sh         # démarre les sept serveurs (et génère les certificats de test)
+bun run test:integration
 bun run test:conformance
+bun run test:recovery         # redémarrage d'une base sous charge
 bun run test:hostname         # TLS par nom DNS, pilote lancé dans un conteneur sur le réseau Docker
+sh tests/docker/down.sh       # arrête les serveurs et supprime leurs données
 ```
 
-Sans Lua local, `sh scripts/lua-tests.sh` lance les suites Lua dans l'image épinglée par digest
-(`driver/tests/docker/compose.yml`, profil `tools`). Le fuzz nocturne affiche sa graine :
+Les serveurs de `driver/tests/docker/compose.yml` (projet `orvex-driver-it`) n'écoutent que sur
+`127.0.0.1`. Si un port est déjà pris, `up.sh` échoue : libère-le avant de relancer.
+
+| Service | Base | Port local |
+|---|---|---|
+| `mysql80` | MySQL 8.0 | 33080 |
+| `mysql84` | MySQL 8.4 (et socket Unix dans `tests/docker/run/mysql84`) | 33084 |
+| `mariadb104` | MariaDB 10.4 | 33104 |
+| `mariadb114` | MariaDB 11.4, TLS | 33114 |
+| `mariadb114-notls` | MariaDB 11.4 sans TLS (cas `TLS_UNAVAILABLE`) | 33115 |
+| `postgres14` | PostgreSQL 14 | 35414 |
+| `postgres17` | PostgreSQL 17 | 35417 |
+
+Les utilisateurs de test sont créés par `driver/tests/docker/init/*.sql`. Le fuzz nocturne affiche sa graine :
 `ORVEX_FUZZ_SEED=<graine> ORVEX_FUZZ_RUNS=1000000 bun test tests/unit/fuzz` rejoue un échec.
 
 Aucune dépendance d'exécution n'entre dans le bundle (`mysql2` et `pg` ne servent que d'oracles de
@@ -102,11 +132,18 @@ avec exactement la même structure de titres `##` / `###`.
 ```bash
 cd docs
 bun ci
-bun run check:i18n   # même structure de titres en FR et en EN
+bun run check:i18n   # même structure de titres en FR et en EN, libellé de version, doc 1.3.0 gardée
+bun run check:legacy # pas d'oxmysql ni de mysql-async hors du guide de migration et de la doc 1.3.0
+bun run test         # scripts de la doc (libellé de version, contrôle ci-dessus)
 bun run typecheck
 bun run build
 bun run start        # serveur local
 ```
+
+Versions de la doc : `docs/docs/` décrit la version en cours (« 2.0 (préversion) » tant que
+`fxmanifest.lua` porte un suffixe), et `docs/versioned_docs/version-1.3.0/` garde la doc figée de
+la 1.3.0 (copie anglaise dans `docs/i18n/en/docusaurus-plugin-content-docs/version-1.3.0/`). On ne
+modifie pas une version figée, sauf pour corriger un lien.
 
 Tout changement visible pour un utilisateur s'accompagne d'une entrée dans la section
 `## [Non publié]` de `CHANGELOG.md`, en français, sous **Ajouts**, **Corrections** ou
@@ -135,10 +172,21 @@ Le numéro de version a une seule source : `version` dans `fxmanifest.lua`.
    `-rc.N` et de `[Non publié]`, fusionné sous les mêmes titres, et les sections `-rc.N` sont
    retirées : la section stable doit se lire seule.
 4. Faire le commit sur `main` : `chore(release): X.Y.Z`.
-5. Poser le tag `vX.Y.Z` sur ce commit et le pousser.
+5. Sur ce commit, vérifier avant de taguer :
+   - `ORVEX_RELEASE_TAG=vX.Y.Z lua tests/test_release.lua` (ou
+     `docker run --rm -e ORVEX_RELEASE_TAG=vX.Y.Z -v "$PWD":/app:ro -w /app nickblah/lua:5.4 lua tests/test_release.lua`) ;
+   - `sh scripts/release-notes.sh X.Y.Z` : les notes que publiera la release ;
+   - pour une préversion, la recette FXServer de `tests/fivem/CHECKLIST.md` (section 13) ;
+   - `git status --short` vide.
+6. Poser le tag `vX.Y.Z` sur ce commit et le pousser.
+7. Doc : l'étiquette « préversion » et le bandeau suivent `fxmanifest.lua` et disparaissent seuls
+   avec une version stable. Avant de passer `main` à la préversion d'une version majeure suivante,
+   fige la doc de la version stable en cours (`cd docs && bun run docusaurus docs:version X.Y.Z`,
+   plus la copie anglaise), comme la 1.3.0 : `bun run check:i18n` l'exige.
 
 Le workflow `release.yml` refuse un tag qui ne pointe pas sur un commit de `main`, une version
 de `fxmanifest.lua` différente du tag, un `CHANGELOG.md` sans section `## [X.Y.Z]` datée, ou une
 section `## [Non publié]` qui n'est pas vide sur le commit tagué (`tests/test_release.lua`, lancé
-avec le nom du tag). Entre deux versions, y compris pendant une bêta, les nouvelles entrées vont
+avec le nom du tag). Les notes de la release GitHub sont la section `## [X.Y.Z]` du CHANGELOG,
+précédée des étapes d'installation (`scripts/release-notes.sh`). Entre deux versions, y compris pendant une bêta, les nouvelles entrées vont
 dans `[Non publié]` sans toucher à la version du manifeste.

@@ -15,7 +15,7 @@
             "GetCurrentResourceName", "LoadResourceFile", "SaveResourceFile",
             "SetHttpHandler", "RegisterCommand", "IsPlayerAceAllowed",
             "AddEventHandler", "RegisterNetEvent", "TriggerEvent", "GetGameTimer",
-            "GetNumResourceMetadata", "GetResourceState", "IsDuplicityVersion"
+            "GetNumResourceMetadata", "GetResourceState", "GetInvokingResource", "IsDuplicityVersion"
         ],
         "disable": ["lowercase-global"]
     },

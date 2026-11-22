@@ -6,6 +6,8 @@ on:
     paths:
       - 'docs/**'
       - 'fxmanifest.lua'
+      # The latest stable section names the frozen docs version (orvex-version.ts).
+      - 'CHANGELOG.md'
       - '.github/workflows/deploy-docs.yml'
   workflow_dispatch:
 
@@ -42,6 +44,15 @@ jobs:
 
       - name: Check FR / EN docs are in sync
         run: bun run check:i18n
+        working-directory: docs
+
+      # ARGUS A-06: the 2.0 docs never present OrvexORM as running on oxmysql or mysql-async.
+      - name: Check no legacy driver in the current docs
+        run: bun run check:legacy
+        working-directory: docs
+
+      - name: Test the docs scripts (version label, legacy guard)
+        run: bun run test
         working-directory: docs
 
       - name: Typecheck

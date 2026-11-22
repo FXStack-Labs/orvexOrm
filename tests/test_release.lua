@@ -97,20 +97,29 @@ T.check(testWorkflow:find("ORVEX_RELEASE_TAG: ${{ github.ref_type == 'tag' && gi
 
 T.section("docs label")
 
---- docs/scripts/orvex-version.ts: a stable manifest labels the docs with itself; a
---- pre-release manifest labels them with the first line of the whole CHANGELOG that
---- matches RELEASED_SECTION (mirrored here), never with a pre-release section.
+--- docs/scripts/orvex-version.ts (ARGUS A-06): a stable manifest labels the current
+--- docs with itself; a pre-release labels them "MAJOR.MINOR (préversion)" and the
+--- latest stable CHANGELOG section (RELEASED_SECTION, mirrored here) stays published
+--- as a frozen docs version listed in docs/versions.json.
 local RELEASED_SECTION_TS = [[const RELEASED_SECTION = /^## \[(\d+\.\d+\.\d+)\]/m;]]
 local versionScript = readFile("docs/scripts/orvex-version.ts")
 T.check(versionScript:find(RELEASED_SECTION_TS, 1, true) ~= nil,
     "orvex-version.ts still uses the RELEASED_SECTION rule mirrored by this suite")
+T.check(versionScript:find('fr: "préversion"', 1, true) ~= nil and versionScript:find('en: "pre-release"', 1, true) ~= nil,
+    "orvex-version.ts labels a pre-release préversion / pre-release")
 local latestReleased = ("\n" .. changelog):match("\n## %[(%d+%.%d+%.%d+)%]")
-T.check(latestReleased ~= nil, "the CHANGELOG has a stable release section for the docs label")
-local docsLabel = version
-if version and version:find("-", 1, true) then docsLabel = latestReleased end
-T.eq(docsLabel, latestReleased, "the docs label is the latest stable CHANGELOG section")
-T.match(sectionBody(changelog, tostring(docsLabel)) or "", "^\n## %[[^%]]+%] %- %d%d%d%d%-%d%d%-%d%d\n",
-    "the docs label names a dated, released section")
+T.check(latestReleased ~= nil, "the CHANGELOG has a stable release section")
+T.match(sectionBody(changelog, tostring(latestReleased)) or "", "^\n## %[[^%]]+%] %- %d%d%d%d%-%d%d%-%d%d\n",
+    "the latest stable section is dated")
+if version and version:find("-", 1, true) then
+    local versions = readFile("docs/versions.json")
+    T.check(versions:find('"' .. tostring(latestReleased) .. '"', 1, true) ~= nil,
+        "docs/versions.json keeps the stable docs published during a pre-release")
+    T.check(fileExists(("docs/versioned_docs/version-%s/installation.md"):format(tostring(latestReleased))),
+        "the stable docs snapshot exists (French)")
+    T.check(fileExists(("docs/i18n/en/docusaurus-plugin-content-docs/version-%s/installation.md")
+        :format(tostring(latestReleased))), "the stable docs snapshot exists (English)")
+end
 
 T.section("driver bundle")
 
@@ -166,6 +175,64 @@ T.check(release:find("cp dist/orvex-driver.js", 1, true) ~= nil, "release.yml sh
 local copiedDirs = release:match('\n%s*cp %-r ([^\n]-) "%$PACKAGE_DIR/"\n')
 T.eq(copiedDirs, table.concat(PACKAGED_DIRS, " "), "release.yml copies exactly core/, database/, utils/ and lib/")
 T.check(copiedDirs ~= nil and not copiedDirs:find("driver", 1, true), "release.yml does not ship driver/")
+
+T.section("release notes (A-24)")
+
+--- release.yml writes the GitHub release page with scripts/release-notes.sh: the
+--- CHANGELOG section of the tag plus the install steps, never `git log`.
+local function run(command)
+    local pipe = assert(io.popen(command .. " 2>/dev/null; echo \"exit=$?\""))
+    local output = pipe:read("a")
+    pipe:close()
+    local status = output:match("exit=(%d+)%s*$")
+    return output:gsub("exit=%d+%s*$", ""), tonumber(status)
+end
+
+T.check(release:find("scripts/release-notes.sh", 1, true) ~= nil, "release.yml builds its notes with scripts/release-notes.sh")
+T.check(not release:find("git log", 1, true), "release.yml no longer lists commit subjects as release notes")
+local notes, notesStatus = run(("sh scripts/release-notes.sh '%s'"):format(tostring(version)))
+T.eq(notesStatus, 0, "release-notes.sh succeeds for the manifest version")
+T.match(notes, "^## OrvexORM v" .. tostring(version):gsub("%p", "%%%0") .. "\n", "the notes start with the version title")
+T.check(notes:find("set orvex_connection_string", 1, true) ~= nil, "the notes tell to set orvex_connection_string")
+T.check(notes:find("setr", 1, true) ~= nil, "the notes warn against setr")
+T.check(notes:find("12913", 1, true) ~= nil, "the notes name the FXServer 12913 requirement")
+T.check(notes:find("ensure orvexorm", 1, true) ~= nil, "the notes end the install with ensure orvexorm")
+local body = (sectionBody(changelog, tostring(version)) or ""):gsub("^\n## [^\n]*\n", "")
+local firstEntry = body:match("[^\n]*%S[^\n]*") or "<none>"
+T.check(notes:find(firstEntry, 1, true) ~= nil, "the notes carry the CHANGELOG section of the version")
+T.check(not notes:find("\n## %[") , "the notes stop before the next CHANGELOG section")
+local _, unknownStatus = run("sh scripts/release-notes.sh 0.0.0-none")
+T.check(unknownStatus ~= 0, "release-notes.sh fails for a version without CHANGELOG section")
+
+T.section("LuaLS globals (A-24)")
+
+local luacheckrc = readFile(".luacheckrc")
+local luarc = readFile(".luarc.json")
+local fivemList = luacheckrc:match("local fivemGlobals = (%b{})") or ""
+local missingInLuarc = {}
+for name in fivemList:gmatch('"([%w_]+)"') do
+    if not luarc:find('"' .. name .. '"', 1, true) then missingInLuarc[#missingInLuarc + 1] = name end
+end
+T.check(#fivemList > 2, ".luacheckrc declares the FiveM globals")
+T.eq(table.concat(missingInLuarc, ", "), "", "every FiveM global of .luacheckrc is declared in .luarc.json")
+
+T.section("handover (A-23, A-29)")
+
+local gitignore = readFile(".gitignore")
+T.check(("\n" .. gitignore .. "\n"):find("\naaa%-reports/\n") ~= nil, "aaa-reports/ (local audit reports) is ignored by git")
+local checklist = readFile("tests/fivem/CHECKLIST.md")
+local listing = run("ls tests/fivem")
+local missingResources = {}
+for name in listing:gmatch("[^\n]+") do
+    local named = checklist:find("`" .. name .. "`", 1, true) or checklist:find("`" .. name .. "/`", 1, true)
+    if name:match("^j%d+%-") and not named then
+        missingResources[#missingResources + 1] = name
+    end
+end
+T.check(listing:find("j0-consumer", 1, true) ~= nil, "tests/fivem lists the test resources")
+T.eq(table.concat(missingResources, ", "), "", "CHECKLIST.md names every tests/fivem/j* resource")
+T.check(checklist:find("](RESULTS-", 1, true) ~= nil, "CHECKLIST.md links to the RC results")
+T.match(checklist, "^# [^\n]*RC", "CHECKLIST.md is titled for the RC recipe")
 
 T.section("dependabot auto-merge (S19)")
 local autoMerge = readFile(".github/workflows/dependabot-auto-merge.yml")

@@ -117,29 +117,12 @@ jobs:
 
           (cd release && zip -r "../orvexorm-${VERSION}.zip" orvexorm/)
 
+      # Notes = install steps + the CHANGELOG section of the tag (ARGUS A-24),
+      # never the commit subjects.
       - name: Generate release notes
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
-        run: |
-          PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
-          if [ -z "$PREV_TAG" ]; then
-            CHANGES=$(git log --pretty=format:"- %s" HEAD)
-          else
-            CHANGES=$(git log --pretty=format:"- %s" "${PREV_TAG}..HEAD")
-          fi
-          # Quoted heredoc and printf: commit subjects and the version are
-          # written as data, never expanded by the shell.
-          {
-            printf '## OrvexORM v%s\n\n### Installation\n' "$VERSION"
-            printf '1. Telecharge `orvexorm-%s.zip`\n' "$VERSION"
-            cat <<'NOTES'
-          2. Extrait dans `resources/` de ton serveur FiveM
-          3. `ensure orvexorm` dans ton `server.cfg`
-
-          ### Changements
-          NOTES
-            printf '%s\n' "$CHANGES"
-          } > release-notes.md
+        run: sh scripts/release-notes.sh "$VERSION" > release-notes.md
 
       - name: Create release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4

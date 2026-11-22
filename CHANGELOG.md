@@ -8,235 +8,6 @@ version mineure avec des changements cassants, fait exception.
 
 ## [Non publié]
 
-### Changements cassants
-
-- **`maxRows` vaut 10 000 par défaut** (50 000 avant). Un résultat arrive en Lua d'un bloc sur le
-  thread principal : 50 000 lignes y coûtaient 290 ms de saccade (spike S1). Un résultat de plus
-  de 10 000 lignes lève maintenant `RESULT_TOO_LARGE`. Pagine ces lectures, ou relève `maxRows`
-  dans la chaîne de connexion (jusqu'à 10 000 000). L'avertissement au-delà de 10 000 lignes
-  reste actif quand `maxRows` est relevé.
-
-### Sécurité
-
-- **Cible de `KILL QUERY` lue après authentification.** L'identifiant de connexion du message
-  d'accueil MySQL circule en clair avant TLS : un intermédiaire pouvait le remplacer par celui
-  d'une autre session, et une requête expirée faisait alors arrêter la requête de cette autre
-  session. Avec TLS, le pilote lit désormais l'identifiant par `SELECT CONNECTION_ID()` une fois
-  authentifié, sur MySQL comme sur MariaDB. Si cette lecture échoue, la connexion n'est pas ouverte.
-  Une connexion TLS coûte donc un aller-retour de plus à l'ouverture.
-- **Journal à coût linéaire.** Le masquage des mots de passe dans les URL (`scheme://user:mdp@`)
-  prenait un temps quadratique sur une longue suite de lettres : une valeur envoyée par un client
-  et reprise dans une erreur journalisée (`findOrFail` dans `ORM.interactive`, par exemple)
-  pouvait bloquer le thread Lua plusieurs secondes. Le masquage est maintenant linéaire, et chaque
-  chaîne d'une ligne de journal est **coupée à 2 048 octets** (suivis de `...`) après masquage.
-- **Détection des tables du cache sur le SQL seul.** Le cache cherchait les tables lues dans sa
-  clé, paramètres compris, avec un motif quadratique : une valeur faite de `from a ` répétés
-  coûtait des secondes de CPU à chaque recherche avec le cache actif. Seul le texte SQL est
-  maintenant analysé, en temps linéaire. Une valeur liée n'ajoute plus de fausse table à l'index.
-- **Cache séparé par adaptateur.** Deux modèles du même nom sur deux bases (`opts.adapter`)
-  partageaient les entrées du cache global : la seconde base pouvait recevoir les lignes de la
-  première. Chaque adaptateur préfixe désormais ses clés. `Cache.makeKey(sql, params, scope?)`
-  accepte ce préfixe (lettres et chiffres).
-- **DDL dans une transaction interactive.** Sur MySQL et MariaDB, un `ALTER TABLE` ou un autre
-  ordre qui valide la transaction de lui-même écrivait ce qui le précédait, et les requêtes
-  suivantes partaient en autocommit, alors que `ORM.interactive` annonçait une annulation. La
-  session répond maintenant `COMMIT_UNKNOWN` (non rejouable) à cette requête et refuse la suite
-  (`TX_ABORTED`). `ORM.interactive` lève `COMMIT_UNKNOWN`, même si `fn` a intercepté l'erreur,
-  et invalide le cache des tables écrites.
-- **Verrous qui restaient sur une connexion du pool.** `FLUSH TABLES ... WITH READ LOCK`,
-  `FLUSH TABLES ... FOR EXPORT` et `BACKUP STAGE` / `BACKUP LOCK` (MariaDB) sont refusés
-  (`STATEMENT_UNSUPPORTED`) hors session comme dans une session ou un lot. Une variable utilisateur
-  affectée par une requête (`SELECT @v := ...`, `... INTO @v`) fait maintenant détruire la
-  connexion après usage, comme `SET`, pour ne pas fuiter vers une autre ressource.
-- **Socket distant refusé.** Un socket se connecte sans TLS : un chemin qui commence par `//`
-  (sous Windows, un canal nommé sur une autre machine, joint par SMB) ou qui contient `\` est
-  refusé (`CONFIG_INVALID`). Seul `//./pipe/<nom>`, le canal nommé local, est accepté sous cette
-  forme, avec un seul nom après `//./pipe/` : sans `/` ni `\`, ni `.` ou `..`, même encodés en `%`
-  (Windows réécrit `//./pipe/../UNC/hôte/...` en canal distant).
-- **Flux de messages PostgreSQL borné.** Une connexion inactive acceptait sans limite les
-  `NoticeResponse` et `ParameterStatus` du serveur, ce qui occupait la boucle d'événements de
-  FXServer. Au-delà de 64 messages de ce type entre deux commandes, ou de 100 000 pendant une
-  commande, la connexion est fermée (`PROTOCOL_ERROR`) et le pool en ouvre une autre.
-- **Annulations en échec visibles.** Un `KILL QUERY` refusé par le serveur, une connexion
-  d'annulation impossible à ouvrir, une file de `KILL` pleine ou un `CancelRequest` PostgreSQL
-  impossible à envoyer étaient ignorés en silence, alors que la requête expirée pouvait encore
-  aboutir. Ils sont comptés dans `stats().counters.cancelFailures` et signalés par un
-  avertissement, au plus une fois par minute, sans SQL ni valeur.
-- **Mises à jour de GitHub Actions relues à la main.** L'auto-merge de Dependabot ne fusionne plus
-  les mises à jour d'actions, même mineures : `release.yml` et `deploy-docs.yml` les exécutent avec
-  des jetons en écriture, sans que les tests ne les fassent tourner. Ces PR sont signalées sur
-  Discord pour relecture.
-
-### Corrections
-
-- **`attach()` ne lève plus après avoir écrit la ligne pivot.** Sur une table pivot sans
-  `AUTO_INCREMENT` (clé primaire composite, le cas du guide des relations), le pilote 2.0 ne
-  renvoie pas d'identifiant : `attach()` levait « the driver returned no result » alors que la
-  ligne était écrite, et le cache du pivot restait périmé. Sur PostgreSQL, chaque `attach()`
-  échouait ainsi. `attach()` et `detach()` passent maintenant par le résultat complet du pilote,
-  renvoient `true` et invalident le cache du pivot même quand le pilote lève. Seul un pilote 1.x
-  qui renvoie `nil` fait encore échouer l'appel.
-- **Code d'erreur conservé par `createMany` et `createWith`.** Des lignes aux colonnes
-  différentes partent en plusieurs `INSERT` dans une transaction : un doublon y levait une chaîne
-  sans `err.code`, alors que le même doublon dans un seul `INSERT` donnait `UNIQUE_VIOLATION`.
-  `createMany` lève maintenant l'`OrvexDbError` du pilote (avec `code` et `index`). `createWith`
-  lève elle aussi une `OrvexDbError` du même code, dont le message dit ce qu'il est advenu des
-  lignes créées. Les messages de ces deux erreurs changent. `ORM.transaction` et
-  `tx:commit()` renvoient en quatrième valeur l'erreur typée de la requête qui a échoué.
-- **Pas de compensation quand l'issue est inconnue dans `createWith`.** Si le `COMMIT` de la
-  transaction des lignes imbriquées lève `COMMIT_UNKNOWN`, `DRIVER_UNRESPONSIVE` ou un
-  `QUERY_TIMEOUT` survenu hors d'une requête du lot, ces lignes ont peut-être été écrites :
-  `createWith` ne supprime plus le parent (les enfants seraient restés orphelins). Elle lève
-  l'erreur typée, dont le message liste les lignes créées (`table#clé`) à vérifier.
-  `OrvexDriver.isOutcomeUnknown(err)` dit si une erreur est de ce type. Une requête du lot qui
-  dépasse son délai (`QUERY_TIMEOUT` avec `index`) a été annulée avec tout le lot : les lignes
-  créées sont supprimées, comme pour toute autre erreur.
-- **`tx:model` accepte un modèle déjà lié.** Passer à `tx:model` la valeur qu'il a renvoyée le
-  renvoie tel quel, au lieu de lever une erreur « another adapter » trompeuse.
-- **`tx:model` refuse un modèle d'un autre adaptateur.** Dans `ORM.interactive`, un modèle
-  déclaré avec `opts.adapter`, ou avant un `ORM.setAdapter`, était lié à la session de
-  l'adaptateur par défaut : ses écritures partaient dans la mauvaise base. `tx:model` lève
-  maintenant une erreur (la transaction renvoie `false`). Une relation vers un tel modèle ne
-  bloque pas la liaison, mais l'utiliser dans la transaction lève la même erreur.
-- **Requêtes du pool dans `ORM.interactive`.** Un modèle non lié, `ORM.raw` ou `ORM.transaction`
-  appelés dans `fn` partent hors de la transaction. En mode debug, l'ORM émet maintenant un
-  avertissement pour chacune de ces requêtes ; le guide des transactions explique le piège
-  (écriture déjà validée, attente des verrous de la transaction).
-- **Cache et fonctions qui écrivent.** Le guide du cache signale qu'un `SELECT` qui appelle une
-  fonction d'écriture (`SELECT add_money(?, ?)`) n'invalide rien, et conseille `flushCache()`.
-- **Cache et clés étrangères en cascade.** Écrire dans une table parente n'invalidait que cette
-  table : les lignes enfants supprimées ou modifiées par `ON DELETE CASCADE` ou `SET NULL` (le
-  défaut des migrations) restaient en cache jusqu'au TTL. Une relation `belongsTo`, `hasOne`,
-  `hasMany` ou `belongsToMany` déclare maintenant le lien : écrire dans le parent invalide aussi
-  l'enfant ou la table pivot. La nouvelle option `opts.invalidates = { "table", ... }` de
-  `ORM.model` couvre les liens sans modèle déclaré et les triggers. `Cache:addDependent(parent,
-  enfant)` fait la même chose pour un cache créé à la main. L'invalidation peut donc vider plus
-  d'entrées qu'avant.
-- **Tables écrites par du SQL brut.** `TRUNCATE a, b` et `TRUNCATE a CASCADE` n'invalidaient que
-  `a` : tout le cache est maintenant vidé. `EXPLAIN ANALYZE` d'une écriture, qui l'exécute, passait
-  pour une lecture : il vide aussi tout le cache. Côté lecture, `FROM ONLY t`, `JOIN LATERAL t` et
-  `STRAIGHT_JOIN t` sont indexés sous `t`.
-- **Réponse et message non sollicité dans le même paquet TCP.** Quand la dernière réponse d'une
-  commande et un message que personne n'a demandé (fermeture de session par le serveur)
-  arrivaient ensemble, sur MySQL et MariaDB l'`OK` d'une écriture appliquée était perdu et
-  l'appel échouait en `PROTOCOL_ERROR` ; sur PostgreSQL, la connexion morte restait dans le pool
-  et la requête suivante recevait `PROTOCOL_ERROR`. La commande reçoit maintenant sa réponse,
-  puis la connexion est fermée avec `CONNECTION_LOST` (`PROTOCOL_ERROR` pour un autre message).
-- **Reprise après `FLUSH PRIVILEGES` avec `sslmode=require`.** Sur MySQL 8, le refus
-  d'authentification `caching_sha2_password` sur un TLS non vérifié (cache du serveur vide après
-  un redémarrage ou `FLUSH PRIVILEGES`) ouvrait le disjoncteur pour 5 min. Ce refus garde le code
-  `AUTH_UNSUPPORTED`, mais il est maintenant rejouable (`retryable = true`) : le pool réessaie
-  avec un délai qui double, plafonné à 2 min (et non 30 s comme une panne réseau : chaque refus
-  coupe la connexion en pleine authentification, ce qu'un MySQL au cache d'hôtes actif peut
-  compter dans `max_connect_errors`), et repart seul dès qu'un autre client a rempli le cache.
-  Pendant l'attente, l'erreur rapide du disjoncteur est `CONNECT_FAILED` rejouable, comme pour
-  une panne réseau. Le mot de passe n'est toujours jamais envoyé sur un TLS non vérifié (ADR 0003).
-- **`timezone=utc` sur MySQL et MariaDB.** Le pilote relisait les `TIMESTAMP` en UTC sans régler
-  le fuseau de la session : sur un serveur dont le `time_zone` n'est pas UTC, les dates étaient
-  décalées. Avec `timezone=utc` ou un décalage (`+02:00`), chaque connexion envoie maintenant
-  `SET time_zone` à son ouverture, comme le pilote envoie déjà `TimeZone` à PostgreSQL. Avec
-  `local` (le défaut), rien ne change (ADR 0007).
-  - Ce réglage vaut aussi pour les fonctions du serveur : `NOW()`, `CURRENT_TIMESTAMP`,
-    `CURDATE()` et les colonnes `DATETIME` en `DEFAULT CURRENT_TIMESTAMP` donnent désormais
-    l'heure UTC (ou celle du décalage), et non plus l'heure locale du serveur.
-  - **Migration** : si tu utilises `timezone=utc` sur un serveur MySQL ou MariaDB qui n'est pas en
-    UTC, les lignes `DATETIME` écrites avant la mise à jour restent en heure locale. Vérifie ces
-    colonnes : une même colonne peut mêler les deux fuseaux. Avec `local`, rien à faire.
-  - Un décalage que le serveur refuse (MariaDB n'accepte que `-12:59..+13:00`, MySQL
-    `-13:59..+14:00` : `+14:00` sur MariaDB, par exemple) faisait échouer chaque ouverture de
-    connexion, et le pool réessayait sans fin. L'ouverture échoue maintenant en `CONFIG_INVALID`,
-    avec la plage acceptée dans le message, et `ORM.ready` s'arrête tout de suite.
-- **Verrous de session cachés par un commentaire ou des guillemets.** `GET_LOCK/**/(`,
-  `"pg_advisory_lock"(1)` ou `pg_advisory_lock /* x */ (1)` échappaient à la garde : la connexion
-  revenait au pool avec le verrou. Ces formes ferment maintenant la connexion après usage, comme
-  la forme simple (ADR 0006). La garde lit aussi le code sans ses chaînes ni ses commentaires :
-  une ouverture de commentaire dans une chaîne (`SELECT '/*', pg_advisory_lock/**/(1)`), les
-  commentaires imbriqués de PostgreSQL, les commentaires exécutables de MySQL et MariaDB
-  (`/*!GET_LOCK*/('l', 0)`) et les identifiants `U&"…"` ne cachent plus un verrou.
-- **Octets en trop dans une ligne PostgreSQL.** Une ligne `DataRow` suivie d'octets en trop était
-  acceptée ; elle donne maintenant `PROTOCOL_ERROR`, comme sur MySQL.
-- **Gros résultats : avertissement répété.** L'avertissement au-delà de 10 000 lignes n'était
-  écrit qu'une fois par ressource, pour toute la vie du serveur. Il revient au plus une fois par
-  minute et par ressource, avec le nombre de gros résultats non signalés depuis le précédent.
-- **Colonnes binaires 3 à 9 fois plus rapides en Lua.** Le base64 de `ORM.binary` et des
-  `BLOB`/`bytea` lus traitait un caractère à la fois : sous FXServer, 1 Mio coûtait environ
-  350 ms à l'écriture et 140 ms à la lecture sur le thread principal. Le codage passe par des
-  tables précalculées et des blocs de 768 octets : environ 40 ms et 55 ms pour 1 Mio. Le texte
-  produit et les valeurs refusées ne changent pas.
-
-### Ajouts
-
-- **`stats().largeResults`** : nombre de résultats (ou de lots) de plus de 10 000 lignes, par
-  ressource, et leur total dans `counters.largeResults`. Le guide de connexion donne le coût
-  mesuré d'un gros résultat sur FXServer et conseille la pagination.
-- **Latence récente dans `stats()`** : chaque type d'appel de `latency` ajoute `peakMs` (l'appel
-  le plus lent depuis le démarrage ou la dernière remise à zéro) et `recent` (`p50Ms`, `p95Ms`,
-  `p99Ms`, `maxMs` et `count` sur la dernière minute). `count`, `totalMs` et `maxMs` ne changent
-  pas.
-- **Commande console `orvexorm`** : `orvexorm status` affiche `info()` et `stats()` sans hôte,
-  identifiants, SQL ni paramètre ; `orvexorm reset` remet à zéro les pics et la fenêtre récente.
-  Commande restreinte, réservée à la console du serveur. Une autre ressource peut la lancer par
-  `ExecuteCommand` sans que le pilote la distingue de la console : `orvexorm reset` écrit donc le
-  nom de la ressource qui l'a lancée. Le guide de connexion ajoute une
-  procédure d'incident (symptôme, lecture de `orvexorm status`, action).
-- **Budget mémoire du cache** : chaque cache est aussi borné en taille, 64 Mio par défaut
-  (option `maxBytes` d'`OrvexCache.new`), estimés à partir des lignes. Au-delà, les entrées les
-  moins récemment lues partent ; un résultat plus gros que ce budget n'est pas mis en cache.
-  `cacheStats()` ajoute `bytes` et `maxBytes`.
-- **Grands entiers sur MySQL et MariaDB** : un test de conformance vérifie qu'un identifiant
-  64 bits passé en chaîne (`WHERE id = ?`, en lecture, mise à jour et suppression, avec et sans
-  index) désigne la seule ligne voulue sur MySQL 8.0 et 8.4 et MariaDB 10.4 et 11.4. L'écart
-  craint (comparaison en virgule flottante) ne se produit pas : aucun changement du pont.
-
-### Tests et CI
-
-Aucun changement du code livré : ces entrées concernent les contributeurs.
-
-- **Tests sans marge de temps fragile.** Les attentes fixes (dormir 1,3 s puis vérifier) sont
-  remplacées par une attente bornée qui rend la main dès que la condition est vraie
-  (`driver/tests/support/wait.ts`). Les bornes du contrat (verrou relâché en moins d'une seconde,
-  par exemple) restent vérifiées, avec une marge pour une CI chargée. Chaque fichier de test qui
-  attend ainsi porte son délai à 30 s : le délai par défaut de Bun (5 s) coupait le test avant la
-  fin de l'attente (10 s), avec un simple « timed out » au lieu de l'assertion en échec. Le test
-  d'une requête interrompue ne compte plus que sa propre requête `SLEEP`, marquée par un
-  commentaire unique : un `SLEEP` laissé par un test précédent ne le fait plus passer sans rien
-  vérifier. Les budgets CPU absolus des suites Lua (moins de 50 ms) deviennent un rapport de coût
-  entre une entrée de taille n et une de taille 2n (`tests/support/scaling.lua`) : environ 2 pour
-  un coût linéaire, 4 pour un coût quadratique, quelle que soit la vitesse de la machine. Le contrôle des paramètres creux compte
-  les lectures au lieu de les chronométrer.
-- **Rejeu des migrations PostgreSQL protégé.** Le test crée lui-même une table
-  `public.orvex_migrations` appartenant à `postgres` avant de rejouer : la situation qui l'avait
-  fait échouer (table laissée par un autre rôle) est désormais vérifiée à chaque exécution.
-- **Rejeu du corpus SQL réparé sur MySQL.** Le schéma de rejeu déclarait en `TEXT` une clé
-  primaire de type `auto` (modèles de `tests/test_model_cache.lua`), ce que MySQL refuse
-  (erreur 1170) : l'étape « Replay the Lua SQL corpus » de la CI échouait. Une telle clé est
-  maintenant un `VARCHAR(255)` sur MySQL.
-- **TLS par nom d'hôte réel.** Chaque base de test a un nom DNS `<service>.orvex-it.test`, inscrit
-  dans le certificat de test. `bun run test:hostname` lance le pilote dans un conteneur Bun sur le
-  réseau Docker, sans toucher à `/etc/hosts` : `verify-full` accepte le bon nom, refuse un nom
-  absent du certificat, et un nom distant exige TLS. PostgreSQL, qui passe en TLS par son propre
-  chemin, est vérifié comme MySQL et MariaDB : refus de la CA de test par la politique par défaut,
-  refus d'un nom absent du certificat (`unnamed-pg.orvex-it.test`) en `verify-full`, acceptation en
-  `verify-ca`. Le conteneur ne monte le pilote qu'en lecture. La CI le lance après les tests
-  d'intégration.
-- **Une seule source par version d'outil.** Bun : `packageManager` de `driver/package.json`, lu par
-  chaque étape `setup-bun` ; `bun run build` avertit quand le Bun local est différent. Node :
-  `driver/.node-version`. Lua : 5.4.9 exact en CI (`'5.4'` donnait la dernière 5.4.x) et en
-  local. `engines.bun` de la doc passe à `>=1.4.4`. `tests/test_toolchain_versions.lua` vérifie
-  que tout concorde.
-- **Images locales épinglées et suivies.** Les images Lua, Node 22 et Bun des scripts sont
-  épinglées par digest dans `driver/tests/docker/compose.yml` (profil `tools`), à côté des bases.
-  Dependabot surveille ce fichier (écosystème `docker-compose`, sans majeure ni mineure pour les
-  bases et Lua). Comme celles de GitHub Actions, ces PR ne fusionnent jamais seules, même pour un
-  correctif d'image de base : elles sont signalées sur Discord pour relecture. `scripts/lua-tests.sh`
-  lance les suites Lua dans l'image épinglée, avec l'utilisateur courant et le dépôt en lecture
-  seule.
-- **Fuzz nocturne qui explore.** Le fuzz du pilote tire chaque nuit une nouvelle graine, affichée
-  dans le log et le résumé du run ; `ORVEX_FUZZ_SEED=<graine>` rejoue un échec, et un lancement
-  manuel accepte une graine (entier de 0 à 4294967295, vérifié avant d'être écrit dans le résumé du
-  run ; 0 rejoue les graines fixes). La CI garde des graines fixes. Un échec nocturne est signalé sur
-  Discord, comme le déploiement de la doc.
-
 ## [2.0.0-rc.1] - 2026-11-22
 
 Première version candidate de la 2.0, publiée en préversion pour une période de test : à essayer
@@ -532,6 +303,27 @@ il reprend chacun des changements cassants ci-dessous.
   serveur. S'applique à toutes les requêtes, transactions comprises.
 - **Guide de contribution** (`CONTRIBUTING.md`) : prérequis, tests, lint, conventions, documentation
   et procédure de release.
+- **`stats().largeResults`** : nombre de résultats (ou de lots) de plus de 10 000 lignes, par
+  ressource, et leur total dans `counters.largeResults`. Le guide de connexion donne le coût
+  mesuré d'un gros résultat sur FXServer et conseille la pagination.
+- **Latence récente dans `stats()`** : chaque type d'appel de `latency` ajoute `peakMs` (l'appel
+  le plus lent depuis le démarrage ou la dernière remise à zéro) et `recent` (`p50Ms`, `p95Ms`,
+  `p99Ms`, `maxMs` et `count` sur la dernière minute). `count`, `totalMs` et `maxMs` ne changent
+  pas.
+- **Commande console `orvexorm`** : `orvexorm status` affiche `info()` et `stats()` sans hôte,
+  identifiants, SQL ni paramètre ; `orvexorm reset` remet à zéro les pics et la fenêtre récente.
+  Commande restreinte, réservée à la console du serveur. Une autre ressource peut la lancer par
+  `ExecuteCommand` sans que le pilote la distingue de la console : `orvexorm reset` écrit donc le
+  nom de la ressource qui l'a lancée. Le guide de connexion ajoute une
+  procédure d'incident (symptôme, lecture de `orvexorm status`, action).
+- **Budget mémoire du cache** : chaque cache est aussi borné en taille, 64 Mio par défaut
+  (option `maxBytes` d'`OrvexCache.new`), estimés à partir des lignes. Au-delà, les entrées les
+  moins récemment lues partent ; un résultat plus gros que ce budget n'est pas mis en cache.
+  `cacheStats()` ajoute `bytes` et `maxBytes`.
+- **Grands entiers sur MySQL et MariaDB** : un test de conformance vérifie qu'un identifiant
+  64 bits passé en chaîne (`WHERE id = ?`, en lecture, mise à jour et suppression, avec et sans
+  index) désigne la seule ligne voulue sur MySQL 8.0 et 8.4 et MariaDB 10.4 et 11.4. L'écart
+  craint (comparaison en virgule flottante) ne se produit pas : aucun changement du pont.
 
 ### Changements cassants
 
@@ -735,6 +527,62 @@ il reprend chacun des changements cassants ci-dessous.
   lève `[OrvexORM] migration '<nom>' timed out and may still be running on the database server ...`.
   Une réservation dont l'`INSERT` expire lève `the reservation of migration '<nom>' timed out and
   may still be written` : la migration n'est pas lancée.
+- **`maxRows` vaut 10 000 par défaut** (50 000 avant). Un résultat arrive en Lua d'un bloc sur le
+  thread principal : 50 000 lignes y coûtaient 290 ms de saccade (spike S1). Un résultat de plus
+  de 10 000 lignes lève maintenant `RESULT_TOO_LARGE`. Pagine ces lectures, ou relève `maxRows`
+  dans la chaîne de connexion (jusqu'à 10 000 000). L'avertissement au-delà de 10 000 lignes
+  reste actif quand `maxRows` est relevé.
+
+### Sécurité
+
+- **Cible de `KILL QUERY` lue après authentification.** L'identifiant de connexion du message
+  d'accueil MySQL circule en clair avant TLS : un intermédiaire pouvait le remplacer par celui
+  d'une autre session, et une requête expirée faisait alors arrêter la requête de cette autre
+  session. Avec TLS, le pilote lit désormais l'identifiant par `SELECT CONNECTION_ID()` une fois
+  authentifié, sur MySQL comme sur MariaDB. Si cette lecture échoue, la connexion n'est pas ouverte.
+  Une connexion TLS coûte donc un aller-retour de plus à l'ouverture.
+- **Journal à coût linéaire.** Le masquage des mots de passe dans les URL (`scheme://user:mdp@`)
+  prenait un temps quadratique sur une longue suite de lettres : une valeur envoyée par un client
+  et reprise dans une erreur journalisée (`findOrFail` dans `ORM.interactive`, par exemple)
+  pouvait bloquer le thread Lua plusieurs secondes. Le masquage est maintenant linéaire, et chaque
+  chaîne d'une ligne de journal est **coupée à 2 048 octets** (suivis de `...`) après masquage.
+- **Détection des tables du cache sur le SQL seul.** Le cache cherchait les tables lues dans sa
+  clé, paramètres compris, avec un motif quadratique : une valeur faite de `from a ` répétés
+  coûtait des secondes de CPU à chaque recherche avec le cache actif. Seul le texte SQL est
+  maintenant analysé, en temps linéaire. Une valeur liée n'ajoute plus de fausse table à l'index.
+- **Cache séparé par adaptateur.** Deux modèles du même nom sur deux bases (`opts.adapter`)
+  partageaient les entrées du cache global : la seconde base pouvait recevoir les lignes de la
+  première. Chaque adaptateur préfixe désormais ses clés. `Cache.makeKey(sql, params, scope?)`
+  accepte ce préfixe (lettres et chiffres).
+- **DDL dans une transaction interactive.** Sur MySQL et MariaDB, un `ALTER TABLE` ou un autre
+  ordre qui valide la transaction de lui-même écrivait ce qui le précédait, et les requêtes
+  suivantes partaient en autocommit, alors que `ORM.interactive` annonçait une annulation. La
+  session répond maintenant `COMMIT_UNKNOWN` (non rejouable) à cette requête et refuse la suite
+  (`TX_ABORTED`). `ORM.interactive` lève `COMMIT_UNKNOWN`, même si `fn` a intercepté l'erreur,
+  et invalide le cache des tables écrites.
+- **Verrous qui restaient sur une connexion du pool.** `FLUSH TABLES ... WITH READ LOCK`,
+  `FLUSH TABLES ... FOR EXPORT` et `BACKUP STAGE` / `BACKUP LOCK` (MariaDB) sont refusés
+  (`STATEMENT_UNSUPPORTED`) hors session comme dans une session ou un lot. Une variable utilisateur
+  affectée par une requête (`SELECT @v := ...`, `... INTO @v`) fait maintenant détruire la
+  connexion après usage, comme `SET`, pour ne pas fuiter vers une autre ressource.
+- **Socket distant refusé.** Un socket se connecte sans TLS : un chemin qui commence par `//`
+  (sous Windows, un canal nommé sur une autre machine, joint par SMB) ou qui contient `\` est
+  refusé (`CONFIG_INVALID`). Seul `//./pipe/<nom>`, le canal nommé local, est accepté sous cette
+  forme, avec un seul nom après `//./pipe/` : sans `/` ni `\`, ni `.` ou `..`, même encodés en `%`
+  (Windows réécrit `//./pipe/../UNC/hôte/...` en canal distant).
+- **Flux de messages PostgreSQL borné.** Une connexion inactive acceptait sans limite les
+  `NoticeResponse` et `ParameterStatus` du serveur, ce qui occupait la boucle d'événements de
+  FXServer. Au-delà de 64 messages de ce type entre deux commandes, ou de 100 000 pendant une
+  commande, la connexion est fermée (`PROTOCOL_ERROR`) et le pool en ouvre une autre.
+- **Annulations en échec visibles.** Un `KILL QUERY` refusé par le serveur, une connexion
+  d'annulation impossible à ouvrir, une file de `KILL` pleine ou un `CancelRequest` PostgreSQL
+  impossible à envoyer étaient ignorés en silence, alors que la requête expirée pouvait encore
+  aboutir. Ils sont comptés dans `stats().counters.cancelFailures` et signalés par un
+  avertissement, au plus une fois par minute, sans SQL ni valeur.
+- **Mises à jour de GitHub Actions relues à la main.** L'auto-merge de Dependabot ne fusionne plus
+  les mises à jour d'actions, même mineures : `release.yml` et `deploy-docs.yml` les exécutent avec
+  des jetons en écriture, sans que les tests ne les fassent tourner. Ces PR sont signalées sur
+  Discord pour relecture.
 
 ### Corrections
 
@@ -833,6 +681,161 @@ il reprend chacun des changements cassants ci-dessous.
 - Studio : édition et suppression sur les tables à clé composée, champ vidable et case `NULL`
   dans le formulaire, rechargement de la page qui ne compte plus comme une tentative de token ratée,
   accessibilité (focus de la fenêtre de confirmation, contrastes, onglets, annonces d'erreur).
+- **`attach()` ne lève plus après avoir écrit la ligne pivot.** Sur une table pivot sans
+  `AUTO_INCREMENT` (clé primaire composite, le cas du guide des relations), le pilote 2.0 ne
+  renvoie pas d'identifiant : `attach()` levait « the driver returned no result » alors que la
+  ligne était écrite, et le cache du pivot restait périmé. Sur PostgreSQL, chaque `attach()`
+  échouait ainsi. `attach()` et `detach()` passent maintenant par le résultat complet du pilote,
+  renvoient `true` et invalident le cache du pivot même quand le pilote lève. Seul un pilote 1.x
+  qui renvoie `nil` fait encore échouer l'appel.
+- **Code d'erreur conservé par `createMany` et `createWith`.** Des lignes aux colonnes
+  différentes partent en plusieurs `INSERT` dans une transaction : un doublon y levait une chaîne
+  sans `err.code`, alors que le même doublon dans un seul `INSERT` donnait `UNIQUE_VIOLATION`.
+  `createMany` lève maintenant l'`OrvexDbError` du pilote (avec `code` et `index`). `createWith`
+  lève elle aussi une `OrvexDbError` du même code, dont le message dit ce qu'il est advenu des
+  lignes créées. Les messages de ces deux erreurs changent. `ORM.transaction` et
+  `tx:commit()` renvoient en quatrième valeur l'erreur typée de la requête qui a échoué.
+- **Pas de compensation quand l'issue est inconnue dans `createWith`.** Si le `COMMIT` de la
+  transaction des lignes imbriquées lève `COMMIT_UNKNOWN`, `DRIVER_UNRESPONSIVE` ou un
+  `QUERY_TIMEOUT` survenu hors d'une requête du lot, ces lignes ont peut-être été écrites :
+  `createWith` ne supprime plus le parent (les enfants seraient restés orphelins). Elle lève
+  l'erreur typée, dont le message liste les lignes créées (`table#clé`) à vérifier.
+  `OrvexDriver.isOutcomeUnknown(err)` dit si une erreur est de ce type. Une requête du lot qui
+  dépasse son délai (`QUERY_TIMEOUT` avec `index`) a été annulée avec tout le lot : les lignes
+  créées sont supprimées, comme pour toute autre erreur.
+- **`tx:model` accepte un modèle déjà lié.** Passer à `tx:model` la valeur qu'il a renvoyée le
+  renvoie tel quel, au lieu de lever une erreur « another adapter » trompeuse.
+- **`tx:model` refuse un modèle d'un autre adaptateur.** Dans `ORM.interactive`, un modèle
+  déclaré avec `opts.adapter`, ou avant un `ORM.setAdapter`, était lié à la session de
+  l'adaptateur par défaut : ses écritures partaient dans la mauvaise base. `tx:model` lève
+  maintenant une erreur (la transaction renvoie `false`). Une relation vers un tel modèle ne
+  bloque pas la liaison, mais l'utiliser dans la transaction lève la même erreur.
+- **Requêtes du pool dans `ORM.interactive`.** Un modèle non lié, `ORM.raw` ou `ORM.transaction`
+  appelés dans `fn` partent hors de la transaction. En mode debug, l'ORM émet maintenant un
+  avertissement pour chacune de ces requêtes ; le guide des transactions explique le piège
+  (écriture déjà validée, attente des verrous de la transaction).
+- **Cache et fonctions qui écrivent.** Le guide du cache signale qu'un `SELECT` qui appelle une
+  fonction d'écriture (`SELECT add_money(?, ?)`) n'invalide rien, et conseille `flushCache()`.
+- **Cache et clés étrangères en cascade.** Écrire dans une table parente n'invalidait que cette
+  table : les lignes enfants supprimées ou modifiées par `ON DELETE CASCADE` ou `SET NULL` (le
+  défaut des migrations) restaient en cache jusqu'au TTL. Une relation `belongsTo`, `hasOne`,
+  `hasMany` ou `belongsToMany` déclare maintenant le lien : écrire dans le parent invalide aussi
+  l'enfant ou la table pivot. La nouvelle option `opts.invalidates = { "table", ... }` de
+  `ORM.model` couvre les liens sans modèle déclaré et les triggers. `Cache:addDependent(parent,
+  enfant)` fait la même chose pour un cache créé à la main. L'invalidation peut donc vider plus
+  d'entrées qu'avant.
+- **Tables écrites par du SQL brut.** `TRUNCATE a, b` et `TRUNCATE a CASCADE` n'invalidaient que
+  `a` : tout le cache est maintenant vidé. `EXPLAIN ANALYZE` d'une écriture, qui l'exécute, passait
+  pour une lecture : il vide aussi tout le cache. Côté lecture, `FROM ONLY t`, `JOIN LATERAL t` et
+  `STRAIGHT_JOIN t` sont indexés sous `t`.
+- **Réponse et message non sollicité dans le même paquet TCP.** Quand la dernière réponse d'une
+  commande et un message que personne n'a demandé (fermeture de session par le serveur)
+  arrivaient ensemble, sur MySQL et MariaDB l'`OK` d'une écriture appliquée était perdu et
+  l'appel échouait en `PROTOCOL_ERROR` ; sur PostgreSQL, la connexion morte restait dans le pool
+  et la requête suivante recevait `PROTOCOL_ERROR`. La commande reçoit maintenant sa réponse,
+  puis la connexion est fermée avec `CONNECTION_LOST` (`PROTOCOL_ERROR` pour un autre message).
+- **Reprise après `FLUSH PRIVILEGES` avec `sslmode=require`.** Sur MySQL 8, le refus
+  d'authentification `caching_sha2_password` sur un TLS non vérifié (cache du serveur vide après
+  un redémarrage ou `FLUSH PRIVILEGES`) ouvrait le disjoncteur pour 5 min. Ce refus garde le code
+  `AUTH_UNSUPPORTED`, mais il est maintenant rejouable (`retryable = true`) : le pool réessaie
+  avec un délai qui double, plafonné à 2 min (et non 30 s comme une panne réseau : chaque refus
+  coupe la connexion en pleine authentification, ce qu'un MySQL au cache d'hôtes actif peut
+  compter dans `max_connect_errors`), et repart seul dès qu'un autre client a rempli le cache.
+  Pendant l'attente, l'erreur rapide du disjoncteur est `CONNECT_FAILED` rejouable, comme pour
+  une panne réseau. Le mot de passe n'est toujours jamais envoyé sur un TLS non vérifié (ADR 0003).
+- **`timezone=utc` sur MySQL et MariaDB.** Le pilote relisait les `TIMESTAMP` en UTC sans régler
+  le fuseau de la session : sur un serveur dont le `time_zone` n'est pas UTC, les dates étaient
+  décalées. Avec `timezone=utc` ou un décalage (`+02:00`), chaque connexion envoie maintenant
+  `SET time_zone` à son ouverture, comme le pilote envoie déjà `TimeZone` à PostgreSQL. Avec
+  `local` (le défaut), rien ne change (ADR 0007).
+  - Ce réglage vaut aussi pour les fonctions du serveur : `NOW()`, `CURRENT_TIMESTAMP`,
+    `CURDATE()` et les colonnes `DATETIME` en `DEFAULT CURRENT_TIMESTAMP` donnent désormais
+    l'heure UTC (ou celle du décalage), et non plus l'heure locale du serveur.
+  - **Migration** : si tu utilises `timezone=utc` sur un serveur MySQL ou MariaDB qui n'est pas en
+    UTC, les lignes `DATETIME` écrites avant la mise à jour restent en heure locale. Vérifie ces
+    colonnes : une même colonne peut mêler les deux fuseaux. Avec `local`, rien à faire.
+  - Un décalage que le serveur refuse (MariaDB n'accepte que `-12:59..+13:00`, MySQL
+    `-13:59..+14:00` : `+14:00` sur MariaDB, par exemple) faisait échouer chaque ouverture de
+    connexion, et le pool réessayait sans fin. L'ouverture échoue maintenant en `CONFIG_INVALID`,
+    avec la plage acceptée dans le message, et `ORM.ready` s'arrête tout de suite.
+- **Verrous de session cachés par un commentaire ou des guillemets.** `GET_LOCK/**/(`,
+  `"pg_advisory_lock"(1)` ou `pg_advisory_lock /* x */ (1)` échappaient à la garde : la connexion
+  revenait au pool avec le verrou. Ces formes ferment maintenant la connexion après usage, comme
+  la forme simple (ADR 0006). La garde lit aussi le code sans ses chaînes ni ses commentaires :
+  une ouverture de commentaire dans une chaîne (`SELECT '/*', pg_advisory_lock/**/(1)`), les
+  commentaires imbriqués de PostgreSQL, les commentaires exécutables de MySQL et MariaDB
+  (`/*!GET_LOCK*/('l', 0)`) et les identifiants `U&"…"` ne cachent plus un verrou.
+- **Octets en trop dans une ligne PostgreSQL.** Une ligne `DataRow` suivie d'octets en trop était
+  acceptée ; elle donne maintenant `PROTOCOL_ERROR`, comme sur MySQL.
+- **Gros résultats : avertissement répété.** L'avertissement au-delà de 10 000 lignes n'était
+  écrit qu'une fois par ressource, pour toute la vie du serveur. Il revient au plus une fois par
+  minute et par ressource, avec le nombre de gros résultats non signalés depuis le précédent.
+- **Colonnes binaires 3 à 9 fois plus rapides en Lua.** Le base64 de `ORM.binary` et des
+  `BLOB`/`bytea` lus traitait un caractère à la fois : sous FXServer, 1 Mio coûtait environ
+  350 ms à l'écriture et 140 ms à la lecture sur le thread principal. Le codage passe par des
+  tables précalculées et des blocs de 768 octets : environ 40 ms et 55 ms pour 1 Mio. Le texte
+  produit et les valeurs refusées ne changent pas.
+- **Site de la documentation : la 1.3.0 et la 2.0 séparées** (revue ARGUS A-06). Les guides 2.0
+  ne sont plus publiés sous l'étiquette « 1.3.0 » : la documentation courante s'appelle
+  « 2.0 (préversion) » (« 2.0 (pre-release) » en anglais) tant que le manifeste porte un suffixe, un
+  menu de versions mène à la documentation figée de la 1.3.0 (`/docs/1.3.0/`, reprise du tag
+  `v1.3.0`, en français et en anglais) et un bandeau y renvoie les serveurs restés en 1.3.0. La page
+  d'accueil décrit la 2.0 (pilote intégré, MySQL, MariaDB, PostgreSQL, TLS) au lieu de
+  oxmysql et mysql-async ; un contrôle de `docs-check` refuse ces deux noms hors du guide de
+  migration et de la documentation 1.3.0. L'installation et le README précisent quelle release
+  télécharger pendant la bêta, et le guide de migration décrit le retour à la 1.3.0 (A-21).
+- **Notes des releases GitHub** (revue ARGUS A-24) : elles reprennent la section du CHANGELOG de la
+  version et les étapes d'installation complètes (FXServer 12913, `set orvex_connection_string`,
+  jamais `setr` ni `sets`), au lieu de la liste des commits depuis le tag précédent.
+
+### Tests et CI
+
+Aucun changement du code livré : ces entrées concernent les contributeurs.
+
+- **Tests sans marge de temps fragile.** Les attentes fixes (dormir 1,3 s puis vérifier) sont
+  remplacées par une attente bornée qui rend la main dès que la condition est vraie
+  (`driver/tests/support/wait.ts`). Les bornes du contrat (verrou relâché en moins d'une seconde,
+  par exemple) restent vérifiées, avec une marge pour une CI chargée. Chaque fichier de test qui
+  attend ainsi porte son délai à 30 s : le délai par défaut de Bun (5 s) coupait le test avant la
+  fin de l'attente (10 s), avec un simple « timed out » au lieu de l'assertion en échec. Le test
+  d'une requête interrompue ne compte plus que sa propre requête `SLEEP`, marquée par un
+  commentaire unique : un `SLEEP` laissé par un test précédent ne le fait plus passer sans rien
+  vérifier. Les budgets CPU absolus des suites Lua (moins de 50 ms) deviennent un rapport de coût
+  entre une entrée de taille n et une de taille 2n (`tests/support/scaling.lua`) : environ 2 pour
+  un coût linéaire, 4 pour un coût quadratique, quelle que soit la vitesse de la machine. Le contrôle des paramètres creux compte
+  les lectures au lieu de les chronométrer.
+- **Rejeu des migrations PostgreSQL protégé.** Le test crée lui-même une table
+  `public.orvex_migrations` appartenant à `postgres` avant de rejouer : la situation qui l'avait
+  fait échouer (table laissée par un autre rôle) est désormais vérifiée à chaque exécution.
+- **Rejeu du corpus SQL réparé sur MySQL.** Le schéma de rejeu déclarait en `TEXT` une clé
+  primaire de type `auto` (modèles de `tests/test_model_cache.lua`), ce que MySQL refuse
+  (erreur 1170) : l'étape « Replay the Lua SQL corpus » de la CI échouait. Une telle clé est
+  maintenant un `VARCHAR(255)` sur MySQL.
+- **TLS par nom d'hôte réel.** Chaque base de test a un nom DNS `<service>.orvex-it.test`, inscrit
+  dans le certificat de test. `bun run test:hostname` lance le pilote dans un conteneur Bun sur le
+  réseau Docker, sans toucher à `/etc/hosts` : `verify-full` accepte le bon nom, refuse un nom
+  absent du certificat, et un nom distant exige TLS. PostgreSQL, qui passe en TLS par son propre
+  chemin, est vérifié comme MySQL et MariaDB : refus de la CA de test par la politique par défaut,
+  refus d'un nom absent du certificat (`unnamed-pg.orvex-it.test`) en `verify-full`, acceptation en
+  `verify-ca`. Le conteneur ne monte le pilote qu'en lecture. La CI le lance après les tests
+  d'intégration.
+- **Une seule source par version d'outil.** Bun : `packageManager` de `driver/package.json`, lu par
+  chaque étape `setup-bun` ; `bun run build` avertit quand le Bun local est différent. Node :
+  `driver/.node-version`. Lua : 5.4.9 exact en CI (`'5.4'` donnait la dernière 5.4.x) et en
+  local. `engines.bun` de la doc passe à `>=1.4.4`. `tests/test_toolchain_versions.lua` vérifie
+  que tout concorde.
+- **Images locales épinglées et suivies.** Les images Lua, Node 22 et Bun des scripts sont
+  épinglées par digest dans `driver/tests/docker/compose.yml` (profil `tools`), à côté des bases.
+  Dependabot surveille ce fichier (écosystème `docker-compose`, sans majeure ni mineure pour les
+  bases et Lua). Comme celles de GitHub Actions, ces PR ne fusionnent jamais seules, même pour un
+  correctif d'image de base : elles sont signalées sur Discord pour relecture. `scripts/lua-tests.sh`
+  lance les suites Lua dans l'image épinglée, avec l'utilisateur courant et le dépôt en lecture
+  seule.
+- **Fuzz nocturne qui explore.** Le fuzz du pilote tire chaque nuit une nouvelle graine, affichée
+  dans le log et le résumé du run ; `ORVEX_FUZZ_SEED=<graine>` rejoue un échec, et un lancement
+  manuel accepte une graine (entier de 0 à 4294967295, vérifié avant d'être écrit dans le résumé du
+  run ; 0 rejoue les graines fixes). La CI garde des graines fixes. Un échec nocturne est signalé sur
+  Discord, comme le déploiement de la doc.
 
 ## [1.3.0] - 2026-11-10
 

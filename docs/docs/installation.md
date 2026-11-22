@@ -13,7 +13,7 @@ description: "Installe OrvexORM 2.0 sur ton serveur FiveM : prérequis FXServer 
 - Un serveur **FiveM** avec **FXServer 12913 ou plus récent** (runtime **Node 22**)
 - Une base **MySQL 8.0+**, **MariaDB 10.4+** (XAMPP compris) ou **PostgreSQL 14+**
 
-OrvexORM 2.0 se connecte lui-même à la base, avec son propre pilote : **oxmysql et mysql-async ne sont plus nécessaires**. Les autres ressources de ton serveur peuvent continuer à les utiliser.
+OrvexORM 2.0 se connecte lui-même à la base, avec son propre pilote : **aucune autre ressource de base de données n'est nécessaire**. Les autres ressources de ton serveur peuvent garder la leur.
 
 :::info[Serveur plus ancien]
 Sur un FXServer antérieur à 12913, la ressource ne démarre pas. Reste alors sur la version 1.x (tag `v1.3.0`). Tu viens de la 1.x ? Lis [Migrer vers la 2.0](/docs/migration-2.0).
@@ -23,7 +23,7 @@ Sur un FXServer antérieur à 12913, la ressource ne démarre pas. Reste alors s
 
 ## Méthode 1 : GitHub Release (recommandée)
 
-1. Télécharge la dernière release sur [GitHub Releases](https://github.com/slayercode1/orvexOrm/releases)
+1. Télécharge le fichier `orvexorm-2.x.y.zip` d'une release 2.x sur [GitHub Releases](https://github.com/slayercode1/orvexOrm/releases). Pendant la bêta, c'est la préversion `2.0.0-rc.N` (étiquette « Pre-release ») : GitHub marque encore la 1.3.0 comme « Latest », et la 1.3.0 ne lit pas `orvex_connection_string`.
 2. Extrais le dossier `orvexorm` dans ton dossier `resources/`
 3. C'est tout !
 
@@ -49,7 +49,7 @@ Indique ta base dans le `server.cfg`, **avant** `ensure orvexorm` :
 set orvex_connection_string "mysql://user:motdepasse@127.0.0.1/nom_de_ta_base"
 ```
 
-Le début de l'URL choisit la base : `mysql://` (MySQL ou MariaDB), `mariadb://` ou `postgres://`. Si tu as déjà une `mysql_connection_string` pour oxmysql, OrvexORM la lit quand `orvex_connection_string` est absente : tu n'as rien à changer.
+Le début de l'URL choisit la base : `mysql://` (MySQL ou MariaDB), `mariadb://` ou `postgres://`. Si tu as déjà une `mysql_connection_string`, OrvexORM la lit quand `orvex_connection_string` est absente : tu n'as rien à changer.
 
 ```cfg
 # MariaDB de XAMPP, utilisateur root sans mot de passe

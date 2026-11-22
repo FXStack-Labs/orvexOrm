@@ -7,11 +7,11 @@ description: "Configure la connexion d'OrvexORM 2.0 à MySQL, MariaDB ou Postgre
 
 # Connexion et TLS
 
-OrvexORM 2.0 se connecte lui-même à la base, avec son propre pilote : il n'a plus besoin d'oxmysql ni de mysql-async. Tout se règle dans le `server.cfg`, par une chaîne de connexion et quelques convars.
+OrvexORM 2.0 se connecte lui-même à la base, avec son propre pilote : il n'a besoin d'aucune autre ressource de base de données ([Migrer vers la 2.0](/docs/migration-2.0) détaille le passage depuis la 1.x). Tout se règle dans le `server.cfg`, par une chaîne de connexion et quelques convars.
 
 ## La chaîne de connexion
 
-Le pilote lit la convar `orvex_connection_string`. Si elle est vide, il lit `mysql_connection_string`, celle que la plupart des serveurs FiveM ont déjà : un serveur qui passait par oxmysql garde donc sa configuration.
+Le pilote lit la convar `orvex_connection_string`. Si elle est vide, il lit `mysql_connection_string`, celle que la plupart des serveurs FiveM ont déjà : un serveur qui l'a déjà garde donc sa configuration.
 
 ```cfg title="server.cfg"
 set orvex_connection_string "mysql://fivem:motdepasse@127.0.0.1/fivem"
@@ -53,13 +53,13 @@ Un socket ne passe jamais par TLS : il doit rester local. Sous Windows, un chemi
 
 ### Forme clé=valeur
 
-La forme d'oxmysql reste acceptée, avec ses alias (`server`, `ip`, `hostname`, `uid`, `user id`, `pwd`, `pass`, `db`, `dbname`, `initial catalog`, `socket`...). Elle désigne toujours MySQL ou MariaDB :
+La forme clé=valeur habituelle des serveurs FiveM reste acceptée, avec ses alias (`server`, `ip`, `hostname`, `uid`, `user id`, `pwd`, `pass`, `db`, `dbname`, `initial catalog`, `socket`...). Elle désigne toujours MySQL ou MariaDB :
 
 ```cfg
 set mysql_connection_string "user=fivem;password=motdepasse;host=127.0.0.1;port=3306;database=fivem"
 ```
 
-Dans cette forme, le mot de passe est pris tel quel, espaces compris, comme le fait oxmysql. Les autres valeurs perdent leurs espaces.
+Dans cette forme, le mot de passe est pris tel quel, espaces compris, comme dans les chaînes FiveM existantes. Les autres valeurs perdent leurs espaces.
 
 ### Options
 
@@ -78,7 +78,7 @@ Les options se placent après `?` dans une URL, ou comme des clés de plus dans 
 | `timezone` | `local` | Fuseau des dates sans fuseau : `local`, `utc` ou un décalage comme `+02:00`. Avec `utc` ou un décalage, le pilote règle aussi le fuseau de la session (`SET time_zone` sur MySQL et MariaDB, `TimeZone` sur PostgreSQL). MariaDB accepte un décalage de `-12:59` à `+13:00`, MySQL de `-13:59` à `+14:00` ; au-delà, l'ouverture échoue en `CONFIG_INVALID`. Garde `local` avec les modèles, qui relisent les dates dans ce fuseau |
 | `allowCleartextPassword` | `false` | Mot de passe en clair, seulement sur un TLS vérifié |
 
-Les options d'oxmysql ou de mysql2 qui n'ont plus d'effet (`multipleStatements`, `charset`, `namedPlaceholders`, `supportBigNumbers`, `dateStrings`, `waitForConnections`...) sont ignorées avec un avertissement au démarrage. Une option inconnue l'est aussi, sans que son texte soit recopié dans le journal.
+Les options des anciens connecteurs MySQL qui n'ont pas d'effet ici (`multipleStatements`, `charset`, `namedPlaceholders`, `supportBigNumbers`, `dateStrings`, `waitForConnections`...) sont ignorées avec un avertissement au démarrage. Une option inconnue l'est aussi, sans que son texte soit recopié dans le journal.
 
 :::caution[Mémoire]
 `maxResultBytes` vaut pour chaque résultat. Dans le pire cas, le pilote garde en mémoire `poolSize × maxResultBytes`. Sur une machine juste en mémoire, baisse l'une des deux valeurs.
@@ -182,7 +182,7 @@ CreateThread(function()
 end)
 ```
 
-Si oxmysql reste démarré pour un framework (ESX, QBCore, Qbox), les deux pools coexistent : vérifie que `max_connections` de la base couvre les deux.
+Si une autre ressource de base de données reste démarrée pour un framework (ESX, QBCore, Qbox), les deux pools coexistent : vérifie que `max_connections` de la base couvre les deux.
 
 ## Les convars
 
@@ -191,16 +191,16 @@ Si oxmysql reste démarré pour un framework (ESX, QBCore, Qbox), les deux pools
 | `orvex_connection_string` | — (repli `mysql_connection_string`) | Chaîne de connexion |
 | `orvex_query_timeout` | 60 000 | Délai maximal d'une requête, en ms. `0` le désactive (déconseillé) |
 | `orvex_transaction_timeout` | 30 000 | Délai maximal d'une [transaction interactive](/docs/guides/transactions#transactions-interactives), en ms (1 000 à 300 000) |
-| `orvex_transaction_isolation_level` | `READ COMMITTED` (repli `mysql_transaction_isolation_level`) | Niveau d'isolation : un nom ou `1` à `4` comme oxmysql |
+| `orvex_transaction_isolation_level` | `READ COMMITTED` (repli `mysql_transaction_isolation_level`) | Niveau d'isolation : un nom, ou `1` à `4` |
 | `orvex_boot_wait_ms` | 60 000 | Attente de la première connexion au démarrage, en ms (0 à 600 000) |
 | `orvex_slow_query_ms` | 0 (désactivé) | Seuil du journal des requêtes lentes, en ms |
 | `orvex_studio_token`, `orvex_studio_allow`, `orvex_studio_host` | — | Réglages du [Studio](/docs/guides/studio) |
 
 Le pilote lit ses convars au démarrage de la ressource `orvexorm` : après un changement, fais `restart orvexorm`. Seule `orvex_slow_query_ms`, lue par l'ORM, s'applique dans la seconde.
 
-`orvex_transaction_isolation_level` est strict : une valeur inconnue empêche le démarrage (`CONFIG_INVALID`). `mysql_transaction_isolation_level` se comporte comme dans oxmysql : une valeur hors de 1 à 4 retombe sur `READ COMMITTED` avec un avertissement.
+`orvex_transaction_isolation_level` est strict : une valeur inconnue empêche le démarrage (`CONFIG_INVALID`). `mysql_transaction_isolation_level` reste tolérante : une valeur hors de 1 à 4 retombe sur `READ COMMITTED` avec un avertissement.
 
-Ces convars d'oxmysql n'ont aucun effet sur OrvexORM : `mysql_slow_query_warning`, `mysql_debug`, `mysql_ui`, `mysql_log_size`.
+Ces convars `mysql_*` n'ont aucun effet sur OrvexORM : `mysql_slow_query_warning`, `mysql_debug`, `mysql_ui`, `mysql_log_size`.
 
 ## Délais et annulation
 
@@ -276,7 +276,7 @@ Après la correction, `orvexorm reset` puis un nouveau `orvexorm status` quelque
 
 ## Frontière de confiance
 
-Toute ressource du serveur peut appeler les exports de `orvexorm` (`query`, `batch`, `begin`...) et donc lire ou écrire la base, comme avec oxmysql. N'installe que des ressources de confiance. Entre ressources, le pilote isole les transactions interactives (une ressource ne peut pas toucher la session d'une autre) et les quotas de sessions.
+Toute ressource du serveur peut appeler les exports de `orvexorm` (`query`, `batch`, `begin`...) et donc lire ou écrire la base, comme avec tout connecteur de base FiveM. N'installe que des ressources de confiance. Entre ressources, le pilote isole les transactions interactives (une ressource ne peut pas toucher la session d'une autre) et les quotas de sessions.
 
 ## Cas courants
 

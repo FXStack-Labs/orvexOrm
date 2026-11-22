@@ -14,7 +14,9 @@
     "write-translations": "docusaurus write-translations",
     "write-heading-ids": "docusaurus write-heading-ids",
     "typecheck": "tsc",
-    "check:i18n": "bun scripts/check-i18n.ts"
+    "check:i18n": "bun scripts/check-i18n.ts",
+    "check:legacy": "bun scripts/check-legacy-drivers.ts",
+    "test": "bun test scripts"
   },
   "dependencies": {
     "@docusaurus/core": "3.10.2",

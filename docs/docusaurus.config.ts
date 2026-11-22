@@ -1,12 +1,35 @@
 import {themes as prismThemes} from 'prism-react-renderer';
 import type {Config} from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
-import {readOrvexVersion} from './scripts/orvex-version';
+import {
+  currentDocsLabel,
+  isPreRelease,
+  readLatestStableVersion,
+  readManifestVersion,
+  readVersionSnapshots,
+} from './scripts/orvex-version';
 
 // Docusaurus loads this file once per locale: llms.txt must describe the docs of that locale.
 const isEnglishBuild = process.env.DOCUSAURUS_CURRENT_LOCALE === 'en';
 
-const ORVEX_VERSION = readOrvexVersion();
+const ORVEX_VERSION = readManifestVersion();
+const IS_PRE_RELEASE = isPreRelease(ORVEX_VERSION);
+const STABLE_VERSION = readLatestStableVersion();
+const CURRENT_DOCS_LABEL = currentDocsLabel(ORVEX_VERSION, isEnglishBuild ? 'en' : 'fr');
+
+// While the manifest is a pre-release, the frozen docs of the stable release
+// (docs/versions.json) carry no "unmaintained" banner: they are the version to
+// run in production. The current docs describe the pre-release (ARGUS A-06).
+const SNAPSHOT_VERSIONS = Object.fromEntries(
+  readVersionSnapshots().map((version) => [
+    version,
+    {label: version, banner: IS_PRE_RELEASE ? ('none' as const) : ('unmaintained' as const)},
+  ]),
+);
+
+const PRE_RELEASE_ANNOUNCEMENT = isEnglishBuild
+  ? `OrvexORM ${ORVEX_VERSION} is a pre-release. Running ${STABLE_VERSION} in production? Read the <a href="/orvexOrm/en/docs/${STABLE_VERSION}/introduction/">${STABLE_VERSION} documentation</a>.`
+  : `OrvexORM ${ORVEX_VERSION} est une préversion. Ton serveur tourne en ${STABLE_VERSION} ? Lis la <a href="/orvexOrm/docs/${STABLE_VERSION}/introduction/">documentation ${STABLE_VERSION}</a>.`;
 
 const LLMS_TXT_OPTIONS = isEnglishBuild
   ? {
@@ -45,6 +68,8 @@ const config: Config = {
 
   customFields: {
     orvexVersion: ORVEX_VERSION,
+    orvexPreRelease: IS_PRE_RELEASE,
+    orvexStableVersion: STABLE_VERSION,
   },
 
   organizationName: 'slayercode1',
@@ -107,9 +132,11 @@ const config: Config = {
           showLastUpdateAuthor: true,
           versions: {
             current: {
-              label: ORVEX_VERSION,
+              label: CURRENT_DOCS_LABEL,
               badge: true,
+              banner: 'none',
             },
+            ...SNAPSHOT_VERSIONS,
           },
         },
         blog: false,
@@ -128,6 +155,15 @@ const config: Config = {
 
   themeConfig: {
     image: 'img/social-card.jpg',
+    ...(IS_PRE_RELEASE
+      ? {
+          announcementBar: {
+            id: `pre-release-${ORVEX_VERSION}`,
+            content: PRE_RELEASE_ANNOUNCEMENT,
+            isCloseable: true,
+          },
+        }
+      : {}),
     colorMode: {
       defaultMode: 'dark',
       respectPrefersColorScheme: true,

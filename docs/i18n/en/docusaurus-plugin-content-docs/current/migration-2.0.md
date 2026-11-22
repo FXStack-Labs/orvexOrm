@@ -153,6 +153,55 @@ Nothing forces you to: MySQL and MariaDB stay fully supported. To switch databas
 - a text primary key is case-sensitive;
 - accents count on PostgreSQL.
 
+## 12. Going back to 1.3.0
+
+If a regression shows up in production after the upgrade, you can go back to 1.3.0 on MySQL or MariaDB. Prepare this before upgrading: doing it during the incident is much riskier.
+
+### Before upgrading to 2.0
+
+- Back up the database (`mysqldump --single-transaction` or your host's tool) right before the upgrade, and keep the 1.3.0 `orvexorm` folder and your 1.x `server.cfg` aside.
+- Also keep your 1.x connector (oxmysql or mysql-async) in `resources/`, even stopped.
+- Write down the migrations you add after the upgrade: they are what makes going back harder.
+
+### What breaks when going back
+
+Your resources' code written for 2.0 does not run as is on 1.3.0:
+
+- **APIs missing from 1.3.0**: `OrvexORM.ready()`, `OrvexORM.interactive()` and `tx:model`, `Builder:lockForUpdate()`, `OrvexORM.binary()`, `OrvexORM.dialect()`, `OrvexORM.serverInfo()`, `OrvexORM.getAdapter()`, `OrvexDriver.errorCode()`, the `exact_string` field type, `t:binary()`, `schema:raw({ mysql = …, postgres = … })` and `transaction = false` on a migration. Code that uses them fails on 1.3.0.
+- **Errors**: 2.0 raises an error with a stable `code` where 1.x often returned `nil`. A `pcall` that reads `err.code` no longer finds a code.
+- **Values read**: BLOB, `DECIMAL` and large `BIGINT` come back in the 1.x connector's form (byte array, numbers), no longer as strings.
+- **`update` and `delete`** count changed rows again (depending on the connector), not found rows.
+- **Configuration**: 1.3.0 reads neither `orvex_connection_string` nor the other `orvex_*` convars. It goes through the 1.x connector and its `mysql_connection_string`.
+
+### Data and `orvex_migrations`
+
+Data written by 2.0 reads back in 1.3.0: same tables, same columns. The `orvex_migrations` table has exactly the same structure in both versions (`id`, `name`, `resource`, `batch`, `executed_at`, unique `name`): 1.3.0 takes over the history without conversion.
+
+Two cases to check before going back:
+
+- A row with a negative or zero `batch` comes from an interrupted 2.0 rollback. 1.3.0 would count it as applied without being able to undo it. Find them with `SELECT name, resource, batch FROM orvex_migrations WHERE batch <= 0;` and settle them under 2.0 (run `OrvexORM.rollback()` or `OrvexORM.migrate()` again) before switching versions.
+- A migration written with a 2.0 API (`t:binary`, per-dialect `schema:raw`, `transaction = false`) stays marked as applied: 1.3.0 does not replay it, but its `down` would fail. Roll it back under 2.0 (`OrvexORM.rollback()`) if you must be able to undo it on 1.3.0, or remove it from your resource's migration list and keep its tables.
+
+### Steps
+
+1. Check `orvex_migrations` as above, still on 2.0.
+2. Stop the server.
+3. Replace the `resources/orvexorm` folder with the one of the 1.3.0 release (tag `v1.3.0`).
+4. In `server.cfg`, put your connector back before `orvexorm`, with its string written with `set` (never `setr` or `sets`):
+
+```cfg title="server.cfg"
+set mysql_connection_string "mysql://user:password@127.0.0.1/fivem"
+ensure oxmysql
+ensure orvexorm
+```
+
+5. Bring your resources' code back to its 1.x version (see "What breaks when going back").
+6. Restart, then test the screens that write to the database. Meanwhile, read the [1.3.0 documentation](/docs/1.3.0/introduction).
+
+### PostgreSQL
+
+1.3.0 only talks to MySQL and MariaDB. A database moved to PostgreSQL has no direct way back: stay on 2.0, or copy the data back to MySQL before going back (export, import, then the steps above).
+
 ## Checklist
 
 1. FXServer 12913 or later, Node 22.
@@ -163,3 +212,4 @@ Nothing forces you to: MySQL and MariaDB stay fully supported. To switch databas
 6. Search your code for: `@` in raw SQL, statements separated by `;`, `== 0` tests on `update`, BLOB reads, `pcall`s that compare an error text.
 7. Secret fields declared `exact_string`.
 8. Full test on a copy of the database.
+9. Database backup taken right before the upgrade, and the way back to 1.3.0 prepared (section 12).

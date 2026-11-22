@@ -48,7 +48,7 @@ Ce que le pilote renvoie, avant le décodage des modèles :
 | `BLOB`, `BINARY` | `bytea` | chaîne Lua binaire |
 | `NULL` | `NULL` | clé absente (`nil`) |
 
-- **Dates** : une date sans fuseau est lue dans le fuseau de l'option `timezone` (`local` par défaut, comme oxmysql). Un modèle convertit ces millisecondes en chaîne `"AAAA-MM-JJ HH:MM:SS"` ; `OrvexORM.raw` les laisse en nombre. Sur PostgreSQL, `infinity` et les dates au-delà de l'an 275760 reviennent en chaîne.
+- **Dates** : une date sans fuseau est lue dans le fuseau de l'option `timezone` (`local` par défaut, comme en 1.x). Un modèle convertit ces millisecondes en chaîne `"AAAA-MM-JJ HH:MM:SS"` ; `OrvexORM.raw` les laisse en nombre. Sur PostgreSQL, `infinity` et les dates au-delà de l'an 275760 reviennent en chaîne.
 - **Grands entiers** : un entier Lua hors de ±2^53 (identifiant Discord, Steam64) part en chaîne, pour ne pas être arrondi. Garde ces identifiants en chaîne dans ton code. Comparée à une colonne `BIGINT` (`WHERE id = ?`, en lecture, mise à jour ou suppression), cette chaîne désigne bien la seule ligne voulue : un test de conformance le vérifie sur MySQL 8.0 et 8.4 et MariaDB 10.4 et 11.4, avec et sans index.
 - **Binaire** : les octets bruts ne traversent pas le pont FiveM intacts. Pour écrire du binaire, enveloppe la valeur : `OrvexORM.binary(octets)`. À la lecture, tu reçois une chaîne Lua binaire.
 
@@ -104,4 +104,4 @@ Ce que tu dois adapter :
 2. **Les jetons et secrets** : déclare-les `exact_string`, sinon ils se comparent sans casse.
 3. **Les clés primaires texte et les `enum`** : sensibles à la casse sur PostgreSQL.
 4. **Les données** : l'ORM ne copie pas une base vers l'autre. Utilise un outil dédié (pgloader, par exemple), puis vérifie les types (`TINYINT(1)` devient `boolean`, `DATETIME` devient `timestamp`).
-5. **Les autres ressources** : un framework qui garde oxmysql reste sur MySQL ; seules les ressources qui passent par OrvexORM changent de base.
+5. **Les autres ressources** : un framework qui garde son propre connecteur MySQL reste sur MySQL ; seules les ressources qui passent par OrvexORM changent de base.

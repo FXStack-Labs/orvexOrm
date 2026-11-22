@@ -153,6 +153,55 @@ Rien ne t'y oblige : MySQL et MariaDB restent pleinement supportés. Si tu veux 
 - une clé primaire texte est sensible à la casse ;
 - les accents comptent sur PostgreSQL.
 
+## 12. Revenir à la 1.3.0
+
+Si une régression apparaît en production après la montée, tu peux revenir à la 1.3.0 sur MySQL ou MariaDB. Prépare ce retour avant de monter : le faire pendant l'incident est bien plus risqué.
+
+### Avant de monter en 2.0
+
+- Sauvegarde la base (`mysqldump --single-transaction` ou l'outil de ton hébergeur) juste avant la montée, et garde le dossier `orvexorm` 1.3.0 et ton `server.cfg` 1.x à côté.
+- Garde aussi ton connecteur 1.x (oxmysql ou mysql-async) dans `resources/`, même arrêté.
+- Note les migrations que tu ajoutes après la montée : ce sont elles qui compliquent le retour.
+
+### Ce qui casse en revenant
+
+Le code de tes ressources écrit pour la 2.0 ne tourne pas tel quel sur la 1.3.0 :
+
+- **API absentes de la 1.3.0** : `OrvexORM.ready()`, `OrvexORM.interactive()` et `tx:model`, `Builder:lockForUpdate()`, `OrvexORM.binary()`, `OrvexORM.dialect()`, `OrvexORM.serverInfo()`, `OrvexORM.getAdapter()`, `OrvexDriver.errorCode()`, le type de champ `exact_string`, `t:binary()`, `schema:raw({ mysql = …, postgres = … })` et `transaction = false` sur une migration. Le code qui s'en sert échoue en 1.3.0.
+- **Erreurs** : la 2.0 lève une erreur avec un `code` stable là où la 1.x renvoyait souvent `nil`. Un `pcall` qui lit `err.code` ne trouve plus de code.
+- **Valeurs lues** : les BLOB, `DECIMAL` et grands `BIGINT` reviennent sous la forme du connecteur 1.x (tableau d'octets, nombres), plus en chaîne.
+- **`update` et `delete`** comptent de nouveau les lignes modifiées (selon le connecteur) et non les lignes trouvées.
+- **Configuration** : la 1.3.0 ne lit pas `orvex_connection_string` ni les autres convars `orvex_*`. Elle passe par le connecteur 1.x et sa `mysql_connection_string`.
+
+### Les données et `orvex_migrations`
+
+Les données écrites par la 2.0 se relisent en 1.3.0 : ce sont les mêmes tables et les mêmes colonnes. La table `orvex_migrations` a exactement la même structure dans les deux versions (`id`, `name`, `resource`, `batch`, `executed_at`, `name` unique) : la 1.3.0 reprend l'historique sans conversion.
+
+Deux cas à vérifier avant de redescendre :
+
+- Une ligne avec un `batch` négatif ou nul vient d'un retour arrière 2.0 interrompu. La 1.3.0 la compterait comme appliquée sans pouvoir l'annuler. Cherche-les avec `SELECT name, resource, batch FROM orvex_migrations WHERE batch <= 0;` et règle-les sous la 2.0 (relance `OrvexORM.rollback()` ou `OrvexORM.migrate()`) avant de changer de version.
+- Une migration écrite avec une API 2.0 (`t:binary`, `schema:raw` par dialecte, `transaction = false`) reste marquée appliquée : la 1.3.0 ne la rejoue pas, mais son `down` échouerait. Annule-la sous la 2.0 (`OrvexORM.rollback()`) si tu dois pouvoir la défaire en 1.3.0, ou retire-la de la liste de migrations de ta ressource et garde ses tables.
+
+### Étapes
+
+1. Vérifie `orvex_migrations` comme ci-dessus, encore en 2.0.
+2. Arrête le serveur.
+3. Remplace le dossier `resources/orvexorm` par celui de la release 1.3.0 (tag `v1.3.0`).
+4. Dans `server.cfg`, remets ton connecteur avant `orvexorm`, avec sa chaîne écrite par `set` (jamais `setr` ni `sets`) :
+
+```cfg title="server.cfg"
+set mysql_connection_string "mysql://user:motdepasse@127.0.0.1/fivem"
+ensure oxmysql
+ensure orvexorm
+```
+
+5. Ramène le code de tes ressources à sa version 1.x (voir « Ce qui casse en revenant »).
+6. Redémarre, puis teste les écrans qui écrivent en base. Lis la [documentation 1.3.0](/docs/1.3.0/introduction) pendant ce temps.
+
+### PostgreSQL
+
+La 1.3.0 ne parle qu'à MySQL et MariaDB. Une base passée sur PostgreSQL n'a pas de retour direct : reste en 2.0, ou recopie les données vers MySQL avant de redescendre (export, import, puis les étapes ci-dessus).
+
 ## Liste de contrôle
 
 1. FXServer 12913 ou plus, Node 22.
@@ -163,3 +212,4 @@ Rien ne t'y oblige : MySQL et MariaDB restent pleinement supportés. Si tu veux 
 6. Recherche dans ton code : `@` dans du SQL brut, requêtes séparées par `;`, tests `== 0` sur `update`, lecture de BLOB, `pcall` qui comparent un texte d'erreur.
 7. Champs secrets déclarés `exact_string`.
 8. Test complet sur une copie de la base.
+9. Sauvegarde de la base prise juste avant la montée, et retour à la 1.3.0 préparé (section 12).

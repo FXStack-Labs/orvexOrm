@@ -167,7 +167,7 @@ export default function HomeCapabilities(): ReactNode {
       <div className="container">
         <header className={styles.header}>
           <Heading as="h2" id={`${baseId}-title`} className={styles.title}>
-            <Translate id="homepage.capabilities.title">Entre ton code Lua et MySQL</Translate>
+            <Translate id="homepage.capabilities.title">Entre ton code Lua et ta base</Translate>
           </Heading>
           <p className={styles.subtitle}>
             <Translate id="homepage.capabilities.subtitle">
