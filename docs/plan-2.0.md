@@ -536,6 +536,13 @@ Points relevés par la revue J9 : `docs/docs/api/orm.md:232` et sa copie EN cite
 
 - `2.0.0-rc.N` (`release.yml` gère déjà les préversions ; `build.ts` accepte la forme `-rc.N`). Soak de 24 h (50 requêtes/s, mélange lecture/écriture/sessions). Checklist manuelle (§6.5) sur MariaDB/XAMPP, MySQL 8 distant TLS, PostgreSQL, Linux et Windows. Testeurs : au moins un serveur par base.
 - Release selon CLAUDE.md : `version '2.0.0'`, rebuild de `dist/`, `## [2.0.0]`, commit `chore(release): 2.0.0` sur `main`, tag `v2.0.0`. Aucun push sans demande explicite.
+- RC préparée (2026-11-22), sans tag ni push :
+  - `fxmanifest.lua:6` : `version '2.0.0-rc.1'` ; `dist/orvex-driver.js` reconstruit (en-tête et garde Node en `2.0.0-rc.1`, deux builds identiques).
+  - CHANGELOG : `## [Non publié]` devient `## [2.0.0-rc.1] - 2026-11-22` (date à ajuster au jour du tag), précédé d'une section `## [Non publié]` vide, comme le prévoit CONTRIBUTING.md. Le préfixe « Travaux 2.0 en cours » des entrées est retiré ; la phrase « la version du manifeste passe à `2.0.0-dev` » aussi.
+  - Docs : le libellé de version reste `1.3.0`, la dernière section `## [X.Y.Z]` stable du CHANGELOG (`orvex-version.ts` ignore les préversions) ; il passera à `2.0.0` avec la release.
+  - `tests/test_release.lua` : ligne 6 du manifeste, règle de tag de `release.yml`, section datée du CHANGELOG juste après `[Non publié]` (sauf version `-dev`), libellé des docs, bundle reconstruit pour la version du manifeste, chemins du manifeste tous dans le paquet et aucun sous `driver/`.
+  - `release.yml` rejoué à blanc sur une copie de l'arbre : contrôles du tag `v2.0.0-rc.1` (version, section du CHANGELOG), paquet `orvexorm-2.0.0-rc.1.zip` avec `dist/orvex-driver.js` et sans `driver/` ; ce paquet, installé tel quel dans FXServer 38435, passe `orvexj7`, `orvexj8` et `orvexj12` sur MySQL 8.4, MariaDB 11.4 et PostgreSQL 17.
+- Reste au mainteneur : poser le tag `v2.0.0-rc.1` et le pousser (`release.yml` publie alors une préversion GitHub), fixer la durée de la bêta, le soak de 24 h, la checklist §6.5 sous Windows et XAMPP, le banc avec latence simulée (J4, J9) et les points « à trancher » de J13. Pendant la bêta, la page Installation (« Télécharge la dernière release ») renvoie vers la 1.3.0 : GitHub ne marque pas une préversion comme dernière release.
 
 ---
 
