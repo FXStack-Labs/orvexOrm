@@ -108,20 +108,56 @@ for position = 1, #valid do
 end
 T.eq(mutationMismatch, nil, "every one-character mutation is accepted or refused exactly like the reference")
 
+-- Same mutations on a text longer than two decode blocks (1024 characters each), around the
+-- block edges, plus truncations there: where the block loop and the reference could part ways.
+local LONG_BYTES = (ALL_BYTES):rep(7):sub(1, 1537)
+local longValid = Reference.encode(LONG_BYTES)
+local EDGE_WINDOWS = { { 1018, 1032 }, { 2042, #longValid } }
+local edgeMismatch
+for _, window in ipairs(EDGE_WINDOWS) do
+    for position = window[1], window[2] do
+        for _, char in ipairs(candidates) do
+            local text = longValid:sub(1, position - 1) .. char .. longValid:sub(position + 1)
+            if not decodesLikeReference(text) then edgeMismatch = position break end
+        end
+        if not edgeMismatch and not decodesLikeReference(longValid:sub(1, position)) then
+            edgeMismatch = -position
+        end
+        if edgeMismatch then break end
+    end
+    if edgeMismatch then break end
+end
+T.eq(#longValid, 2052, "the edge payload spans more than two decode blocks")
+T.eq(edgeMismatch, nil, "mutations and truncations at the 1024/2048 block edges behave like the reference")
+
 local tagged = Result.binary(ALL_BYTES)
 T.eq(tagged.__orvex_b64, Reference.encode(ALL_BYTES), "ORM.binary carries the same base64 text")
 T.eq(next(tagged, (next(tagged))), nil, "the marker holds the base64 key only")
 T.check(Result.isBinary(tagged), "the marker is registered as binary")
 
--- Guard against a return to a per-character codec: a 1 MiB round trip used to take ~330 ms of
--- CPU time (Lua 5.4); the block codec needs ~65 ms. The bound leaves room for slow runners.
+-- Guard against a return to a per-character codec. The bound is relative to the frozen reference
+-- timed in the same run (about 5x slower on every machine measured), so a slow or busy runner
+-- does not fail the suite while a regression to one sub per character still does.
 local MIB = ("\0\1\2\253\254\255"):rep(1024 * 1024 // 6 + 1):sub(1, 1024 * 1024)
-local started = os.clock()
 local MIB_TEXT = Result.base64Encode(MIB)
-local roundTrip = Result.base64Decode(MIB_TEXT)
-local elapsedMs = (os.clock() - started) * 1000
-T.eq(roundTrip, MIB, "1 MiB survives a round trip")
-T.check(elapsedMs < 200, ("1 MiB encode + decode under 200 ms of CPU time (took %.0f ms)"):format(elapsedMs))
+T.eq(Result.base64Decode(MIB_TEXT), MIB, "1 MiB survives a round trip")
+
+local PERF_BYTES = MIB:sub(1, 256 * 1024)
+local MAX_SHARE_OF_REFERENCE = 0.4
+
+--- CPU time of one encode + decode of PERF_BYTES with the given functions, in seconds.
+local function roundTripSeconds(encode, decode)
+    local started = os.clock()
+    decode(encode(PERF_BYTES))
+    return os.clock() - started
+end
+
+local fastSeconds = math.min(roundTripSeconds(Result.base64Encode, Result.base64Decode),
+    roundTripSeconds(Result.base64Encode, Result.base64Decode))
+local referenceSeconds = roundTripSeconds(Reference.encode, Reference.decode)
+T.check(fastSeconds < referenceSeconds * MAX_SHARE_OF_REFERENCE,
+    ("256 KiB encode + decode under 40%% of the reference CPU time (%.1f ms vs %.1f ms)")
+        :format(fastSeconds * 1000, referenceSeconds * 1000))
 
 T.section("binary marker")
 

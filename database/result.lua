@@ -1,8 +1,9 @@
 -- database/result.lua
 -- Normalized query result (plan §2.4 QueryResult) and the binary marker of the bridge.
 -- Raw bytes do not survive the Lua <-> JS bridge (spike S1): binary values travel as
--- { __orvex_b64 = "<base64>" }, encoded and decoded here in pure Lua (block codec, A-08). Only a marker built
--- here is written by the core (utils/bound_values.lua); decoding reads the wire shape.
+-- { __orvex_b64 = "<base64>" }, encoded and decoded here in pure Lua (block codec, A-08). Only
+-- a marker built here is written by the core (utils/bound_values.lua); decoding reads the wire
+-- shape.
 
 ---@class OrvexResult
 ---@field rows table[] NULL columns are absent keys

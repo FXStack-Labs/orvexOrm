@@ -195,7 +195,7 @@ OrvexORM.rawExec("UPDATE avatars SET image = ? WHERE owner = ?", { OrvexORM.bina
 
 Seule une valeur créée par `ORM.binary` dans ta ressource est lue comme binaire : une table de même forme venue d'un client est refusée.
 
-Le codage et le décodage se font en Lua, sur le thread principal : compte environ 40 ms par Mio à l'écriture et 55 ms par Mio à la lecture. Un avatar de quelques centaines de Kio passe sans saccade notable ; au-delà de quelques Mio, garde le fichier hors de la base et n'y stocke que son chemin.
+Le codage et le décodage se font en Lua, sur le thread principal : compte environ 40 ms par Mio à l'écriture et 55 ms par Mio à la lecture. Un avatar de 300 Kio coûte ainsi environ 12 ms à l'écriture et 16 ms à chaque lecture ; au-delà de quelques Mio, garde le fichier hors de la base et n'y stocke que son chemin.
 
 ---
 
