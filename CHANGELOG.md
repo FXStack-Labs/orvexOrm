@@ -15,20 +15,25 @@ version mineure avec des changements cassants, fait exception.
   les 80 premiers caractères du SQL, espaces regroupés, la durée et le seuil, jamais les
   paramètres. Une requête en échec est journalisée aussi (`failed`), une transaction avec sa
   première requête et leur nombre. Le contrôle se fait dans l'adaptateur, donc il couvre les
-  modèles, le SQL brut, les transactions et les sessions interactives.
+  modèles, le SQL brut, les transactions et les sessions interactives. La convar est relue au
+  plus une fois par seconde. Les mots de passe écrits en clair dans du SQL brut
+  (`IDENTIFIED BY '…'`, `PASSWORD('…')`, `PASSWORD '…'`) sont masqués dans l'extrait, comme dans
+  le message d'un `QUERY_TIMEOUT` ; les autres littéraux du SQL brut y apparaissent.
 - **`stats()` du pilote complet.** En plus du pool, des sessions, des compteurs et des erreurs
-  par code, `exports.orvexorm:stats()` donne `latency` (nombre d'appels, durée totale et
-  maximale, attente du pool comprise) et, sur MySQL et MariaDB, `statements` (succès et échecs
-  du cache des requêtes préparées, tous pools confondus ; `nil` sur PostgreSQL, qui n'en garde
-  pas).
+  par code, `exports.orvexorm:stats()` donne `latency` par type d'appel (`queries`, `batches`,
+  `pings`, `sessions` : nombre d'appels, durée totale et maximale depuis le démarrage, attente du
+  pool comprise ; `commit` et `rollback` ne sont pas mesurés) et, sur MySQL et MariaDB,
+  `statements` (succès et échecs du cache des requêtes préparées, tous pools confondus ; `nil`
+  sur PostgreSQL, qui n'en garde pas).
 - **CI du pilote complète.** Couverture des tests unitaires (80 % des lignes de chaque fichier de
   `driver/src`, rapport `lcov` en artefact), fuzz des parseurs (trames, paquets et lignes MySQL,
   messages et lignes PostgreSQL, chaînes de connexion : 50 000 entrées par parseur à chaque
   passage, 1 million chaque nuit dans `driver-nightly.yml`), test du bundle sous Node 22 sur
-  Linux et Windows sans base, rejeu du SQL des suites Lua sur les six serveurs, redémarrage
-  d'une base MariaDB puis PostgreSQL sous charge, recherche du mot de passe et des paramètres
-  dans tous les journaux. Les images Docker des bases de test sont épinglées par empreinte.
-
+  Linux et Windows sans base, rejeu du SQL des suites Lua sur chaque serveur de son dialecte
+  (MySQL 8.0 et 8.4, MariaDB 10.4 et 11.4, PostgreSQL 14 et 17), redémarrage d'une base MariaDB
+  puis PostgreSQL sous charge, recherche du mot de passe et des paramètres dans tous les
+  journaux de MySQL, MariaDB et PostgreSQL. Les images Docker des bases de test sont épinglées
+  par empreinte.
 - **Studio sur MySQL, MariaDB et PostgreSQL.** `orvexstudio` démarre sur les trois bases (il
   refusait PostgreSQL depuis la bascule). Tables et colonnes sont lues par l'introspection du
   dialecte (nom de table lié), les identifiants passent par la liste blanche `^[%w_]+$` puis par
@@ -492,7 +497,6 @@ version mineure avec des changements cassants, fait exception.
   méthode d'instance parcourt les colonnes de la ligne et non plus toutes les méthodes, et seules
   les valeurs de type table sont examinées comme binaires : `findAll` de 1 000 lignes revient au
   temps de la 1.3.0 dans `tests/benchmark.lua`.
-
 - **Studio : écritures refusées dans FXServer.** FXServer passe `req.setDataHandler` sous forme de
   référence de fonction (une table appelable), que le Studio prenait pour une absence de corps :
   tout ajout, modification ou suppression recevait `422 Missing JSON body`. Les doubles de test

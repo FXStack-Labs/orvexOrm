@@ -268,9 +268,12 @@ describe("Driver.info, stats, ping", () => {
     await subject.query("res", "SELECT 2", [], 0, undefined);
     await subject.ping();
     const { latency } = subject.stats();
-    expect(latency.count).toBe(3);
-    expect(latency.totalMs).toBeGreaterThanOrEqual(latency.maxMs);
-    expect(latency.maxMs).toBeGreaterThanOrEqual(0);
+    expect(latency.queries.count).toBe(2);
+    expect(latency.queries.totalMs).toBeGreaterThanOrEqual(latency.queries.maxMs);
+    expect(latency.queries.maxMs).toBeGreaterThanOrEqual(0);
+    expect(latency.pings.count).toBe(1);
+    expect(latency.batches.count).toBe(0);
+    expect(latency.sessions.count).toBe(0);
   });
 
   test("stats report the prepared statement cache on MySQL, nothing on PostgreSQL", () => {

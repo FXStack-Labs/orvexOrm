@@ -3,7 +3,7 @@
 -- server.cfg. Captures the ORM log lines of this resource (OrvexLogger sink) and checks:
 -- a 0.5 s statement is logged as slow with an excerpt and no param, a fast one is not;
 -- a failed transaction logs its error code but neither the server text (dbMessage) nor the
--- duplicated value; stats() reports the latency of the calls, and on MySQL / MariaDB the hit
+-- duplicated value; stats() reports the latency of the queries, and on MySQL / MariaDB the hit
 -- rate of the prepared statement cache. Printing is the purpose of this test resource.
 
 local SELF = GetCurrentResourceName()
@@ -79,12 +79,13 @@ local function statsChecks()
     check("stats() : latence et cache des requêtes préparées", function()
         for i = 1, 5 do ORM.raw("SELECT ? AS n", { i }) end
         local stats = OrvexDriver.new():stats()
-        local latency, statements = stats.latency, stats.statements
-        local timed = type(latency) == "table" and latency.count > 0 and latency.maxMs <= latency.totalMs
+        local latency = type(stats.latency) == "table" and stats.latency.queries or nil
+        local statements = stats.statements
+        local timed = type(latency) == "table" and latency.count >= 5 and latency.maxMs <= latency.totalMs
         local cache
         if ORM.dialect() == "postgres" then cache = statements == nil
         else cache = type(statements) == "table" and statements.hits >= 4 end
-        return timed and cache, ("latency count=%s total=%s max=%s, statements %s"):format(
+        return timed and cache, ("latency.queries count=%s total=%s max=%s, statements %s"):format(
             latency and latency.count, latency and latency.totalMs, latency and latency.maxMs,
             statements and ("hits=%d misses=%d"):format(statements.hits, statements.misses) or "nil")
     end)

@@ -86,10 +86,18 @@ end
 
 -- ─── Slow query log ───────────────────────────────────────────────
 
+--- orvex_slow_query_ms as last read, and the os.time() second of that read: the convar
+--- is read at most once per second, so a statement does not pay a native call (a change
+--- applies within a second). os.time() is plain Lua, not a native.
+local slowQueryCache = { thresholdMs = 0, readAt = nil }
+
 ---@return integer
 local function slowQueryThreshold()
-    if type(GetConvarInt) ~= "function" then return 0 end
-    return GetConvarInt(SLOW_QUERY_CONVAR, 0)
+    local second = os.time()
+    if slowQueryCache.readAt == second then return slowQueryCache.thresholdMs end
+    local thresholdMs = type(GetConvarInt) == "function" and GetConvarInt(SLOW_QUERY_CONVAR, 0) or 0
+    slowQueryCache = { thresholdMs = thresholdMs, readAt = second }
+    return thresholdMs
 end
 
 --- Milliseconds of wall time on FXServer (GetGameTimer); CPU time elsewhere.
@@ -158,6 +166,10 @@ end
 ---@return boolean partiallyCommitted false on success or when nothing was committed
 ---@return string? cause the failing query index and driver error (OrvexDriver, non-atomic fallback)
 function Adapter:transaction(queries)
+    -- Refused here, before timed(): the error points at the caller whatever the convar.
+    if not self.driver.transaction and not self.allowNonAtomicTransactions then
+        error(NON_ATOMIC_REFUSED, 2)
+    end
     for _, q in ipairs(queries) do Logger.query(q.query, q.values) end
     local first = queries[1]
     return timed(first and first.query or "", #queries, self._transaction, self, queries)
@@ -171,9 +183,6 @@ function Adapter:_transaction(queries)
     if self.driver.transaction then
         local success, partiallyCommitted, cause = self.driver:transaction(queries)
         return success, partiallyCommitted == true, cause
-    end
-    if not self.allowNonAtomicTransactions then
-        error(NON_ATOMIC_REFUSED, 2)
     end
     for index, q in ipairs(queries) do
         local ok, err = pcall(self.driver.scalar, self.driver, q.query, q.values)

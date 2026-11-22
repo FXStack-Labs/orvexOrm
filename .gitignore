@@ -54,3 +54,6 @@ tests/.sql_corpus.jsonl
 
 # Driver coverage reports (bun run test:coverage)
 driver/coverage/
+
+# Driver smoke test output (driver/tests/smoke/bundle-smoke.sh)
+driver/.smoke/

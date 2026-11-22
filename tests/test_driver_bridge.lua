@@ -136,6 +136,11 @@ local timeout = caught(function() driver:run(longSql) end)
 T.check(Driver.isQueryTimeout(timeout), "QUERY_TIMEOUT is recognized by isQueryTimeout")
 T.eq(timeout.message, "query timed out after 500 ms: " .. longSql:sub(1, 80) .. "...",
     "the Lua side adds the 80-character excerpt core/migration.lua expects")
+reset()
+Mock.results[1] = DriverMock.failure("QUERY_TIMEOUT", "query timed out after 500 ms", { retryable = true })
+local ddlTimeout = caught(function() driver:run("ALTER USER app IDENTIFIED BY 'TopSecret1'") end)
+T.check(not tostring(ddlTimeout.message):find("TopSecret1", 1, true),
+    "the excerpt of a timeout masks a credential literal: " .. tostring(ddlTimeout.message))
 
 T.section("DRIVER_NOT_LOADED")
 

@@ -7,18 +7,23 @@ set -eu
 NODE_IMAGE=node:22.23.1-alpine@sha256:16e22a550f3863206a3f701448c45f7912c6896a62de43add43bb9c86130c3e2
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 DRIVER=$(CDPATH= cd -- "$DIR/../.." && pwd)
-BUNDLE="$DRIVER/../dist/orvex-driver.js"
-OUT=$(mktemp -d)
-trap 'rm -rf "$OUT"' EXIT
+# Paths relative to $DRIVER, under the workspace and not from mktemp: Git Bash on Windows
+# hands them to the native bun.exe and node.exe unchanged, with no MSYS path conversion.
+OUT=.smoke
+BUNDLE=../dist/orvex-driver.js
 
 cd "$DRIVER"
+rm -rf "$OUT"
+trap 'rm -rf "$OUT"' EXIT
 bun build tests/smoke/bundle-smoke.ts --target node --format cjs --outfile "$OUT/bundle-smoke.cjs" >/dev/null
 if [ "${ORVEX_SMOKE_RUNTIME:-docker}" = "node" ]; then
-  major=$(node -p 'process.versions.node.split(".")[0]')
-  [ "$major" = "22" ] || { echo "Node 22 expected, found $(node --version)"; exit 1; }
+  version=$(node --version)
+  major=${version#v}
+  major=${major%%.*}
+  [ "$major" = "22" ] || { echo "Node 22 expected, found $version"; exit 1; }
   node "$OUT/bundle-smoke.cjs" "$BUNDLE"
 else
   docker run --rm --user "$(id -u):$(id -g)" \
-    -v "$OUT:/smoke:ro" -v "$(dirname "$BUNDLE"):/dist:ro" \
+    -v "$DRIVER/$OUT:/smoke:ro" -v "$DRIVER/../dist:/dist:ro" \
     "$NODE_IMAGE" node /smoke/bundle-smoke.cjs /dist/orvex-driver.js
 fi

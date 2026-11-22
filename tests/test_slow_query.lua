@@ -20,11 +20,24 @@ Logger.setSink(function(line) lines[#lines + 1] = line end)
 
 local clock = 0
 local convars = {}
+local convarReads = 0
 _G.GetGameTimer = function() return clock end
 _G.GetConvarInt = function(name, default)
+    convarReads = convarReads + 1
     local value = convars[name]
     if value == nil then return default end
     return value
+end
+
+-- The adapter reads orvex_slow_query_ms at most once per second of os.time().
+local seconds = 0
+---@diagnostic disable-next-line: duplicate-set-field
+os.time = function() return seconds end -- luacheck: ignore 122
+
+--- Sets the convar and lets a second pass, so the adapter reads it again.
+local function setThreshold(value)
+    convars.orvex_slow_query_ms = value
+    seconds = seconds + 1
 end
 
 --- Driver whose every call takes `elapsed` ms of game time; fails when `failing` is set.
@@ -57,17 +70,17 @@ local LONG_SQL = "SELECT `id`, `name`, `money`, `identifier`, `created_at` FROM 
 T.section("slow query: disabled by default")
 
 lines = {}
-convars.orvex_slow_query_ms = nil
+setThreshold(nil)
 Adapter.new(timedDriver(5000)):run(LONG_SQL, { PARAM_SENTINEL, 10 })
 T.eq(#slowLines(), 0, "no slow query line without orvex_slow_query_ms")
 
-convars.orvex_slow_query_ms = 0
+setThreshold(0)
 Adapter.new(timedDriver(5000)):run(LONG_SQL, { PARAM_SENTINEL, 10 })
 T.eq(#slowLines(), 0, "orvex_slow_query_ms 0 keeps the log off")
 
 T.section("slow query: threshold")
 
-convars.orvex_slow_query_ms = 200
+setThreshold(200)
 lines = {}
 Adapter.new(timedDriver(199)):run(LONG_SQL, { PARAM_SENTINEL, 10 })
 T.eq(#slowLines(), 0, "a query under the threshold is not logged")
@@ -116,6 +129,49 @@ slow = slowLines()
 T.eq(#slow, 1, "a failing slow query is logged too")
 T.check(contains(slow[1] or "", '"failed":true'), "the line says the query failed")
 T.check(not contains(slow[1] or "", DB_MESSAGE_SENTINEL), "the line never holds the server text")
+
+T.section("slow query: credential literals of raw SQL")
+
+lines = {}
+Adapter.new(timedDriver(300)):run("ALTER USER app IDENTIFIED BY 'TopSecret1'", {})
+Adapter.new(timedDriver(300)):run("CREATE ROLE app LOGIN PASSWORD 'TopSecret2'", {})
+slow = slowLines()
+T.eq(#slow, 2, "both statements are logged")
+for _, slowLine in ipairs(slow) do
+    T.check(not contains(slowLine, "TopSecret"), "the literal is masked: " .. slowLine:sub(1, 120))
+end
+
+T.section("slow query: the convar is read at most once per second")
+
+convarReads = 0
+local cached = Adapter.new(timedDriver(1))
+for _ = 1, 50 do cached:run("SELECT 1", {}) end
+T.eq(convarReads, 0, "statements within the same second do not read the convar again")
+lines = {}
+convars.orvex_slow_query_ms = 1
+cached:run("SELECT 1", {})
+T.eq(#slowLines(), 0, "a change waits for the next second")
+seconds = seconds + 1
+cached:run("SELECT 1", {})
+T.eq(convarReads, 1, "the next second reads it once")
+T.eq(#slowLines(), 1, "and the new threshold applies")
+setThreshold(200)
+
+T.section("slow query: a refused transaction raises the same error")
+
+local function refusal()
+    local _, err = pcall(function()
+        Adapter.new({ execute = function() end, scalar = function() end }):transaction({ { query = "SELECT 1" } })
+    end)
+    return err
+end
+setThreshold(0)
+local withoutLog = refusal()
+setThreshold(200)
+local withLog = refusal()
+T.check(type(withoutLog) == "string" and withoutLog:find("allowNonAtomicTransactions", 1, true) ~= nil,
+    "the refusal names the opt-in")
+T.eq(withLog, withoutLog, "the message does not depend on orvex_slow_query_ms")
 
 T.section("logs never carry dbMessage")
 

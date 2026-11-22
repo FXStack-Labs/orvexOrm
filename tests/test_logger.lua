@@ -130,4 +130,46 @@ T.check(contains(sanitized("user=root;pwd=x;host=h"), ";host=h"), "the key after
 T.check(contains(sanitized("user=root;PASSWORD=x;host=h"), ";host=h"), "the key after an upper-case password is kept")
 T.check(contains(sanitized("mysql://root:x@h/db?ssl=true&pwd=y&a=b"), "&a=b"), "the query after pwd= is kept")
 
+T.section("logger: credential literals of raw SQL and DDL (2.0 J12 review)")
+
+local DDL_SECRET = "TopSecret1"
+local credentialDdl = {
+    "ALTER USER app IDENTIFIED BY '" .. DDL_SECRET .. "'",
+    "CREATE USER 'app'@'%' IDENTIFIED BY \"" .. DDL_SECRET .. "\"",
+    "create user app identified with caching_sha2_password by '" .. DDL_SECRET .. "'",
+    "ALTER USER app IDENTIFIED WITH mysql_native_password BY '" .. DDL_SECRET .. "' REQUIRE SSL",
+    "CREATE ROLE app LOGIN PASSWORD '" .. DDL_SECRET .. "'",
+    "ALTER ROLE app WITH password  '" .. DDL_SECRET .. "' VALID UNTIL 'infinity'",
+    "SET PASSWORD FOR app = PASSWORD('" .. DDL_SECRET .. "')",
+    "SELECT PASSWORD ( '" .. DDL_SECRET .. "' )",
+}
+for _, text in ipairs(credentialDdl) do
+    local clean = sanitized(text)
+    T.check(not contains(clean, DDL_SECRET), "masks the literal of " .. clean)
+    T.check(contains(clean, "[REDACTED]"), "leaves a redaction marker in " .. clean)
+end
+T.check(contains(sanitized("ALTER USER app IDENTIFIED BY 'x' REQUIRE SSL"), " REQUIRE SSL"),
+    "the SQL after the masked literal is kept")
+T.check(sanitized("SELECT password FROM users WHERE id = ?") == "SELECT password FROM users WHERE id = ?",
+    "a password column without a literal is kept")
+line = logLine("slow", { sql = "CREATE ROLE app LOGIN PASSWORD '" .. DDL_SECRET .. "'" })
+checkLine(not contains(line, DDL_SECRET), "a logged context never carries the literal", line)
+
+T.section("logger: excerpt")
+
+local excerpt = Logger.excerpt("ALTER USER app IDENTIFIED BY '" .. DDL_SECRET .. "'")
+T.check(not contains(excerpt, DDL_SECRET), "the excerpt masks a credential literal: " .. excerpt)
+excerpt = Logger.excerpt(string.rep("x", 60) .. " IDENTIFIED BY '" .. DDL_SECRET .. "'")
+T.check(not contains(excerpt, DDL_SECRET:sub(1, 3)), "masked before the cut, so no prefix of it is left: " .. excerpt)
+
+local accented = string.rep("a", 79) .. "\u{e9}" .. "tail"
+excerpt = Logger.excerpt(accented)
+T.check(utf8.len(excerpt) ~= nil, "a multibyte character at the cut is not split")
+T.eq(excerpt, string.rep("a", 79) .. "\u{e9}...", "the excerpt keeps 80 characters, not 80 bytes")
+T.eq(Logger.excerpt(string.rep("\u{e9}", 80)), string.rep("\u{e9}", 80), "80 multibyte characters are not cut")
+T.eq(Logger.excerpt(string.rep("a", 80) .. "\255"), string.rep("a", 80) .. "...", "invalid UTF-8 falls back to bytes")
+lines = {}
+Logger.slowQuery(accented, 300, 200)
+T.check(utf8.len(lines[1] or "") ~= nil, "the slow query line is valid UTF-8")
+
 T.finish()

@@ -1,6 +1,6 @@
 // driver/src/observe.ts
 // Counters behind the stats export: calls, failures by code, calls by resource, and the
-// time the calls took (pool wait included). Never any SQL text, param or server message.
+// time the calls took per kind (pool wait included). Never any SQL text, param or server message.
 
 import { DriverError, type ErrorCode } from "./protocol/envelope";
 
@@ -13,20 +13,29 @@ export type Counters = {
   readonly failures: number;
 };
 
-/** Every tracked call, failed or not, from its start to its answer. */
+/** Calls of one kind, failed or not, each from its start to its answer (pool wait included). */
 export type Latency = {
   readonly count: number;
   readonly totalMs: number;
+  /** Slowest call since the driver started (never reset). */
   readonly maxMs: number;
 };
 
 export type CallKind = "queries" | "batches" | "pings" | "sessions";
 
+/**
+ * Latency per call kind: `queries` (statements, interactive sessions included), `batches`,
+ * `pings`, `sessions` (begin, which waits for a lease). Commit and rollback are not timed.
+ */
+export type LatencyByKind = Readonly<Record<CallKind, Latency>>;
+
+const NO_CALL: Latency = { count: 0, totalMs: 0, maxMs: 0 };
+
 export class Observer {
   private counts = { queries: 0, batches: 0, pings: 0, sessions: 0, failures: 0 };
   private readonly errors = new Map<ErrorCode, number>();
   private readonly resources = new Map<string, number>();
-  private timing: Latency = { count: 0, totalMs: 0, maxMs: 0 };
+  private timing: LatencyByKind = { queries: NO_CALL, batches: NO_CALL, pings: NO_CALL, sessions: NO_CALL };
 
   constructor(private readonly now: () => number = () => performance.now()) {}
 
@@ -43,18 +52,24 @@ export class Observer {
       this.errors.set(code, (this.errors.get(code) ?? 0) + 1);
       throw error;
     } finally {
-      this.recordTiming(this.now() - startedAt);
+      if (kind !== null) this.recordTiming(kind, this.now() - startedAt);
     }
   }
 
-  private recordTiming(elapsedMs: number): void {
-    const { count, totalMs, maxMs } = this.timing;
-    this.timing = { count: count + 1, totalMs: totalMs + elapsedMs, maxMs: Math.max(maxMs, elapsedMs) };
+  private recordTiming(kind: CallKind, elapsedMs: number): void {
+    const { count, totalMs, maxMs } = this.timing[kind];
+    const updated = { count: count + 1, totalMs: totalMs + elapsedMs, maxMs: Math.max(maxMs, elapsedMs) };
+    this.timing = { ...this.timing, [kind]: updated };
   }
 
-  latency(): Latency {
-    const { count, totalMs, maxMs } = this.timing;
-    return { count, totalMs: Math.round(totalMs), maxMs: Math.round(maxMs) };
+  latency(): LatencyByKind {
+    const rounded = (entry: Latency): Latency => ({
+      count: entry.count,
+      totalMs: Math.round(entry.totalMs),
+      maxMs: Math.round(entry.maxMs),
+    });
+    const { queries, batches, pings, sessions } = this.timing;
+    return { queries: rounded(queries), batches: rounded(batches), pings: rounded(pings), sessions: rounded(sessions) };
   }
 
   counters(): Counters {

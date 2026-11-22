@@ -30,6 +30,18 @@ local PASSWORD_KEYS = {
     "%f[%w]" .. caseless("pass") .. "%s*=%s*",
 }
 
+-- Credential literals written into raw SQL or DDL, which are not params: MySQL and
+-- MariaDB IDENTIFIED [WITH <plugin>] BY '...', PASSWORD('...'), PASSWORD '...' (MariaDB
+-- BY PASSWORD, PostgreSQL CREATE/ALTER ROLE|USER). Each pattern ends on the opening quote.
+local QUOTE = "['\"]"
+local CREDENTIAL_LITERALS = {
+    "%f[%w]" .. caseless("identified") .. "%s+" .. caseless("by") .. "%s*" .. QUOTE,
+    "%f[%w]" .. caseless("identified") .. "%s+" .. caseless("with") .. "%s+[`'\"]?[%w_]+[`'\"]?%s+"
+        .. caseless("by") .. "%s*" .. QUOTE,
+    "%f[%w]" .. caseless("password") .. "%s*%(%s*" .. QUOTE,
+    "%f[%w]" .. caseless("password") .. "%s+" .. QUOTE,
+}
+
 --- Index of the last character of the value starting at `start`: through the closing
 --- quote of a quoted value, else up to the next ';', '&' or line break.
 ---@param text string
@@ -45,16 +57,20 @@ local function valueEnd(text, start)
     return stop and stop - 1 or #text
 end
 
+--- Replaces the value after each match of `keyPattern`. A pattern that ends on the
+--- opening quote of a literal (`quoted`) masks the quotes too.
 ---@param text string
 ---@param keyPattern string
+---@param quoted? boolean
 ---@return string
-local function maskValues(text, keyPattern)
+local function maskValues(text, keyPattern, quoted)
     local parts, from = {}, 1
     while true do
         local _, keyEnd = text:find(keyPattern, from)
         if not keyEnd then break end
-        parts[#parts + 1] = text:sub(from, keyEnd) .. REDACTED
-        from = valueEnd(text, keyEnd + 1) + 1
+        local valueStart = quoted and keyEnd or keyEnd + 1
+        parts[#parts + 1] = text:sub(from, valueStart - 1) .. REDACTED
+        from = valueEnd(text, valueStart) + 1
     end
     parts[#parts + 1] = text:sub(from)
     return table.concat(parts)
@@ -70,6 +86,7 @@ local function sanitizeString(value)
     -- spaces is masked whole.
     clean = clean:gsub("(%a[%w+.-]*://[^:%s/@]*:)[^\r\n]*(@)", "%1" .. REDACTED .. "%2")
     for _, keyPattern in ipairs(PASSWORD_KEYS) do clean = maskValues(clean, keyPattern) end
+    for _, literalPattern in ipairs(CREDENTIAL_LITERALS) do clean = maskValues(clean, literalPattern, true) end
     return clean
 end
 
@@ -137,13 +154,20 @@ function Logger.query(sql, params)
     if Logger._enabled then emit("debug", "Database query", { sql = sql, parameterCount = params and #params or 0 }) end
 end
 
---- First 80 characters of `sql`, whitespace runs collapsed, "..." when cut.
+--- First 80 characters of `sql`, whitespace runs collapsed, credential literals masked
+--- before the cut, "..." when cut. Cut on a UTF-8 character boundary (on a byte when
+--- `sql` is not valid UTF-8).
 ---@param sql string
 ---@return string
 function Logger.excerpt(sql)
-    local flat = tostring(sql):gsub("%s+", " "):match("^%s*(.-)%s*$")
-    if #flat <= EXCERPT_LENGTH then return flat end
-    return flat:sub(1, EXCERPT_LENGTH) .. "..."
+    local flat = sanitizeString(tostring(sql):gsub("%s+", " "):match("^%s*(.-)%s*$"))
+    local length = utf8.len(flat)
+    if length == nil then
+        if #flat <= EXCERPT_LENGTH then return flat end
+        return flat:sub(1, EXCERPT_LENGTH) .. "..."
+    end
+    if length <= EXCERPT_LENGTH then return flat end
+    return flat:sub(1, utf8.offset(flat, EXCERPT_LENGTH + 1) - 1) .. "..."
 end
 
 --- Warns about a statement that took `durationMs` (orvex_slow_query_ms): an excerpt of

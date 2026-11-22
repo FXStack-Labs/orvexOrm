@@ -3772,12 +3772,14 @@ function mysqlOpeners(config, resourceDir, counters) {
 }
 
 // src/observe.ts
+var NO_CALL = { count: 0, totalMs: 0, maxMs: 0 };
+
 class Observer {
   now;
   counts = { queries: 0, batches: 0, pings: 0, sessions: 0, failures: 0 };
   errors = new Map;
   resources = new Map;
-  timing = { count: 0, totalMs: 0, maxMs: 0 };
+  timing = { queries: NO_CALL, batches: NO_CALL, pings: NO_CALL, sessions: NO_CALL };
   constructor(now = () => performance.now()) {
     this.now = now;
   }
@@ -3795,16 +3797,23 @@ class Observer {
       this.errors.set(code, (this.errors.get(code) ?? 0) + 1);
       throw error;
     } finally {
-      this.recordTiming(this.now() - startedAt);
+      if (kind !== null)
+        this.recordTiming(kind, this.now() - startedAt);
     }
   }
-  recordTiming(elapsedMs) {
-    const { count, totalMs, maxMs } = this.timing;
-    this.timing = { count: count + 1, totalMs: totalMs + elapsedMs, maxMs: Math.max(maxMs, elapsedMs) };
+  recordTiming(kind, elapsedMs) {
+    const { count, totalMs, maxMs } = this.timing[kind];
+    const updated = { count: count + 1, totalMs: totalMs + elapsedMs, maxMs: Math.max(maxMs, elapsedMs) };
+    this.timing = { ...this.timing, [kind]: updated };
   }
   latency() {
-    const { count, totalMs, maxMs } = this.timing;
-    return { count, totalMs: Math.round(totalMs), maxMs: Math.round(maxMs) };
+    const rounded = (entry) => ({
+      count: entry.count,
+      totalMs: Math.round(entry.totalMs),
+      maxMs: Math.round(entry.maxMs)
+    });
+    const { queries, batches, pings, sessions } = this.timing;
+    return { queries: rounded(queries), batches: rounded(batches), pings: rounded(pings), sessions: rounded(sessions) };
   }
   counters() {
     return { ...this.counts };

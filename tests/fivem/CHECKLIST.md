@@ -262,7 +262,7 @@ ensure orvexorm
 ensure orvex-j12-consumer
 ```
 
-Tapez `orvexj12` : les six lignes doivent finir en `OK`, puis `critère J12 : OK (6/6)`. La ressource capte le journal de l'ORM (`OrvexLogger.setSink`) et vérifie qu'une requête de 0,5 s est journalisée comme lente, avec un extrait du SQL et sans son paramètre, qu'une requête rapide ne l'est pas, qu'une transaction en échec (`UNIQUE_VIOLATION`) journalise son code sans `dbMessage` ni la valeur en double, et que `stats()` donne `latency` et, sur MySQL et MariaDB, `statements` (au moins 4 succès du cache sur 5 requêtes identiques ; `nil` sur PostgreSQL).
+Tapez `orvexj12` : les six lignes doivent finir en `OK`, puis `critère J12 : OK (6/6)`. La ressource capte le journal de l'ORM (`OrvexLogger.setSink`) et vérifie qu'une requête de 0,5 s est journalisée comme lente, avec un extrait du SQL et sans son paramètre, qu'une requête rapide ne l'est pas, qu'une transaction en échec (`UNIQUE_VIOLATION`) journalise son code sans `dbMessage` ni la valeur en double, et que `stats()` donne `latency.queries` (au moins les 5 requêtes) et, sur MySQL et MariaDB, `statements` (au moins 4 succès du cache sur 5 requêtes identiques ; `nil` sur PostgreSQL).
 
 ### 12.2 Critères runtime de J4, rejoués
 

@@ -14,7 +14,7 @@ import { KillSwitch } from "./mysql/kill-switch";
 import { mysqlOpeners } from "./mysql/pool-connector";
 import type { ResultLimits } from "./mysql/result-set";
 import { type StatementCacheStats, StatementCounters } from "./mysql/statements";
-import { type Counters, type Latency, Observer } from "./observe";
+import { type Counters, type LatencyByKind, Observer } from "./observe";
 import { Breaker, DEFAULT_BREAKER_SETTINGS } from "./pool/breaker";
 import { POOL_TIMINGS, Pool } from "./pool/pool";
 import type { Connector, Lease, PoolConnection, PoolStats } from "./pool/types";
@@ -68,7 +68,8 @@ export type DriverStats = {
   counters: Counters;
   errors: Record<string, number>;
   resources: Record<string, number>;
-  latency: Latency;
+  /** Per call kind; commit and rollback are not timed. */
+  latency: LatencyByKind;
   /** Prepared statement cache of the MySQL / MariaDB connections; null on PostgreSQL (unnamed statements). */
   statements: StatementCacheStats | null;
 };
