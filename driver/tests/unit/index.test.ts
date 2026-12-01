@@ -1,6 +1,6 @@
 // driver/tests/unit/index.test.ts
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { EXPORT_NAMES } from "../../src/exports";
 import { type FiveMShim, installFiveMShim } from "../support/fivem-shim";
 
@@ -35,6 +35,20 @@ describe("index", () => {
   test("registers the restricted console command orvexorm (A-19)", () => {
     const command = shim.commands.get("orvexorm");
     expect(command?.restricted).toBe(true);
+  });
+
+  test("orvexorm reset prints to the console and names the invoking resource (G2 review)", () => {
+    const command = shim.commands.get("orvexorm");
+    const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+    shim.setInvokingResource("rogue-resource");
+    try {
+      command?.handler(0, ["reset"], "orvexorm reset");
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]?.[0])).toContain("reset (by resource rogue-resource)");
+    } finally {
+      shim.setInvokingResource(null);
+      warn.mockRestore();
+    }
   });
 
   test("registers an onResourceStop handler", () => {
