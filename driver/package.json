@@ -4,7 +4,7 @@
   "private": true,
   "description": "OrvexORM database driver, bundled into ../dist/orvex-driver.js",
   "license": "MIT",
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.4.5",
   "scripts": {
     "build": "bun run build.ts",
     "typecheck": "tsc --noEmit",
