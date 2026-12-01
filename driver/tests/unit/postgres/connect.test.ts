@@ -120,7 +120,10 @@ describe("authentication", () => {
     expect((await failure(connectPostgres(pgParams(port)))).code).toBe("AUTH_FAILED");
   });
 
-  test("SCRAM with i = 2^31 is AUTH_FAILED at once, without blocking the event loop", async () => {
+  // 2^31 PBKDF2 rounds would take hours, sync or async: finishing well under the
+  // bound proves the count is refused before any hashing. No event-loop tick
+  // counter: a refusal faster than one timer interval left it at 0 on CI.
+  test("SCRAM with i = 2^31 is AUTH_FAILED at once, before any hashing", async () => {
     const port = await serve(async (client) => {
       await client.readUntyped();
       client.sendRaw(pg.auth(10, Buffer.from("SCRAM-SHA-256\0\0")));
@@ -128,16 +131,10 @@ describe("authentication", () => {
       const clientNonce = /r=([^,]+)/.exec(first.toString("utf8"))?.[1] ?? "";
       client.sendRaw(pg.auth(11, Buffer.from(`r=${clientNonce}srv,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=2147483648`)));
     });
-    let ticks = 0;
-    const ticker = setInterval(() => {
-      ticks += 1;
-    }, 1);
     const started = performance.now();
     const error = await failure(connectPostgres(pgParams(port)));
-    clearInterval(ticker);
     expect(error.code).toBe("AUTH_FAILED");
     expect(performance.now() - started).toBeLessThan(500);
-    expect(ticks).toBeGreaterThan(0);
   });
 
   test("AuthenticationOk right after the SCRAM proof, without SASLFinal, is AUTH_FAILED", async () => {
