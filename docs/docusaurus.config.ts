@@ -65,7 +65,7 @@ const config: Config = {
     faster: true,
   },
 
-  url: 'https://slayercode1.github.io',
+  url: 'https://fxstack-labs.github.io',
   baseUrl: BASE_URL,
   // GitHub Pages redirects /page to /page/: canonical, hreflang and sitemap URLs must match.
   trailingSlash: true,
@@ -76,7 +76,7 @@ const config: Config = {
     orvexStableVersion: STABLE_VERSION,
   },
 
-  organizationName: 'slayercode1',
+  organizationName: 'FXStack-Labs',
   projectName: 'orvexOrm',
 
   onBrokenLinks: 'throw',
@@ -130,7 +130,7 @@ const config: Config = {
           sidebarPath: './sidebars.ts',
           routeBasePath: 'docs',
           lastVersion: 'current',
-          editUrl: 'https://github.com/slayercode1/orvexOrm/edit/main/docs/',
+          editUrl: 'https://github.com/FXStack-Labs/orvexOrm/edit/main/docs/',
           editLocalizedFiles: true,
           showLastUpdateTime: true,
           showLastUpdateAuthor: true,
@@ -196,7 +196,7 @@ const config: Config = {
           position: 'right',
         },
         {
-          href: 'https://github.com/slayercode1/orvexOrm',
+          href: 'https://github.com/FXStack-Labs/orvexOrm',
           label: 'GitHub',
           position: 'right',
         },

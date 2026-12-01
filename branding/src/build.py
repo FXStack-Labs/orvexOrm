@@ -420,7 +420,7 @@ BOARD_FIXES = [
     (">Laptop sticker<", ">Autocollant<"),
     (">Terminal<", ">server.cfg et fxmanifest.lua<"),
     ("OrvexORM — Home", "OrvexORM — Documentation"),
-    ("https://orvexorm.com", "slayercode1.github.io/orvexOrm/"),
+    ("https://orvexorm.com", "fxstack-labs.github.io/orvexOrm/"),
 ]
 # Lockup heights in the README and docs-site mockups: wide enough for the 140 px minimum (checked in build_board)
 README_LOCK_H = 40

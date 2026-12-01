@@ -121,7 +121,7 @@ Les modèles relisent toujours les dates en chaîne `"AAAA-MM-JJ HH:MM:SS"` (voi
 
 ## 9. Changements déjà publiés dans les versions de développement
 
-Ces changements de la branche principale arrivent aussi avec la 2.0. Le [CHANGELOG](https://github.com/slayercode1/orvexOrm/blob/main/CHANGELOG.md) en donne le détail :
+Ces changements de la branche principale arrivent aussi avec la 2.0. Le [CHANGELOG](https://github.com/FXStack-Labs/orvexOrm/blob/main/CHANGELOG.md) en donne le détail :
 
 - **Préfixe** : toutes les erreurs de la librairie commencent par `[OrvexORM]`.
 - **`where` vide refusé** : `find({})`, `exists({ discord = nil })`... lèvent `empty where`. Sans argument, ces méthodes restent sans filtre.
@@ -178,7 +178,7 @@ Le code de tes ressources écrit pour la 2.0 ne tourne pas tel quel sur la 1.3.0
   - la détection des tables du cache, faite sur toute la clé (paramètres compris) avec un motif quadratique : une valeur choisie coûte des secondes de CPU à chaque recherche quand le cache est actif ;
   - le cache global partagé entre adaptateurs : deux modèles du même nom sur deux bases peuvent recevoir les lignes l'un de l'autre.
 
-  Le détail est dans la [section Sécurité de la 2.0.0-rc.1](https://github.com/slayercode1/orvexOrm/blob/main/CHANGELOG.md#s%C3%A9curit%C3%A9) du CHANGELOG. Garde ce retour aussi court que possible.
+  Le détail est dans la [section Sécurité de la 2.0.0-rc.1](https://github.com/FXStack-Labs/orvexOrm/blob/main/CHANGELOG.md#s%C3%A9curit%C3%A9) du CHANGELOG. Garde ce retour aussi court que possible.
 
 ### Les données et `orvex_migrations`
 
