@@ -43,6 +43,11 @@ updates:
     groups:
       bun-minor-patch:
         update-types: [minor, patch]
+    # Les types de Node suivent le runtime de FXServer (Node 22, driver/.node-version) :
+    # une majeure decrirait des API absentes de Node 22.
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
     commit-message:
       prefix: deps
 
