@@ -14,7 +14,7 @@ Première version candidate de la 2.0, publiée en préversion pour une période
 sur un serveur de test avant la production, et à signaler en issue si quelque chose casse.
 
 OrvexORM 2.0 se connecte lui-même à MySQL, MariaDB et PostgreSQL, sans oxmysql ni mysql-async.
-Avant de mettre à jour, lis le guide [Migrer vers la 2.0](https://slayercode1.github.io/orvexOrm/docs/migration-2.0) :
+Avant de mettre à jour, lis le guide [Migrer vers la 2.0](https://fxstack-labs.github.io/orvexOrm/docs/migration-2.0) :
 il reprend chacun des changements cassants ci-dessous.
 
 ### Ajouts

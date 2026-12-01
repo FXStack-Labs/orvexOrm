@@ -22,7 +22,7 @@ local player = User.find({ identifier = id })
 player:update({ money = 1000 })
 player:increment("money", 500)`;
 
-const REPOSITORY_URL = 'https://github.com/slayercode1/orvexOrm';
+const REPOSITORY_URL = 'https://github.com/FXStack-Labs/orvexOrm';
 
 function homepageDescription(): string {
   return translate({

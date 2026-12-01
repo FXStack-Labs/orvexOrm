@@ -121,7 +121,7 @@ Models still read dates back as `"YYYY-MM-DD HH:MM:SS"` strings (see point 9). F
 
 ## 9. Changes already made in development versions
 
-These changes of the main branch also arrive with 2.0. The [CHANGELOG](https://github.com/slayercode1/orvexOrm/blob/main/CHANGELOG.md) gives the details:
+These changes of the main branch also arrive with 2.0. The [CHANGELOG](https://github.com/FXStack-Labs/orvexOrm/blob/main/CHANGELOG.md) gives the details:
 
 - **Prefix**: every library error starts with `[OrvexORM]`.
 - **Empty `where` refused**: `find({})`, `exists({ discord = nil })`... raise `empty where`. Without an argument, these methods stay unfiltered.
@@ -178,7 +178,7 @@ Your resources' code written for 2.0 does not run as is on 1.3.0:
   - cache table detection, done on the whole key (parameters included) with a quadratic pattern: a crafted value costs seconds of CPU on each lookup while the cache is on;
   - the global cache shared across adapters: two models with the same name on two databases can receive each other's rows.
 
-  Details are in the [Security section of 2.0.0-rc.1](https://github.com/slayercode1/orvexOrm/blob/main/CHANGELOG.md#s%C3%A9curit%C3%A9) of the CHANGELOG. Keep this rollback as short as possible.
+  Details are in the [Security section of 2.0.0-rc.1](https://github.com/FXStack-Labs/orvexOrm/blob/main/CHANGELOG.md#s%C3%A9curit%C3%A9) of the CHANGELOG. Keep this rollback as short as possible.
 
 ### Data and `orvex_migrations`
 

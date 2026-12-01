@@ -9,11 +9,11 @@ Zéro SQL. Zéro galère. Juste du Lua propre.
 [![Lua](https://img.shields.io/badge/Lua-5.4-blue?logo=lua&logoColor=white)](https://www.lua.org/)
 [![FiveM](https://img.shields.io/badge/FiveM-Compatible-orange)](https://fivem.net/)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
-[![MySQL](https://img.shields.io/badge/MySQL-8.0%2B-purple)](https://slayercode1.github.io/orvexOrm/docs/guides/databases)
-[![MariaDB](https://img.shields.io/badge/MariaDB-10.4%2B-purple)](https://slayercode1.github.io/orvexOrm/docs/guides/databases)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14%2B-purple)](https://slayercode1.github.io/orvexOrm/docs/guides/databases)
+[![MySQL](https://img.shields.io/badge/MySQL-8.0%2B-purple)](https://fxstack-labs.github.io/orvexOrm/docs/guides/databases)
+[![MariaDB](https://img.shields.io/badge/MariaDB-10.4%2B-purple)](https://fxstack-labs.github.io/orvexOrm/docs/guides/databases)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14%2B-purple)](https://fxstack-labs.github.io/orvexOrm/docs/guides/databases)
 
-[Documentation](https://slayercode1.github.io/orvexOrm/) | [GitHub](https://github.com/slayercode1/orvexOrm) | [Installation](#installation) | [Exemples](#exemples-rapides)
+[Documentation](https://fxstack-labs.github.io/orvexOrm/) | [GitHub](https://github.com/FXStack-Labs/orvexOrm) | [Installation](#installation) | [Exemples](#exemples-rapides)
 
 ---
 
@@ -50,7 +50,7 @@ Il te faut **FXServer 12913 ou plus récent** (runtime Node 22) et une base **My
 **MariaDB 10.4+** ou **PostgreSQL 14+**. OrvexORM a son propre pilote : oxmysql et mysql-async ne
 sont plus nécessaires.
 
-1. Télécharge le fichier `orvexorm-2.x.y.zip` d'une release 2.x sur [GitHub Releases](https://github.com/slayercode1/orvexOrm/releases). Pendant la bêta, c'est la préversion `2.0.0-rc.N` (étiquette « Pre-release ») : GitHub marque encore la 1.3.0 comme « Latest », et la 1.3.0 ne lit pas `orvex_connection_string`.
+1. Télécharge le fichier `orvexorm-2.x.y.zip` d'une release 2.x sur [GitHub Releases](https://github.com/FXStack-Labs/orvexOrm/releases). Pendant la bêta, c'est la préversion `2.0.0-rc.N` (étiquette « Pre-release ») : GitHub marque encore la 1.3.0 comme « Latest », et la 1.3.0 ne lit pas `orvex_connection_string`.
 2. Extrais le dossier `orvexorm` dans le dossier `resources/` de ton serveur.
 3. Ajoute dans ton `server.cfg` :
 
@@ -63,12 +63,12 @@ ensure orvexorm
 > `orvex_connection_string`, OrvexORM lit la `mysql_connection_string` que tu as peut-être déjà pour
 > oxmysql. Écris-la avec `set`, jamais `setr` ni `sets`, qui la rendraient publique. Une base qui
 > n'est pas sur la machine (autre conteneur, réseau local, hébergeur) doit accepter TLS.
-> Détails : [Connexion et TLS](https://slayercode1.github.io/orvexOrm/docs/guides/connection).
+> Détails : [Connexion et TLS](https://fxstack-labs.github.io/orvexOrm/docs/guides/connection).
 >
 > Tu passes de la 1.x à la 2.0 ? Lis d'abord le
-> [guide de migration](https://slayercode1.github.io/orvexOrm/docs/migration-2.0). Les serveurs qui
+> [guide de migration](https://fxstack-labs.github.io/orvexOrm/docs/migration-2.0). Les serveurs qui
 > ne peuvent pas passer à FXServer 12913 restent sur le tag `v1.3.0`, documenté à part :
-> [documentation 1.3.0](https://slayercode1.github.io/orvexOrm/docs/1.3.0/introduction/).
+> [documentation 1.3.0](https://fxstack-labs.github.io/orvexOrm/docs/1.3.0/introduction/).
 
 4. Dans chaque ressource qui utilise l'ORM, charge OrvexORM avant tes scripts serveur :
 
@@ -107,10 +107,10 @@ end)
 Une requête qui échoue lève une erreur avec un code stable, le même sur les trois bases
 (`UNIQUE_VIOLATION`, `QUERY_TIMEOUT`...). Rattrape-la avec `pcall` et compare
 `OrvexDriver.errorCode(err)`, jamais le texte. Voir
-[Codes d'erreur](https://slayercode1.github.io/orvexOrm/docs/guides/errors).
+[Codes d'erreur](https://fxstack-labs.github.io/orvexOrm/docs/guides/errors).
 
 Hors thread, l'ORM lève une erreur explicite (`database calls yield and must run inside
-Citizen.CreateThread...`). Voir [Async et threads](https://slayercode1.github.io/orvexOrm/docs/getting-started#async-et-threads).
+Citizen.CreateThread...`). Voir [Async et threads](https://fxstack-labs.github.io/orvexOrm/docs/getting-started#async-et-threads).
 
 ---
 
@@ -274,7 +274,7 @@ end)
 ```
 
 Elle tient une connexion réservée jusqu'au commit (30 s au plus par défaut) : garde-la courte. Voir le
-[guide Transactions](https://slayercode1.github.io/orvexOrm/docs/guides/transactions).
+[guide Transactions](https://fxstack-labs.github.io/orvexOrm/docs/guides/transactions).
 
 ### Migrations
 
@@ -502,7 +502,7 @@ set orvex_studio_allow "127.0.0.1, ::1, 10.0.0.0/24"   # IP, plages IPv4 CIDR, o
 
 > Arrête le Studio (`orvexstudio stop`) dès que tu as fini. Ne partage jamais l'URL.
 >
-> Documentation complète : [Studio](https://slayercode1.github.io/orvexOrm/docs/guides/studio)
+> Documentation complète : [Studio](https://fxstack-labs.github.io/orvexOrm/docs/guides/studio)
 
 ---
 
@@ -524,7 +524,7 @@ ou mysql-async).
 ## Nouveautés 2.0
 
 La 2.0 se connecte elle-même à la base. La liste complète est dans le [CHANGELOG](CHANGELOG.md) et
-les ruptures dans le [guide de migration](https://slayercode1.github.io/orvexOrm/docs/migration-2.0).
+les ruptures dans le [guide de migration](https://fxstack-labs.github.io/orvexOrm/docs/migration-2.0).
 
 - **Pilote intégré** : plus d'oxmysql ni de mysql-async, `ensure orvexorm` et une convar suffisent.
 - **Trois bases** : MySQL, MariaDB et PostgreSQL, avec le même code Lua.
@@ -590,7 +590,7 @@ sont dans le [CHANGELOG](CHANGELOG.md). Avant de mettre à jour, vérifie ces po
 
 ## Contribuer
 
-Les contributions sont les bienvenues ! N'hésite pas à ouvrir une [issue](https://github.com/slayercode1/orvexOrm/issues) ou une [pull request](https://github.com/slayercode1/orvexOrm/pulls).
+Les contributions sont les bienvenues ! N'hésite pas à ouvrir une [issue](https://github.com/FXStack-Labs/orvexOrm/issues) ou une [pull request](https://github.com/FXStack-Labs/orvexOrm/pulls).
 
 Avant de proposer une modification, lis le [guide de contribution](CONTRIBUTING.md) : prérequis
 (Lua 5.4, luacheck 1.2.0), commandes des tests et du lint, conventions du code, documentation FR

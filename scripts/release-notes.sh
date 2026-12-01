@@ -22,7 +22,7 @@ invalid_version() {
 case $VERSION in *[!0-9A-Za-z.-]*) invalid_version ;; esac
 printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' || invalid_version
 CHANGELOG=${2:-CHANGELOG.md}
-DOCS_URL="https://slayercode1.github.io/orvexOrm/docs"
+DOCS_URL="https://fxstack-labs.github.io/orvexOrm/docs"
 
 SECTION=$(HEADING="## [$VERSION]" awk '
   index($0, ENVIRON["HEADING"]) == 1 { found = 1; next }
