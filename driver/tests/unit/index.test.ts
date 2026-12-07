@@ -23,7 +23,18 @@ function callExport(name: string): unknown {
 
 describe("index", () => {
   test("registers exactly the J4 and J10 exports, synchronously at load", () => {
-    const names = ["batch", "begin", "commit", "info", "ping", "query", "randomBytes", "rollback", "sessionQuery", "stats"];
+    const names = [
+      "batch",
+      "begin",
+      "commit",
+      "info",
+      "ping",
+      "query",
+      "randomBytes",
+      "rollback",
+      "sessionQuery",
+      "stats",
+    ];
     expect([...shim.registered.keys()].sort()).toEqual(names);
     expect([...EXPORT_NAMES].sort() as string[]).toEqual(names);
   });
