@@ -72,8 +72,14 @@ end
 
 ---@param columns string
 ---@return string
+-- quoteColumnList lexes the list; memoize it per dialect family (quoting is fixed
+-- for every MySQL/MariaDB variant), and hoist the quoteId closure so a cache hit
+-- allocates nothing.
+local columnListCache = SqlLexer.newColumnListCache()
+local function quoteMySQLColumnId(name) return MySQL:quoteId(name) end
+
 function MySQL:quoteColumnList(columns)
-    return SqlLexer.quoteColumnList(columns, self.lexerRules, function(name) return self:quoteId(name) end)
+    return SqlLexer.quoteColumnListCached(columnListCache, columns, self.lexerRules, quoteMySQLColumnId)
 end
 
 --- String literal for statements that cannot take placeholders (DDL defaults, ENUM

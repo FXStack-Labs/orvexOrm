@@ -345,6 +345,44 @@ function Lexer.quoteColumnList(columns, rules, quoteId)
     return table_concat(out, ", ")
 end
 
+--- The most a single column-list cache holds before it is cleared wholesale.
+Lexer.COLUMN_LIST_CACHE_MAX = 512
+
+--- A cache for quoteColumnListCached, owned by one dialect family.
+---@return { map: table<string, string>, n: integer }
+function Lexer.newColumnListCache()
+    return { map = {}, n = 0 }
+end
+
+--- Memoized Lexer.quoteColumnList, keyed by the column-list string. Pure in
+--- (columns, rules, quoteId), and a dialect's rules and quoteId are fixed, so
+--- the column-list string is a complete key: `cache` must come from
+--- newColumnListCache and be shared only by calls of a single dialect family.
+--- Past COLUMN_LIST_CACHE_MAX entries the cache is cleared wholesale, which
+--- bounds memory without LRU tracking for what is, in practice, a small stable
+--- set (model column lists and `select` / `include` shapes). Only successful
+--- results are stored, so a throwing input keeps throwing.
+---@param cache { map: table<string, string>, n: integer }
+---@param columns string
+---@param rules OrvexLexerRules
+---@param quoteId fun(name: string): string
+---@return string
+function Lexer.quoteColumnListCached(cache, columns, rules, quoteId)
+    if type(columns) ~= "string" then
+        return Lexer.quoteColumnList(columns, rules, quoteId)
+    end
+    local hit = cache.map[columns]
+    if hit ~= nil then return hit end
+    local result = Lexer.quoteColumnList(columns, rules, quoteId)
+    if cache.n >= Lexer.COLUMN_LIST_CACHE_MAX then
+        cache.map = {}
+        cache.n = 0
+    end
+    cache.map[columns] = result
+    cache.n = cache.n + 1
+    return result
+end
+
 -- ─── String lists ─────────────────────────────────────────────────
 
 local MYSQL_ESCAPES = { ["0"] = "\0", b = "\b", n = "\n", r = "\r", t = "\t", Z = "\26" }
