@@ -140,7 +140,7 @@ orvex_studio_token is too weak: use at least 32 random characters (128 bits or m
 `openssl rand -hex 32` (64 hex characters) and `openssl rand -base64 32` pass comfortably. This check is a heuristic: it rules out obviously weak tokens, it does not measure the real entropy of a hand-picked token. If your current token is refused after an update, generate a new one with `openssl rand -hex 32`.
 
 :::info[Host without `/dev/urandom` (Windows)]
-The page's CSP nonce, which only guards against script injection, then comes from `math.random` (seeded from the clock and the token) and the console prints a warning: `No /dev/urandom on this host: the CSP nonce is weaker on this host ...`. The token itself never falls back to that source: it comes from `orvex_studio_token`.
+The page's CSP nonce, which only guards against script injection, is then filled from the bundled driver's secure RNG (`node:crypto`), which is strong on Windows too. Only if that driver randomness is unreachable does the nonce fall back to `math.random` (seeded from the clock and the token), and the console then prints a warning. The token itself never falls back to that source: it comes from `orvex_studio_token`.
 :::
 
 ### Protections

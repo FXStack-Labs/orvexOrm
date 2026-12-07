@@ -7,6 +7,33 @@ local Token   = OrvexStudioToken or require("lib.studio.token")
 local Network = OrvexStudioNetwork or require("lib.studio.network")
 local Session = OrvexStudioSession or require("lib.studio.session")
 
+--- Bytes pulled from the driver at activation: one block covers a whole Studio session's
+--- page loads (one nonce per load), so no refill is needed.
+local NONCE_POOL_BYTES = 2048
+local NONCE_WEAK_WARNING = "No /dev/urandom on this host and the driver could not provide secure "
+    .. "randomness: the CSP nonce is weaker on this host (math.random). The page has no HTML injection "
+    .. "sink for database values, so the nonce is defense-in-depth only. The token itself stays secure."
+
+-- On hosts without /dev/urandom (Windows), fill the Studio nonce pool from the bundled
+-- driver's node:crypto (strong on every platform). Best-effort and off the activation
+-- path (a background thread): a custom driver without randomBytes, or an unreachable one,
+-- leaves the math.random last resort and prints the warning once.
+local function primeNoncePool()
+    if not Token.needsEntropyPool() then return end
+    Citizen.CreateThread(function()
+        local ok, driver = pcall(function() return OrvexORM.getAdapter().driver end)
+        if ok and driver and driver.randomBytes then
+            local filled, hex = pcall(driver.randomBytes, driver, NONCE_POOL_BYTES)
+            if filled and type(hex) == "string" and #hex > 0 then
+                Token.fillNoncePool(hex)
+                print("^2[OrvexORM Studio]^0 CSP nonce: using the driver's secure RNG (node:crypto).")
+                return
+            end
+        end
+        print("^3[OrvexORM Studio] " .. NONCE_WEAK_WARNING .. "^0")
+    end)
+end
+
 local function stop()
     if not Session.isActive() then
         print("^1[OrvexORM Studio] Not running.^0")
@@ -65,6 +92,7 @@ local function start()
     local allowListLabel = Network.configure()
     Session.start(token)
     printBanner(token, allowListLabel)
+    primeNoncePool()
 end
 
 ---@param source integer 0 for the server console

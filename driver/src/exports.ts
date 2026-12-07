@@ -5,6 +5,7 @@
 import type { Driver } from "./driver";
 import { type BridgeExport, droppedAnswers, wrap } from "./fivem/bridge";
 import type { ExportHandler, FiveMExports } from "./fivem/natives";
+import { secureRandomHex } from "./fivem/random";
 
 /** Single source for the export names, also used by the Node version guard of the bundle. */
 export const EXPORT_NAMES = [
@@ -17,6 +18,7 @@ export const EXPORT_NAMES = [
   "info",
   "stats",
   "ping",
+  "randomBytes",
 ] as const;
 
 export type ExportName = (typeof EXPORT_NAMES)[number];
@@ -39,6 +41,7 @@ function buildHandlers(driver: Driver): Readonly<Record<ExportName, AnyExport>> 
     info: wrap(() => driver.info()),
     stats: wrap(() => ({ ...driver.stats(), bridge: { droppedAnswers: droppedAnswers() } })),
     ping: wrap(() => driver.ping()),
+    randomBytes: wrap((_context, count: unknown) => secureRandomHex(count)),
   };
 }
 
