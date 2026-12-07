@@ -5,14 +5,14 @@ slug: /introduction
 
 # Introduction
 
-## C'est quoi OrvexORM ?
+## What is OrvexORM?
 
-Quand tu fais un serveur FiveM, tu dois souvent sauvegarder des choses dans une base de donnees : l'argent d'un joueur, ses vehicules, son job, etc.
+When you build a FiveM server, you often need to save things in a database: a player's money, their vehicles, their job, etc.
 
-Normalement, pour faire ca, tu dois ecrire du **SQL** a la main. Ca ressemble a ca :
+Normally, to do that, you have to write **SQL** by hand. It looks like this:
 
 ```lua
--- Sans ORM : tu ecris le SQL toi-meme 😩
+-- Without ORM: you write SQL yourself 😩
 MySQL.prepare("SELECT * FROM users WHERE identifier = ?", { identifier }, function(result)
     -- ...
 end)
@@ -22,35 +22,35 @@ MySQL.prepare("UPDATE users SET money = ? WHERE identifier = ?", { 1000, identif
 end)
 ```
 
-C'est long, repetitif, et facile de faire des erreurs.
+It's tedious, repetitive, and error-prone.
 
-**OrvexORM** te permet de faire la meme chose, mais de maniere beaucoup plus simple :
+**OrvexORM** lets you do the same thing, but in a much simpler way:
 
 ```lua
--- Avec OrvexORM : c'est propre et lisible 😎
+-- With OrvexORM: clean and readable 😎
 local player = User.find({ identifier = "license:abc" })
 player:update({ money = 1000 })
 ```
 
-**C'est tout.** Pas besoin d'ecrire du SQL. OrvexORM le genere automatiquement pour toi.
+**That's it.** No need to write SQL. OrvexORM generates it automatically for you.
 
 ---
 
-## Pourquoi utiliser OrvexORM ?
+## Why use OrvexORM?
 
-| Sans ORM | Avec OrvexORM |
+| Without ORM | With OrvexORM |
 |---|---|
-| Tu ecris du SQL a la main | Le SQL est genere automatiquement |
-| Risque de fautes dans les requetes | Impossible de se tromper |
-| Code long et difficile a lire | Code court et clair |
-| Pas de validation des donnees | Les types sont verifies automatiquement |
-| Difficile a maintenir | Facile a faire evoluer |
+| You write SQL by hand | SQL is generated automatically |
+| Risk of mistakes in queries | Impossible to get it wrong |
+| Long and hard-to-read code | Short and clear code |
+| No data validation | Types are checked automatically |
+| Hard to maintain | Easy to evolve |
 
 ---
 
-## Comment ca marche en 30 secondes ?
+## How does it work in 30 seconds?
 
-**Etape 1** : Tu definis un "modele" (une representation de ta table SQL) :
+**Step 1**: You define a "model" (a representation of your SQL table):
 
 ```lua
 local User = ORM.model("users", {
@@ -60,32 +60,32 @@ local User = ORM.model("users", {
 })
 ```
 
-**Etape 2** : Tu utilises ce modele pour interagir avec la base de donnees (dans un event, une commande ou un `CreateThread` : chaque appel attend la reponse de MySQL) :
+**Step 2**: You use this model to interact with the database (in an event, a command or a `CreateThread`: every call waits for MySQL's answer):
 
 ```lua
--- Creer un joueur
+-- Create a player
 User.create({ identifier = "license:abc", money = 500, job = "unemployed" })
 
--- Chercher un joueur
+-- Find a player
 local player = User.find({ identifier = "license:abc" })
 
--- Modifier son argent
+-- Update their money
 player:update({ money = 1000 })
 
--- Supprimer le joueur
+-- Delete the player
 player:delete()
 ```
 
-C'est aussi simple que ca. Pas de SQL, pas de callbacks compliques.
+It's as simple as that. No SQL, no complicated callbacks.
 
 ---
 
-## Pre-requis
+## Prerequisites
 
-Pour utiliser OrvexORM, tu as besoin de :
+To use OrvexORM, you need:
 
-- Un serveur **FiveM** qui fonctionne
-- **[oxmysql](https://github.com/overextended/oxmysql)** ou **[mysql-async](https://github.com/brouznouf/fivem-mysql-async)** installe et configure
-- Une base de donnees **MySQL** ou **MariaDB** connectee a ton serveur
+- A working **FiveM** server
+- **[oxmysql](https://github.com/overextended/oxmysql)** or **[mysql-async](https://github.com/brouznouf/fivem-mysql-async)** installed and configured
+- A **MySQL** or **MariaDB** database connected to your server
 
-OrvexORM utilise oxmysql s'il est demarre, sinon mysql-async (3.3+ pour les transactions), sans configuration. Passe a la page [Installation](/docs/1.3.0/installation).
+OrvexORM uses oxmysql when it is started, otherwise mysql-async (3.3+ for transactions), with no configuration. Head over to the [Installation](/docs/1.3.0/installation) page.

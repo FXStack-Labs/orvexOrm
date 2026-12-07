@@ -1,68 +1,68 @@
 ---
 sidebar_position: 3
 slug: /getting-started
-title: "Premiers pas — ORM Lua pour serveurs FiveM"
-sidebar_label: "Premiers pas"
-description: "Prends en main OrvexORM sur ton serveur FiveM : définir un modèle Lua, appeler la base dans un thread, puis créer, lire, modifier et supprimer des joueurs."
+title: "Getting Started — Lua ORM for FiveM Servers"
+sidebar_label: "Getting Started"
+description: "Get started with OrvexORM on your FiveM server: define a Lua model, call the database from a thread, then create, read, update and delete players."
 ---
 
-# Premiers pas
+# Getting Started
 
-Ce guide parcourt OrvexORM de bout en bout sur un exemple concret : **gérer les joueurs de ton serveur**.
+This guide will show you how to use OrvexORM from start to finish with a concrete example: **managing the players on your server**.
 
-## Le concept de "Model"
+## The "Model" concept
 
-Un **modèle**, c'est comme un plan qui décrit une table de ta base de données.
+A **model** is like a blueprint that describes a table in your database.
 
-Imagine ta table `users` dans ta base. Elle a des colonnes : `identifier`, `money`, `job`. Le modèle décrit la même chose, en Lua :
+Imagine your `users` table in your database. It has columns: `identifier`, `money`, `job`. The model is the same thing but in Lua:
 
 ```lua
 local User = OrvexORM.model("users", {
-    identifier = "string",   -- le type de la colonne
+    identifier = "string",   -- the column type
     money      = "number",
     job        = "string",
 }, { primaryKey = "identifier" })
 ```
 
-Dans le détail :
+Let's break down this code:
 
-| Partie | Signification |
+| Part | Meaning |
 |---|---|
-| `"users"` | Le nom de ta table dans la base |
-| `identifier = "string"` | La colonne `identifier` contient du texte |
-| `money = "number"` | La colonne `money` contient un nombre |
-| `primaryKey = "identifier"` | La colonne qui identifie chaque joueur de façon unique |
+| `"users"` | The name of your table in the database |
+| `identifier = "string"` | The `identifier` column contains text |
+| `money = "number"` | The `money` column contains a number |
+| `primaryKey = "identifier"` | The column that uniquely identifies each player |
 
-:::info[C'est quoi une primaryKey ?]
-La **primaryKey** (clé primaire), c'est la colonne qui permet d'identifier chaque ligne de façon unique. Pour les joueurs FiveM, c'est souvent `identifier` (la licence du joueur). Pour d'autres tables, ça peut être `id` (un numéro qui augmente tout seul).
+:::info[What is a primaryKey?]
+The **primaryKey** (primary key) is the column that uniquely identifies each row. For FiveM players, it's often `identifier` (the player's license). For other tables, it can be `id` (an auto-incrementing number).
 
-Sans `primaryKey`, OrvexORM prend `id` par défaut.
+If you don't set a `primaryKey`, OrvexORM will use `id` by default.
 :::
 
 ---
 
-## Async et threads
+## Async and threads
 
-Chaque appel qui touche la base (`create`, `find`, `update`, `query():get()`, `sync()`, `migrate()`, `transaction`...) **attend la réponse de la base** : il suspend (*yield*) la coroutine FiveM courante jusqu'au résultat. Il doit donc tourner dans un contexte qui peut être suspendu :
+Every call that touches the database (`create`, `find`, `update`, `query():get()`, `sync()`, `migrate()`, `transaction`...) **waits for the database's answer**: it suspends (*yields*) the current FiveM coroutine until the result arrives. So it must run in a context that can be suspended:
 
-| Contexte | Appels à l'ORM ? |
+| Context | ORM calls? |
 |---|---|
-| `Citizen.CreateThread(function() ... end)` / `CreateThread` | Oui |
-| Handler `AddEventHandler` / `RegisterNetEvent` | Oui |
-| Callback de `RegisterCommand` | Oui |
-| Niveau supérieur d'un fichier (`server.lua` chargé par le manifest) | **Non** |
-| Définir un modèle, une relation, un scope ou un hook (`OrvexORM.model`, `User.hasMany`...) | Oui partout : aucune requête |
+| `Citizen.CreateThread(function() ... end)` / `CreateThread` | Yes |
+| `AddEventHandler` / `RegisterNetEvent` handler | Yes |
+| `RegisterCommand` callback | Yes |
+| Top level of a file (`server.lua` loaded by the manifest) | **No** |
+| Defining a model, relation, scope or hook (`OrvexORM.model`, `User.hasMany`...) | Yes, anywhere: no query |
 
-Hors thread, l'appel échoue avec un message explicite :
+Outside a thread, the call fails with an explicit message:
 
 ```
 [OrvexORM] database calls yield and must run inside Citizen.CreateThread, an event handler or another thread (...)
 ```
 
-### Le schéma d'un script serveur
+### Shape of a server script
 
 ```lua title="server.lua"
--- 1. Niveau supérieur : seulement des définitions (aucune requête)
+-- 1. Top level: definitions only (no query)
 local User = OrvexORM.model("users", {
     identifier = "string",
     money      = "number",
@@ -70,64 +70,64 @@ local User = OrvexORM.model("users", {
 
 local ready = false
 
--- 2. Un thread de démarrage : migrations / sync une seule fois, avant le reste
+-- 2. A startup thread: migrations / sync once, before the rest
 CreateThread(function()
-    OrvexORM.ready()     -- attend que la base réponde (lève une erreur sinon)
-    OrvexORM.migrate()   -- ou User.sync()
+    OrvexORM.ready()     -- waits until the database answers (raises otherwise)
+    OrvexORM.migrate()   -- or User.sync()
     ready = true
 end)
 
--- 3. Les handlers utilisent les modèles
-RegisterNetEvent("monScript:getMoney", function()
+-- 3. Handlers use the models
+RegisterNetEvent("myScript:getMoney", function()
     local src = source
     if not ready then return end
     local player = User.find({ identifier = GetPlayerIdentifierByType(src, "license") })
-    TriggerClientEvent("monScript:money", src, player and player.money or 0)
+    TriggerClientEvent("myScript:money", src, player and player.money or 0)
 end)
 ```
 
-:::tip[Ordre migrations / premières requêtes]
-Les threads avancent en même temps : un handler peut s'exécuter avant la fin de `migrate()`. Si tes handlers ont besoin des tables, attends que les migrations soient terminées : un drapeau comme `ready` ci-dessus suffit. Tu peux aussi les lancer dans une ressource démarrée avant celle-ci.
+:::tip[Migrations before the first queries]
+Threads run concurrently: a handler can run before `migrate()` has finished. If your handlers need the tables, wait for the migrations (a flag like `ready` above, or run migrations in a resource started earlier).
 :::
 
 :::caution[playerConnecting]
-`playerConnecting` laisse le joueur entrer dès que le handler cède la main, sauf si tu utilises les **deferrals**. Pour lire la base pendant la connexion :
+`playerConnecting` lets the player in as soon as the handler yields, unless you use **deferrals**. To read the database while the player connects:
 
 ```lua
 AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
     local src = source
     deferrals.defer()
-    Wait(0)                       -- obligatoire avant d'utiliser les deferrals
-    deferrals.update("Chargement de ton profil...")
+    Wait(0)                       -- required before using deferrals
+    deferrals.update("Loading your profile...")
 
     local license = GetPlayerIdentifierByType(src, "license")
     local player = User.findOrCreate({ identifier = license }, { money = 500 })
 
-    deferrals.done()              -- ou deferrals.done("raison") pour refuser
+    deferrals.done()              -- or deferrals.done("reason") to reject
 end)
 ```
 :::
 
-Dans la suite de la documentation, on suppose que les extraits de code tournent dans l'un de ces contextes.
+In the rest of the documentation, code snippets assume they run in one of these contexts.
 
-### Quand une requête échoue
+### When a query fails
 
-Une requête qui échoue (doublon, base injoignable, délai dépassé...) **lève une erreur**. Cette erreur porte un code stable, le même sur MySQL, MariaDB et PostgreSQL : rattrape-la avec `pcall` et compare son code, jamais son texte.
+A failing query (duplicate, unreachable database, timeout...) **raises an error**. That error carries a stable code, the same on MySQL, MariaDB and PostgreSQL: catch it with `pcall` and compare its code, never its text.
 
 ```lua
 local ok, err = pcall(User.create, { identifier = license, money = 500 })
 if not ok and OrvexDriver.errorCode(err) == "UNIQUE_VIOLATION" then
-    print("Ce joueur existe déjà")
+    print("This player already exists")
 end
 ```
 
-La liste des codes est dans [Codes d'erreur](/docs/guides/errors).
+The list of codes is in [Error codes](/docs/guides/errors).
 
 ---
 
-## Créer un joueur
+## Create a player
 
-Pour ajouter un joueur dans la base :
+To add a new player to the database:
 
 ```lua
 local player = User.create({
@@ -141,92 +141,94 @@ print(player.money)        -- 500
 print(player.job)          -- "unemployed"
 ```
 
-OrvexORM écrit la requête SQL à ta place :
+This code automatically generates this SQL query:
 
 ```sql
 INSERT INTO users (identifier, job, money) VALUES (?, ?, ?)
 ```
 
+You don't need to write it yourself!
+
 ---
 
-## Chercher un joueur
+## Find a player
 
-Pour retrouver un joueur qui existe déjà :
+To retrieve a player that already exists:
 
 ```lua
 local player = User.find({ identifier = "license:abc123" })
 
 if player then
-    print("Joueur trouvé ! Il a " .. player.money .. "$")
+    print("Player found! They have " .. player.money .. "$")
 else
-    print("Joueur introuvable")
+    print("Player not found")
 end
 ```
 
-:::tip[Toujours vérifier si le joueur existe]
-`User.find()` retourne `nil` si aucun joueur ne correspond. Vérifie toujours le retour avec `if player then` avant de l'utiliser.
+:::tip[Always check if the player exists]
+`User.find()` returns `nil` if no player matches. Always check with `if player then` before using the result.
 :::
 
 ---
 
-## Modifier un joueur
+## Update a player
 
-Une fois que tu as trouvé un joueur, tu peux le modifier :
+Once you've found a player, you can update them:
 
 ```lua
 local player = User.find({ identifier = "license:abc123" })
 
 if player then
     player:update({ money = 1000, job = "police" })
-    print(player.money)  -- 1000 (la valeur est aussi mise à jour localement)
+    print(player.money)  -- 1000 (the value is also updated locally)
 end
 ```
 
-:::caution[Attention à la syntaxe]
-Remarque le `:` (deux-points) dans `player:update()`. Ici, `update` est une méthode d'**instance** : elle s'applique à un joueur précis, déjà trouvé.
+:::caution[Watch the syntax]
+Notice the `:` (colon) in `player:update()`. This is because `update` is an **instance** method — it applies to a specific player that has already been found.
 
-- `player:update()` = modifier ce joueur-là (avec `:`)
-- `User.update()` = modifier des joueurs par condition (avec `.`)
+- `player:update()` = update THIS player (with `:`)
+- `User.update()` = update players by condition (with `.`)
 
-La page [CRUD](/docs/guides/crud) détaille la différence.
+We'll cover the difference in more detail on the [CRUD](/docs/guides/crud) page.
 :::
 
 ---
 
-## Supprimer un joueur
+## Delete a player
 
 ```lua
 local player = User.find({ identifier = "license:abc123" })
 
 if player then
     player:delete()
-    print("Joueur supprimé !")
+    print("Player deleted!")
 end
 ```
 
 ---
 
-## Exemple complet
+## Full example
 
-Un cas réaliste sur un serveur FiveM : le joueur est chargé (ou créé) à la connexion, et son argent est sauvegardé quand il se déconnecte.
+Here's a realistic example for a FiveM server — a system that saves a player's money when they disconnect:
 
 ```lua
 -- server.lua
 
--- Définir le modèle (niveau supérieur : aucune requête)
+-- Define the model (top level: no query)
 local User = OrvexORM.model("users", {
     identifier = "string",
     money      = "number",
     job        = "string",
 }, { primaryKey = "identifier" })
 
--- Créer la table au démarrage, dans un thread
+-- Create the table at startup, in a thread
 CreateThread(function()
     OrvexORM.ready()
     User.sync()
 end)
 
--- Quand un joueur se connecte (deferrals : la connexion attend la base)
+-- When a player connects (deferrals: the connection waits for the database)
 AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
     local src = source
     deferrals.defer()
@@ -234,49 +236,49 @@ AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
 
     local identifier = GetPlayerIdentifierByType(src, "license")
 
-    -- Chercher ou créer le joueur
+    -- Find or create the player
     local player, created = User.findOrCreate(
         { identifier = identifier },
         { money = 500, job = "unemployed" }
     )
 
     if created then
-        print("Nouveau joueur créé : " .. identifier)
+        print("New player created: " .. identifier)
     else
-        print("Joueur existant : " .. identifier .. " avec " .. player.money .. "$")
+        print("Existing player: " .. identifier .. " with " .. player.money .. "$")
     end
     deferrals.done()
 end)
 
--- Quand un joueur se déconnecte, sauvegarder son argent
+-- When a player disconnects, save their money
 AddEventHandler("playerDropped", function()
     local src = source
     local identifier = GetPlayerIdentifierByType(src, "license")
-    local currentMoney = GetPlayerMoney(src) -- ta fonction pour récupérer l'argent
+    local currentMoney = GetPlayerMoney(src) -- your function to get the money
 
     User.update({ money = currentMoney }, { identifier = identifier })
-    print("Argent sauvegardé pour " .. identifier)
+    print("Money saved for " .. identifier)
 end)
 ```
 
 ---
 
-## Et ensuite ?
+## What's next?
 
-Les bases sont posées. Chaque guide approfondit ensuite un sujet :
+Now that you know the basics, you can explore the guides:
 
 | Guide | Description |
 |---|---|
-| **[Connexion et TLS](/docs/guides/connection)** | Chaîne de connexion, TLS, pool, délais et convars |
-| **[Bases de données](/docs/guides/databases)** | MySQL, MariaDB et PostgreSQL : types renvoyés et écarts |
-| **[Les Models](/docs/guides/models)** | Tout sur la création et la configuration des modèles |
-| **[CRUD](/docs/guides/crud)** | Créer, lire, modifier, supprimer en détail |
-| **[Query Builder](/docs/guides/query-builder)** | Requêtes avancées : filtres, tri, pagination, jointures |
-| **[Relations](/docs/guides/relations)** | Lier des tables entre elles (véhicules d'un joueur, etc.) |
-| **[Migrations](/docs/guides/migrations)** | Créer tes tables automatiquement ou faire évoluer ton schéma |
-| **[Transactions](/docs/guides/transactions)** | Exécuter plusieurs requêtes de manière atomique, ou lire puis écrire dans une transaction interactive |
-| **[Codes d'erreur](/docs/guides/errors)** | Rattraper une erreur et lire son code |
-| **[Cache](/docs/guides/cache)** | Réduire les requêtes SQL avec un cache TTL |
-| **[JSON](/docs/guides/json-columns)** | Stocker des tables Lua dans des colonnes JSON, sans conversion manuelle |
-| **[Studio](/docs/guides/studio)** | Interface web pour visualiser et gérer ta base de données |
-| **[Conventions de l'API](/docs/api/model#conventions)** | Valeurs de retour, erreurs, ordre des arguments |
+| **[Connection and TLS](/docs/guides/connection)** | Connection string, TLS, pool, timeouts and convars |
+| **[Databases](/docs/guides/databases)** | MySQL, MariaDB and PostgreSQL: returned types and differences |
+| **[Models](/docs/guides/models)** | Everything about creating and configuring models |
+| **[CRUD](/docs/guides/crud)** | Create, read, update, delete in detail |
+| **[Query Builder](/docs/guides/query-builder)** | Advanced queries: filters, sorting, pagination, joins |
+| **[Relations](/docs/guides/relations)** | Link tables together (a player's vehicles, etc.) |
+| **[Migrations](/docs/guides/migrations)** | Create your tables automatically or manage database evolution |
+| **[Transactions](/docs/guides/transactions)** | Execute multiple queries atomically, or read then write in an interactive transaction |
+| **[Error codes](/docs/guides/errors)** | Catch an error and read its code |
+| **[Cache](/docs/guides/cache)** | Reduce SQL queries with a TTL cache |
+| **[JSON](/docs/guides/json-columns)** | Store Lua tables as JSON automatically |
+| **[Studio](/docs/guides/studio)** | Web interface to browse and edit your database |
+| **[API conventions](/docs/api/model#conventions)** | Return values, errors, argument order |

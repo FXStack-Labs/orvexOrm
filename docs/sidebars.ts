@@ -4,7 +4,7 @@ const sidebars: SidebarsConfig = {
   docsSidebar: [
     {
       type: 'category',
-      label: 'Pour commencer',
+      label: 'Getting Started',
       collapsed: false,
       items: [
         'introduction',
@@ -37,7 +37,7 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
-      label: 'Référence API',
+      label: 'API Reference',
       collapsed: false,
       items: [
         'api/orm',

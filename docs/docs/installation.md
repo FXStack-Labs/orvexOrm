@@ -1,37 +1,37 @@
 ---
 sidebar_position: 2
 slug: /installation
-title: "Installation sur un serveur FiveM — ORM Lua"
+title: "Installation on a FiveM server — Lua ORM"
 sidebar_label: "Installation"
-description: "Installe OrvexORM 2.0 sur ton serveur FiveM : prérequis FXServer et Node 22, chaîne de connexion MySQL, MariaDB ou PostgreSQL, import dans ta ressource et création des tables."
+description: "Install OrvexORM 2.0 on your FiveM server: FXServer and Node 22 requirements, MySQL, MariaDB or PostgreSQL connection string, import into your resource and table creation."
 ---
 
 # Installation
 
-## Prérequis
+## Prerequisites
 
-- Un serveur **FiveM** avec **FXServer 12913 ou plus récent** (runtime **Node 22**)
-- Une base **MySQL 8.0+**, **MariaDB 10.4+** (XAMPP compris) ou **PostgreSQL 14+**
+- A **FiveM** server running **FXServer 12913 or later** (**Node 22** runtime)
+- A **MySQL 8.0+**, **MariaDB 10.4+** (XAMPP included) or **PostgreSQL 14+** database
 
-OrvexORM 2.0 se connecte lui-même à la base, avec son propre pilote : **aucune autre ressource de base de données n'est nécessaire**. Les autres ressources de ton serveur peuvent garder la leur.
+OrvexORM 2.0 connects to the database by itself, with its own driver: **no other database resource is needed**. The other resources of your server may keep theirs.
 
-:::info[Serveur plus ancien]
-Sur un FXServer antérieur à 12913, la ressource ne démarre pas. Reste alors sur la version 1.x (tag `v1.3.0`). Tu viens de la 1.x ? Lis [Migrer vers la 2.0](/docs/migration-2.0).
+:::info[Older server]
+On an FXServer older than 12913, the resource does not start. Stay on version 1.x (tag `v1.3.0`) then. Coming from 1.x? Read [Upgrade to 2.0](/docs/migration-2.0).
 :::
 
 ---
 
-## Méthode 1 : GitHub Release (recommandée)
+## Method 1: GitHub Release (recommended)
 
-1. Télécharge le fichier `orvexorm-2.x.y.zip` d'une release 2.x sur [GitHub Releases](https://github.com/FXStack-Labs/orvexOrm/releases). Pendant la bêta, c'est la préversion `2.0.0-rc.N` (étiquette « Pre-release ») : GitHub marque encore la 1.3.0 comme « Latest », et la 1.3.0 ne lit pas `orvex_connection_string`.
-2. Extrais le dossier `orvexorm` dans ton dossier `resources/`
-3. C'est tout !
+1. Download the `orvexorm-2.x.y.zip` file of a 2.x release from [GitHub Releases](https://github.com/FXStack-Labs/orvexOrm/releases). During the beta, that is the `2.0.0-rc.N` pre-release ("Pre-release" label): GitHub still marks 1.3.0 as "Latest", and 1.3.0 does not read `orvex_connection_string`.
+2. Extract the `orvexorm` folder into your `resources/` directory
+3. That's it!
 
 ```
-ton-serveur/
+your-server/
 └── resources/
     └── orvexorm/
-        ├── dist/orvex-driver.js   ← le pilote, déjà construit
+        ├── dist/orvex-driver.js   ← the driver, already built
         ├── core/*.lua
         ├── database/*.lua
         ├── utils/*.lua
@@ -41,65 +41,65 @@ ton-serveur/
 
 ---
 
-## Configurer la connexion
+## Configure the connection
 
-Indique ta base dans le `server.cfg`, **avant** `ensure orvexorm` :
+Point at your database in `server.cfg`, **before** `ensure orvexorm`:
 
 ```cfg title="server.cfg"
-set orvex_connection_string "mysql://user:motdepasse@127.0.0.1/nom_de_ta_base"
+set orvex_connection_string "mysql://user:password@127.0.0.1/your_database_name"
 ```
 
-Le début de l'URL choisit la base : `mysql://` (MySQL ou MariaDB), `mariadb://` ou `postgres://`. Si tu as déjà une `mysql_connection_string` (celle d'oxmysql ou de mysql-async), OrvexORM la lit quand `orvex_connection_string` est absente : tu n'as rien à changer. {/* legacy-driver: compat 1.x */}
+The start of the URL picks the database: `mysql://` (MySQL or MariaDB), `mariadb://` or `postgres://`. If you already have a `mysql_connection_string` (the one oxmysql or mysql-async read), OrvexORM reads it when `orvex_connection_string` is missing: there is nothing to change. {/* legacy-driver: compat 1.x */}
 
 ```cfg
-# MariaDB de XAMPP, utilisateur root sans mot de passe
+# XAMPP MariaDB, root user without a password
 set orvex_connection_string "mysql://root@localhost/fivem"
 
 # PostgreSQL
-set orvex_connection_string "postgres://fivem:motdepasse@127.0.0.1:5432/fivem"
+set orvex_connection_string "postgres://fivem:password@127.0.0.1:5432/fivem"
 ```
 
-:::danger[`set`, jamais `setr` ni `sets`]
-`setr` envoie la valeur à tous les joueurs et `sets` la publie dans la liste des serveurs : ton mot de passe serait public.
+:::danger[`set`, never `setr` or `sets`]
+`setr` sends the value to every player and `sets` publishes it in the server list: your password would be public.
 :::
 
-:::caution[Base sur une autre machine]
-Vers un hôte qui n'est pas `localhost`, `127.0.0.1`, `::1` ou un socket local, TLS est **obligatoire** et le certificat est vérifié. Une base dans un autre conteneur Docker ou sur le réseau local est concernée. Voir [Connexion et TLS](/docs/guides/connection#tls).
+:::caution[Database on another machine]
+Towards a host that is not `localhost`, `127.0.0.1`, `::1` or a local socket, TLS is **required** and the certificate is verified. A database in another Docker container or on the local network is concerned. See [Connection and TLS](/docs/guides/connection#tls).
 :::
 
-Toutes les options (pool, délais, fuseau, TLS, socket) sont dans [Connexion et TLS](/docs/guides/connection).
+Every option (pool, timeouts, time zone, TLS, socket) is in [Connection and TLS](/docs/guides/connection).
 
-## Démarrer la ressource
+## Start the resource
 
 ```cfg title="server.cfg"
-set orvex_connection_string "mysql://user:motdepasse@127.0.0.1/fivem"
+set orvex_connection_string "mysql://user:password@127.0.0.1/fivem"
 
 ensure orvexorm
-ensure ta-ressource      # les ressources qui importent l'ORM, après orvexorm
+ensure your-resource     # the resources that import the ORM, after orvexorm
 ```
 
-`orvexorm` doit démarrer **avant** les ressources qui l'importent : sinon leurs appels échouent avec `DRIVER_NOT_LOADED`. La base, elle, peut démarrer après : les requêtes attendent la première connexion jusqu'à `orvex_boot_wait_ms` (60 s).
+`orvexorm` must start **before** the resources that import it: otherwise their calls fail with `DRIVER_NOT_LOADED`. The database itself may start later: queries wait for the first connection up to `orvex_boot_wait_ms` (60 s).
 
-Au démarrage, la console affiche `[OrvexORM] vX.Y.Z loaded — ready to use`. Si la chaîne est absente ou mal écrite, le message d'erreur donne la cause (`CONFIG_MISSING`, `CONFIG_INVALID`) sans jamais recopier ton mot de passe. Pour vérifier que la base répond, appelle `OrvexORM.ready()` (voir [Vérifier l'installation](#vérifier-linstallation)).
+At startup, the console prints `[OrvexORM] vX.Y.Z loaded — ready to use`. When the string is missing or malformed, the error message gives the cause (`CONFIG_MISSING`, `CONFIG_INVALID`) without ever copying your password. To check that the database answers, call `OrvexORM.ready()` (see [Verify the installation](#verify-the-installation)).
 
 ---
 
-## Utiliser dans ta ressource
+## Use in your resource
 
-Déclare OrvexORM dans ta ressource :
+Configure your resource to use OrvexORM:
 
-```lua title="ta-ressource/fxmanifest.lua"
+```lua title="your-resource/fxmanifest.lua"
 fx_version 'cerulean'
 game 'common'
 
 dependency 'orvexorm'
-server_script '@orvexorm/lib/import.lua'   -- Charge OrvexORM, avant tes scripts
+server_script '@orvexorm/lib/import.lua'   -- Loads OrvexORM, before your scripts
 
 server_script 'server.lua'
 ```
 
-```lua title="ta-ressource/server.lua"
--- OrvexORM est une table globale de ta ressource
+```lua title="your-resource/server.lua"
+-- OrvexORM is a global table of your resource
 local User = OrvexORM.model("users", {
     identifier = "string",
     money      = "number",
@@ -107,29 +107,29 @@ local User = OrvexORM.model("users", {
 }, { primaryKey = "identifier" })
 ```
 
-### Comment marche l'import
+### How the import works
 
-Chaque ressource FiveM a son propre état Lua. `lib/import.lua` lit la liste des `server_script` du `fxmanifest.lua` d'orvexorm et exécute ces fichiers **dans ta ressource**. Conséquences :
+Every FiveM resource has its own Lua state. `lib/import.lua` reads the `server_script` list of orvexorm's `fxmanifest.lua` and runs those files **inside your resource**. As a result:
 
-- `OrvexORM` est une vraie table Lua chez toi : les instances (`player:update()`), les query builders (`User.query():where()`) et les transactions (`tx:insert()`) gardent leurs méthodes. Toutes les fonctionnalités (migrations, schema builder, introspection, `OrvexAdapter`, `OrvexCache`) sont disponibles.
-- **Chaque ressource a sa propre instance de l'ORM** : son cache, son `OrvexORM.debug()`, son `enableCache()` et son adaptateur. Activer le cache dans la ressource A ne l'active pas dans la ressource B, et une écriture faite par B n'invalide pas le cache de A. Si plusieurs ressources écrivent dans les mêmes tables, garde le cache désactivé ou un TTL court.
-- **Le pilote, lui, est unique** : il tourne dans la ressource `orvexorm`, et toutes les ressources partagent son pool de connexions. Ta ressource l'appelle par les exports de `orvexorm`.
-- Importer deux fois ne recharge rien. Inclus côté client (`shared_script`), le fichier ne fait rien : l'ORM est serveur uniquement.
-- Si la ressource `orvexorm` est absente, l'import échoue avec un message qui demande d'ajouter `dependency 'orvexorm'`.
+- `OrvexORM` is a real Lua table in your resource: instances (`player:update()`), query builders (`User.query():where()`) and transactions (`tx:insert()`) keep their methods. Every feature (migrations, schema builder, introspection, `OrvexAdapter`, `OrvexCache`) is available.
+- **Each resource has its own ORM instance**: its own cache, `OrvexORM.debug()`, `enableCache()` and adapter. Enabling the cache in resource A does not enable it in resource B, and a write made by B does not invalidate A's cache. If several resources write to the same tables, keep the cache off or use a short TTL.
+- **The driver, however, is unique**: it runs in the `orvexorm` resource, and every resource shares its connection pool. Your resource calls it through the `orvexorm` exports.
+- Importing twice reloads nothing. Included on the client (`shared_script`), the file does nothing: the ORM is server only.
+- If the `orvexorm` resource is missing, the import fails with a message asking you to add `dependency 'orvexorm'`.
 
-:::danger[N'utilise plus `exports.orvexorm:lib()`]
-L'export existe encore pour la compatibilité, mais les exports FiveM passent par msgpack, qui **supprime les metatables** : les lignes renvoyées par `find`/`findAll`, les builders de `User.query()` et le `tx` des transactions arrivent **sans leurs méthodes** (`player:update` vaut `nil`). Le premier appel affiche un avertissement dans la console. Remplace-le par `server_script '@orvexorm/lib/import.lua'`.
+:::danger[Stop using `exports.orvexorm:lib()`]
+The export is kept for backward compatibility, but FiveM exports go through msgpack, which **drops metatables**: rows returned by `find`/`findAll`, `User.query()` builders and the transaction `tx` arrive **without their methods** (`player:update` is `nil`). The first call prints a warning in the console. Replace it with `server_script '@orvexorm/lib/import.lua'`.
 :::
 
 ---
 
-## Créer tes tables
+## Create your tables
 
-Tu as **4 options** :
+You have **4 options**:
 
-### Option A : `sync()` — Création automatique
+### Option A: `sync()` — Automatic creation
 
-C'est la plus simple : tu définis ton modèle, puis tu appelles `.sync()`.
+The simplest approach. Define your model and call `.sync()`:
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -139,18 +139,18 @@ local User = OrvexORM.model("users", {
 }, { primaryKey = "identifier" })
 
 CreateThread(function()
-    User.sync() -- Crée la table si elle n'existe pas
+    User.sync() -- Creates the table if it doesn't exist
 end)
 ```
 
-### Option B : Migrations
+### Option B: Migrations
 
-Dès que le projet grandit, passe par les **migrations** :
+For a serious project, use **migrations**:
 
 ```lua
 OrvexORM.migrations({
     {
-        name = "maressource_001_create_users",
+        name = "myresource_001_create_users",
         up = function(schema)
             schema:create("users", function(t)
                 t:primaryString("identifier", 60)
@@ -169,23 +169,23 @@ CreateThread(function()
 end)
 ```
 
-Voir le guide complet : [Migrations](/docs/guides/migrations)
+See the full guide: [Migrations](/docs/guides/migrations)
 
-### Option C : Introspection — Table existante
+### Option C: Introspection — Existing table
 
-Si ta table existe déjà, OrvexORM peut lire sa structure et en tirer le modèle :
+If your table already exists, OrvexORM can detect it automatically:
 
 ```lua
 CreateThread(function()
-    -- Génère le modèle depuis la table existante (lit information_schema)
+    -- Generate the model from the existing table (reads information_schema)
     local User = OrvexORM.fromTable("users")
 
-    -- Ou récupère juste les champs
+    -- Or just retrieve the fields
     local fields, pk = OrvexORM.introspect("users")
 end)
 ```
 
-### Option D : SQL à la main
+### Option D: Manual SQL
 
 ```sql
 CREATE TABLE IF NOT EXISTS `users` (
@@ -196,22 +196,22 @@ CREATE TABLE IF NOT EXISTS `users` (
 );
 ```
 
-:::tip[Astuce]
-Tu peux utiliser **HeidiSQL**, **phpMyAdmin** ou **DBeaver** pour créer tes tables visuellement.
+:::tip[Tip]
+You can use **HeidiSQL**, **phpMyAdmin**, or **DBeaver** to create your tables visually.
 :::
 
 ---
 
-## Vérifier l'installation
+## Verify the installation
 
-Ajoute ce code dans ta ressource pour vérifier que tout fonctionne :
+Add this code to your resource to verify that everything works:
 
 ```lua
 Citizen.CreateThread(function()
-    local ORM = OrvexORM  -- chargé par @orvexorm/lib/import.lua
-    local info = ORM.ready()  -- attend la base, lève une erreur typée si elle est injoignable
-    print(("[OrvexORM] %s %s, TLS : %s"):format(info.flavor, info.serverVersion, tostring(info.tls)))
-    ORM.debug(true)  -- Active les logs SQL
+    local ORM = OrvexORM  -- loaded by @orvexorm/lib/import.lua
+    local info = ORM.ready()  -- waits for the database, raises a typed error if it is unreachable
+    print(("[OrvexORM] %s %s, TLS: %s"):format(info.flavor, info.serverVersion, tostring(info.tls)))
+    ORM.debug(true)  -- Enable SQL logs
 
     local User = ORM.model("users", {
         identifier = "string",
@@ -223,10 +223,10 @@ Citizen.CreateThread(function()
 end)
 ```
 
-Dans la console, tu devrais voir les lignes ci-dessous. La première vient de la ressource `orvexorm` elle-même, au démarrage, et `vX.Y.Z` y est la version installée :
+You should see in the console (the first line comes from the `orvexorm` resource itself, at startup, and `vX.Y.Z` there is the installed version):
 ```
 [OrvexORM] vX.Y.Z loaded — ready to use
 [OrvexORM] Installation OK !
 ```
 
-Passe à la page [Premiers pas](/docs/getting-started).
+Move on to the [Getting started](/docs/getting-started) page.

@@ -1,132 +1,132 @@
 ---
 sidebar_position: 3
-title: "Codes d'erreur de la base — ORM Lua FiveM"
-sidebar_label: "Codes d'erreur"
-description: "Les erreurs typées d'OrvexORM 2.0 : format, champs, comment les rattraper en Lua avec pcall, et la liste des codes stables (connexion, TLS, pool, requêtes, transactions, contraintes)."
+title: "Database error codes — FiveM Lua ORM"
+sidebar_label: "Error codes"
+description: "The typed errors of OrvexORM 2.0: shape, fields, how to catch them in Lua with pcall, and the list of stable codes (connection, TLS, pool, queries, transactions, constraints)."
 ---
 
-# Codes d'erreur
+# Error codes
 
-Depuis la 2.0, une requête qui échoue **lève une erreur** au lieu de renvoyer `nil`. Cette erreur porte un **code stable**, le même sur MySQL, MariaDB et PostgreSQL. Compare toujours le code, jamais le texte du message.
+Since 2.0, a failing query **raises an error** instead of returning `nil`. That error carries a **stable code**, the same on MySQL, MariaDB and PostgreSQL. Always compare the code, never the text of the message.
 
-## Forme d'une erreur
+## Shape of an error
 
-L'erreur levée est une table Lua (`OrvexDbError`) :
+The raised error is a Lua table (`OrvexDbError`):
 
-| Champ | Contenu |
+| Field | Content |
 |---|---|
-| `code` | Code stable : `UNIQUE_VIOLATION`, `QUERY_TIMEOUT`, `TLS_REQUIRED`... |
-| `message` | Message en anglais. Il ne contient jamais de paramètre lié, mais celui d'un `QUERY_TIMEOUT` cite les 80 premiers caractères du SQL : un littéral écrit dans du SQL brut peut y apparaître |
-| `retryable` | `true` si recommencer plus tard peut réussir (indicatif : l'ORM ne recommence jamais seul) |
-| `sqlState` | Code SQLSTATE de la base, quand il y en a un |
-| `dbCode` | Numéro d'erreur MySQL ou MariaDB |
-| `constraint` | Nom de la contrainte en cause, quand la base le donne |
-| `index` | Dans un lot, numéro de la requête en échec (à partir de 1) |
-| `dbMessage` | Texte brut renvoyé par la base |
+| `code` | Stable code: `UNIQUE_VIOLATION`, `QUERY_TIMEOUT`, `TLS_REQUIRED`... |
+| `message` | English message. It never holds a bound param, but a `QUERY_TIMEOUT` message quotes the first 80 characters of the SQL: a literal written inline in raw SQL can show up there |
+| `retryable` | `true` when trying again later may succeed (informative: the ORM never retries by itself) |
+| `sqlState` | SQLSTATE code of the database, when there is one |
+| `dbCode` | MySQL or MariaDB error number |
+| `constraint` | Name of the constraint at fault, when the database gives it |
+| `index` | In a batch, number of the failing query (from 1) |
+| `dbMessage` | Raw text returned by the database |
 
-`tostring(err)` donne `[OrvexORM] CODE: message`, donc un `print(err)` ou une erreur non rattrapée restent lisibles.
+`tostring(err)` gives `[OrvexORM] CODE: message`, so a `print(err)` or an uncaught error stay readable.
 
-:::danger[`dbMessage` peut contenir des données]
-Le texte de la base peut recopier les valeurs d'une ligne (« Duplicate entry 'license:abc' »). Ne l'envoie jamais à un joueur. Le journal de l'ORM le retire de tout ce qu'il écrit, et le Studio ne le renvoie jamais au navigateur.
+:::danger[`dbMessage` may hold data]
+The database text may copy the values of a row ("Duplicate entry 'license:abc'"). Never send it to a player. The ORM log strips it from everything it writes, and the Studio never returns it to the browser.
 
-N'envoie pas non plus `err.message` ni `tostring(err)` à un client (par exemple avec `TriggerClientEvent`) : envoie seulement `err.code`.
+Do not send `err.message` or `tostring(err)` to a client either (with `TriggerClientEvent`, for example): send only `err.code`.
 
-C'est vrai aussi de l'erreur levée par `createMany` ou `createWith` et de celle que renvoie `ORM.transaction` en quatrième valeur : elles portent le `dbMessage` de la requête qui a échoué. Dans un journal, écris `tostring(err)` ou `err.code`, jamais toute la table (`json.encode(err)`). Le message de `createWith` cite aussi les clés des lignes créées (`table#clé`) : il est fait pour les journaux du serveur, pas pour les joueurs.
+The same goes for the error raised by `createMany` or `createWith` and for the one `ORM.transaction` returns as its fourth value: they carry the `dbMessage` of the failing statement. In a log, write `tostring(err)` or `err.code`, never the whole table (`json.encode(err)`). The `createWith` message also names the keys of the created rows (`table#key`): it is meant for the server logs, not for players.
 :::
 
-## Rattraper une erreur
+## Catching an error
 
 ```lua
 local ok, err = pcall(User.create, { identifier = license, money = 500 })
 if not ok then
     if OrvexDriver.errorCode(err) == "UNIQUE_VIOLATION" then
-        print("Ce joueur existe déjà")
+        print("This player already exists")
     else
-        error(err, 0)  -- relève l'erreur sans la modifier
+        error(err, 0)  -- raises the error again, unchanged
     end
 end
 ```
 
-`OrvexDriver.errorCode(err)` renvoie le code d'une erreur du pilote, et `nil` pour une autre erreur Lua (une faute de frappe dans ton code, une validation du modèle). `err.code` marche aussi quand tu sais que l'erreur vient du pilote.
+`OrvexDriver.errorCode(err)` returns the code of a driver error, and `nil` for any other Lua error (a typo in your code, a model validation). `err.code` works too when you know the error comes from the driver.
 
-Les transactions ne lèvent pas toujours :
+Transactions do not always raise:
 
-- `OrvexORM.transaction` renvoie `false, false, "query N failed: CODE: message"` quand une requête du lot échoue, et lève les autres erreurs (base injoignable, `COMMIT_UNKNOWN`) ;
-- `OrvexORM.interactive` renvoie `false` et l'erreur quand rien n'a été écrit, et ne lève que `COMMIT_UNKNOWN`. Voir [Transactions](/docs/guides/transactions#ce-que-renvoie-orvexorminteractivefn-opts).
+- `OrvexORM.transaction` returns `false, false, "query N failed: CODE: message"` when a query of the batch fails, and raises the other errors (unreachable database, `COMMIT_UNKNOWN`);
+- `OrvexORM.interactive` returns `false` and the error when nothing was written, and only raises `COMMIT_UNKNOWN`. See [Transactions](/docs/guides/transactions#what-orvexorminteractivefn-opts-returns).
 
-## Configuration et connexion
+## Configuration and connection
 
-| Code | Cause | Que faire |
+| Code | Cause | What to do |
 |---|---|---|
-| `CONFIG_MISSING` | Ni `orvex_connection_string` ni `mysql_connection_string` | Ajoute la convar avec `set` |
-| `CONFIG_INVALID` | Chaîne ou convar mal écrite (le message donne la position et la clé) | Corrige la valeur, puis `restart orvexorm` |
-| `CONNECT_FAILED` | Base injoignable, ou disjoncteur ouvert après plusieurs échecs | Vérifie l'hôte, le port et que la base tourne |
-| `CONNECT_TIMEOUT` | Pas de réponse dans `connectTimeout`, ou `OrvexORM.ready()` a expiré | Vérifie le pare-feu et l'adresse |
-| `TLS_REQUIRED` | Hôte distant avec un `sslmode` qui accepte le clair | Active TLS, voir [Connexion](/docs/guides/connection#tls) |
-| `TLS_UNAVAILABLE` | Hôte distant, mais le serveur ne sait pas chiffrer | Active TLS sur le serveur |
-| `TLS_CERT_INVALID` | Certificat non vérifié (autorité inconnue, nom différent) | `sslmode=verify-ca` avec `sslrootcert` pour un certificat auto-signé |
-| `AUTH_FAILED` | Utilisateur ou mot de passe refusé | Vérifie les identifiants (nouvelle tentative dans 5 min) |
-| `AUTH_UNSUPPORTED` | Méthode d'authentification non gérée, ou mot de passe `caching_sha2_password` demandé sur un TLS non vérifié (seul cas rejouable) | Applique l'`ALTER USER` donné par le message ; dans le second cas, passe en `sslmode=verify-ca` |
-| `RUNTIME_UNSUPPORTED` | Le pilote tourne sous un Node plus ancien que 22 | Mets à jour FXServer (12913 ou plus) |
+| `CONFIG_MISSING` | Neither `orvex_connection_string` nor `mysql_connection_string` | Add the convar with `set` |
+| `CONFIG_INVALID` | Malformed string or convar (the message gives the position and the key) | Fix the value, then `restart orvexorm` |
+| `CONNECT_FAILED` | Database unreachable, or circuit breaker open after several failures | Check the host, the port and that the database runs |
+| `CONNECT_TIMEOUT` | No answer within `connectTimeout`, or `OrvexORM.ready()` timed out | Check the firewall and the address |
+| `TLS_REQUIRED` | Remote host with an `sslmode` that accepts clear text | Enable TLS, see [Connection](/docs/guides/connection#tls) |
+| `TLS_UNAVAILABLE` | Remote host, but the server cannot encrypt | Enable TLS on the server |
+| `TLS_CERT_INVALID` | Certificate not verified (unknown authority, other name) | `sslmode=verify-ca` with `sslrootcert` for a self-signed certificate |
+| `AUTH_FAILED` | User or password refused | Check the credentials (next attempt in 5 min) |
+| `AUTH_UNSUPPORTED` | Authentication method not handled, or `caching_sha2_password` password asked over unverified TLS (the only retryable case) | Apply the `ALTER USER` given in the message; in the second case, switch to `sslmode=verify-ca` |
+| `RUNTIME_UNSUPPORTED` | The driver runs on a Node older than 22 | Update FXServer (12913 or later) |
 
-## Pool et délais
+## Pool and timeouts
 
-| Code | Cause | Que faire |
+| Code | Cause | What to do |
 |---|---|---|
-| `POOL_TIMEOUT` | Aucune connexion libre dans `acquireTimeout`, ou quota de transactions interactives atteint | Raccourcis les requêtes longues, augmente `poolSize` |
-| `POOL_BUSY` | Plus de `maxWaiting` requêtes en attente | Le serveur est surchargé : réduis la charge |
-| `POOL_CLOSED` | La ressource `orvexorm` s'arrête | — |
-| `CONNECTION_LOST` | Connexion coupée pendant la requête | La requête a pu s'appliquer : vérifie avant de recommencer |
-| `QUERY_TIMEOUT` | Requête plus longue qu'`orvex_query_timeout` ; elle est annulée sur le serveur | Une écriture a pu s'appliquer : vérifie avant de recommencer |
-| `RESULT_TOO_LARGE` | Résultat au-delà de `maxRows` ou `maxResultBytes` | Pagine (`paginate`, `chunkById`) |
+| `POOL_TIMEOUT` | No free connection within `acquireTimeout`, or interactive transaction quota reached | Shorten long queries, raise `poolSize` |
+| `POOL_BUSY` | More than `maxWaiting` requests waiting | The server is overloaded: reduce the load |
+| `POOL_CLOSED` | The `orvexorm` resource is stopping | — |
+| `CONNECTION_LOST` | Connection cut during the query | The query may have been applied: check before trying again |
+| `QUERY_TIMEOUT` | Query longer than `orvex_query_timeout`; it is cancelled on the server | A write may have been applied: check before trying again |
+| `RESULT_TOO_LARGE` | Result beyond `maxRows` or `maxResultBytes` | Paginate (`paginate`, `chunkById`) |
 
-## Requêtes
+## Queries
 
 | Code | Cause |
 |---|---|
-| `PARAMS_INVALID` | Paramètres incorrects : nombre de `?` différent du nombre de valeurs, table imbriquée, `NaN`, plus de 65 535 paramètres, `?` et `$n` mêlés |
-| `STATEMENT_UNSUPPORTED` | Requête interdite hors transaction (`BEGIN`, `COMMIT`, `LOCK TABLES`...) ou qui ne peut pas être préparée |
-| `PROTOCOL_ERROR` | Réponse illisible du serveur ; la connexion est fermée |
-| `SYNTAX_ERROR` | Erreur de syntaxe SQL |
-| `UNDEFINED_TABLE` | Table inconnue |
-| `UNDEFINED_COLUMN` | Colonne inconnue |
-| `DUPLICATE_OBJECT` | Table, index ou contrainte qui existe déjà |
-| `PERMISSION_DENIED` | Droits insuffisants de l'utilisateur SQL |
-| `DB_ERROR` | Autre erreur de la base, sans code plus précis |
-| `INTERNAL_ERROR` | Erreur inattendue dans le pilote lui-même (un bug : signale-le) |
+| `PARAMS_INVALID` | Wrong parameters: number of `?` different from the number of values, nested table, `NaN`, more than 65,535 parameters, `?` and `$n` mixed |
+| `STATEMENT_UNSUPPORTED` | Statement forbidden outside a transaction (`BEGIN`, `COMMIT`, `LOCK TABLES`...) or that cannot be prepared |
+| `PROTOCOL_ERROR` | Unreadable answer from the server; the connection is closed |
+| `SYNTAX_ERROR` | SQL syntax error |
+| `UNDEFINED_TABLE` | Unknown table |
+| `UNDEFINED_COLUMN` | Unknown column |
+| `DUPLICATE_OBJECT` | Table, index or constraint that already exists |
+| `PERMISSION_DENIED` | The SQL user lacks the rights |
+| `DB_ERROR` | Other database error, with no more precise code |
+| `INTERNAL_ERROR` | Unexpected error inside the driver itself (a bug: report it) |
 
-## Données et contraintes
+## Data and constraints
 
 | Code | Cause |
 |---|---|
-| `UNIQUE_VIOLATION` | Valeur en double sur une clé primaire ou unique |
-| `FOREIGN_KEY_VIOLATION` | Clé étrangère sans ligne correspondante, ou ligne encore référencée |
-| `NOT_NULL_VIOLATION` | `NULL` dans une colonne `NOT NULL` |
-| `CHECK_VIOLATION` | Contrainte `CHECK` non respectée (une valeur hors d'un `enum` sur PostgreSQL, par exemple) |
-| `DATA_TOO_LONG` | Texte trop long pour la colonne |
-| `OUT_OF_RANGE` | Nombre hors des bornes de la colonne |
-| `INVALID_VALUE` | Valeur que la colonne refuse (date ou nombre mal formé) |
+| `UNIQUE_VIOLATION` | Duplicate value on a primary or unique key |
+| `FOREIGN_KEY_VIOLATION` | Foreign key without a matching row, or row still referenced |
+| `NOT_NULL_VIOLATION` | `NULL` in a `NOT NULL` column |
+| `CHECK_VIOLATION` | `CHECK` constraint not met (a value outside an `enum` on PostgreSQL, for example) |
+| `DATA_TOO_LONG` | Text too long for the column |
+| `OUT_OF_RANGE` | Number outside the column bounds |
+| `INVALID_VALUE` | Value the column refuses (malformed date or number) |
 
-## Concurrence et transactions
+## Concurrency and transactions
 
-| Code | Cause | Que faire |
+| Code | Cause | What to do |
 |---|---|---|
-| `DEADLOCK` | Interblocage détecté par la base ; la transaction est annulée | Recommence toute la transaction |
-| `SERIALIZATION_FAILURE` | Conflit en isolation `SERIALIZABLE` ou `REPEATABLE READ` | Recommence toute la transaction |
-| `LOCK_TIMEOUT` | Verrou attendu trop longtemps | Raccourcis les transactions qui tiennent ce verrou |
-| `TX_ABORTED` | Requête envoyée après une erreur dans une transaction interactive | Laisse la transaction s'annuler |
-| `COMMIT_UNKNOWN` | Connexion perdue pendant le `COMMIT` : on ne sait pas si les données sont écrites | Vérifie en base avant de recommencer |
-| `SESSION_EXPIRED` | Transaction interactive plus longue qu'`orvex_transaction_timeout` ; elle a été annulée | Raccourcis la fonction |
-| `SESSION_BUSY` | Deux requêtes en même temps sur la même transaction interactive | Une requête à la fois |
-| `SESSION_FOREIGN` | Une ressource utilise la transaction d'une autre | — |
-| `SESSION_NOT_FOUND` | Transaction interactive inconnue | — |
+| `DEADLOCK` | Deadlock detected by the database; the transaction is rolled back | Run the whole transaction again |
+| `SERIALIZATION_FAILURE` | Conflict under `SERIALIZABLE` or `REPEATABLE READ` isolation | Run the whole transaction again |
+| `LOCK_TIMEOUT` | A lock was awaited too long | Shorten the transactions that hold that lock |
+| `TX_ABORTED` | Statement sent after an error in an interactive transaction | Let the transaction roll back |
+| `COMMIT_UNKNOWN` | Connection lost during the `COMMIT`: nobody knows whether the data is written | Check in the database before trying again |
+| `SESSION_EXPIRED` | Interactive transaction longer than `orvex_transaction_timeout`; it was rolled back | Shorten the function |
+| `SESSION_BUSY` | Two statements at once on the same interactive transaction | One statement at a time |
+| `SESSION_FOREIGN` | A resource uses another one's transaction | — |
+| `SESSION_NOT_FOUND` | Unknown interactive transaction | — |
 
-## Côté Lua seulement
+## Lua side only
 
-| Code | Cause | Que faire |
+| Code | Cause | What to do |
 |---|---|---|
-| `THREAD_REQUIRED` | Appel à la base hors d'un thread | Appelle depuis `CreateThread`, un handler d'événement ou de commande |
-| `DRIVER_NOT_LOADED` | Les exports de `orvexorm` sont absents | Démarre `orvexorm` avant ta ressource ; vérifie FXServer 12913 ou plus et Node 22 dans la console |
-| `DRIVER_UNRESPONSIVE` | Le pilote n'a pas répondu à temps, ou `orvexorm` s'est arrêtée pendant l'appel | Regarde la console de `orvexorm` ; une écriture a pu s'appliquer |
+| `THREAD_REQUIRED` | Database call outside a thread | Call from `CreateThread`, an event or command handler |
+| `DRIVER_NOT_LOADED` | The `orvexorm` exports are missing | Start `orvexorm` before your resource; check FXServer 12913 or later and Node 22 in the console |
+| `DRIVER_UNRESPONSIVE` | The driver did not answer in time, or `orvexorm` stopped during the call | Look at the `orvexorm` console; a write may have been applied |
 
-Les erreurs de l'ORM lui-même (validation d'un modèle, `where` vide, champ inconnu) sont des chaînes qui commencent par `[OrvexORM]`, sans code. Le Studio a ses propres codes HTTP, décrits dans [Studio](/docs/guides/studio).
+Errors of the ORM itself (model validation, empty `where`, unknown field) are strings starting with `[OrvexORM]`, without a code. The Studio has its own HTTP codes, described in [Studio](/docs/guides/studio).

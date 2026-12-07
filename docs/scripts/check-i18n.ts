@@ -1,13 +1,13 @@
 /**
- * Checks that the English translation stays in sync with the French source docs.
+ * Checks that the French translation stays in sync with the English source docs.
  *
- * For every page under docs/docs, the English copy under
- * i18n/en/docusaurus-plugin-content-docs/current must exist and contain the same
+ * For every page under docs/docs, the French copy under
+ * i18n/fr/docusaurus-plugin-content-docs/current must exist and contain the same
  * number of "##" and "###" headings. Headings inside fenced code blocks are ignored.
  * A translated version label, if any, must match the label orvex-version.ts derives
  * from fxmanifest.lua. While the manifest is a pre-release of a new major version,
  * the latest stable docs must be kept as a version snapshot (docs/versions.json)
- * with its English copy (ADR 0012). Every snapshot must have the introduction page
+ * with its French copy (ADR 0012). Every snapshot must have the introduction page
  * the pre-release announcement bar links to (onBrokenLinks does not check it).
  *
  * Usage: bun run check:i18n   (exits with 1 when a page drifts)
@@ -25,9 +25,9 @@ import {
 
 const DOCS_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE_DIR = join(DOCS_ROOT, "docs");
-const TRANSLATION_DIR = join(DOCS_ROOT, "i18n/en/docusaurus-plugin-content-docs/current");
-const EN_DOCS_DIR = join(DOCS_ROOT, "i18n/en/docusaurus-plugin-content-docs");
-const VERSION_LABELS_PATH = join(EN_DOCS_DIR, "current.json");
+const TRANSLATED_DOCS_DIR = join(DOCS_ROOT, "i18n/fr/docusaurus-plugin-content-docs");
+const TRANSLATION_DIR = join(TRANSLATED_DOCS_DIR, "current");
+const VERSION_LABELS_PATH = join(TRANSLATED_DOCS_DIR, "current.json");
 const CHECKED_LEVELS = [2, 3] as const;
 /** Page of a frozen version that the pre-release announcement bar links to (docusaurus.config.ts). */
 const ANNOUNCED_PAGE = "introduction.md";
@@ -57,13 +57,13 @@ function countHeadings(markdown: string): HeadingCounts {
 function describeDrift(page: string): string[] {
   const translatedPath = join(TRANSLATION_DIR, page);
   if (!existsSync(translatedPath)) {
-    return [`${page}: missing English translation (${relative(DOCS_ROOT, translatedPath)})`];
+    return [`${page}: missing French translation (${relative(DOCS_ROOT, translatedPath)})`];
   }
   const source = countHeadings(readFileSync(join(SOURCE_DIR, page), "utf8"));
   const translated = countHeadings(readFileSync(translatedPath, "utf8"));
   return CHECKED_LEVELS.filter((level) => source[level] !== translated[level]).map(
     (level) =>
-      `${page}: ${"#".repeat(level)} headings differ (fr ${source[level]}, en ${translated[level]})`,
+      `${page}: ${"#".repeat(level)} headings differ (en ${source[level]}, fr ${translated[level]})`,
   );
 }
 
@@ -71,13 +71,13 @@ function describeOrphans(sourcePages: string[]): string[] {
   const known = new Set(sourcePages);
   return listMarkdownPages(TRANSLATION_DIR)
     .filter((page) => !known.has(page))
-    .map((page) => `${page}: English page has no French source`);
+    .map((page) => `${page}: French page has no English source`);
 }
 
 function describeStaleVersionLabel(): string[] {
   const labels = JSON.parse(readFileSync(VERSION_LABELS_PATH, "utf8")) as Record<string, { message: string }>;
   const translated = labels["version.label"]?.message;
-  const expected = currentDocsLabel(readManifestVersion(), "en");
+  const expected = currentDocsLabel(readManifestVersion(), "fr");
   if (translated === undefined || translated === expected) return [];
   return [
     `${relative(DOCS_ROOT, VERSION_LABELS_PATH)}: version label is ${translated}, fxmanifest.lua implies ${expected}`,
@@ -89,15 +89,15 @@ function describeMissingSnapshots(): string[] {
   const missingStable = stableVersionsToKeep(readManifestVersion(), readLatestStableVersion(), snapshots).map(
     (version) => `versions.json: the stable ${version} docs must stay published while fxmanifest.lua is a pre-release`,
   );
-  const missingEnglish = snapshots
-    .filter((version) => !existsSync(join(EN_DOCS_DIR, `version-${version}`)))
-    .map((version) => `version ${version}: missing English copy (i18n/en/docusaurus-plugin-content-docs/version-${version})`);
+  const missingFrench = snapshots
+    .filter((version) => !existsSync(join(TRANSLATED_DOCS_DIR, `version-${version}`)))
+    .map((version) => `version ${version}: missing French copy (i18n/fr/docusaurus-plugin-content-docs/version-${version})`);
   const missingIntroduction = snapshots.flatMap((version) =>
-    [join(DOCS_ROOT, "versioned_docs", `version-${version}`), join(EN_DOCS_DIR, `version-${version}`)]
+    [join(DOCS_ROOT, "versioned_docs", `version-${version}`), join(TRANSLATED_DOCS_DIR, `version-${version}`)]
       .filter((dir) => !existsSync(join(dir, ANNOUNCED_PAGE)))
       .map((dir) => `${relative(DOCS_ROOT, dir)}: missing ${ANNOUNCED_PAGE} (linked by the announcement bar)`),
   );
-  return [...missingStable, ...missingEnglish, ...missingIntroduction];
+  return [...missingStable, ...missingFrench, ...missingIntroduction];
 }
 
 const pages = listMarkdownPages(SOURCE_DIR);

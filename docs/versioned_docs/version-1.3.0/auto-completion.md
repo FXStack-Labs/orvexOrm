@@ -5,30 +5,30 @@ slug: /auto-completion
 
 # Auto-completion (IDE)
 
-OrvexORM est livre avec des **annotations LuaLS** (Lua Language Server) : les fichiers source sont annotes, et le fichier de definitions `lib/types/orvexorm.d.lua` decrit l'API publique que LuaLS ne peut pas deviner seul (les methodes des modeles, qui sont assemblees a l'execution). Ton IDE peut donc te proposer l'auto-completion, verifier les types et afficher la doc inline pendant que tu codes.
+OrvexORM ships with **LuaLS annotations** (Lua Language Server): the source files are annotated, and the definitions file `lib/types/orvexorm.d.lua` describes the public API LuaLS cannot work out by itself (model methods, which are assembled at runtime). Your IDE can therefore provide auto-completion, type-checking and inline documentation while you code.
 
-Verifie avec LuaLS 3.19 : un script qui utilise les modeles, les instances, le query builder, les transactions et le cache ne produit aucun avertissement `undefined-field`.
+Checked with LuaLS 3.19: a script that uses models, instances, the query builder, transactions and the cache produces no `undefined-field` warning.
 
 ---
 
-## Configurer VS Code
+## Configure VS Code
 
-### 1. Installer l'extension Lua
+### 1. Install the Lua extension
 
-Installe l'extension **Lua Language Server** (sumneko) :
+Install the **Lua Language Server** (sumneko) extension:
 
-- Cherche **"Lua"** dans les extensions VS Code
-- Installe celle de **sumneko** (la plus populaire)
+- Search for **"Lua"** in VS Code extensions
+- Install the one by **sumneko** (the most popular)
 
 :::tip
-L'extension s'appelle officiellement **"Lua"** par sumneko. Son ID est `sumneko.lua`.
+The extension is officially called **"Lua"** by sumneko. Its ID is `sumneko.lua`.
 :::
 
-### 2. Configurer `.luarc.json`
+### 2. Configure `.luarc.json`
 
-Cree un fichier `.luarc.json` a la racine de ta ressource :
+Create a `.luarc.json` file at the root of your resource:
 
-```json title="ta-ressource/.luarc.json"
+```json title="your-resource/.luarc.json"
 {
     "runtime": {
         "version": "Lua 5.4"
@@ -53,133 +53,133 @@ Cree un fichier `.luarc.json` a la racine de ta ressource :
 }
 ```
 
-:::caution Adapter le chemin
-Le chemin `"../orvexorm"` depend de l'emplacement de ta ressource par rapport a OrvexORM dans le dossier `resources/`. Si ta structure est :
+:::caution Adjust the path
+The path `"../orvexorm"` depends on where your resource is relative to OrvexORM inside the `resources/` folder. If your structure is:
 
 ```
 resources/
 ├── orvexorm/
-└── ma-ressource/
+└── my-resource/
 ```
 
-Alors `"../orvexorm"` est correct. Adapte selon ta structure.
+Then `"../orvexorm"` is correct. Adjust according to your structure.
 
-`OrvexORM`, `OrvexAdapter` et `OrvexCache` n'ont pas besoin d'etre declares dans `globals` : LuaLS les trouve dans la librairie.
+`OrvexORM`, `OrvexAdapter` and `OrvexCache` do not need to be listed in `globals`: LuaLS finds them in the library.
 :::
 
-### 3. Profiter de l'auto-completion
+### 3. Enjoy auto-completion
 
-Apres avoir configure le fichier, tu auras acces a :
+After configuring the file, you'll have access to:
 
-**Auto-completion sur `OrvexORM`** — toutes les methodes apparaissent automatiquement :
+**Auto-completion on `OrvexORM`** — all methods appear automatically:
 
 ```lua
-OrvexORM.model()        -- Creer un modele
-OrvexORM.transaction()  -- Creer une transaction
-OrvexORM.enableCache()  -- Activer le cache
-OrvexORM.migrate()      -- Lancer les migrations
-OrvexORM.introspect()   -- Introspecter une table
-OrvexORM.fromTable()    -- Generer un modele depuis une table
-OrvexORM.raw()          -- Requete SQL brute
+OrvexORM.model()        -- Create a model
+OrvexORM.transaction()  -- Create a transaction
+OrvexORM.enableCache()  -- Enable cache
+OrvexORM.migrate()      -- Run migrations
+OrvexORM.introspect()   -- Introspect a table
+OrvexORM.fromTable()    -- Generate a model from a table
+OrvexORM.raw()          -- Raw SQL query
 -- etc.
 ```
 
-**Auto-completion sur les modeles** — `User.`, `Vehicle.`, etc. (declarees dans `lib/types/orvexorm.d.lua`) :
+**Auto-completion on models** — `User.`, `Vehicle.`, etc. (declared in `lib/types/orvexorm.d.lua`):
 
 ```lua
-User.create()          -- Creer           → OrvexInstance
-User.find()            -- Trouver un seul → OrvexInstance|nil
-User.findAll()         -- Trouver plusieurs → OrvexInstance[]
-User.update()          -- Modifier (data, where) → integer (lignes touchees)
-User.delete()          -- Supprimer       → integer
-User.query()           -- Query Builder   → OrvexBuilder
-User.count()           -- Compter         → integer
-User.whereHas()        -- Filtrer par relation → OrvexBuilder
-User.sync()            -- Creer la table
-User.hook()            -- Ajouter un hook
-User.beforeCreate()    -- Hook raccourci (les 13 evenements sont declares)
--- etc. : toutes les methodes de la reference Model
+User.create()          -- Create         → OrvexInstance
+User.find()            -- Find one       → OrvexInstance|nil
+User.findAll()         -- Find many      → OrvexInstance[]
+User.update()          -- Update (data, where) → integer (affected rows)
+User.delete()          -- Delete         → integer
+User.query()           -- Query Builder  → OrvexBuilder
+User.count()           -- Count          → integer
+User.whereHas()        -- Filter by relation → OrvexBuilder
+User.sync()            -- Create table
+User.hook()            -- Add a hook
+User.beforeCreate()    -- Shorthand hook (all 13 events are declared)
+-- etc.: every method of the Model reference
 ```
 
-Les scopes que tu declares (`User.rich()`) n'apparaissent pas dans la liste, car leurs noms ne sont connus qu'a l'execution, mais leur appel est type et retourne un `OrvexBuilder` : la suite de la chaine (`:where()`, `:get()`) est completee normalement.
+The scopes you declare (`User.rich()`) are not listed, since their names are only known at runtime, but calling them is typed and returns an `OrvexBuilder`: the rest of the chain (`:where()`, `:get()`) is completed normally.
 
-**Auto-completion sur les instances** — `player:`, `vehicle:`, etc. :
+**Auto-completion on instances** — `player:`, `vehicle:`, etc.:
 
 ```lua
-player:update()        -- Modifier cette instance → integer
-player:delete()        -- Supprimer
-player:increment()     -- Incrementer un champ
-player:decrement()     -- Decrementer un champ
-player:get()           -- Charger une relation
-player:attach()        -- Attacher (many-to-many)
-player:detach()        -- Detacher
-player:restore()       -- Restaurer (soft delete)
-player:toTable()       -- Copie plate
-player:getAttribute()  -- Lire une colonne nommee comme une methode
+player:update()        -- Update this instance → integer
+player:delete()        -- Delete
+player:increment()     -- Increment a field
+player:decrement()     -- Decrement a field
+player:get()           -- Load a relation
+player:attach()        -- Attach (many-to-many)
+player:detach()        -- Detach
+player:restore()       -- Restore (soft delete)
+player:toTable()       -- Plain copy
+player:getAttribute()  -- Read a column named like a method
 -- etc.
 ```
 
-Les colonnes (`player.money`) sont typees `any` : LuaLS ne connait pas ton schema.
+Columns (`player.money`) are typed `any`: LuaLS does not know your schema.
 
-**Transactions** — les deux formes de `OrvexORM.transaction` sont declarees (`---@overload`) :
+**Transactions** — both forms of `OrvexORM.transaction` are declared (`---@overload`):
 
 ```lua
-local tx = OrvexORM.transaction()                 -- OrvexTransaction : tx:insert(), tx:commit()...
+local tx = OrvexORM.transaction()                 -- OrvexTransaction: tx:insert(), tx:commit()...
 local ok = OrvexORM.transaction(function(tx) end) -- boolean
 ```
 
-**Documentation inline** — survole n'importe quelle methode pour voir sa description, ses parametres, et ses types :
+**Inline documentation** — hover over any method to see its description, parameters, and types:
 
 ```lua
----@param tableName string      Le nom de la table MySQL
----@param fields table          Les champs et leurs types
+---@param tableName string      The MySQL table name
+---@param fields table          The fields and their types
 ---@param opts? OrvexModelOpts  Options (primaryKey, softDelete, timestamps, hooks, scopes, relations, adapter, cache)
 ---@return OrvexModel
 ```
 
 ---
 
-## Types disponibles
+## Available types
 
-OrvexORM definit les types suivants pour LuaLS :
+OrvexORM defines the following types for LuaLS:
 
 | Type | Description |
 |---|---|
-| `OrvexORM` | Le module principal |
-| `OrvexModel` | Un modele (User, Vehicle, etc.) |
-| `OrvexInstance` | Une instance (un joueur trouve, un vehicule, etc.) |
-| `OrvexBuilder` | Le Query Builder |
-| `OrvexTransaction` | Une transaction |
-| `OrvexSchemaBuilder` | Le schema builder pour les migrations |
-| `OrvexTableBuilder` | Le builder de colonnes dans les migrations |
-| `OrvexCache` | Le systeme de cache |
-| `OrvexAdapter` | L'adaptateur de base de donnees |
+| `OrvexORM` | The main module |
+| `OrvexModel` | A model (User, Vehicle, etc.) |
+| `OrvexInstance` | An instance (a found player, a vehicle, etc.) |
+| `OrvexBuilder` | The Query Builder |
+| `OrvexTransaction` | A transaction |
+| `OrvexSchemaBuilder` | The schema builder for migrations |
+| `OrvexTableBuilder` | The column builder in migrations |
+| `OrvexCache` | The cache system |
+| `OrvexAdapter` | The database adapter |
 | `OrvexFieldType` | `"string"` \| `"number"` \| `"boolean"` \| `"json"` \| `"auto"` \| `"date"` \| `"datetime"` \| `"timestamp"` |
-| `OrvexModelOpts` | Options du modele (primaryKey, softDelete, timestamps, hooks, scopes, relations, adapter, cache) |
-| `OrvexHookMap` | Les hooks inline de `opts.hooks`, un champ type par evenement |
-| `OrvexFindOpts` | Options de `find` / `findAll` / `all` (`select`, `include`) |
-| `OrvexWhere` | Une clause where : `{ colonne = valeur }` ou `{ colonne = OrvexORM.op(operateur, valeur) }` |
-| `OrvexOpMarker` | Une condition avec operateur, creee par `OrvexORM.op(operateur, valeur)` |
-| `OrvexPaginateResult` | Retour de `:paginate()` (`data`, `total`, `page`, `perPage`, `lastPage`) |
-| `OrvexRelationCount` | Une entree de `countByRelation` (`instance`, `count`) |
-| `OrvexCacheOpts` | Options de `OrvexCache.new` (`ttl`, `enabled`, `maxEntries`, `maxRows`, `sweepInterval`) |
-| `OrvexCacheStats` | Retour de `OrvexORM.cacheStats()` |
-| `OrvexDriver` | Le contrat d'un driver (`execute`, `scalar`, `transaction?`) pour `OrvexAdapter.new` |
-| `OrvexAdapterOptions` | Options de `OrvexAdapter.new(driver, opts?)` (`allowNonAtomicTransactions`) |
-| `OrvexMigration` | Definition d'une migration (name, up, down) |
-| `OrvexRelationDef` | Definition d'une relation |
+| `OrvexModelOpts` | Model options (primaryKey, softDelete, timestamps, hooks, scopes, relations, adapter, cache) |
+| `OrvexHookMap` | The inline hooks of `opts.hooks`, one typed field per event |
+| `OrvexFindOpts` | Options of `find` / `findAll` / `all` (`select`, `include`) |
+| `OrvexWhere` | A where clause: `{ column = value }` or `{ column = OrvexORM.op(operator, value) }` |
+| `OrvexOpMarker` | An operator condition, created by `OrvexORM.op(operator, value)` |
+| `OrvexPaginateResult` | Result of `:paginate()` (`data`, `total`, `page`, `perPage`, `lastPage`) |
+| `OrvexRelationCount` | An entry of `countByRelation` (`instance`, `count`) |
+| `OrvexCacheOpts` | Options of `OrvexCache.new` (`ttl`, `enabled`, `maxEntries`, `maxRows`, `sweepInterval`) |
+| `OrvexCacheStats` | Result of `OrvexORM.cacheStats()` |
+| `OrvexDriver` | The driver contract (`execute`, `scalar`, `transaction?`) for `OrvexAdapter.new` |
+| `OrvexAdapterOptions` | Options of `OrvexAdapter.new(driver, opts?)` (`allowNonAtomicTransactions`) |
+| `OrvexMigration` | Migration definition (name, up, down) |
+| `OrvexRelationDef` | Relation definition |
 
 ---
 
-## Autres IDE
+## Other IDEs
 
 ### IntelliJ / Rider
 
-Installe le plugin **EmmyLua** et configure le workspace de la meme maniere.
+Install the **EmmyLua** plugin and configure the workspace the same way.
 
 ### Neovim
 
-Si tu utilises `nvim-lspconfig` avec `lua_ls` :
+If you use `nvim-lspconfig` with `lua_ls`:
 
 ```lua
 require('lspconfig').lua_ls.setup({
@@ -187,7 +187,7 @@ require('lspconfig').lua_ls.setup({
         Lua = {
             runtime = { version = "Lua 5.4" },
             workspace = {
-                library = { "/chemin/vers/resources/orvexorm" },
+                library = { "/path/to/resources/orvexorm" },
                 checkThirdParty = false,
             },
             diagnostics = {
@@ -200,6 +200,6 @@ require('lspconfig').lua_ls.setup({
 
 ---
 
-## Distribution source
+## Source distribution
 
-OrvexORM est distribue sous forme de fichiers source `.lua` annotes, avec le fichier de definitions `lib/types/orvexorm.d.lua` (un fichier `---@meta`, jamais charge par FiveM). Il suffit d'ajouter le dossier OrvexORM dans `workspace.library` de ton `.luarc.json`.
+OrvexORM is distributed as annotated source `.lua` files, with the definitions file `lib/types/orvexorm.d.lua` (a `---@meta` file, never loaded by FiveM). Just add the OrvexORM folder to `workspace.library` in your `.luarc.json`.

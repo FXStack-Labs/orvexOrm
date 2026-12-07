@@ -10,12 +10,13 @@ import {
 } from './scripts/orvex-version';
 
 // Docusaurus loads this file once per locale: llms.txt must describe the docs of that locale.
-const isEnglishBuild = process.env.DOCUSAURUS_CURRENT_LOCALE === 'en';
+// English is the default locale (served at the root), French the translation under /fr/.
+const isFrenchBuild = process.env.DOCUSAURUS_CURRENT_LOCALE === 'fr';
 
 const ORVEX_VERSION = readManifestVersion();
 const IS_PRE_RELEASE = isPreRelease(ORVEX_VERSION);
 const STABLE_VERSION = readLatestStableVersion();
-const CURRENT_DOCS_LABEL = currentDocsLabel(ORVEX_VERSION, isEnglishBuild ? 'en' : 'fr');
+const CURRENT_DOCS_LABEL = currentDocsLabel(ORVEX_VERSION, isFrenchBuild ? 'fr' : 'en');
 
 const BASE_URL = '/orvexOrm/';
 
@@ -30,26 +31,26 @@ const SNAPSHOT_VERSIONS = Object.fromEntries(
   ]),
 );
 
-const STABLE_DOCS_URL = `${BASE_URL}${isEnglishBuild ? 'en/' : ''}docs/${STABLE_VERSION}/introduction/`;
-const PRE_RELEASE_ANNOUNCEMENT = isEnglishBuild
-  ? `OrvexORM ${ORVEX_VERSION} is a pre-release. Latest stable version: ${STABLE_VERSION} (<a href="${STABLE_DOCS_URL}">documentation</a>).`
-  : `OrvexORM ${ORVEX_VERSION} est une préversion. Dernière version stable : ${STABLE_VERSION} (<a href="${STABLE_DOCS_URL}">documentation</a>).`;
+const STABLE_DOCS_URL = `${BASE_URL}${isFrenchBuild ? 'fr/' : ''}docs/${STABLE_VERSION}/introduction/`;
+const PRE_RELEASE_ANNOUNCEMENT = isFrenchBuild
+  ? `OrvexORM ${ORVEX_VERSION} est une préversion. Dernière version stable : ${STABLE_VERSION} (<a href="${STABLE_DOCS_URL}">documentation</a>).`
+  : `OrvexORM ${ORVEX_VERSION} is a pre-release. Latest stable version: ${STABLE_VERSION} (<a href="${STABLE_DOCS_URL}">documentation</a>).`;
 
-const LLMS_TXT_OPTIONS = isEnglishBuild
+const LLMS_TXT_OPTIONS = isFrenchBuild
   ? {
-      docsDir: 'i18n/en/docusaurus-plugin-content-docs/current',
+      docsDir: 'i18n/fr/docusaurus-plugin-content-docs/current',
       description:
-        'Lua 5.4 ORM for FiveM servers with its own MySQL, MariaDB and PostgreSQL driver: models, CRUD, query builder, relations, migrations, caching and transactions.',
+        'ORM Lua 5.4 pour serveurs FiveM, avec son propre pilote MySQL, MariaDB et PostgreSQL : modèles, CRUD, query builder, relations, migrations, cache et transactions.',
     }
   : {
       docsDir: 'docs',
       description:
-        'ORM Lua 5.4 pour serveurs FiveM, avec son propre pilote MySQL, MariaDB et PostgreSQL : modèles, CRUD, query builder, relations, migrations, cache et transactions.',
+        'Lua 5.4 ORM for FiveM servers with its own MySQL, MariaDB and PostgreSQL driver: models, CRUD, query builder, relations, migrations, caching and transactions.',
     };
 
 const config: Config = {
   title: 'OrvexORM',
-  tagline: 'Un ORM Lua léger pour les serveurs FiveM',
+  tagline: isFrenchBuild ? 'Un ORM Lua léger pour les serveurs FiveM' : 'A lightweight Lua ORM for FiveM servers',
   favicon: 'img/favicon.ico',
 
   // Icons from the R1 identity kit (branding/GUIDELINES.md §9).
@@ -82,14 +83,14 @@ const config: Config = {
   onBrokenLinks: 'throw',
 
   i18n: {
-    defaultLocale: 'fr',
-    locales: ['fr', 'en'],
+    defaultLocale: 'en',
+    locales: ['en', 'fr'],
     localeConfigs: {
-      fr: {
-        label: 'Français',
-      },
       en: {
         label: 'English',
+      },
+      fr: {
+        label: 'Français',
       },
     },
   },
@@ -99,7 +100,7 @@ const config: Config = {
       '@easyops-cn/docusaurus-search-local',
       {
         hashed: true,
-        language: ['fr', 'en'],
+        language: ['en', 'fr'],
         highlightSearchTermsOnTargetPage: true,
         explicitSearchResultPath: true,
         docsRouteBasePath: 'docs',
@@ -175,7 +176,7 @@ const config: Config = {
     navbar: {
       title: 'OrvexORM',
       logo: {
-        alt: 'Logo OrvexORM',
+        alt: 'OrvexORM logo',
         src: 'img/logo.svg',
         width: 28,
         height: 28,
@@ -206,18 +207,18 @@ const config: Config = {
       style: 'dark',
       links: [
         {
-          title: 'Pour commencer',
+          title: 'Getting Started',
           items: [
             { label: 'Introduction', to: '/docs/introduction' },
             { label: 'Installation', to: '/docs/installation' },
-            { label: 'Premiers pas', to: '/docs/getting-started' },
-            { label: 'Exemples', to: '/docs/examples' },
+            { label: 'First Steps', to: '/docs/getting-started' },
+            { label: 'Examples', to: '/docs/examples' },
           ],
         },
         {
           title: 'Guides',
           items: [
-            { label: 'Les Models', to: '/docs/guides/models' },
+            { label: 'Models', to: '/docs/guides/models' },
             { label: 'Query Builder', to: '/docs/guides/query-builder' },
             { label: 'Relations', to: '/docs/guides/relations' },
             { label: 'Migrations', to: '/docs/guides/migrations' },
@@ -225,7 +226,7 @@ const config: Config = {
           ],
         },
         {
-          title: 'Référence API',
+          title: 'API Reference',
           items: [
             { label: 'ORM', to: '/docs/api/orm' },
             { label: 'Model', to: '/docs/api/model' },
@@ -234,7 +235,7 @@ const config: Config = {
           ],
         },
       ],
-      copyright: `Copyright © ${new Date().getFullYear()} OrvexORM · ${isEnglishBuild ? 'MIT License' : 'Licence MIT'}`,
+      copyright: `Copyright © ${new Date().getFullYear()} OrvexORM · ${isFrenchBuild ? 'Licence MIT' : 'MIT License'}`,
     },
     prism: {
       theme: prismThemes.github,

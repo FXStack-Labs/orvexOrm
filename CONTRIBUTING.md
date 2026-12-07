@@ -128,14 +128,15 @@ test), et la cryptographie passe uniquement par `node:crypto`.
 
 ## Documentation
 
-Le site de documentation (Docusaurus) est dans `docs/`. On écrit **en français d'abord**
-(`docs/docs/`), puis la version anglaise (`docs/i18n/en/docusaurus-plugin-content-docs/current/`)
-avec exactement la même structure de titres `##` / `###`.
+Le site de documentation (Docusaurus) est dans `docs/`. L'anglais est la langue par défaut du
+site (servi à la racine) : sa source est `docs/docs/`. La version française
+(`docs/i18n/fr/docusaurus-plugin-content-docs/current/`, servie sous `/fr/`) reprend exactement la
+même structure de titres `##` / `###`.
 
 ```bash
 cd docs
 bun ci
-bun run check:i18n   # même structure de titres en FR et en EN, libellé de version, doc 1.3.0 gardée
+bun run check:i18n   # même structure de titres en EN et en FR, libellé de version, doc 1.3.0 gardée
 bun run check:legacy # pas d'oxmysql ni de mysql-async hors du guide de migration et de la doc 1.3.0
 bun run test         # scripts de la doc (libellé de version, contrôle ci-dessus)
 bun run typecheck
@@ -146,7 +147,7 @@ bun run start        # serveur local
 Versions de la doc ([ADR 0012](docs/adr/0012-versions-de-la-doc.md)) : `docs/docs/` décrit la
 version en cours (« 2.0 (préversion) » tant que `fxmanifest.lua` porte un suffixe, « 2.0.1
 (préversion) » pour une préversion corrective), et `docs/versioned_docs/version-1.3.0/` garde la
-doc figée de la 1.3.0 (copie anglaise dans `docs/i18n/en/docusaurus-plugin-content-docs/version-1.3.0/`),
+doc figée de la 1.3.0 (copie française dans `docs/i18n/fr/docusaurus-plugin-content-docs/version-1.3.0/`),
 avec le bandeau « non maintenue » et `noindex`. On ne modifie pas une version figée, sauf pour
 corriger un lien.
 

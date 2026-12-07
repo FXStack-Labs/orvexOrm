@@ -80,10 +80,10 @@ function getCapabilities(): Capability[] {
   return [
     {
       key: 'models',
-      title: translate({id: 'homepage.capability.models.title', message: 'Modèles'}),
+      title: translate({id: 'homepage.capability.models.title', message: 'Models'}),
       desc: translate({
         id: 'homepage.capability.models.desc',
-        message: 'Un modèle par table. create, find, update, delete : le SQL est généré pour toi, et les colonnes JSON sont encodées et décodées automatiquement.',
+        message: 'One model per table. create, find, update, delete: the SQL is generated for you, and JSON columns are encoded and decoded automatically.',
       }),
       file: 'models.lua',
       code: MODELS_CODE,
@@ -93,7 +93,7 @@ function getCapabilities(): Capability[] {
       title: translate({id: 'homepage.capability.queries.title', message: 'Query builder'}),
       desc: translate({
         id: 'homepage.capability.queries.desc',
-        message: 'Chaînable : WHERE, LIKE, IN, BETWEEN, JOIN, GROUP BY, ORDER BY, pagination et agrégations.',
+        message: 'Chainable: WHERE, LIKE, IN, BETWEEN, JOIN, GROUP BY, ORDER BY, pagination and aggregates.',
       }),
       file: 'queries.lua',
       code: QUERIES_CODE,
@@ -103,7 +103,7 @@ function getCapabilities(): Capability[] {
       title: translate({id: 'homepage.capability.relations.title', message: 'Relations'}),
       desc: translate({
         id: 'homepage.capability.relations.desc',
-        message: 'hasOne, hasMany, belongsTo, belongsToMany avec attach/detach, et un chargement groupé sans requêtes N+1.',
+        message: 'hasOne, hasMany, belongsTo, belongsToMany with attach/detach, and batched eager loading without N+1 queries.',
       }),
       file: 'relations.lua',
       code: RELATIONS_CODE,
@@ -113,17 +113,17 @@ function getCapabilities(): Capability[] {
       title: translate({id: 'homepage.capability.migrations.title', message: 'Migrations'}),
       desc: translate({
         id: 'homepage.capability.migrations.desc',
-        message: 'Crée tes tables avec sync() ou des migrations versionnées.',
+        message: 'Create your tables with sync() or versioned migrations.',
       }),
       file: 'migrations.lua',
       code: MIGRATIONS_CODE,
     },
     {
       key: 'cache',
-      title: translate({id: 'homepage.capability.cache.title', message: 'Cache et transactions'}),
+      title: translate({id: 'homepage.capability.cache.title', message: 'Cache and transactions'}),
       desc: translate({
         id: 'homepage.capability.cache.desc',
-        message: 'Cache TTL invalidé à chaque écriture, transactions validées automatiquement.',
+        message: 'A TTL cache invalidated on every write, and transactions that commit automatically.',
       }),
       file: 'server.lua',
       code: CACHE_CODE,
@@ -167,11 +167,11 @@ export default function HomeCapabilities(): ReactNode {
       <div className="container">
         <header className={styles.header}>
           <Heading as="h2" id={`${baseId}-title`} className={styles.title}>
-            <Translate id="homepage.capabilities.title">Entre ton code Lua et ta base</Translate>
+            <Translate id="homepage.capabilities.title">Between your Lua code and your database</Translate>
           </Heading>
           <p className={styles.subtitle}>
             <Translate id="homepage.capabilities.subtitle">
-              Ce qu'OrvexORM prend en charge, en quelques lignes.
+              What OrvexORM handles, in a few lines.
             </Translate>
           </p>
         </header>

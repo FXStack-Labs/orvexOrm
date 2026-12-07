@@ -1,107 +1,107 @@
 ---
 sidebar_position: 2
-title: "MySQL, MariaDB et PostgreSQL — ORM Lua FiveM"
-sidebar_label: "Bases de données"
-description: "Les trois bases d'OrvexORM 2.0 (MySQL, MariaDB, PostgreSQL) : versions, types renvoyés en Lua, ce qui est identique, les écarts à connaître et le passage de MySQL à PostgreSQL."
+title: "MySQL, MariaDB and PostgreSQL — FiveM Lua ORM"
+sidebar_label: "Databases"
+description: "The three databases of OrvexORM 2.0 (MySQL, MariaDB, PostgreSQL): versions, types returned to Lua, what stays the same, the differences to know and moving from MySQL to PostgreSQL."
 ---
 
-# Bases de données
+# Databases
 
-OrvexORM 2.0 fonctionne sur trois bases, avec le même code Lua. Les modèles, le query builder, les relations, les transactions, les migrations et le Studio écrivent le SQL de la base choisie par la [chaîne de connexion](/docs/guides/connection).
+OrvexORM 2.0 runs on three databases, with the same Lua code. Models, the query builder, relations, transactions, migrations and the Studio write the SQL of the database picked by the [connection string](/docs/guides/connection).
 
-## Versions supportées
+## Supported versions
 
-| Base | Versions | Dialecte | Testée en CI sur |
+| Database | Versions | Dialect | Tested in CI on |
 |---|---|---|---|
-| MySQL | 8.0 ou plus | `mysql` | 8.0 et 8.4 |
-| MariaDB | 10.4 ou plus (XAMPP compris) | `mysql` | 10.4 et 11.4 |
-| PostgreSQL | 14 ou plus | `postgres` | 14 et 17 |
+| MySQL | 8.0 or later | `mysql` | 8.0 and 8.4 |
+| MariaDB | 10.4 or later (XAMPP included) | `mysql` | 10.4 and 11.4 |
+| PostgreSQL | 14 or later | `postgres` | 14 and 17 |
 
-MySQL et MariaDB partagent le même dialecte. Le moteur réel (`flavor`), lu à la connexion, ne sert qu'au DDL : par exemple, MariaDB avant 10.5.2 ne connaît pas `RENAME COLUMN`, et la migration passe alors par `CHANGE COLUMN`.
+MySQL and MariaDB share the same dialect. The real engine (`flavor`), read when connecting, only matters for DDL: for example, MariaDB before 10.5.2 does not know `RENAME COLUMN`, and the migration then goes through `CHANGE COLUMN`.
 
-`OrvexORM.dialect()` renvoie `"mysql"` ou `"postgres"` sans toucher la base ; après `OrvexORM.ready()`, `OrvexORM.serverInfo()` donne aussi `flavor` et `serverVersion`.
+`OrvexORM.dialect()` returns `"mysql"` or `"postgres"` without touching the database; after `OrvexORM.ready()`, `OrvexORM.serverInfo()` also gives `flavor` and `serverVersion`.
 
-## Ce qui est identique partout
+## What is the same everywhere
 
-- **Paramètres liés** : toutes les valeurs partent séparément du SQL, jamais interpolées. Le SQL s'écrit avec des `?` ; sur PostgreSQL, le pilote les numérote lui-même en `$1…$n`.
-- **Lignes trouvées** : `update` et `delete` renvoient le nombre de lignes qui correspondent à la condition, même si leur valeur ne change pas. Le nombre de lignes réellement modifiées est dans `changedRows` (MySQL et MariaDB seulement, `nil` sur PostgreSQL).
-- **Recherche sans casse** : `LIKE` et l'égalité sur un champ `string` ignorent la casse, comme les collations par défaut de MySQL. Un champ `exact_string` garde la casse partout. Voir [Les Models](/docs/guides/models#string-ou-exact_string).
-- **Tri des `NULL`** : en premier en `ASC`, en dernier en `DESC`, comme MySQL.
-- **Erreurs** : mêmes [codes d'erreur](/docs/guides/errors) sur les trois bases (`UNIQUE_VIOLATION`, `DEADLOCK`...).
-- **Transactions** : `OrvexORM.transaction` est atomique, et une [transaction interactive](/docs/guides/transactions#transactions-interactives) est annulée à la première erreur, sur les trois bases.
+- **Bound parameters**: every value travels apart from the SQL, never interpolated. SQL is written with `?`; on PostgreSQL the driver numbers them as `$1…$n` itself.
+- **Matched rows**: `update` and `delete` return the number of rows that match the condition, even when their value does not change. The number of rows actually changed is in `changedRows` (MySQL and MariaDB only, `nil` on PostgreSQL).
+- **Case-insensitive search**: `LIKE` and equality on a `string` field ignore case, as the default MySQL collations do. An `exact_string` field keeps case everywhere. See [Models](/docs/guides/models#string-or-exact_string).
+- **`NULL` ordering**: first in `ASC`, last in `DESC`, as in MySQL.
+- **Errors**: the same [error codes](/docs/guides/errors) on the three databases (`UNIQUE_VIOLATION`, `DEADLOCK`...).
+- **Transactions**: `OrvexORM.transaction` is atomic, and an [interactive transaction](/docs/guides/transactions#interactive-transactions) is aborted at the first error, on the three databases.
 
-## Types renvoyés en Lua
+## Types returned to Lua
 
-Ce que le pilote renvoie, avant le décodage des modèles :
+What the driver returns, before the models decode it:
 
-| MySQL / MariaDB | PostgreSQL | Valeur Lua |
+| MySQL / MariaDB | PostgreSQL | Lua value |
 |---|---|---|
-| `TINYINT`, `SMALLINT`, `MEDIUMINT`, `INT`, `YEAR` | `int2`, `int4` | nombre |
-| `BIGINT` | `int8` | nombre jusqu'à 2^53, chaîne au-delà |
-| `TINYINT(1)`, `BIT(1)` | `bool` | booléen |
-| `FLOAT`, `DOUBLE` | `float4`, `float8` | nombre |
-| `DECIMAL` | `numeric` | chaîne (aucune précision perdue) |
-| `DATETIME`, `TIMESTAMP`, `DATE` | `timestamp`, `timestamptz`, `date` | nombre de millisecondes |
-| `TIME` | `time` | chaîne |
-| `JSON` | `json`, `jsonb` | chaîne (un champ `json` du modèle la décode) |
-| texte, `ENUM`, `SET` | `text`, `varchar`, `uuid` | chaîne |
-| `BLOB`, `BINARY` | `bytea` | chaîne Lua binaire |
-| `NULL` | `NULL` | clé absente (`nil`) |
+| `TINYINT`, `SMALLINT`, `MEDIUMINT`, `INT`, `YEAR` | `int2`, `int4` | number |
+| `BIGINT` | `int8` | number up to 2^53, string beyond |
+| `TINYINT(1)`, `BIT(1)` | `bool` | boolean |
+| `FLOAT`, `DOUBLE` | `float4`, `float8` | number |
+| `DECIMAL` | `numeric` | string (no precision lost) |
+| `DATETIME`, `TIMESTAMP`, `DATE` | `timestamp`, `timestamptz`, `date` | number of milliseconds |
+| `TIME` | `time` | string |
+| `JSON` | `json`, `jsonb` | string (a model `json` field decodes it) |
+| text, `ENUM`, `SET` | `text`, `varchar`, `uuid` | string |
+| `BLOB`, `BINARY` | `bytea` | binary Lua string |
+| `NULL` | `NULL` | missing key (`nil`) |
 
-- **Dates** : une date sans fuseau est lue dans le fuseau de l'option `timezone` (`local` par défaut, comme en 1.x). Un modèle convertit ces millisecondes en chaîne `"AAAA-MM-JJ HH:MM:SS"` ; `OrvexORM.raw` les laisse en nombre. Sur PostgreSQL, `infinity` et les dates au-delà de l'an 275760 reviennent en chaîne.
-- **Grands entiers** : un entier Lua hors de ±2^53 (identifiant Discord, Steam64) part en chaîne, pour ne pas être arrondi. Garde ces identifiants en chaîne dans ton code. Comparée à une colonne `BIGINT` (`WHERE id = ?`, en lecture, mise à jour ou suppression), cette chaîne désigne bien la seule ligne voulue : un test de conformance le vérifie sur MySQL 8.0 et 8.4 et MariaDB 10.4 et 11.4, avec et sans index.
-- **Binaire** : les octets bruts ne traversent pas le pont FiveM intacts. Pour écrire du binaire, enveloppe la valeur : `OrvexORM.binary(octets)`. À la lecture, tu reçois une chaîne Lua binaire.
+- **Dates**: a date without a time zone is read in the zone of the `timezone` option (`local` by default, as in 1.x). A model turns these milliseconds into a `"YYYY-MM-DD HH:MM:SS"` string; `OrvexORM.raw` leaves them as numbers. On PostgreSQL, `infinity` and dates beyond the year 275760 come back as strings.
+- **Large integers**: a Lua integer outside ±2^53 (Discord, Steam64 identifier) is sent as a string so it is not rounded. Keep these identifiers as strings in your code. Compared with a `BIGINT` column (`WHERE id = ?`, in a read, update or delete), that string does point to the one row meant: a conformance test checks it on MySQL 8.0 and 8.4 and MariaDB 10.4 and 11.4, with and without an index.
+- **Binary**: raw bytes do not cross the FiveM bridge intact. To write binary, wrap the value: `OrvexORM.binary(bytes)`. On read, you get a binary Lua string.
 
-## Les écarts à connaître
+## The differences to know
 
-### Casse et accents
+### Case and accents
 
-- MySQL et MariaDB ignorent aussi les **accents** (`é` = `e`) avec leurs collations par défaut ; PostgreSQL, non. L'ORM n'efface pas cet écart.
-- Sur PostgreSQL, une **clé primaire** texte reste sensible à la casse : `find({ identifier = "License:A" })` ne trouve pas `license:a`.
-- Un `enum` créé par une migration devient `VARCHAR` + `CHECK (col IN (...))` sur PostgreSQL et respecte la casse, alors que l'`ENUM` de MySQL accepte toute casse.
+- MySQL and MariaDB also ignore **accents** (`é` = `e`) with their default collations; PostgreSQL does not. The ORM does not erase this difference.
+- On PostgreSQL, a text **primary key** stays case-sensitive: `find({ identifier = "License:A" })` does not find `license:a`.
+- An `enum` created by a migration becomes `VARCHAR` + `CHECK (col IN (...))` on PostgreSQL and respects case, whereas the MySQL `ENUM` accepts any case.
 
 ### Upsert
 
-Sur MySQL et MariaDB, `ON DUPLICATE KEY UPDATE` réagit à **toute** clé unique ; sur PostgreSQL, seule la cible `conflict` compte (la clé primaire par défaut). Ne passe jamais à un `upsert` une clé venue d'un client. Détails dans [CRUD](/docs/guides/crud#modelupsertdata).
+On MySQL and MariaDB, `ON DUPLICATE KEY UPDATE` reacts to **any** unique key; on PostgreSQL only the `conflict` target counts (the primary key by default). Never pass a key that came from a client to an `upsert`. Details in [CRUD](/docs/guides/crud#modelupsertdata).
 
-### SQL brut
+### Raw SQL
 
-L'ORM traduit son propre SQL, pas le tien. Dans `OrvexORM.raw`, `whereRaw`, `tx:addRaw` ou `tx:query` :
+The ORM translates its own SQL, not yours. In `OrvexORM.raw`, `whereRaw`, `tx:addRaw` or `tx:query`:
 
-- les fonctions propres à une base ne sont pas traduites (`JSON_EXTRACT`, `IFNULL`, `NOW()` contre `->>`, `COALESCE`, `now()`...) ;
-- sur PostgreSQL, un identifiant sans guillemets est mis en minuscules : `"Players"` et `Players` désignent deux tables différentes ;
-- sur PostgreSQL, un `INSERT` ne renvoie son id qu'avec `RETURNING` : `OrvexORM.rawExec("INSERT ... RETURNING id", params)` ;
-- sur PostgreSQL, `??` écrit un `?` littéral, pour les opérateurs `jsonb` `?`, `?|` et `?&` : `whereRaw("data ?? ?", { "clé" })` ;
-- `UPDATE ... LIMIT` et `DELETE ... LIMIT` n'existent pas sur PostgreSQL.
+- functions specific to one database are not translated (`JSON_EXTRACT`, `IFNULL`, `NOW()` versus `->>`, `COALESCE`, `now()`...);
+- on PostgreSQL, an unquoted identifier is lower-cased: `"Players"` and `Players` name two different tables;
+- on PostgreSQL, an `INSERT` only returns its id with `RETURNING`: `OrvexORM.rawExec("INSERT ... RETURNING id", params)`;
+- on PostgreSQL, `??` writes a literal `?`, for the `jsonb` operators `?`, `?|` and `?&`: `whereRaw("data ?? ?", { "key" })`;
+- `UPDATE ... LIMIT` and `DELETE ... LIMIT` do not exist on PostgreSQL.
 
-### Ce qui est refusé
+### What is refused
 
-- **Plusieurs requêtes en une** (`SELECT 1; SELECT 2`) : refusé sur les trois bases.
-- **Paramètres nommés** (`{ ["@id"] = 1 }`) : refusés ; utilise des `?` et un tableau.
-- **`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `LOCK TABLES`** dans une requête simple : `STATEMENT_UNSUPPORTED`. Les connexions sont partagées entre ressources : passe par `OrvexORM.transaction` ou `OrvexORM.interactive`.
-- **`LOAD DATA LOCAL INFILE`** et **`COPY`** : refusés.
-- Après une requête qui modifie la connexion (`SET`, `USE`, table temporaire, `GET_LOCK`, `LISTEN`, `pg_advisory_lock`...), la connexion est fermée au lieu de revenir au pool : son état ne fuit pas vers une autre ressource. Un commentaire ou un nom entre guillemets (`GET_LOCK/**/(`, `"pg_advisory_lock"(1)`) ne cache pas l'appel.
+- **Several statements in one** (`SELECT 1; SELECT 2`): refused on the three databases.
+- **Named parameters** (`{ ["@id"] = 1 }`): refused; use `?` and an array.
+- **`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `LOCK TABLES`** in a plain query: `STATEMENT_UNSUPPORTED`. Connections are shared between resources: go through `OrvexORM.transaction` or `OrvexORM.interactive`.
+- **`LOAD DATA LOCAL INFILE`** and **`COPY`**: refused.
+- After a statement that changes the connection (`SET`, `USE`, temporary table, `GET_LOCK`, `LISTEN`, `pg_advisory_lock`...), the connection is closed instead of going back to the pool: its state never leaks to another resource. A comment or a quoted name (`GET_LOCK/**/(`, `"pg_advisory_lock"(1)`) does not hide the call.
 
-### Paramètres typés
+### Typed parameters
 
-Les valeurs sont envoyées avec leur type : un entier Lua part en entier, un décimal en flottant, un booléen en booléen. `LIMIT ?` avec `10.5` est refusé par la base, et `NaN` ou l'infini par l'ORM. Sur PostgreSQL, un `0` ou un `1` comparé à un champ `boolean` part en booléen.
+Values are sent with their type: a Lua integer as an integer, a decimal as a float, a boolean as a boolean. `LIMIT ?` with `10.5` is refused by the database, and `NaN` or infinity by the ORM. On PostgreSQL, a `0` or `1` compared with a `boolean` field is sent as a boolean.
 
 ### DDL
 
-Sur PostgreSQL, le DDL est transactionnel : toutes les requêtes d'une migration réussissent ou aucune. Sur MySQL et MariaDB, chaque `CREATE` ou `ALTER` est validé tout de suite. Voir [Migrations](/docs/guides/migrations#selon-la-base-de-données).
+On PostgreSQL, DDL is transactional: all the statements of a migration succeed or none does. On MySQL and MariaDB, each `CREATE` or `ALTER` is committed at once. See [Migrations](/docs/guides/migrations#depending-on-the-database).
 
-## Passer de MySQL à PostgreSQL
+## Moving from MySQL to PostgreSQL
 
-Ce que l'ORM couvre sans changement de ton code :
+What the ORM covers with no change to your code:
 
-- les modèles, le query builder, les relations, `OrvexORM.transaction` et `OrvexORM.interactive` ;
-- les migrations écrites avec le Schema Builder et `Model.sync()` (types, index, clés étrangères) ;
-- la recherche sans casse sur les champs `string`, avec un index `UNIQUE (LOWER(col))` créé pour les colonnes `string` uniques.
+- models, the query builder, relations, `OrvexORM.transaction` and `OrvexORM.interactive`;
+- migrations written with the Schema Builder and `Model.sync()` (types, indexes, foreign keys);
+- case-insensitive search on `string` fields, with a `UNIQUE (LOWER(col))` index created for unique `string` columns.
 
-Ce que tu dois adapter :
+What you must adapt:
 
-1. **Le SQL brut** : fonctions, `RETURNING` pour les ids, identifiants entre guillemets, `LIMIT` dans `UPDATE`/`DELETE` (voir ci-dessus). Une migration en SQL brut peut donner les deux versions : `schema:raw({ mysql = "...", postgres = "..." })`.
-2. **Les jetons et secrets** : déclare-les `exact_string`, sinon ils se comparent sans casse.
-3. **Les clés primaires texte et les `enum`** : sensibles à la casse sur PostgreSQL.
-4. **Les données** : l'ORM ne copie pas une base vers l'autre. Utilise un outil dédié (pgloader, par exemple), puis vérifie les types (`TINYINT(1)` devient `boolean`, `DATETIME` devient `timestamp`).
-5. **Les autres ressources** : un framework qui garde son propre connecteur MySQL reste sur MySQL ; seules les ressources qui passent par OrvexORM changent de base.
+1. **Raw SQL**: functions, `RETURNING` for ids, quoted identifiers, `LIMIT` in `UPDATE`/`DELETE` (see above). A raw SQL migration can give both versions: `schema:raw({ mysql = "...", postgres = "..." })`.
+2. **Tokens and secrets**: declare them `exact_string`, otherwise they compare without case.
+3. **Text primary keys and `enum`s**: case-sensitive on PostgreSQL.
+4. **The data**: the ORM does not copy one database into another. Use a dedicated tool (pgloader, for example), then check the types (`TINYINT(1)` becomes `boolean`, `DATETIME` becomes `timestamp`).
+5. **Other resources**: a framework that keeps its own MySQL connector stays on MySQL; only the resources that go through OrvexORM change database.

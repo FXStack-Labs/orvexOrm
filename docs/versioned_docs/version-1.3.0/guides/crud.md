@@ -2,16 +2,16 @@
 sidebar_position: 2
 ---
 
-# CRUD (Creer, Lire, Modifier, Supprimer)
+# CRUD (Create, Read, Update, Delete)
 
-CRUD est un acronyme pour les 4 operations de base qu'on fait avec une base de donnees :
+CRUD is an acronym for the 4 basic operations you perform on a database:
 
-- **C**reate (Creer)
-- **R**ead (Lire)
-- **U**pdate (Modifier)
-- **D**elete (Supprimer)
+- **C**reate
+- **R**ead
+- **U**pdate
+- **D**elete
 
-Tout le long de cette page, on utilisera ce modele :
+Throughout this page, we will use this model:
 
 ```lua
 local User = ORM.model("users", {
@@ -21,19 +21,19 @@ local User = ORM.model("users", {
 }, { primaryKey = "identifier" })
 ```
 
-:::info Avant de commencer
-- Tous ces appels attendent la base : ils doivent tourner dans un thread, un event ou une commande ([Async et threads](/docs/1.3.0/getting-started#async-et-threads)).
-- Les ecritures (`update`, `delete`, `increment`...) retournent le **nombre de lignes touchees** (`0` = rien n'a change).
-- Le SQL montre ici est simplifie : en vrai, chaque nom de colonne et de table est entre backticks (`` `users`.`money` ``), ce qui permet d'utiliser des mots reserves comme `group` ou `key` comme noms de colonnes.
+:::info Before you start
+- All these calls wait for the database: they must run in a thread, an event or a command ([Async and threads](/docs/1.3.0/getting-started#async-and-threads)).
+- Writes (`update`, `delete`, `increment`...) return the **number of affected rows** (`0` = nothing changed).
+- The SQL shown here is simplified: in reality every column and table name is wrapped in backticks (`` `users`.`money` ``), which lets you use reserved words such as `group` or `key` as column names.
 :::
 
 ---
 
-## Create — Creer
+## Create
 
 ### `Model.create(data)`
 
-Insere une nouvelle ligne dans la base de donnees et retourne une **instance**.
+Inserts a new row into the database and returns an **instance**.
 
 ```lua
 local player = User.create({
@@ -42,53 +42,53 @@ local player = User.create({
     job        = "unemployed",
 })
 
--- "player" est une instance, tu peux l'utiliser directement
+-- "player" is an instance, you can use it right away
 print(player.money)  -- 500
 ```
 
-Ta table `data` n'est pas modifiee : l'ORM travaille sur une copie (tu peux reutiliser un meme modele de donnees pour plusieurs `create`). Avec une cle primaire auto-increment, l'instance recoit l'id genere.
+Your `data` table is not modified: the ORM works on a copy (you can reuse the same data template for several `create` calls). With an auto-increment primary key, the instance receives the generated id.
 
-**SQL genere :**
+**Generated SQL:**
 ```sql
 INSERT INTO users (identifier, job, money) VALUES (?, ?, ?)
 ```
 
 ### `Model.upsert(data)`
 
-Insere une ligne, **ou met a jour** si elle existe deja (basee sur la cle primaire ou unique).
+Inserts a row, **or updates it** if it already exists (based on the primary or a unique key).
 
-C'est tres utile pour sauvegarder des donnees sans se soucier de savoir si le joueur existe deja :
+Very handy to save data without worrying whether the player already exists:
 
 ```lua
--- Si "license:abc" n'existe pas → INSERT
--- Si "license:abc" existe deja  → UPDATE money
+-- If "license:abc" does not exist → INSERT
+-- If "license:abc" already exists → UPDATE money
 User.upsert({
     identifier = "license:abc",
     money      = 2000,
 })
 ```
 
-**SQL genere :**
+**Generated SQL:**
 ```sql
 INSERT INTO users (identifier, money) VALUES (?, ?)
 ON DUPLICATE KEY UPDATE identifier = VALUES(identifier), money = VALUES(money)
 ```
 
-:::tip Quand utiliser upsert ?
-Utilise `upsert` quand tu veux sauvegarder des donnees sans savoir si la ligne existe deja. C'est parfait pour les systemes de sauvegarde automatique.
+:::tip When should I use upsert?
+Use `upsert` when you want to save data without knowing whether the row already exists. It is perfect for auto-save systems.
 :::
 
-:::info upsert et timestamps
-Avec `timestamps = true`, `created_at` n'est pas reecrase quand la ligne existe deja : seuls les autres champs sont mis a jour.
+:::info upsert and timestamps
+With `timestamps = true`, `created_at` is not overwritten when the row already exists: only the other fields are updated.
 :::
 
 ---
 
-## Read — Lire
+## Read
 
 ### `Model.find(where)`
 
-Cherche **une seule** ligne correspondant aux conditions et retourne une instance (ou `nil`). La requete porte un `LIMIT 1`.
+Looks for **a single** row matching the conditions and returns an instance (or `nil`). The query carries a `LIMIT 1`.
 
 ```lua
 local player = User.find({ identifier = "license:abc" })
@@ -97,46 +97,46 @@ if player then
     print(player.money)  -- 500
     print(player.job)    -- "unemployed"
 else
-    print("Joueur introuvable")
+    print("Player not found")
 end
 ```
 
-**SQL genere :**
+**Generated SQL:**
 ```sql
 SELECT * FROM users WHERE identifier = ? LIMIT 1
 ```
 
 ### `Model.findAll(where?)`
 
-Cherche **toutes les lignes** correspondant aux conditions et retourne une liste. Sans argument, `User.findAll()` retourne toute la table (comme `User.all()`).
+Looks for **every row** matching the conditions and returns a list. Without an argument, `User.findAll()` returns the whole table (like `User.all()`).
 
 ```lua
 local cops = User.findAll({ job = "police" })
 
-print(#cops .. " policiers trouves")  -- "3 policiers trouves"
+print(#cops .. " officers found")  -- "3 officers found"
 
 for _, cop in ipairs(cops) do
-    print(cop.identifier .. " a " .. cop.money .. "$")
+    print(cop.identifier .. " has " .. cop.money .. "$")
 end
 ```
 
-**SQL genere :**
+**Generated SQL:**
 ```sql
 SELECT * FROM users WHERE job = ?
 ```
 
-### `Model.findAll` avec des operateurs
+### `Model.findAll` with operators
 
-Tu peux utiliser des operateurs directement dans `find()` et `findAll()`, comme dans le query builder, avec `OrvexORM.op(operateur, valeur)` :
+You can use operators directly in `find()` and `findAll()`, as in the query builder, with `OrvexORM.op(operator, value)`:
 
 ```lua
--- Policiers avec plus de 1000$
+-- Officers with more than 1000$
 local richCops = User.findAll({
     job   = "police",
     money = OrvexORM.op(">", 1000),
 })
 
--- Joueurs actifs avec un job specifique
+-- Active players with a specific job
 local players = User.findAll({
     job    = OrvexORM.op("IN", { "police", "medic", "firefighter" }),
     money  = OrvexORM.op("BETWEEN", { 500, 50000 }),
@@ -144,36 +144,36 @@ local players = User.findAll({
 })
 ```
 
-Une table ordinaire comme valeur (l'ancienne syntaxe `{ money = { ">", 1000 } }`) leve une erreur : seule une valeur creee par `OrvexORM.op` est lue comme un operateur, si bien qu'un argument d'event client ne peut pas changer la condition. Voir [Valeurs venues du client](/docs/1.3.0/guides/query-builder#valeurs-venues-du-client).
+A plain table as a value (the old `{ money = { ">", 1000 } }` syntax) raises an error: only a value created by `OrvexORM.op` is read as an operator, so a client's net-event argument cannot change the condition. See [Values coming from the client](/docs/1.3.0/guides/query-builder#values-coming-from-the-client).
 
-:::info Difference entre find et findAll
-- `find()` retourne **un seul** resultat (le premier) ou `nil`
-- `findAll()` retourne **une liste** (qui peut etre vide `{}`)
+:::info Difference between find and findAll
+- `find()` returns **a single** result (the first) or `nil`
+- `findAll()` returns **a list** (which can be empty `{}`)
 :::
 
 ### `Model.all(opts?)`
 
-Retourne **toutes les lignes** de la table. C'est un raccourci pour `findAll({}, opts)`.
+Returns **every row** of the table. Shortcut for `findAll({}, opts)`.
 
 ```lua
 local everyone = User.all()
-print(#everyone .. " joueurs dans la base")
+print(#everyone .. " players in the database")
 ```
 
-**SQL genere :**
+**Generated SQL:**
 ```sql
 SELECT * FROM users
 ```
 
 ---
 
-## Update — Modifier
+## Update
 
-Il y a deux facons de modifier des donnees.
+There are two ways to update data.
 
-### Instance : `player:update(data)`
+### Instance: `player:update(data)`
 
-Modifie **un joueur specifique** qu'on a deja recupere avec `find()`.
+Updates **one specific player** you already fetched with `find()`.
 
 ```lua
 local player = User.find({ identifier = "license:abc" })
@@ -181,128 +181,128 @@ local player = User.find({ identifier = "license:abc" })
 if player then
     player:update({ money = 1000, job = "police" })
 
-    -- L'objet local est aussi mis a jour
+    -- The local object is updated too
     print(player.money)  -- 1000
     print(player.job)    -- "police"
 end
 ```
 
-**SQL genere :**
+**Generated SQL:**
 ```sql
 UPDATE users SET job = ?, money = ? WHERE identifier = ?
 ```
 
-### Classe : `User.update(data, where)`
+### Class: `User.update(data, where)`
 
-Modifie des lignes **sans les chercher d'abord**. Plus rapide si tu n'as pas besoin de lire les donnees. Attention a l'ordre : **les donnees d'abord, le `where` ensuite** (`updateWhere` prend l'ordre inverse).
+Updates rows **without fetching them first**. Faster when you do not need to read the data. Mind the order: **data first, `where` second** (`updateWhere` takes the reversed order).
 
 ```lua
--- Mettre tous les chomeurs a 0$
+-- Set every unemployed player to 0$
 local n = User.update({ money = 0 }, { job = "unemployed" })
-print(n .. " joueur(s) modifie(s)")
+print(n .. " player(s) updated")
 
--- Changer le job d'un joueur specifique
+-- Change one player's job
 if User.update({ job = "medic" }, { identifier = "license:abc" }) == 0 then
-    print("Joueur introuvable")
+    print("Player not found")
 end
 ```
 
-Le `where` est obligatoire et ne doit pas etre vide : `User.update({ money = 0 }, {})` leve une erreur, pour ne jamais modifier toute la table par accident. Il n'accepte que des **egalites** (chaine, booleen ou nombre fini) : un `OrvexORM.op` ou une table y levent une erreur. C'est vrai aussi pour `delete`, `forceDelete`, `restore`, `increment` / `decrement` de classe et pour `tx:update` / `tx:delete` des transactions. Pour une condition avec operateur, utilise `User.query():where(...)` puis ecris chaque instance, ou une requete parametree `OrvexORM.rawExec`. Les hooks `beforeBulkUpdate` / `afterBulkUpdate` sont declenches (pas `beforeUpdate`, qui recoit une instance). Sur un modele `softDelete`, `update`, `increment` / `decrement` et `delete` de classe ne touchent pas les lignes deja supprimees (`deleted_at IS NULL` est ajoute).
+The `where` is required and must not be empty: `User.update({ money = 0 }, {})` raises an error, so the whole table is never modified by accident. It accepts **equalities** only (string, boolean or finite number): an `OrvexORM.op` or a table raises an error there. The same goes for class-level `delete`, `forceDelete`, `restore`, `increment` / `decrement` and for the transactions' `tx:update` / `tx:delete`. For a condition with an operator, use `User.query():where(...)` and write each instance, or a parameterized `OrvexORM.rawExec` query. The `beforeBulkUpdate` / `afterBulkUpdate` hooks fire (not `beforeUpdate`, which receives an instance). On a `softDelete` model, class-level `update`, `increment` / `decrement` and `delete` leave rows already deleted alone (`deleted_at IS NULL` is added).
 
-**SQL genere :**
+**Generated SQL:**
 ```sql
 UPDATE users SET money = ? WHERE job = ?
 ```
 
-### Quelle methode choisir ?
+### Which method to choose?
 
-| Situation | Methode |
+| Situation | Method |
 |---|---|
-| Tu as deja l'objet joueur | `player:update()` |
-| Tu veux modifier sans lire d'abord | `User.update()` |
-| Tu veux modifier plusieurs lignes d'un coup | `User.update()` |
+| You already have the player object | `player:update()` |
+| You want to update without reading first | `User.update()` |
+| You want to update several rows at once | `User.update()` |
 
 ---
 
-## Delete — Supprimer
+## Delete
 
-### Instance : `player:delete()`
+### Instance: `player:delete()`
 
-Supprime **un joueur specifique**.
+Deletes **one specific player**.
 
 ```lua
 local player = User.find({ identifier = "license:abc" })
 
 if player then
     player:delete()
-    print("Joueur supprime !")
+    print("Player deleted!")
 end
 ```
 
-**SQL genere :**
+**Generated SQL:**
 ```sql
 DELETE FROM users WHERE identifier = ?
 ```
 
-### Classe : `User.delete(where)`
+### Class: `User.delete(where)`
 
-Supprime des lignes **par condition**, sans les chercher d'abord. Retourne le nombre de lignes supprimees et declenche `beforeBulkDelete` / `afterBulkDelete`.
+Deletes rows **by condition**, without fetching them first. Returns the number of deleted rows and fires `beforeBulkDelete` / `afterBulkDelete`.
 
 ```lua
--- Supprimer tous les chomeurs
+-- Delete every unemployed player
 local n = User.delete({ job = "unemployed" })
 ```
 
-**SQL genere :**
+**Generated SQL:**
 ```sql
 DELETE FROM users WHERE job = ?
 ```
 
-:::caution Attention aux suppressions en masse
-`User.delete({ job = "unemployed" })` supprime **toutes** les lignes qui correspondent. Verifie bien ta condition avant de lancer une suppression en masse.
+:::caution Watch out for bulk deletes
+`User.delete({ job = "unemployed" })` deletes **every** matching row. Double-check your condition before running a bulk delete.
 :::
 
 ---
 
-## Methodes avancees
+## Advanced methods
 
-### `findOrFail` — Trouver ou erreur
+### `findOrFail` — Find or error
 
-Comme `find()`, mais lance une erreur si le joueur n'est pas trouve. Utile quand tu es **sur** que la ligne doit exister.
+Like `find()`, but raises an error if the player is not found. Useful when you are **sure** the row must exist.
 
 ```lua
 local player = User.findOrFail({ identifier = "license:abc" })
--- Si le joueur n'existe pas → erreur : "Record not found in 'users' where identifier=license:abc"
+-- If the player does not exist → error: "Record not found in 'users' where identifier=license:abc"
 
--- Plus besoin de verifier nil !
+-- No need to check for nil!
 print(player.money)
 ```
 
-### `first` — Premier resultat
+### `first` — First result
 
-Raccourci pour trouver le premier enregistrement correspondant.
+Shortcut to find the first matching record.
 
 ```lua
--- Avec un filtre
+-- With a filter
 local cop = User.first({ job = "police" })
 
--- Sans filtre (premier de la table)
+-- Without a filter (first of the table)
 local anyone = User.first()
 ```
 
-### `exists` — Verifier l'existence
+### `exists` — Check existence
 
-Retourne `true` ou `false` sans charger les donnees. Plus rapide que `find()`.
+Returns `true` or `false` without loading the data. Faster than `find()`.
 
 ```lua
 if User.exists({ identifier = "license:abc" }) then
-    print("Le joueur existe !")
+    print("The player exists!")
 end
 ```
 
-### `pluck` — Extraire une colonne
+### `pluck` — Extract a column
 
-Retourne un tableau avec uniquement les valeurs d'une colonne.
+Returns an array with only the values of one column.
 
 ```lua
 local jobs = User.pluck("job")
@@ -312,53 +312,53 @@ local moneys = User.pluck("money", { job = "police" })
 -- { 1500, 3000, 800 }
 ```
 
-### `toTable` — Envoyer au client
+### `toTable` — Send to the client
 
-Une instance contient des champs internes et une metatable : elle ne passe pas telle quelle dans `TriggerClientEvent` ou `json.encode`. Utilise `:toTable()` pour obtenir une copie plate, prete a etre envoyee.
+An instance carries internal fields and a metatable: it does not go through `TriggerClientEvent` or `json.encode` as is. Use `:toTable()` to get a flat copy, ready to send.
 
 ```lua
 local player = User.find({ identifier = "license:abc" })
 TriggerClientEvent("myresource:playerData", src, player:toTable())
 ```
 
-### `refresh` — Recharger depuis la base
+### `refresh` — Reload from the database
 
-Recharge les colonnes d'une instance depuis la base de donnees. Retourne `false` si la ligne n'existe plus. Comme `update`, `delete`, `forceDelete`, `restore`, `increment` et `decrement` d'instance, il a besoin de la valeur de la cle primaire : une instance chargee par un `:select()` du query builder qui ne la contient pas leve une erreur au lieu de viser une autre ligne.
+Reloads an instance's columns from the database. Returns `false` if the row no longer exists. Like the instance's `update`, `delete`, `forceDelete`, `restore`, `increment` and `decrement`, it needs the primary key value: an instance loaded by a query builder `:select()` that does not include it raises an error instead of targeting another row.
 
 ```lua
 if player:refresh() then
-    print(player.money)  -- donnees fraiches
+    print(player.money)  -- fresh data
 end
 ```
 
-### `updateWhere` / `deleteWhere` — Alias lisibles
+### `updateWhere` / `deleteWhere` — Readable aliases
 
 ```lua
--- Meme chose que User.update(data, where), mais le where d'abord
+-- Same as User.update(data, where), but the where comes first
 User.updateWhere({ identifier = "license:abc" }, { money = 9999 })
 
--- Plus lisible que User.delete(where)
+-- More readable than User.delete(where)
 User.deleteWhere({ job = "unemployed" })
 ```
 
 ---
 
-### `findOrCreate` — Trouver ou creer
+### `findOrCreate` — Find or create
 
 ```lua
 local player, created = User.findOrCreate(
-    { identifier = "license:abc" },        -- cherche avec ces conditions
-    { money = 500, job = "unemployed" }     -- valeurs par defaut si creation
+    { identifier = "license:abc" },        -- look up with these conditions
+    { money = 500, job = "unemployed" }     -- default values on creation
 )
 
 if created then
-    print("Nouveau joueur !")
+    print("New player!")
 else
-    print("Joueur existant : " .. player.money .. "$")
+    print("Existing player: " .. player.money .. "$")
 end
 ```
 
-### `updateOrCreate` — Mettre a jour ou creer
+### `updateOrCreate` — Update or create
 
 ```lua
 local player, created = User.updateOrCreate(
@@ -367,9 +367,9 @@ local player, created = User.updateOrCreate(
 )
 ```
 
-Le `where` de `findOrCreate` et `updateOrCreate` sert aussi de donnees a la ligne creee : il n'accepte que des egalites (un `OrvexORM.op` leve une erreur). Avec `softDelete`, la recherche ne voit pas les lignes supprimees en douceur : une ligne supprimee qui correspond donne une nouvelle ligne. Pose un **index unique** sur les colonnes du `where` (par exemple `identifier`) pour empecher les doublons.
+The `where` of `findOrCreate` and `updateOrCreate` is also the data of the created row: it accepts equalities only (an `OrvexORM.op` raises an error). With `softDelete`, the lookup does not see soft-deleted rows: a matching deleted row leads to a new row. Put a **unique index** on the `where` columns (for example `identifier`) to prevent duplicates.
 
-### `createMany` — Inserer en masse
+### `createMany` — Bulk insert
 
 ```lua
 User.createMany({
@@ -380,92 +380,92 @@ User.createMany({
 -- SQL: INSERT INTO users (...) VALUES (...), (...), (...)
 ```
 
-Si les lignes n'ont pas toutes les memes cles, `createMany` fait un `INSERT` par jeu de cles, tous dans une meme transaction : aucune colonne n'est perdue.
+When the rows do not all have the same keys, `createMany` runs one `INSERT` per key set, all in a single transaction: no column is lost.
 
-### `increment` / `decrement` — Incrementer / Decrementer
+### `increment` / `decrement` — Increment / Decrement
 
 ```lua
--- Sur la classe : modifier sans chercher d'abord
+-- On the class: update without fetching first
 User.increment("money", 100, { identifier = "license:abc" })
 User.decrement("money", 50, { identifier = "license:abc" })
 
--- Sur l'instance : modifier un joueur qu'on a deja (amount = 1 par defaut)
+-- On the instance: update a player you already have (amount = 1 by default)
 player:increment("money", 100)
 player:decrement("money", 50)
 player:increment("kills")
 -- SQL: UPDATE users SET money = money + ? WHERE identifier = ?
 ```
 
-:::tip Prefere increment a update pour les compteurs
-`player:update({ money = player.money + 100 })` ecrit une valeur calculee a partir d'une lecture : si une autre ecriture a eu lieu entre-temps, elle est ecrasee. `increment` fait le calcul dans MySQL (`money = money + ?`) et ne perd rien. Sur la classe, `amount` est **obligatoire** : `User.increment("money", 100, where)`. Il doit etre un nombre fini : une chaine, `NaN` ou l'infini levent une erreur (convertis un montant venu du client avec `tonumber` et borne-le).
+:::tip Prefer increment over update for counters
+`player:update({ money = player.money + 100 })` writes a value computed from a read: if another write happened in between, it is overwritten. `increment` does the math inside MySQL (`money = money + ?`) and loses nothing. On the class, `amount` is **required**: `User.increment("money", 100, where)`. It must be a finite number: a string, `NaN` or infinity raise an error (convert an amount coming from the client with `tonumber` and bound it).
 :::
 
 ---
 
-## Soft Delete (Suppression douce)
+## Soft Delete
 
-Si ton modele a `softDelete = true`, les suppressions mettent `deleted_at` au lieu de supprimer la ligne.
+If your model has `softDelete = true`, deletions set `deleted_at` instead of deleting the row.
 
 ```lua
 local User = ORM.model("users", { ... }, { softDelete = true })
 
-player:delete()          -- Met deleted_at
-player:forceDelete()     -- Supprime vraiment
-player:restore()         -- Restaure (remet deleted_at a NULL)
+player:delete()          -- Sets deleted_at
+player:forceDelete()     -- Really deletes
+player:restore()         -- Restores (sets deleted_at back to NULL)
 ```
 
-Les queries `find`, `findAll`, `first`, `count` et `query()` excluent automatiquement les lignes supprimees, y compris quand tu combines des `orWhere` (le filtre reste toujours applique). Pour lire une ligne supprimee avec `find`, mets une condition explicite sur `deleted_at`, ou utilise `withTrashed()`.
+Queries using `find`, `findAll`, `first`, `count` and `query()` automatically exclude soft-deleted rows, including when you combine `orWhere` calls (the filter always stays applied). To read a deleted row with `find`, put an explicit condition on `deleted_at`, or use `withTrashed()`.
 
 ```lua
-User.withTrashed():get()    -- Inclure les supprimes
-User.onlyTrashed():get()    -- Seulement les supprimes
+User.withTrashed():get()    -- Include deleted rows
+User.onlyTrashed():get()    -- Only deleted rows
 ```
 
 ---
 
-## Timestamps automatiques
+## Automatic timestamps
 
-Si ton modele a `timestamps = true`, `created_at` et `updated_at` sont geres automatiquement.
+If your model has `timestamps = true`, `created_at` and `updated_at` are managed automatically.
 
 ```lua
 local User = ORM.model("users", { ... }, { timestamps = true })
 
 local p = User.create({ identifier = "license:abc", money = 500 })
--- created_at et updated_at sont remplis automatiquement
+-- created_at and updated_at are filled automatically
 
 p:update({ money = 1000 })
--- updated_at est mis a jour automatiquement
+-- updated_at is updated automatically
 ```
 
-Tu n'as pas besoin de declarer `created_at` / `updated_at` (ni `deleted_at` avec `softDelete`) dans les champs du modele : la validation les accepte quand l'option est active. Les dates sont ecrites en UTC, au format `AAAA-MM-JJ HH:MM:SS`.
+You do not need to declare `created_at` / `updated_at` (nor `deleted_at` with `softDelete`) in the model's fields: validation accepts them when the option is on. Dates are written in UTC, as `YYYY-MM-DD HH:MM:SS`.
 
 ---
 
-## Recapitulatif
+## Summary
 
-| Operation | Methode classe (`.`) | Methode instance (`:`) |
+| Operation | Class method (`.`) | Instance method (`:`) |
 |---|---|---|
-| Creer | `User.create(data)` | — |
-| Creer avec relations | `User.createWith(data)` | — |
-| Creer en masse | `User.createMany(rows)` | — |
+| Create | `User.create(data)` | — |
+| Create with relations | `User.createWith(data)` | — |
+| Bulk create | `User.createMany(rows)` | — |
 | Upsert | `User.upsert(data)` | — |
-| Trouver ou creer | `User.findOrCreate(where, defaults)` | — |
-| MAJ ou creer | `User.updateOrCreate(where, data)` | — |
-| Lire un | `User.find(where)` | — |
-| Lire un (ou erreur) | `User.findOrFail(where)` | — |
-| Premier resultat | `User.first(where?)` | — |
-| Lire plusieurs | `User.findAll(where, opts?)` | — |
-| Lire tout | `User.all(opts?)` | — |
-| Existe ? | `User.exists(where)` | — |
-| Extraire colonne | `User.pluck(col, where?)` | — |
-| Modifier | `User.update(data, where)` → lignes touchees | `player:update(data)` |
-| Modifier (alias, where d'abord) | `User.updateWhere(where, data)` | — |
-| Supprimer | `User.delete(where)` | `player:delete()` |
-| Supprimer (alias) | `User.deleteWhere(where)` | — |
-| Supprimer (force) | `User.forceDelete(where)` | `player:forceDelete()` |
-| Restaurer | `User.restore(where)` | `player:restore()` |
-| Incrementer | `User.increment(col, n, where)` | `player:increment(col, n)` |
-| Decrementer | `User.decrement(col, n, where)` | `player:decrement(col, n)` |
-| Recharger | — | `player:refresh()` |
-| Convertir en table | — | `player:toTable()` |
-| Lire une colonne nommee comme une methode | — | `player:getAttribute(col)` |
+| Find or create | `User.findOrCreate(where, defaults)` | — |
+| Update or create | `User.updateOrCreate(where, data)` | — |
+| Read one | `User.find(where)` | — |
+| Read one (or error) | `User.findOrFail(where)` | — |
+| First result | `User.first(where?)` | — |
+| Read many | `User.findAll(where, opts?)` | — |
+| Read all | `User.all(opts?)` | — |
+| Exists? | `User.exists(where)` | — |
+| Extract column | `User.pluck(col, where?)` | — |
+| Update | `User.update(data, where)` → affected rows | `player:update(data)` |
+| Update (alias, where first) | `User.updateWhere(where, data)` | — |
+| Delete | `User.delete(where)` | `player:delete()` |
+| Delete (alias) | `User.deleteWhere(where)` | — |
+| Delete (force) | `User.forceDelete(where)` | `player:forceDelete()` |
+| Restore | `User.restore(where)` | `player:restore()` |
+| Increment | `User.increment(col, n, where)` | `player:increment(col, n)` |
+| Decrement | `User.decrement(col, n, where)` | `player:decrement(col, n)` |
+| Reload | — | `player:refresh()` |
+| Convert to table | — | `player:toTable()` |
+| Read a column named like a method | — | `player:getAttribute(col)` |

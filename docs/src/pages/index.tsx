@@ -27,7 +27,7 @@ const REPOSITORY_URL = 'https://github.com/FXStack-Labs/orvexOrm';
 function homepageDescription(): string {
   return translate({
     id: 'homepage.layout.description',
-    message: 'OrvexORM est un ORM Lua 5.4 open source pour FiveM, avec son propre pilote MySQL, MariaDB et PostgreSQL : modèles, CRUD, query builder, relations, migrations, transactions et cache.',
+    message: 'OrvexORM is an open-source Lua 5.4 ORM for FiveM with its own MySQL, MariaDB and PostgreSQL driver: models, CRUD, query builder, relations, migrations, transactions and caching.',
   });
 }
 
@@ -56,7 +56,7 @@ function HeroFacts() {
         {isPreRelease && (
           <>
             {' '}
-            <Translate id="homepage.facts.preRelease">(préversion)</Translate>
+            <Translate id="homepage.facts.preRelease">(pre-release)</Translate>
           </>
         )}
       </li>
@@ -64,13 +64,13 @@ function HeroFacts() {
         <li>
           <Link to={`/docs/${stableVersion}/introduction`}>
             <Translate id="homepage.facts.stableDocs" values={{version: stableVersion}}>
-              {'Doc de la {version} stable'}
+              {'Docs for the stable {version}'}
             </Translate>
           </Link>
         </li>
       )}
       <li>
-        <Translate id="homepage.facts.license">Licence MIT</Translate>
+        <Translate id="homepage.facts.license">MIT License</Translate>
       </li>
       <li>MySQL · MariaDB · PostgreSQL</li>
       <li>
@@ -124,11 +124,11 @@ function About() {
       <div className="container">
         <div className={styles.aboutInner}>
           <Heading as="h2" className={styles.aboutTitle}>
-            <Translate id="homepage.about.title">Qu'est-ce qu'OrvexORM ?</Translate>
+            <Translate id="homepage.about.title">What is OrvexORM?</Translate>
           </Heading>
           <p className={styles.aboutText}>
             <Translate id="homepage.about.text">
-              OrvexORM est un ORM (Object-Relational Mapping) open source, sous licence MIT, pour les serveurs FiveM. Écrit en Lua 5.4, il tourne côté serveur et se connecte lui-même à MySQL 8, MariaDB 10.4 ou PostgreSQL 14 et plus récents, avec son propre pilote, sans autre ressource de base de données. Une base distante passe obligatoirement par TLS. Tu décris une table sous forme de modèle Lua et OrvexORM génère le SQL : création, lecture, mise à jour et suppression, query builder chaînable, relations entre modèles, agrégations, transactions (y compris interactives), migrations versionnées et cache avec invalidation automatique. Les valeurs passent par des paramètres liés au lieu d'être concaténées dans la requête. Un studio web intégré permet aussi d'explorer la base depuis le navigateur.
+              OrvexORM is an open-source Object-Relational Mapping (ORM) library for FiveM servers, released under the MIT license. Written in Lua 5.4, it runs server-side and connects by itself to MySQL 8, MariaDB 10.4 or PostgreSQL 14 and newer, with its own driver and no other database resource. A remote database always goes through TLS. You describe a table as a Lua model and OrvexORM generates the SQL: create, read, update and delete, a chainable query builder, relations between models, aggregates, transactions (interactive ones included), versioned migrations and a cache with automatic invalidation. Values go through bound parameters instead of being concatenated into the query. A built-in web studio also lets you browse the database from your browser.
             </Translate>
           </p>
         </div>
@@ -147,19 +147,19 @@ function HomepageHeader() {
               <Translate id="homepage.eyebrow">Open source · FiveM · Lua 5.4</Translate>
             </span>
             <Heading as="h1" className={styles.heroTitle}>
-              <Translate id="homepage.headline">L'ORM qui fait disparaître le SQL.</Translate>
+              <Translate id="homepage.headline">The ORM that makes SQL disappear.</Translate>
             </Heading>
             <p className={styles.heroSubtitle}>
               <Translate id="homepage.subtitle">
-                Un ORM léger pour FiveM. Transforme tes requêtes SQL en code Lua lisible.
+                A lightweight ORM for FiveM. Transform your SQL queries into readable Lua code.
               </Translate>
             </p>
             <div className={styles.buttons}>
               <Link className={styles.heroButtonPrimary} to="/docs/getting-started">
-                <Translate id="homepage.getStarted">Commencer</Translate>
+                <Translate id="homepage.getStarted">Get Started</Translate>
               </Link>
               <Link className={styles.heroButtonSecondary} to="/docs/examples">
-                <Translate id="homepage.examples">Exemples</Translate>
+                <Translate id="homepage.examples">Examples</Translate>
               </Link>
             </div>
             <HeroFacts />
@@ -178,13 +178,13 @@ function QuickStart() {
     {
       num: '1',
       title: translate({id: 'homepage.path.install.title', message: 'Installation'}),
-      desc: translate({id: 'homepage.path.install.desc', message: 'Configure OrvexORM dans ton serveur FiveM.'}),
+      desc: translate({id: 'homepage.path.install.desc', message: 'Set up OrvexORM in your FiveM server.'}),
       link: '/docs/installation',
     },
     {
       num: '2',
-      title: translate({id: 'homepage.path.start.title', message: 'Premiers pas'}),
-      desc: translate({id: 'homepage.path.start.desc', message: 'Les bases : modèles, CRUD, premier joueur.'}),
+      title: translate({id: 'homepage.path.start.title', message: 'Getting Started'}),
+      desc: translate({id: 'homepage.path.start.desc', message: 'The basics: models, CRUD, first player.'}),
       link: '/docs/getting-started',
     },
     {
@@ -196,7 +196,7 @@ function QuickStart() {
     {
       num: '4',
       title: translate({id: 'homepage.path.api.title', message: 'API'}),
-      desc: translate({id: 'homepage.path.api.desc', message: 'Référence complète de chaque méthode.'}),
+      desc: translate({id: 'homepage.path.api.desc', message: 'Complete reference for every method.'}),
       link: '/docs/api/orm',
     },
   ];
@@ -209,7 +209,7 @@ function QuickStart() {
             <Translate id="homepage.quickstart.title">Documentation</Translate>
           </Heading>
           <p className={styles.sectionSubtitle}>
-            <Translate id="homepage.quickstart.subtitle">Choisis ton point de départ.</Translate>
+            <Translate id="homepage.quickstart.subtitle">Choose your starting point.</Translate>
           </p>
         </header>
         <ol className={styles.pathList}>
@@ -234,7 +234,7 @@ function QuickStart() {
 export default function Home(): ReactNode {
   return (
     <Layout
-      title={translate({id: 'homepage.layout.title', message: 'ORM Lua pour FiveM (MySQL, MariaDB, PostgreSQL)'})}
+      title={translate({id: 'homepage.layout.title', message: 'Lua ORM for FiveM (MySQL, MariaDB, PostgreSQL)'})}
       description={homepageDescription()}>
       <StructuredData />
       <main>

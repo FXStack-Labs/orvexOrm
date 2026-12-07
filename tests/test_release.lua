@@ -116,9 +116,9 @@ if version and version:find("-", 1, true) then
     T.check(versions:find('"' .. tostring(latestReleased) .. '"', 1, true) ~= nil,
         "docs/versions.json keeps the stable docs published during a pre-release")
     T.check(fileExists(("docs/versioned_docs/version-%s/installation.md"):format(tostring(latestReleased))),
-        "the stable docs snapshot exists (French)")
-    T.check(fileExists(("docs/i18n/en/docusaurus-plugin-content-docs/version-%s/installation.md")
-        :format(tostring(latestReleased))), "the stable docs snapshot exists (English)")
+        "the stable docs snapshot exists (English)")
+    T.check(fileExists(("docs/i18n/fr/docusaurus-plugin-content-docs/version-%s/installation.md")
+        :format(tostring(latestReleased))), "the stable docs snapshot exists (French)")
 end
 
 T.section("driver bundle")
@@ -137,7 +137,7 @@ T.section("release package")
 local PACKAGED_DIRS = { "core/", "database/", "utils/", "lib/" }
 local PACKAGED_FILES = {
     ["dist/orvex-driver.js"] = true, ["fxmanifest.lua"] = true, ["studio.html"] = true,
-    ["README.md"] = true, ["LICENSE"] = true,
+    ["README.md"] = true, ["README.fr.md"] = true, ["LICENSE"] = true,
 }
 
 local function isPackaged(path)

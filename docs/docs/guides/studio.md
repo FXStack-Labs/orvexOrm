@@ -1,30 +1,30 @@
 ---
 sidebar_position: 11
-title: "Studio — interface web de base de données pour FiveM"
+title: "Studio — Web Database Interface for FiveM"
 sidebar_label: "OrvexORM Studio"
-description: "Lance OrvexORM Studio sur ton serveur FiveM pour parcourir et modifier ta base MySQL, MariaDB ou PostgreSQL dans le navigateur : token, tunnel SSH, liste d'accès et protections."
+description: "Launch OrvexORM Studio on your FiveM server to browse and edit your MySQL, MariaDB or PostgreSQL database in the browser: token, SSH tunnel, address allowlist and protections."
 ---
 
 # OrvexORM Studio
 
-OrvexORM Studio est une **interface web** pour consulter et modifier ta base de données depuis ton navigateur. L'idée est celle de Prisma Studio, adaptée à FiveM.
+OrvexORM Studio is a **web interface** that lets you visualize and manage your database directly from your browser. It's like Prisma Studio, but for FiveM.
 
-## Lancement
+## Launch
 
-Rien à installer : le Studio est écrit entièrement en Lua et intégré à la ressource orvexorm. Il fonctionne sur **MySQL**, **MariaDB** et **PostgreSQL** : ses requêtes passent par l'adaptateur par défaut de l'ORM et son dialecte, comme celles des modèles.
+No installation required. The studio is 100% Lua, built directly into the orvexorm resource. It works on **MySQL**, **MariaDB** and **PostgreSQL**: its queries go through the ORM's default adapter and its dialect, like the models' queries.
 
-### Depuis la console txAdmin
+### From the txAdmin console
 
-Tape dans la console :
+Simply type in the console:
 
 ```
 orvexstudio
 ```
 
-Le Studio :
-1. Génère un **token secret** avec la source aléatoire du système, ou utilise le convar `orvex_studio_token` s'il est défini (il doit être assez fort, sinon le Studio refuse de démarrer : voir [Token fixe](#token-fixe--orvex_studio_token))
-2. Active les routes web intégrées à la ressource
-3. Affiche l'URL d'accès dans la console
+The studio:
+1. Generates a **secret token** from the system's secure random source, or uses the `orvex_studio_token` convar if it is set (it must be strong enough, otherwise the Studio refuses to start: see [Fixed token](#fixed-token-orvex_studio_token))
+2. Enables the web routes built into the resource
+3. Prints the access URL in the console
 
 ```
 ══════════════════════════════════════════════════
@@ -50,179 +50,179 @@ Le Studio :
 ══════════════════════════════════════════════════
 ```
 
-L'URL contient le token : la console peut être recopiée dans txAdmin ou dans des fichiers de log, d'où l'avertissement juste en dessous. Arrête le Studio dès que tu as fini, et ne colle pas la console complète dans un ticket ou un canal public pendant qu'il tourne.
+The URL holds the token: the console may be mirrored to txAdmin or to log files, hence the warning right below it. Stop the Studio as soon as you are done, and do not paste the full console into a ticket or a public channel while it runs.
 
-Pour arrêter :
+To stop it:
 ```
 orvexstudio stop
 ```
 
-### Accès à distance : tunnel SSH (recommandé)
+### Remote access: SSH tunnel (recommended)
 
-Par défaut, le Studio ne répond **qu'aux connexions locales** (`127.0.0.1` et `::1`). Si ton serveur est distant, ne l'ouvre pas au réseau : crée un tunnel SSH depuis ton PC, qui fait passer ta connexion pour une connexion locale.
+By default, the Studio **only answers local connections** (`127.0.0.1` and `::1`). If your server is remote, do not open the Studio to the network: create an SSH tunnel from your computer, which makes your connection look local.
 
 ```bash
-# Sur ton PC
-ssh -L 30120:127.0.0.1:30120 user@ton-serveur
+# On your computer
+ssh -L 30120:127.0.0.1:30120 user@your-server
 ```
 
-Laisse ce terminal ouvert, puis ouvre dans ton navigateur l'URL affichée dans la console, telle quelle :
+Keep that terminal open, then open the URL printed in the console, as is, in your browser:
 
 ```
 http://localhost:30120/orvexorm/?token=a1b2c3d4...
 ```
 
-Le port `30120` est le port HTTP de FiveM (le même que ton serveur). Si ton serveur utilise un autre port, adapte les deux côtés du tunnel (`-L 30120:127.0.0.1:<port>`).
+Port `30120` is FiveM's HTTP port (the same as your server). If your server uses another port, adjust both sides of the tunnel (`-L 30120:127.0.0.1:<port>`).
 
-### Autoriser d'autres adresses : `orvex_studio_allow`
+### Allowing other addresses: `orvex_studio_allow`
 
-Le convar `orvex_studio_allow` liste les adresses autorisées. Il est lu **au lancement de `orvexstudio`** : modifie-le avant de lancer le Studio (ou fais `orvexstudio stop` puis `orvexstudio`).
+The `orvex_studio_allow` convar lists the allowed addresses. It is read **when `orvexstudio` starts**: change it before starting the Studio (or run `orvexstudio stop` then `orvexstudio`).
 
-```cfg title="server.cfg (ou console)"
-# Défaut : loopback uniquement
+```cfg title="server.cfg (or console)"
+# Default: loopback only
 set orvex_studio_allow "127.0.0.1, ::1"
 
-# Ajouter un poste du réseau local et une plage IPv4
+# Add a LAN machine and an IPv4 range
 set orvex_studio_allow "127.0.0.1, ::1, 192.168.1.20, 10.0.0.0/24"
 
-# N'importe quelle adresse (déconseillé)
+# Any address (not recommended)
 set orvex_studio_allow "*"
 ```
 
-| Entrée | Exemple | Effet |
+| Entry | Example | Effect |
 |---|---|---|
-| Adresse IPv4 ou IPv6 exacte | `192.168.1.20`, `::1` | Autorise cette adresse |
-| Plage IPv4 CIDR | `10.0.0.0/24` | Autorise toute la plage |
-| `*` | `*` | Autorise toutes les adresses |
+| Exact IPv4 or IPv6 address | `192.168.1.20`, `::1` | Allows that address |
+| IPv4 CIDR range | `10.0.0.0/24` | Allows the whole range |
+| `*` | `*` | Allows every address |
 
-Les entrées sont séparées par des virgules ou des espaces. Une entrée invalide est ignorée (un message s'affiche dans la console) ; si aucune entrée n'est valide, **personne** n'est autorisé. Une valeur vide revient au défaut.
+Entries are separated by commas or spaces. An invalid entry is ignored (a message is printed in the console); if no entry is valid, **nobody** is allowed. An empty value falls back to the default.
 
-:::danger[Le trafic est en HTTP clair]
-Le Studio n'a pas de HTTPS : en élargissant la liste, le token et le contenu de ta base passent **en clair** sur le réseau. Préfère toujours le tunnel SSH.
+:::danger[Traffic is plain HTTP]
+The Studio has no HTTPS: when you widen the list, the token and your database contents travel **in cleartext** over the network. Always prefer the SSH tunnel.
 :::
 
-:::caution[Derrière un proxy (txAdmin, reverse proxy)]
-La liste d'autorisation, la limite de requêtes et le verrouillage anti-bruteforce utilisent l'adresse **TCP du pair** (`req.address`), pas un en-tête comme `X-Forwarded-For`. Derrière un proxy, c'est l'adresse **du proxy**, pour tous les clients. Avec un reverse proxy sur la **même machine**, tout le monde arrive donc en `127.0.0.1` : la liste par défaut (loopback) laisse passer **tous** les clients que le proxy sert, et un seul verrouillage bloque tout le monde. N'expose jamais le chemin `/orvexorm/` du Studio par un proxy public, et n'autorise jamais l'adresse d'un proxy exposé sur internet.
+:::caution[Behind a proxy (txAdmin, reverse proxy)]
+The allowlist, the request limit and the brute-force lockout use the **TCP peer address** (`req.address`), not a header such as `X-Forwarded-For`. Behind a proxy, that is **the proxy's** address, for every client. With a reverse proxy on the **same host**, everyone therefore arrives as `127.0.0.1`: the default (loopback) allowlist admits **every** client the proxy serves, and a single lockout blocks everyone. Never expose the Studio's `/orvexorm/` path through a public proxy, and never allow the address of a proxy exposed to the internet.
 :::
 
-### Accès par un nom d'hôte : `orvex_studio_host`
+### Access through a host name: `orvex_studio_host`
 
-Le Studio vérifie aussi l'en-tête `Host` de chaque requête. Il accepte `localhost`, une adresse IP (`127.0.0.1`, `192.168.1.20`, `[::1]`) avec n'importe quel port, et les noms listés dans le convar `orvex_studio_host`. Tout autre nom reçoit un simple `404 Not Found`, sans log ni comptage : une page web qui fait pointer son propre nom de domaine vers ton serveur (DNS rebinding) ne peut pas parler au Studio. Si tu ouvres le Studio par un nom (une entrée de `/etc/hosts`, un nom du réseau local), ajoute-le :
+The Studio also checks the `Host` header of every request. It accepts `localhost`, an IP address (`127.0.0.1`, `192.168.1.20`, `[::1]`) with any port, and the names listed in the `orvex_studio_host` convar. Any other name gets a plain `404 Not Found`, with no log and no counting: a web page that points its own domain name at your server (DNS rebinding) cannot talk to the Studio. If you open the Studio through a name (an `/etc/hosts` entry, a local network name), add it:
 
 ```cfg title="server.cfg"
-set orvex_studio_host "monserveur.lan, dev.local"
+set orvex_studio_host "myserver.lan, dev.local"
 ```
 
-Les noms sont séparés par des virgules ou des espaces, sans port. Comme `orvex_studio_allow`, le convar est lu au lancement de `orvexstudio`.
+Names are separated by commas or spaces, without a port. Like `orvex_studio_allow`, the convar is read when `orvexstudio` starts.
 
-## Sécurité
+## Security
 
-Le Studio est protégé par un **token aléatoire** généré à chaque lancement avec `/dev/urandom`. Si cette source n'est pas disponible (serveur **Windows**), le Studio ne génère pas de token prévisible : il refuse de démarrer tant que `orvex_studio_token` n'est pas défini.
+The studio is protected by a **random token** generated on every launch from `/dev/urandom`. If that source is unavailable (**Windows** server), the Studio does not generate a predictable token: it refuses to start until `orvex_studio_token` is set.
 
-### Token fixe : `orvex_studio_token`
+### Fixed token: `orvex_studio_token`
 
-Tu peux fournir ton propre token (c'est obligatoire sur Windows). Pour en générer un :
+You can provide your own token, which is required on Windows:
 
 ```bash
 openssl rand -hex 32
 ```
 
 ```cfg title="server.cfg"
-set orvex_studio_token "colle-ici-les-64-caracteres-generes"
+set orvex_studio_token "paste-the-64-generated-characters-here"
 ```
 
-Le token est **vérifié** au lancement : il faut au moins 32 caractères, au moins 10 caractères différents et environ 128 bits d'entropie (longueur × log2 du nombre de caractères différents). Un token trop court ou trop répétitif (`aaaa...`, `12341234...`, un motif répété comme `0123456789` quatre fois, un mot de passe) fait refuser le démarrage, avec ce message dans la console :
+The token is **checked** on launch: it needs at least 32 characters, at least 10 distinct characters and about 128 bits of entropy (length x log2 of the number of distinct characters). A token that is too short or too repetitive (`aaaa...`, `12341234...`, a repeated pattern such as `0123456789` four times, a password) makes the Studio refuse to start, with this console message:
 
 ```
 orvex_studio_token is too weak: use at least 32 random characters (128 bits or more). Generate one with: openssl rand -hex 32
 ```
 
-`openssl rand -hex 32` (64 caractères hexadécimaux) et `openssl rand -base64 32` passent largement. Ce contrôle reste une heuristique : il écarte les tokens manifestement faibles, il ne mesure pas l'entropie réelle d'un token choisi à la main. Si ton token actuel est refusé après une mise à jour, régénère-le avec `openssl rand -hex 32`.
+`openssl rand -hex 32` (64 hex characters) and `openssl rand -base64 32` pass comfortably. This check is a heuristic: it rules out obviously weak tokens, it does not measure the real entropy of a hand-picked token. If your current token is refused after an update, generate a new one with `openssl rand -hex 32`.
 
-:::info[Hôte sans `/dev/urandom` (Windows)]
-Le nonce CSP de la page, qui ne protège que contre l'injection de script, est alors tiré de `math.random` (initialisé avec l'horloge et le token) et la console affiche un avertissement : `No /dev/urandom on this host: the CSP nonce is weaker on this host ...`. Le token, lui, ne retombe jamais sur cette source : il vient de `orvex_studio_token`.
+:::info[Host without `/dev/urandom` (Windows)]
+The page's CSP nonce, which only guards against script injection, then comes from `math.random` (seeded from the clock and the token) and the console prints a warning: `No /dev/urandom on this host: the CSP nonce is weaker on this host ...`. The token itself never falls back to that source: it comes from `orvex_studio_token`.
 :::
 
 ### Protections
 
-- **Filtrage réseau** : une requête venant d'une adresse hors de `orvex_studio_allow`, dont l'en-tête `Host` n'est pas accepté (voir [`orvex_studio_host`](#accès-par-un-nom-dhôte--orvex_studio_host)) ou que le navigateur marque `Sec-Fetch-Site: cross-site` reçoit un simple `404 Not Found`, sans log, avant tout comptage
-- Studio arrêté : toute requête reçoit le même `404 Not Found` (pas de log, rien ne trahit sa présence)
-- Le token dans l'URL (`?token=`) n'est accepté **que pour le premier chargement de la page**. La page le retire de la barre d'adresse, le garde en mémoire et l'envoie ensuite dans l'en-tête `X-Studio-Token`. Les routes `/api/*` refusent le token en paramètre d'URL (`403`)
-- Recharger la page après le retrait du token donne un `403` : rouvre l'URL affichée dans la console
-- Aucun cookie d'authentification n'est créé
-- Le token expire après **30 minutes** ; relance `orvexstudio` pour obtenir une nouvelle session (nouveau token, nouvelle URL), sans passer par `orvexstudio stop`. Les verrouillages et les compteurs de l'ancienne session sont effacés. Tant que la session n'a pas expiré, `orvexstudio` répond « Already running »
-- Sans token valide, la requête est refusée avec un `403`
-- **Protection anti-bruteforce** : une IP est verrouillée pendant **5 minutes** après **5 tokens invalides** envoyés dans l'en-tête `X-Studio-Token`. Pendant le verrouillage, toute requête de cette adresse reçoit un `429`, token valide compris : un essai juste ne se distingue pas d'un faux. Un mauvais token en paramètre d'URL (`/?token=...`) reçoit un `403` et ne compte pas pour le verrouillage : une page web tierce ne peut donc pas verrouiller ton adresse (ni l'entrée du tunnel SSH) en multipliant les liens. Au-delà de **20 mauvais tokens d'URL par minute**, tout token en paramètre d'URL, même valide, reçoit un `429` jusqu'à la fin de la minute ; le token envoyé dans l'en-tête n'est pas concerné
-- Les autres ressources du serveur ne sont pas filtrées : elles ont déjà accès à la base, et une requête envoyée avec `PerformHttpRequest` arrive depuis l'adresse locale. Une ressource malveillante peut donc verrouiller le loopback. Relancer `orvexstudio` (après `orvexstudio stop`) efface les verrouillages ; n'installe que des ressources de confiance
-- Les requêtes sans token valide sont limitées à **120 par minute et par adresse** : une page qui multiplie les requêtes ne bloque pas celles qui portent le bon token. Les corps sont limités à **1 Mio** (au-delà : `422`) et ne sont lus qu'après la vérification du token
-- La page ne répond qu'à `GET` et `HEAD`. Une autre méthode, ou une méthode non prévue sur une route `/api/*`, reçoit un `405` avec l'en-tête `Allow`
-- Une écriture (ajout, modification, suppression) n'accepte que des valeurs **chaîne, nombre, booléen ou `null`** pour les colonnes et la clé primaire : un objet ou un tableau JSON reçoit un `422`
-- **Clé primaire vérifiée par le serveur** : une modification ou une suppression doit nommer exactement la clé primaire de la table, lue dans `information_schema`. Une clé partielle (une seule colonne d'une clé composée), une colonne hors de la clé, une table sans clé primaire ou une clé primaire binaire reçoivent un `422`. Les colonnes écrites, filtrées ou triées doivent exister dans la table, et toutes les routes d'une table (comptage compris) ne servent que les tables de base que liste l'introspection : une vue ou une table du catalogue (`pg_stat_activity`…) reçoit un `404`. Sur PostgreSQL, le nom de la table est qualifié par le schéma lu (`"public"."users"`), pour que `search_path` ne le résolve pas vers `pg_catalog` ou une table temporaire
-- **Une ligne au plus par écriture** : `LIMIT 1` sur MySQL et MariaDB ; sur PostgreSQL, qui n'a pas de `LIMIT` dans `UPDATE` et `DELETE`, l'écriture passe par une [transaction interactive](/docs/guides/transactions) annulée si elle touche plus d'une ligne (`409`). Cette transaction occupe une connexion du pool, celui du serveur de jeu : le Studio n'en ouvre qu'**une à la fois** (une deuxième écriture simultanée reçoit `503` avec `reason = STUDIO_WRITE_BUSY`), la requête attend un verrou 5 secondes au plus (`504`) et la transaction dure 10 secondes au plus. Il faut au moins 3 connexions dans le pool (`poolSize`), sinon l'écriture reçoit `503` (`reason = POOL_BUSY`)
-- **Erreurs de la base** : le navigateur reçoit un code (`CONFLICT`, `VALIDATION_ERROR`, `TIMEOUT`…), un message générique et le code stable du pilote dans `reason` (`UNIQUE_VIOLATION`, `INVALID_VALUE`…), jamais le texte du serveur ni une valeur. Le journal du serveur garde le code et le message du pilote, sans valeur. Si la connexion tombe pendant le `COMMIT` d'une écriture PostgreSQL, personne ne sait si elle a été appliquée : le Studio répond `409` avec `reason = COMMIT_UNKNOWN`, sans proposer de réessayer, et demande de recharger la table pour vérifier
-- Les refus pour limite de requêtes ou verrouillage sont journalisés **une fois** par fenêtre ou par verrouillage, pas à chaque requête
-- La page est servie avec une politique CSP stricte (scripts et styles limités à un nonce par chargement) et les données des lignes sont toujours insérées comme du texte : une valeur stockée par un joueur ne peut pas exécuter de script dans ton navigateur. Les réponses JSON et les `404` portent `Content-Security-Policy: default-src 'none'`, et toutes les réponses `Cross-Origin-Resource-Policy: same-origin` et `Cross-Origin-Opener-Policy: same-origin`
+- **Network filtering**: a request from an address outside `orvex_studio_allow`, whose `Host` header is not accepted (see [`orvex_studio_host`](#access-through-a-host-name-orvex_studio_host)) or that the browser marks `Sec-Fetch-Site: cross-site` gets a plain `404 Not Found`, with no log, before any counting
+- Stopped Studio: every request gets the same `404 Not Found` (no log, nothing reveals that it exists)
+- The token in the URL (`?token=`) is accepted **only for the first page load**. The page removes it from the address bar, keeps it in memory and then sends it in the `X-Studio-Token` header. The `/api/*` routes refuse the token as a URL parameter (`403`)
+- Reloading the page after the token was removed gives a `403`: reopen the URL printed in the console
+- No authentication cookie is created
+- The token expires after **30 minutes**; run `orvexstudio` again to start a new session (new token, new URL), without going through `orvexstudio stop`. The lockouts and counters of the old session are cleared. As long as the session has not expired, `orvexstudio` answers "Already running"
+- Without a valid token, the request returns `403`
+- **Brute-force protection**: an IP is locked out for **5 minutes** after **5 invalid tokens** sent in the `X-Studio-Token` header. During the lockout, every request from that address gets a `429`, the valid token included: a right guess cannot be told from a wrong one. A wrong token in the URL (`/?token=...`) gets a `403` and does not count towards the lockout: a third-party web page therefore cannot lock your address (or the SSH tunnel's entry) by firing links at it. Beyond **20 wrong URL tokens per minute**, every token passed as a URL parameter, even the valid one, gets a `429` until the minute ends; the token sent in the header is not affected
+- Other resources on the server are not filtered: they already have database access, and a request sent with `PerformHttpRequest` comes from the local address. A malicious resource can therefore lock out the loopback. Restarting `orvexstudio` (after `orvexstudio stop`) clears the lockouts; only install resources you trust
+- Requests without a valid token are limited to **120 per minute per address**: a page that floods requests does not block the ones carrying the right token. Request bodies are limited to **1 MiB** (beyond that: `422`) and are only read after the token is verified
+- The page only answers `GET` and `HEAD`. Another method, or a method a `/api/*` route does not expect, gets a `405` with an `Allow` header
+- A write (insert, update, delete) accepts only **string, number, boolean or `null`** values for the columns and the primary key: a JSON object or array gets a `422`
+- **Primary key checked by the server**: an edit or a deletion must name exactly the table's primary key, read from `information_schema`. A partial key (one column of a composite key), a column outside the key, a table without a primary key or a binary primary key gets a `422`. The columns written, filtered or sorted must exist in the table, and every table route (the count included) only serves the base tables the introspection lists: a view or a catalog relation (`pg_stat_activity`...) gets a `404`. On PostgreSQL the table name is qualified by the schema it was read in (`"public"."users"`), so that `search_path` cannot resolve it to `pg_catalog` or a temporary table
+- **One row at most per write**: `LIMIT 1` on MySQL and MariaDB; on PostgreSQL, which has no `LIMIT` in `UPDATE` and `DELETE`, the write runs in an [interactive transaction](/docs/guides/transactions) rolled back when it touches more than one row (`409`). That transaction holds a connection of the pool, the game server's pool: the Studio opens **one at a time** (a second simultaneous write gets `503` with `reason = STUDIO_WRITE_BUSY`), the statement waits at most 5 seconds for a lock (`504`) and the transaction lasts at most 10 seconds. The pool needs at least 3 connections (`poolSize`), otherwise the write gets `503` (`reason = POOL_BUSY`)
+- **Database errors**: the browser gets a code (`CONFLICT`, `VALIDATION_ERROR`, `TIMEOUT`...), a generic message and the driver's stable code in `reason` (`UNIQUE_VIOLATION`, `INVALID_VALUE`...), never the server's text nor a value. The server log keeps the driver's code and message, without values. If the connection drops during the `COMMIT` of a PostgreSQL write, nobody knows whether it was applied: the Studio answers `409` with `reason = COMMIT_UNKNOWN`, does not offer a retry, and asks you to reload the table and check
+- Rejections for the request limit or the lockout are logged **once** per window or per lockout, not on every request
+- The page is served with a strict CSP (scripts and styles limited to a per-load nonce) and row data is always inserted as text: a value stored by a player cannot run a script in your browser. JSON responses and `404`s carry `Content-Security-Policy: default-src 'none'`, and every response carries `Cross-Origin-Resource-Policy: same-origin` and `Cross-Origin-Opener-Policy: same-origin`
 
 :::caution
-OrvexORM Studio est un **outil de développement**. Tant qu'il tourne, quiconque a le token **et** une adresse autorisée a un accès complet à ta base de données. Le token est régénéré à chaque démarrage, mais prends l'habitude d'arrêter le Studio (`orvexstudio stop`) dès que tu as fini.
+OrvexORM Studio is a **development tool**. While it runs, anyone with the token **and** an allowed address has full access to your database. The token is regenerated on every start, but the safest habit is to stop the studio (`orvexstudio stop`) as soon as you're done.
 :::
 
-## Fonctionnalités
+## Features
 
-### Voir toutes les tables
+### View all tables
 
-Le panneau de gauche liste les tables du schéma courant (la base de la chaîne de connexion sur MySQL, `current_schema()` sur PostgreSQL), avec leur nombre de lignes. Les vues n'y figurent pas. Clique sur une table pour afficher son contenu.
+The left panel lists the tables of the current schema (the database of the connection string on MySQL, `current_schema()` on PostgreSQL), with their row counts. Views are not listed. Click a table to display its content.
 
-### Parcourir les données
+### Browse data
 
-- **Pagination** : navigue page par page (10, 25, 50 ou 100 lignes par page)
-- **Tri** : clique sur un en-tête de colonne pour trier (ASC/DESC)
-- **Filtres** : filtre les données par colonne avec les opérateurs `=`, `!=`, `>`, `<`, `LIKE`, `IS NULL`, etc. `LIKE` cherche le texte tel quel (`%` et `_` comptent comme des caractères) **sans tenir compte de la casse**, sur les trois bases. `=` et `!=` sur une colonne texte (`VARCHAR`, `CHAR`, `TEXT`) ignorent aussi la casse, comme les collations de MySQL (`LOWER()` sur PostgreSQL). Une colonne `uuid` de PostgreSQL se compare telle quelle (le type ignore déjà la casse). Une colonne JSON ne se trie pas et ne se filtre qu'avec `LIKE`, `IS NULL` et `IS NOT NULL` (le `json` de PostgreSQL n'a ni égalité ni ordre)
-- **Dates** : affichées et saisies en `AAAA-MM-JJ HH:MM:SS`, à l'heure locale du serveur (le fuseau par défaut du pilote). Les millisecondes d'une colonne `DATETIME(3)` ou `timestamp(3)` sont affichées et gardées à l'édition
-- **Binaire** : une colonne `BLOB` ou `bytea` s'affiche `[binary, N bytes]`, ne se modifie pas, ne se trie pas et ne se filtre qu'avec `IS NULL` et `IS NOT NULL` : des filtres répétés sur sa valeur permettraient de la lire octet par octet. Une table dont la clé primaire est binaire s'affiche, mais ses lignes ne se modifient ni ne se suppriment dans le Studio
-- **Colonnes générées** (`GENERATED ALWAYS AS … STORED`, `VIRTUAL`) : en lecture seule, sur les trois bases ; le serveur refuse de les écrire (`422`)
+- **Pagination**: navigate page by page (10, 25, 50 or 100 rows per page)
+- **Sorting**: click on a column header to sort (ASC/DESC)
+- **Filters**: filter data by column with operators `=`, `!=`, `>`, `<`, `LIKE`, `IS NULL`, etc. `LIKE` searches the text as typed (`%` and `_` count as characters) **ignoring case**, on all three databases. `=` and `!=` on a text column (`VARCHAR`, `CHAR`, `TEXT`) ignore case too, like the MySQL collations (`LOWER()` on PostgreSQL). A PostgreSQL `uuid` column is compared as is (the type already ignores case). A JSON column cannot be sorted and is only filtered with `LIKE`, `IS NULL` and `IS NOT NULL` (PostgreSQL's `json` has neither equality nor ordering)
+- **Dates**: shown and typed as `YYYY-MM-DD HH:MM:SS`, in the server's local time (the driver's default zone). The milliseconds of a `DATETIME(3)` or `timestamp(3)` column are shown and kept on edit
+- **Binary**: a `BLOB` or `bytea` column shows `[binary, N bytes]`, cannot be edited nor sorted, and is only filtered with `IS NULL` and `IS NOT NULL`: repeated filters on its value would read it byte by byte. A table whose primary key is binary is shown, but its rows cannot be edited or deleted in the Studio
+- **Generated columns** (`GENERATED ALWAYS AS ... STORED`, `VIRTUAL`): read only, on all three databases; the server refuses to write them (`422`)
 
-### Modifier les données
+### Edit data
 
-- **Ajouter une ligne** : clique sur « Add Row », remplis le formulaire et valide
-- **Modifier une ligne** : utilise le bouton d'édition de la ligne pour ouvrir l'éditeur
-- **Supprimer une ligne** : clique sur le bouton de suppression (avec confirmation)
+- **Add a row**: click "Add Row", fill in the form, and submit
+- **Edit a row**: use the row's edit button to open the editor
+- **Delete a row**: click the delete button (with confirmation)
 
-L'éditeur n'envoie que les colonnes que tu as **modifiées** (y compris une colonne qui passe à `NULL` ou qui en sort). Une colonne que le serveur de jeu change pendant que l'éditeur est ouvert n'est donc plus écrasée par l'ancienne valeur. Si rien n'a changé, aucune requête ne part et le message « No changes to save » s'affiche. Il n'y a pas de verrou : si deux personnes modifient la même colonne, la dernière écriture l'emporte.
+The editor only sends the columns you **changed** (including a column that becomes `NULL` or stops being `NULL`). A column the game server changes while the editor is open is therefore no longer overwritten with the old value. If nothing changed, no request is sent and the "No changes to save" message is shown. There is no lock: if two people change the same column, the last write wins.
 
-Si la ligne n'existe plus (supprimée entre-temps par le jeu ou par quelqu'un d'autre), la modification ou la suppression reçoit un `404` avec le code `NOT_FOUND` : le Studio affiche l'erreur, ferme l'éditeur et recharge la grille. Une modification qui ne change aucune valeur d'une ligne existante réussit toujours, avec `affectedRows = 1` : le pilote compte les lignes trouvées. Un ajout renvoie l'id généré (`RETURNING` sur PostgreSQL).
+If the row no longer exists (deleted in the meantime by the game or by someone else), the edit or the deletion gets a `404` with the `NOT_FOUND` code: the Studio shows the error, closes the editor and reloads the grid. An edit that changes no value of an existing row still succeeds, with `affectedRows = 1`: the driver counts the rows found. An insert returns the generated id (`RETURNING` on PostgreSQL).
 
-Les champs du formulaire s'adaptent automatiquement au type de la colonne :
+Form fields automatically adapt to the column type:
 
-| Type MySQL / MariaDB | Type PostgreSQL | Champ |
+| MySQL / MariaDB type | PostgreSQL type | Field |
 |---|---|---|
-| VARCHAR, CHAR | `character varying`, `uuid` | Champ texte |
-| TEXT, JSON, SET | `text`, `json`, `jsonb` | Zone de texte |
-| INT, BIGINT, FLOAT, DOUBLE, DECIMAL | `integer`, `bigint`, `real`, `double precision`, `numeric` | Champ nombre |
-| TINYINT(1), BIT(1) | `boolean` | Case à cocher ; champ nombre si la valeur n'est pas 0, 1, `true`, `false` ou `NULL` (par exemple 3 ou -1), pour ne pas la réécrire à 0 |
-| DATE | `date` | Sélecteur de date |
-| DATETIME, TIMESTAMP | `timestamp`, `timestamptz` | Sélecteur date + heure |
-| ENUM | — | Liste déroulante (valeurs lues dans le type de la colonne) |
-| BLOB, BINARY | `bytea` | Lecture seule |
+| VARCHAR, CHAR | `character varying`, `uuid` | Text input |
+| TEXT, JSON, SET | `text`, `json`, `jsonb` | Text area |
+| INT, BIGINT, FLOAT, DOUBLE, DECIMAL | `integer`, `bigint`, `real`, `double precision`, `numeric` | Number input |
+| TINYINT(1), BIT(1) | `boolean` | Checkbox; number field if the value is not 0, 1, `true`, `false` or `NULL` (for example 3 or -1), so it is not rewritten to 0 |
+| DATE | `date` | Date picker |
+| DATETIME, TIMESTAMP | `timestamp`, `timestamptz` | Date + time picker |
+| ENUM | — | Dropdown (values read from the column type) |
+| BLOB, BINARY | `bytea` | Read only |
 
-Sur PostgreSQL, une colonne déclarée `ENUM` par une migration OrvexORM est un `VARCHAR` avec une contrainte `CHECK` : elle s'édite dans un champ texte, et une valeur hors de la liste reçoit `422`.
+On PostgreSQL, a column declared `ENUM` by an OrvexORM migration is a `VARCHAR` with a `CHECK` constraint: it is edited in a text input, and a value outside the list gets `422`.
 
-### Voir le schéma
+### View schema
 
-L'onglet « Schema » affiche la structure de la table (colonnes, types, clés, valeurs par défaut), lue par la même introspection qu'[`ORM.introspect`](/docs/api/orm) : même forme sur les trois bases.
+The "Schema" tab displays the table structure (columns, types, keys, default values), read by the same introspection as [`ORM.introspect`](/docs/api/orm): same shape on all three databases.
 
-## Raccourcis clavier
+## Keyboard shortcuts
 
-| Raccourci | Action |
+| Shortcut | Action |
 |---|---|
-| `Escape` | Fermer la modale |
+| `Escape` | Close modal |
 
-## Personnaliser `studio.html`
+## Customizing `studio.html`
 
-La page est servie avec une politique CSP sans `'unsafe-inline'`. Si tu modifies `studio.html` :
+The page is served with a CSP without `'unsafe-inline'`. If you edit `studio.html`:
 
-- n'ajoute pas d'attributs `onclick` / `style` inline : ils seraient bloqués ;
-- garde le placeholder `{{NONCE}}` sur les balises `<script>` et `<style>` (`<script nonce="{{NONCE}}">`), remplacé à chaque chargement par un nonce aléatoire ;
-- n'insère jamais une valeur de ligne avec `innerHTML` : utilise `textContent` ou `.value`.
+- do not add inline `onclick` / `style` attributes: they would be blocked;
+- keep the `{{NONCE}}` placeholder on the `<script>` and `<style>` tags (`<script nonce="{{NONCE}}">`), replaced on every load by a random nonce;
+- never insert a row value with `innerHTML`: use `textContent` or `.value`.
 
-Depuis la 2.0, `GET /api/tables/:table/schema` renvoie `{ schema, primaryKey }`. Chaque colonne a les champs `name`, `rawType`, `type` (type logique : `string`, `integer`, `boolean`, `datetime`…), `nullable`, `default`, `defaultIsExpression`, `primary`, `autoIncrement`, `generated` et `enumValues`, au lieu des champs de `DESCRIBE` (`Field`, `Type`, `Null`, `Key`, `Default`, `Extra`). Une erreur porte `error.code`, `error.message` et, pour une erreur de la base, `error.reason`.
+Since 2.0, `GET /api/tables/:table/schema` returns `{ schema, primaryKey }`. Each column has the fields `name`, `rawType`, `type` (logical type: `string`, `integer`, `boolean`, `datetime`...), `nullable`, `default`, `defaultIsExpression`, `primary`, `autoIncrement`, `generated` and `enumValues`, instead of the `DESCRIBE` fields (`Field`, `Type`, `Null`, `Key`, `Default`, `Extra`). An error carries `error.code`, `error.message` and, for a database error, `error.reason`.

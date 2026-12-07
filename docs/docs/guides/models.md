@@ -1,15 +1,15 @@
 ---
 sidebar_position: 1
-title: "Définir les modèles — ORM Lua FiveM"
-sidebar_label: "Les Models"
-description: "Déclare un modèle OrvexORM pour une table MySQL en Lua sur FiveM : types de colonnes, champs json, clé primaire, options, hooks, scopes, relations."
+title: "Defining models — FiveM Lua ORM"
+sidebar_label: "Models"
+description: "Declare an OrvexORM model for a MySQL table in Lua on FiveM: column types, json fields, primary key, options, inline hooks, scopes and relations."
 ---
 
-# Les Models
+# Models
 
-Un **modèle** est le lien entre ton code Lua et une table dans ta base de données. Avec lui, tu crées, lis, modifies et supprimes des données sans écrire de SQL.
+A **model** is the link between your Lua code and a table in your database. It's through the model that you can create, read, update, and delete data without writing SQL.
 
-## Créer un modèle
+## Creating a model
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -19,90 +19,90 @@ local User = OrvexORM.model("users", {
 }, { primaryKey = "identifier" })
 ```
 
-### Les 3 arguments de `OrvexORM.model()`
+### The 3 arguments of `ORM.model()`
 
-| Argument | Description | Exemple |
+| Argument | Description | Example |
 |---|---|---|
-| `tableName` | Le nom exact de ta table MySQL | `"users"` |
-| `fields` | Les colonnes et leurs types | `{ money = "number" }` |
-| `opts` | Options (optionnel) | `{ primaryKey = "identifier" }` |
+| `tableName` | The exact name of your MySQL table | `"users"` |
+| `fields` | The columns and their types | `{ money = "number" }` |
+| `opts` | Options (optional) | `{ primaryKey = "identifier" }` |
 
-## Les types disponibles
+## Available types
 
-Dans ton schéma, tu indiques le **type** de donnée de chaque colonne :
+When defining your schema, you need to specify what **type** of data each column contains:
 
-| Type | Description | Exemple de valeur |
+| Type | Description | Example value |
 |---|---|---|
-| `"string"` | Du texte, comparé sans tenir compte de la casse | `"license:abc"`, `"police"` |
-| `"exact_string"` | Du texte comparé avec sa casse (jetons, clés) | `"aB3xZ9"` |
-| `"number"` | Un nombre | `500`, `-20` |
-| `"float"` | Un nombre décimal (colonne `DOUBLE` avec `sync()`) | `19.99` |
-| `"boolean"` | Vrai ou faux | `true`, `false` |
-| `"json"` | Une table Lua (sauvegardée en JSON) | `{ x = 1, y = 2 }` |
-| `"date"` | Une date | `"2024-03-15"` |
-| `"datetime"` | Date et heure | `"2024-03-15 14:30:00"` |
-| `"timestamp"` | Horodatage | `"2024-03-15 14:30:00"` |
+| `"string"` | Text, compared without letter case | `"license:abc"`, `"police"` |
+| `"exact_string"` | Text compared with its letter case (tokens, keys) | `"aB3xZ9"` |
+| `"number"` | A number | `500`, `-20` |
+| `"float"` | A decimal number (`DOUBLE` column with `sync()`) | `19.99` |
+| `"boolean"` | True or false | `true`, `false` |
+| `"json"` | A Lua table (saved as JSON) | `{ x = 1, y = 2 }` |
+| `"date"` | A date | `"2024-03-15"` |
+| `"datetime"` | Date and time | `"2024-03-15 14:30:00"` |
+| `"timestamp"` | Timestamp | `"2024-03-15 14:30:00"` |
 
-### `string` ou `exact_string`
+### `string` or `exact_string`
 
-Une colonne `string` se compare sans tenir compte de la casse, comme avec les collations par défaut de MySQL et MariaDB : `where({ name = "bob" })` trouve aussi `"Bob"`. Sur PostgreSQL, l'ORM écrit pour cela `LOWER(col) = LOWER(?)` et `ILIKE`.
+A `string` column is compared without letter case, as with the default collations of MySQL and MariaDB: `where({ name = "bob" })` also finds `"Bob"`. On PostgreSQL the ORM writes `LOWER(col) = LOWER(?)` and `ILIKE` for that.
 
-Pour un jeton de session, une clé API, un hachage, une licence ou un identifiant dont la casse compte, déclare la colonne en `exact_string` : l'égalité, `IN`, `LIKE` et la cible d'un `upsert` gardent alors la casse sur PostgreSQL. Sur MySQL et MariaDB, c'est la collation de la colonne qui décide : `Model.sync()` crée une colonne `exact_string` en `utf8mb4_bin`, mais une table existante garde sa collation, à passer en `utf8mb4_bin` toi-même.
+For a session token, an API key, a hash, a license or an identifier whose letter case matters, declare the column as `exact_string`: equality, `IN`, `LIKE` and the target of an `upsert` then keep the case on PostgreSQL. On MySQL and MariaDB the column's collation decides: `Model.sync()` creates an `exact_string` column as `utf8mb4_bin`, but an existing table keeps its collation, which you switch to `utf8mb4_bin` yourself.
 
-:::caution[Jetons et secrets sur PostgreSQL]
-Une colonne `string` qui contient un jeton accepte aussi les autres casses du même jeton : `where({ token = clientToken })` trouve `"ABC"` pour `"abc"`. Déclare ces colonnes en `exact_string`.
+:::caution[Tokens and secrets on PostgreSQL]
+A `string` column holding a token also accepts the other letter cases of that token: `where({ token = clientToken })` finds `"ABC"` for `"abc"`. Declare these columns as `exact_string`.
 :::
 
-### Le type `json` en détail
+### The `json` type in detail
 
-Avec le type `json`, tu enregistres des **tables Lua** directement en base : OrvexORM les convertit en JSON à l'écriture et les reconvertit en table à la lecture.
+The `json` type is special: it lets you save **Lua tables** directly in the database. OrvexORM automatically converts them to JSON for storage, and converts them back to tables when you read them.
 
 ```lua
 local Player = OrvexORM.model("players", {
     identifier = "string",
-    position   = "json",    -- sera stocké comme '{"x":100,"y":200,"z":50}'
-    inventory  = "json",    -- sera stocké comme '[{"item":"bread","count":5}]'
+    position   = "json",    -- will be stored as '{"x":100,"y":200,"z":50}'
+    inventory  = "json",    -- will be stored as '[{"item":"bread","count":5}]'
 })
 
--- Sauvegarder une position
+-- Save a position
 Player.create({
     identifier = "license:abc",
-    position   = { x = 100.0, y = 200.0, z = 50.0 },   -- table Lua
+    position   = { x = 100.0, y = 200.0, z = 50.0 },   -- Lua table
     inventory  = { { item = "bread", count = 5 } },
 })
 
--- Quand tu lis, c'est automatiquement reconverti en table Lua
+-- When you read it, it's automatically converted back to a Lua table
 local p = Player.find({ identifier = "license:abc" })
-print(p.position.x)  -- 100.0 (c'est une table, pas du texte)
+print(p.position.x)  -- 100.0 (it's a table, not text)
 ```
 
-## La clé primaire
+## The primary key
 
-La **clé primaire** (`primaryKey`) indique à OrvexORM quelle colonne identifie chaque ligne de façon unique.
+The **primary key** (`primaryKey`) tells OrvexORM which column uniquely identifies each row.
 
 ```lua
--- Clé primaire personnalisée
+-- Custom primary key
 local User = OrvexORM.model("users", {
     identifier = "string",
     money      = "number",
 }, { primaryKey = "identifier" })
 
--- Clé primaire par défaut (= "id")
+-- Default primary key (= "id")
 local Vehicle = OrvexORM.model("vehicles", {
     id    = "number",
     plate = "string",
     model = "string",
 })
--- Pas besoin de préciser primaryKey, c'est "id" par défaut
+-- No need to specify primaryKey, it defaults to "id"
 ```
 
-:::info[Pourquoi c'est important ?]
-La clé primaire est utilisée automatiquement par `:update()` et `:delete()` pour savoir **quelle ligne** modifier ou supprimer. Avec une clé primaire mal définie, OrvexORM risque de modifier la mauvaise ligne.
+:::info[Why does this matter?]
+The primary key is automatically used by `:update()` and `:delete()` to know **which row** to modify or delete. If you set the primary key incorrectly, OrvexORM could modify the wrong row!
 :::
 
-## Exemples de modèles courants
+## Common model examples
 
-### Joueurs
+### Players
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -114,7 +114,7 @@ local User = OrvexORM.model("users", {
 }, { primaryKey = "identifier" })
 ```
 
-### Véhicules
+### Vehicles
 
 ```lua
 local Vehicle = OrvexORM.model("vehicles", {
@@ -128,7 +128,7 @@ local Vehicle = OrvexORM.model("vehicles", {
 }, { primaryKey = "id" })
 ```
 
-### Maisons
+### Houses
 
 ```lua
 local House = OrvexORM.model("houses", {
@@ -141,7 +141,7 @@ local House = OrvexORM.model("houses", {
 }, { primaryKey = "id" })
 ```
 
-### Inventaire
+### Inventory
 
 ```lua
 local Inventory = OrvexORM.model("inventories", {
@@ -153,33 +153,33 @@ local Inventory = OrvexORM.model("inventories", {
 }, { primaryKey = "id" })
 ```
 
-## Colonnes aux noms réservés
+## Reserved column names
 
-Les noms de colonnes et de tables sont toujours entourés de backticks dans le SQL généré : une colonne `group`, `key`, `order` ou `rank` (comme dans l'exemple *Joueurs* ci-dessus) fonctionne sans précaution. Les noms ne peuvent contenir que des lettres, des chiffres, `_` et `.`, sans segment vide (`a..b`, `.a` et `a.` sont refusés).
+Column and table names are always wrapped in backticks in the generated SQL: a `group`, `key`, `order` or `rank` column (like in the *Players* example above) works without any precaution. Names may only contain letters, digits, `_` and `.`, with no empty segment (`a..b`, `.a` and `a.` are refused).
 
-## Ce que le schéma contrôle
+## What the schema controls
 
-Le schéma (`fields`) n'est pas qu'une indication : une écriture avec une clé absente du schéma est **refusée** (`Unknown field 'x'`). Déclare toutes les colonnes que tu écris. Seules exceptions : `created_at` / `updated_at` avec `timestamps = true` et `deleted_at` avec `softDelete = true`, que l'ORM gère. Tes données ne peuvent pas les écrire : `deleted_at` jamais (utilise `delete()` / `restore()`), `created_at` / `updated_at` seulement avec `allowManagedColumns = true`. Voir [Validation](/docs/guides/validation#colonnes-inconnues).
+The schema (`fields`) is not just a hint: a write with a key missing from the schema is **rejected** (`Unknown field 'x'`). Declare every column you write. The only exceptions: `created_at` / `updated_at` with `timestamps = true` and `deleted_at` with `softDelete = true`, which the ORM manages. Your data cannot write them: never `deleted_at` (use `delete()` / `restore()`), `created_at` / `updated_at` only with `allowManagedColumns = true`. See [Validation](/docs/guides/validation#unknown-columns).
 
-Chaque type doit être l'un de `string`, `exact_string`, `number`, `float`, `boolean`, `json`, `auto`, `date`, `datetime`, `timestamp`. Un type inconnu (une faute de frappe comme `"int"` ou `"text"`) lève une erreur dès `OrvexORM.model(...)`, au lieu de désactiver la vérification de ce champ.
+Every type must be one of `string`, `exact_string`, `number`, `float`, `boolean`, `json`, `auto`, `date`, `datetime`, `timestamp`. An unknown type (a typo such as `"int"` or `"text"`) raises an error from `OrvexORM.model(...)` on, instead of disabling the check for that field.
 
-## Toutes les options
+## All options
 
-| Option | Défaut | Rôle |
+| Option | Default | Role |
 |---|---|---|
-| `primaryKey` | `"id"` | Colonne qui identifie une ligne |
-| `timestamps` | `false` | Remplit `created_at` / `updated_at` |
-| `softDelete` | `false` | `delete()` remplit `deleted_at` au lieu de supprimer |
-| `allowManagedColumns` | `false` | Laisse tes données fixer `created_at` / `updated_at` (imports) |
-| `hooks` | `nil` | Un hook par événement (voir [Hooks](/docs/api/model#hooks-lifecycle)) |
-| `scopes` | `nil` | Filtres réutilisables, appelables comme méthodes |
-| `relations` | `nil` | Callback de déclaration des relations, lancée par `applyRelations()` |
-| `adapter` | défaut | Adaptateur propre à ce modèle |
-| `cache` | cache global | Cache propre à ce modèle (voir [Cache](/docs/guides/cache#un-cache-par-modèle)) |
+| `primaryKey` | `"id"` | Column that identifies a row |
+| `timestamps` | `false` | Fills `created_at` / `updated_at` |
+| `softDelete` | `false` | `delete()` fills `deleted_at` instead of deleting |
+| `allowManagedColumns` | `false` | Lets your data set `created_at` / `updated_at` (imports) |
+| `hooks` | `nil` | One hook per event (see [Hooks](/docs/api/model#hooks-lifecycle)) |
+| `scopes` | `nil` | Reusable filters, callable as methods |
+| `relations` | `nil` | Callback declaring the relations, run by `applyRelations()` |
+| `adapter` | default | Adapter of this model only |
+| `cache` | global cache | Cache of this model only (see [Cache](/docs/guides/cache#one-cache-per-model)) |
 
-## Hooks et Scopes inline
+## Inline hooks and scopes
 
-Tu peux déclarer les hooks et scopes directement dans la définition du modèle (un seul hook par événement dans `hooks` ; utilise `User.hook(event, fn)` pour en ajouter d'autres) :
+You can declare hooks and scopes directly in the model definition (one hook per event in `hooks`; use `User.hook(event, fn)` to add more):
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -190,14 +190,14 @@ local User = OrvexORM.model("users", {
     primaryKey = "identifier",
     hooks = {
         beforeCreate = function(data)
-            data.money = data.money or 500  -- valeur par défaut
+            data.money = data.money or 500  -- default value
         end,
         afterDelete = function(instance)
-            print("Joueur supprimé : " .. instance.identifier)
+            print("Player deleted: " .. instance.identifier)
         end,
-        -- Écriture de classe (User.update(data, where)) : pas d'instance
+        -- Class-level write (User.update(data, where)): no instance
         afterBulkUpdate = function(data, where, affected)
-            print(affected .. " joueur(s) modifié(s)")
+            print(affected .. " player(s) updated")
         end,
     },
     scopes = {
@@ -206,14 +206,14 @@ local User = OrvexORM.model("users", {
     },
 })
 
--- Les scopes sont accessibles comme méthodes directes !
+-- Scopes are callable as direct methods!
 local riches = User.rich():get()
 local richCops = User.rich():where({ job = "police" }):get()
 ```
 
-## Relations inline
+## Inline relations
 
-Les relations peuvent aussi se déclarer dans la définition du modèle, avec une callback :
+You can also declare relations in the model definition through a callback:
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -227,10 +227,10 @@ local User = OrvexORM.model("users", {
     end,
 })
 
--- Appeler après que tous les modèles sont créés
+-- Call once every model has been created
 User.applyRelations()
 ```
 
-:::tip[Pourquoi `applyRelations()` ?]
-Une relation pointe vers un autre modèle, qui doit donc exister au moment où elle est déclarée. Appelle `applyRelations()` une fois que tous tes modèles sont créés.
+:::tip[Why `applyRelations()`?]
+Relations reference other models. When you declare them inline, those models must already exist. Call `applyRelations()` once all your models are created.
 :::
