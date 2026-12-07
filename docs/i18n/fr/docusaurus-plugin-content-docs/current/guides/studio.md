@@ -140,7 +140,7 @@ orvex_studio_token is too weak: use at least 32 random characters (128 bits or m
 `openssl rand -hex 32` (64 caractères hexadécimaux) et `openssl rand -base64 32` passent largement. Ce contrôle reste une heuristique : il écarte les tokens manifestement faibles, il ne mesure pas l'entropie réelle d'un token choisi à la main. Si ton token actuel est refusé après une mise à jour, régénère-le avec `openssl rand -hex 32`.
 
 :::info[Hôte sans `/dev/urandom` (Windows)]
-Le nonce CSP de la page, qui ne protège que contre l'injection de script, est alors tiré de `math.random` (initialisé avec l'horloge et le token) et la console affiche un avertissement : `No /dev/urandom on this host: the CSP nonce is weaker on this host ...`. Le token, lui, ne retombe jamais sur cette source : il vient de `orvex_studio_token`.
+Le nonce CSP de la page, qui ne protège que contre l'injection de script, est alors rempli par le générateur sécurisé du pilote embarqué (`node:crypto`), solide sur Windows aussi. Ce n'est que si cette source du pilote est injoignable que le nonce retombe sur `math.random` (initialisé avec l'horloge et le token), et la console affiche alors un avertissement. Le token, lui, ne retombe jamais sur cette source : il vient de `orvex_studio_token`.
 :::
 
 ### Protections

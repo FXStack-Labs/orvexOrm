@@ -98,6 +98,18 @@ describe("batch", () => {
   });
 });
 
+describe("randomBytes", () => {
+  test("returns secure random hex of the requested byte length", () => {
+    const envelope = registerWith("mysql://root@localhost/es").get("randomBytes")?.(16);
+    expect(envelope).toMatchObject({ ok: true });
+    expect((envelope as { value: string }).value).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  test("rejects an invalid count with an error envelope, never a rejection", () => {
+    expect(registerWith("mysql://root@localhost/es").get("randomBytes")?.(0)).toMatchObject({ ok: false });
+  });
+});
+
 describe("ping and stats", () => {
   test("ping reaches the pool: CONFIG_MISSING without a connection string (ADR 0004)", async () => {
     expect(await registerWith("").get("ping")?.()).toMatchObject({ ok: false, error: { code: "CONFIG_MISSING" } });

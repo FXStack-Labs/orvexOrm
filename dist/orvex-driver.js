@@ -11,7 +11,7 @@
     var unsupported = function () {
       return { ok: false, error: { code: "RUNTIME_UNSUPPORTED", message: message, retryable: false } };
     };
-    var names = ["query","batch","begin","sessionQuery","commit","rollback","info","stats","ping"];
+    var names = ["query","batch","begin","sessionQuery","commit","rollback","info","stats","ping","randomBytes"];
     for (var i = 0; i < names.length; i++) {
       root.exports(names[i], unsupported);
     }
@@ -6939,6 +6939,16 @@ function wrap(handler) {
   };
 }
 
+// src/fivem/random.ts
+var import_node_crypto7 = require("node:crypto");
+var MAX_RANDOM_BYTES = 4096;
+function secureRandomHex(count) {
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > MAX_RANDOM_BYTES) {
+    throw new Error(`randomBytes count must be an integer in [1, ${MAX_RANDOM_BYTES}], got ${String(count)}`);
+  }
+  return import_node_crypto7.randomBytes(count).toString("hex");
+}
+
 // src/exports.ts
 var EXPORT_NAMES = [
   "query",
@@ -6949,7 +6959,8 @@ var EXPORT_NAMES = [
   "rollback",
   "info",
   "stats",
-  "ping"
+  "ping",
+  "randomBytes"
 ];
 function buildHandlers(driver) {
   return {
@@ -6961,7 +6972,8 @@ function buildHandlers(driver) {
     rollback: wrap((context, sessionId) => driver.rollback(context.owner, sessionId)),
     info: wrap(() => driver.info()),
     stats: wrap(() => ({ ...driver.stats(), bridge: { droppedAnswers: droppedAnswers() } })),
-    ping: wrap(() => driver.ping())
+    ping: wrap(() => driver.ping()),
+    randomBytes: wrap((_context, count) => secureRandomHex(count))
   };
 }
 function registerExports(register, driver) {

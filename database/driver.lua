@@ -360,6 +360,18 @@ function Driver:stats() return self:_call("stats", table.pack(), SHORT_CALL_MS) 
 
 function Driver:ping() return self:_call("ping", table.pack(), self:_deadline(SHORT_CALL_MS)) end
 
+--- Cryptographically secure random bytes as hex (node:crypto), for the Studio CSP nonce
+--- pool on hosts without /dev/urandom. Not a database call: a short deadline, no boot wait.
+--- byteCount is a positive integer (the driver caps it).
+---@param byteCount integer
+---@return string hex `byteCount * 2` hex characters
+function Driver:randomBytes(byteCount)
+    if math.type(byteCount) ~= "integer" or byteCount < 1 then
+        raise("PARAMS_INVALID", "byteCount must be a positive integer")
+    end
+    return self:_call("randomBytes", table.pack(byteCount), SHORT_CALL_MS)
+end
+
 -- ─── Dialect and readiness ────────────────────────────────────────
 
 --- Dialect named by the connection string convar, read synchronously (no database needed).

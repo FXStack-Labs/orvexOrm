@@ -24,6 +24,8 @@ function GetConvar(name, default)
 end
 function GetCurrentResourceName() return "orvexorm" end
 function GetResourcePath() return "." end
+-- Studio activation primes the nonce pool in a thread; run it inline so its output is captured.
+Citizen = { CreateThread = function(fn) fn() end }
 
 json = require("tests.support.json")
 

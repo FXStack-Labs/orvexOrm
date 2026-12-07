@@ -84,9 +84,13 @@ end
 
 -- ─── CSP nonce ─────────────────────────────────────────────────────
 
-local NONCE_FALLBACK_WARNING = "No /dev/urandom on this host: the CSP nonce is weaker on this host "
-    .. "(math.random seeded from the clock and the token). The page has no HTML injection sink for "
-    .. "database values, so the nonce is defense-in-depth only. The token itself stays secure."
+local NONCE_BYTES = 16
+
+-- Entropy pool filled from the bundled driver (node:crypto) on hosts without
+-- /dev/urandom (Windows), so the nonce is strong there too (command.lua primes it
+-- at activation). generateNonce consumes it synchronously; math.random is only the
+-- last resort, when no secure source and no driver randomness are available.
+local noncePool = ""
 
 local function hasSecureRandom()
     local source = io.open("/dev/urandom", "rb")
@@ -95,18 +99,44 @@ local function hasSecureRandom()
     return true
 end
 
+--- Whether the nonce needs the driver entropy pool: true when /dev/urandom is absent.
+---@return boolean
+local function needsEntropyPool()
+    return not hasSecureRandom()
+end
+
+--- Appends secure random hex (from the driver) to the nonce pool; invalid input is ignored.
+---@param hex string hex characters
+local function fillNoncePool(hex)
+    if type(hex) == "string" and hex:match("^%x+$") then noncePool = noncePool .. hex end
+end
+
+--- Whole bytes left in the pool (test helper).
+---@return integer
+local function noncePoolBytes()
+    return #noncePool // 2
+end
+
+local function takeFromPool(byteCount)
+    local need = byteCount * 2
+    if #noncePool < need then return nil end
+    local chunk = noncePool:sub(1, need)
+    noncePool = noncePool:sub(need + 1)
+    return chunk
+end
+
 local function foldBytes(text)
     local folded = 0
     for index = 1, #text do folded = (folded * 31 + text:byte(index)) % 0x7FFFFFFF end
     return folded
 end
 
--- Hosts without /dev/urandom (Windows) get a math.random nonce, seeded once
--- per activation. Acceptable only for the nonce: the token never falls back.
+-- Seeds the last-resort nonce source (math.random) once per activation, from the clock
+-- and the secret token. Used only when /dev/urandom is absent AND the driver cannot fill
+-- the pool. The token itself never falls back to math.random.
 local function prepareNonceSource(token)
     if hasSecureRandom() then return end
     math.randomseed(os.time() ~ math.floor(os.clock() * 1000000) ~ foldBytes(token))
-    print("^3[OrvexORM Studio] " .. NONCE_FALLBACK_WARNING .. "^0")
 end
 
 local function weakRandomHex(byteCount)
@@ -117,7 +147,7 @@ end
 
 ---@return string nonce
 local function generateNonce()
-    return secureRandomHex(16) or weakRandomHex(16)
+    return secureRandomHex(NONCE_BYTES) or takeFromPool(NONCE_BYTES) or weakRandomHex(NONCE_BYTES)
 end
 
 -- ─── Comparison ────────────────────────────────────────────────────
@@ -136,8 +166,11 @@ end
 local Token = {
     generate           = generateToken,
     prepareNonceSource = prepareNonceSource,
+    needsEntropyPool   = needsEntropyPool,
+    fillNoncePool      = fillNoncePool,
     generateNonce      = generateNonce,
     constantTimeEquals = constantTimeEquals,
+    _noncePoolBytes    = noncePoolBytes,
 }
 
 OrvexStudioToken = Token

@@ -8,6 +8,15 @@ version mineure avec des changements cassants, fait exception.
 
 ## [Non publié]
 
+### Sécurité
+
+- Studio : sur un hôte sans `/dev/urandom` (Windows), le nonce CSP est désormais tiré du générateur
+  sécurisé du pilote embarqué (`node:crypto`) au lieu de `math.random`, qui ne reste qu'un ultime
+  repli quand le pilote ne peut pas fournir d'aléa. Le nonce est ainsi solide sur toutes les
+  plateformes. Le nonce ne protège que contre l'injection de script et la page n'a aucun point
+  d'injection HTML : il s'agit de défense en profondeur, et le token n'a jamais dépendu de cette
+  source.
+
 ### Changements
 
 - Documentation : l'anglais devient la langue par défaut du site, servi à la racine

@@ -190,8 +190,12 @@ describe("buildBundle", () => {
       "info",
       "stats",
       "ping",
+      "randomBytes",
     ]);
     expect(await registered.get("ping")?.()).toMatchObject({ ok: false, error: { code: "CONFIG_MISSING" } });
+    // randomBytes is pure node:crypto: it answers without a connection string (the nonce pool
+    // is primed before the database is ready).
+    expect(await registered.get("randomBytes")?.(16)).toMatchObject({ ok: true, value: expect.stringMatching(/^[0-9a-f]{32}$/) });
     expect(await registered.get("begin")?.()).toMatchObject({ ok: false, error: { code: "CONFIG_MISSING" } });
     expect(await registered.get("query")?.("SELECT 1", [], 0)).toMatchObject({
       ok: false,
