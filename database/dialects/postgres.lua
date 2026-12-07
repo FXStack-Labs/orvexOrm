@@ -73,8 +73,14 @@ end
 
 ---@param columns string
 ---@return string
+-- quoteColumnList lexes the list; memoize it per dialect family (quoting is fixed
+-- for every PostgreSQL variant), and hoist the quoteId closure so a cache hit
+-- allocates nothing.
+local columnListCache = SqlLexer.newColumnListCache()
+local function quotePostgresColumnId(name) return Postgres:quoteId(name) end
+
 function Postgres:quoteColumnList(columns)
-    return SqlLexer.quoteColumnList(columns, self.lexerRules, function(name) return self:quoteId(name) end)
+    return SqlLexer.quoteColumnListCached(columnListCache, columns, self.lexerRules, quotePostgresColumnId)
 end
 
 --- E'...' literal: backslashes and quotes escaped, whatever standard_conforming_strings says.

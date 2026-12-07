@@ -8,6 +8,14 @@ version mineure avec des changements cassants, fait exception.
 
 ## [Non publié]
 
+### Performances
+
+- Lecture : la liste de colonnes d'un `SELECT` n'est plus relexée à chaque requête. Chaque dialecte
+  mémoïse le résultat de son `quoteColumnList` (fonction pure, cache borné par famille de dialecte)
+  et la fermeture `quoteId` sort du chemin chaud. La génération SQL d'un `SELECT` simple passe sous
+  la cible de 0,01 ms/op du benchmark, un `find` devient environ 17 % plus rapide, et une lecture
+  avec liste de colonnes (`select` / `include`) économise l'essentiel des ~27 µs de lexage par appel.
+
 ### Sécurité
 
 - Studio : sur un hôte sans `/dev/urandom` (Windows), le nonce CSP est désormais tiré du générateur
