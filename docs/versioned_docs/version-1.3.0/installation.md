@@ -5,26 +5,26 @@ slug: /installation
 
 # Installation
 
-## Prerequis
+## Prerequisites
 
-- Un serveur **FiveM** fonctionnel
-- **oxmysql** ou **mysql-async** installe et configure (l'un des deux suffit)
-- Une base de donnees **MySQL** ou **MariaDB**
+- A working **FiveM** server
+- **oxmysql** or **mysql-async** installed and configured (either one works)
+- A **MySQL** or **MariaDB** database
 
-:::info Compatibilite
-OrvexORM choisit le driver MySQL tout seul, au premier appel. Le detail est dans [Driver MySQL](#driver-mysql).
+:::info Compatibility
+OrvexORM picks the MySQL driver by itself, on the first call. The details are in [MySQL driver](#mysql-driver).
 :::
 
 ---
 
-## Methode 1 : GitHub Release (recommandee)
+## Method 1: GitHub Release (recommended)
 
-1. Telecharge la derniere release sur [GitHub Releases](https://github.com/slayercode1/orvexOrm/releases)
-2. Extrait le dossier `orvexorm` dans ton dossier `resources/`
-3. C'est tout !
+1. Download the latest release from [GitHub Releases](https://github.com/slayercode1/orvexOrm/releases)
+2. Extract the `orvexorm` folder into your `resources/` directory
+3. That's it!
 
 ```
-ton-serveur/
+your-server/
 └── resources/
     └── orvexorm/
         ├── core/*.lua
@@ -36,60 +36,60 @@ ton-serveur/
 
 ---
 
-## Demarrer la ressource
+## Start the resource
 
 ```cfg title="server.cfg"
-# Avec oxmysql :
+# With oxmysql:
 ensure oxmysql
 ensure orvexorm
 
-# OU avec mysql-async :
+# OR with mysql-async:
 ensure mysql-async
 ensure orvexorm
 ```
 
 :::caution Important
-Ta librairie MySQL (`oxmysql` ou `mysql-async`) doit **toujours** etre demarree avant `orvexorm` : la detection a lieu au premier appel, et si aucune des deux ne tourne, l'appel echoue avec `No MySQL library found. Ensure oxmysql or mysql-async is started before orvexorm.`
+Your MySQL library (`oxmysql` or `mysql-async`) must **always** be started before `orvexorm`: detection happens on the first call, and if neither is running the call fails with `No MySQL library found. Ensure oxmysql or mysql-async is started before orvexorm.`
 :::
 
-## Driver MySQL
+## MySQL driver
 
-Au premier appel, OrvexORM essaie, dans cet ordre (le premier trouve gagne) :
+On the first call, OrvexORM tries, in this order (the first match wins):
 
-| Ordre | Condition | Mode | Fonctions utilisees |
+| Order | Condition | Mode | Functions used |
 |---|---|---|---|
-| 1 | Global `MySQL` d'oxmysql (`@oxmysql/lib/MySQL.lua` charge **dans orvexorm**) | `oxmysql_global` | `MySQL.query.await`, `MySQL.insert.await`, `MySQL.update.await`, `MySQL.transaction.await` |
-| 2 | Global `MySQL.Async` (`@mysql-async/lib/MySQL.lua` charge **dans orvexorm**) | `mysql-async` | `MySQL.Async.fetchAll`, `execute`, `insert`, `transaction` |
-| 3 | Ressource `oxmysql` demarree | `oxmysql_export` | `exports.oxmysql:executeSync`, `insertSync`, `updateSync`, `transactionSync` |
-| 4 | Ressource `mysql-async` demarree | `mysql-async` | `exports['mysql-async']:mysql_fetch_all`, `mysql_execute`, `mysql_insert`, `mysql_transaction` |
+| 1 | oxmysql `MySQL` global (`@oxmysql/lib/MySQL.lua` loaded **inside orvexorm**) | `oxmysql_global` | `MySQL.query.await`, `MySQL.insert.await`, `MySQL.update.await`, `MySQL.transaction.await` |
+| 2 | `MySQL.Async` global (`@mysql-async/lib/MySQL.lua` loaded **inside orvexorm**) | `mysql-async` | `MySQL.Async.fetchAll`, `execute`, `insert`, `transaction` |
+| 3 | `oxmysql` resource started | `oxmysql_export` | `exports.oxmysql:executeSync`, `insertSync`, `updateSync`, `transactionSync` |
+| 4 | `mysql-async` resource started | `mysql-async` | `exports['mysql-async']:mysql_fetch_all`, `mysql_execute`, `mysql_insert`, `mysql_transaction` |
 
-Avec le `fxmanifest.lua` livre, orvexorm ne charge aucun des deux fichiers `MySQL.lua` : ce sont donc les **exports** (lignes 3 et 4) qui servent. Si oxmysql et mysql-async sont demarres tous les deux, **oxmysql est choisi**. Les modes 1 et 2 ne s'activent que si tu ajoutes toi-meme `@oxmysql/lib/MySQL.lua` ou `@mysql-async/lib/MySQL.lua` aux `server_scripts` d'orvexorm.
+The shipped `fxmanifest.lua` loads neither `MySQL.lua` file, so the **exports** (rows 3 and 4) are what is used. When both oxmysql and mysql-async are started, **oxmysql is chosen**. Modes 1 and 2 only apply if you add `@oxmysql/lib/MySQL.lua` or `@mysql-async/lib/MySQL.lua` to orvexorm's `server_scripts` yourself.
 
-Bon a savoir :
+Good to know:
 
-- Les lectures passent par `MySQL.query` / `executeSync` (protocole texte), pas par `MySQL.prepare`, qui aplatit les resultats d'une seule ligne et interprete une table de parametres comme un lot.
-- En mode `oxmysql_global`, une erreur SQL leve une erreur Lua (la forme `.await` est utilisee). Avant, le thread pouvait rester bloque.
-- **mysql-async 3.3 ou plus** est necessaire pour les transactions : OrvexORM utilise sa transaction native (`MySQL.Async.transaction`), seule facon atomique sous mysql-async. Sur une version plus ancienne, `commit()` leve `atomic transactions need mysql-async >= 3.3` sans rien envoyer.
-- Sous mysql-async, les requetes qui commencent par `SELECT`, `SHOW`, `DESCRIBE` / `DESC`, `EXPLAIN` ou `WITH` (y compris un `(SELECT ...) UNION (SELECT ...)` entre parentheses) passent par `fetchAll` et retournent des lignes. Une lecture pour laquelle mysql-async ne retourne rien (`nil`, la requete a echoue) leve une erreur au lieu d'etre prise pour un resultat vide (et mise en cache comme tel).
-- Sous mysql-async, une erreur SQL hors transaction peut ne jamais rappeler le callback (limite de mysql-async) : le thread attend alors indefiniment. Prefere oxmysql.
-- Tous les appels **attendent** la base : voir [Async et threads](/docs/1.3.0/getting-started#async-et-threads).
+- Reads go through `MySQL.query` / `executeSync` (text protocol), not `MySQL.prepare`, which flattens single-row results and reads a table parameter as a batch.
+- In `oxmysql_global` mode, a SQL error raises a Lua error (the `.await` form is used). Before, the thread could hang.
+- **mysql-async 3.3 or later** is required for transactions: OrvexORM uses its native transaction (`MySQL.Async.transaction`), the only atomic way under mysql-async. On an older version, `commit()` raises `atomic transactions need mysql-async >= 3.3` and sends nothing.
+- Under mysql-async, queries starting with `SELECT`, `SHOW`, `DESCRIBE` / `DESC`, `EXPLAIN` or `WITH` (including a parenthesised `(SELECT ...) UNION (SELECT ...)`) go through `fetchAll` and return rows. A read for which mysql-async returns nothing (`nil`, the query failed) raises an error instead of being taken for an empty result (and cached as such).
+- Under mysql-async, a SQL error outside a transaction may never call the callback back (a mysql-async limitation): the thread then waits forever. Prefer oxmysql.
+- Every call **waits** for the database: see [Async and threads](/docs/1.3.0/getting-started#async-and-threads).
 
-## Utiliser dans ta ressource
+## Use in your resource
 
-Configure ta ressource pour utiliser OrvexORM :
+Configure your resource to use OrvexORM:
 
-```lua title="ta-ressource/fxmanifest.lua"
+```lua title="your-resource/fxmanifest.lua"
 fx_version 'cerulean'
 game 'common'
 
 dependency 'orvexorm'
-server_script '@orvexorm/lib/import.lua'   -- Charge OrvexORM, avant tes scripts
+server_script '@orvexorm/lib/import.lua'   -- Loads OrvexORM, before your scripts
 
 server_script 'server.lua'
 ```
 
-```lua title="ta-ressource/server.lua"
--- OrvexORM est une table globale de ta ressource
+```lua title="your-resource/server.lua"
+-- OrvexORM is a global table of your resource
 local User = OrvexORM.model("users", {
     identifier = "string",
     money      = "number",
@@ -97,43 +97,43 @@ local User = OrvexORM.model("users", {
 }, { primaryKey = "identifier" })
 ```
 
-### Comment marche l'import
+### How the import works
 
-Chaque ressource FiveM a son propre etat Lua. `lib/import.lua` lit la liste des `server_script` du `fxmanifest.lua` d'orvexorm et execute ces fichiers **dans ta ressource**. Consequences :
+Every FiveM resource has its own Lua state. `lib/import.lua` reads the `server_script` list of orvexorm's `fxmanifest.lua` and runs those files **inside your resource**. As a result:
 
-- `OrvexORM` est une vraie table Lua chez toi : les instances (`player:update()`), les query builders (`User.query():where()`) et les transactions (`tx:insert()`) gardent leurs methodes. Toutes les fonctionnalites (migrations, schema builder, introspection, `OrvexAdapter`, `OrvexCache`) sont disponibles.
-- **Chaque ressource a sa propre instance de l'ORM** : son cache, son `OrvexORM.debug()`, son `enableCache()` et son adaptateur. Activer le cache dans la ressource A ne l'active pas dans la ressource B, et une ecriture faite par B n'invalide pas le cache de A. Si plusieurs ressources ecrivent dans les memes tables, garde le cache desactive ou un TTL court.
-- Importer deux fois ne recharge rien. Inclus cote client (`shared_script`), le fichier ne fait rien : l'ORM est serveur uniquement.
-- Si la ressource `orvexorm` est absente, l'import echoue avec un message qui demande d'ajouter `dependency 'orvexorm'`.
+- `OrvexORM` is a real Lua table in your resource: instances (`player:update()`), query builders (`User.query():where()`) and transactions (`tx:insert()`) keep their methods. Every feature (migrations, schema builder, introspection, `OrvexAdapter`, `OrvexCache`) is available.
+- **Each resource has its own ORM instance**: its own cache, `OrvexORM.debug()`, `enableCache()` and adapter. Enabling the cache in resource A does not enable it in resource B, and a write made by B does not invalidate A's cache. If several resources write to the same tables, keep the cache off or use a short TTL.
+- Importing twice reloads nothing. Included on the client (`shared_script`), the file does nothing: the ORM is server only.
+- If the `orvexorm` resource is missing, the import fails with a message asking you to add `dependency 'orvexorm'`.
 
-:::danger N'utilise plus `exports.orvexorm:lib()`
-L'export existe encore pour la compatibilite, mais les exports FiveM passent par msgpack, qui **supprime les metatables** : les lignes renvoyees par `find`/`findAll`, les builders de `User.query()` et le `tx` des transactions arrivent **sans leurs methodes** (`player:update` vaut `nil`). Le premier appel affiche un avertissement dans la console. Remplace-le par `server_script '@orvexorm/lib/import.lua'`.
+:::danger Stop using `exports.orvexorm:lib()`
+The export is kept for backward compatibility, but FiveM exports go through msgpack, which **drops metatables**: rows returned by `find`/`findAll`, `User.query()` builders and the transaction `tx` arrive **without their methods** (`player:update` is `nil`). The first call prints a warning in the console. Replace it with `server_script '@orvexorm/lib/import.lua'`.
 :::
 
 ---
 
-## Configuration de la base de donnees
+## Database configuration
 
-Si ce n'est pas deja fait, configure la connexion dans ton `server.cfg` :
+If not already done, configure the connection in your `server.cfg`:
 
 ```cfg title="server.cfg"
-set mysql_connection_string "mysql://user:password@localhost/nom_de_ta_base?charset=utf8mb4"
+set mysql_connection_string "mysql://user:password@localhost/your_database_name?charset=utf8mb4"
 ```
 
-Remplace :
-- `user` par ton nom d'utilisateur MySQL
-- `password` par ton mot de passe
-- `nom_de_ta_base` par le nom de ta base de donnees
+Replace:
+- `user` with your MySQL username
+- `password` with your password
+- `your_database_name` with the name of your database
 
 ---
 
-## Creer tes tables
+## Create your tables
 
-Tu as **4 options** :
+You have **4 options**:
 
-### Option A : `sync()` — Creation automatique
+### Option A: `sync()` — Automatic creation
 
-La plus simple. Definis ton modele et appelle `.sync()` :
+The simplest approach. Define your model and call `.sync()`:
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -143,13 +143,13 @@ local User = OrvexORM.model("users", {
 }, { primaryKey = "identifier" })
 
 CreateThread(function()
-    User.sync() -- Cree la table si elle n'existe pas
+    User.sync() -- Creates the table if it doesn't exist
 end)
 ```
 
-### Option B : Migrations
+### Option B: Migrations
 
-Pour un projet serieux, utilise les **migrations** :
+For a serious project, use **migrations**:
 
 ```lua
 OrvexORM.migrations({
@@ -173,23 +173,23 @@ CreateThread(function()
 end)
 ```
 
-Voir le guide complet : [Migrations](/docs/1.3.0/guides/migrations)
+See the full guide: [Migrations](/docs/1.3.0/guides/migrations)
 
-### Option C : Introspection — Table existante
+### Option C: Introspection — Existing table
 
-Si ta table existe deja, OrvexORM peut la detecter automatiquement :
+If your table already exists, OrvexORM can detect it automatically:
 
 ```lua
 CreateThread(function()
-    -- Genere le modele depuis la table MySQL existante (lance un DESCRIBE)
+    -- Generate the model from the existing MySQL table (runs a DESCRIBE)
     local User = OrvexORM.fromTable("users")
 
-    -- Ou recupere juste les champs
+    -- Or just retrieve the fields
     local fields, pk = OrvexORM.introspect("users")
 end)
 ```
 
-### Option D : SQL a la main
+### Option D: Manual SQL
 
 ```sql
 CREATE TABLE IF NOT EXISTS `users` (
@@ -200,20 +200,20 @@ CREATE TABLE IF NOT EXISTS `users` (
 );
 ```
 
-:::tip Astuce
-Tu peux utiliser **HeidiSQL**, **phpMyAdmin**, ou **DBeaver** pour creer tes tables visuellement.
+:::tip Tip
+You can use **HeidiSQL**, **phpMyAdmin**, or **DBeaver** to create your tables visually.
 :::
 
 ---
 
-## Verifier l'installation
+## Verify the installation
 
-Ajoute ce code dans ta ressource pour verifier que tout fonctionne :
+Add this code to your resource to verify that everything works:
 
 ```lua
 Citizen.CreateThread(function()
-    local ORM = OrvexORM  -- charge par @orvexorm/lib/import.lua
-    ORM.debug(true)  -- Active les logs SQL
+    local ORM = OrvexORM  -- loaded by @orvexorm/lib/import.lua
+    ORM.debug(true)  -- Enable SQL logs
 
     local User = ORM.model("users", {
         identifier = "string",
@@ -225,10 +225,10 @@ Citizen.CreateThread(function()
 end)
 ```
 
-Tu devrais voir dans la console (la premiere ligne vient de la ressource `orvexorm` elle-meme, au demarrage) :
+You should see in the console (the first line comes from the `orvexorm` resource itself, at startup):
 ```
 [OrvexORM] v1.3.0 loaded — ready to use
 [OrvexORM] Installation OK !
 ```
 
-Passe a la page [Premier pas](/docs/1.3.0/getting-started).
+Move on to the [Getting started](/docs/1.3.0/getting-started) page.

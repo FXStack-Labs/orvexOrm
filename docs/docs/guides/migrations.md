@@ -1,17 +1,17 @@
 ---
 sidebar_position: 10
-title: "Migrations et création de tables — ORM Lua FiveM"
-sidebar_label: "Migrations & création de tables"
-description: "Crée tes tables MySQL avec sync() ou des migrations OrvexORM versionnées : Schema Builder, index, clés étrangères et rollback sur un serveur FiveM."
+title: "Migrations and Table Creation — FiveM Lua ORM"
+sidebar_label: "Migrations & Table Creation"
+description: "Create MySQL tables with sync() or versioned OrvexORM migrations: Schema Builder columns, indexes, foreign keys and per-resource rollback on FiveM."
 ---
 
-# Migrations & création de tables
+# Migrations & Table Creation
 
-OrvexORM peut **créer tes tables automatiquement** à partir de tes modèles. Pour faire évoluer ta base au fil du temps, tu écris des **migrations**.
+OrvexORM can **create your tables automatically** from your models, or let you write **migrations** to manage the evolution of your database over time.
 
-## Création rapide avec `sync()`
+## Quick creation with `sync()`
 
-Le plus simple : tu définis ton modèle, puis tu appelles `.sync()`, qui crée la table si elle n'existe pas encore.
+The simplest method: you define your model and call `.sync()`. The table is automatically created if it doesn't exist.
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -20,24 +20,24 @@ local User = OrvexORM.model("users", {
     job        = "string",
 }, { primaryKey = "identifier" })
 
--- Crée la table "users" si elle n'existe pas (dans un thread : sync() attend la base)
+-- Creates the "users" table if it doesn't exist (in a thread: sync() waits for the database)
 CreateThread(function()
     User.sync()
 end)
 ```
 
-:::tip[Quand utiliser sync() ?]
-`sync()` convient bien au **développement** et aux **premiers tests**. Il crée la table si elle manque, mais ne touche pas à une table qui existe déjà. Pour changer une structure, passe par les **migrations**.
+:::tip[When to use sync()?]
+`sync()` is perfect for **development** and **initial testing**. It creates the table if it doesn't exist, but doesn't modify it if it already exists. For structural changes, use **migrations**.
 :::
 
-### Correspondance des types
+### Type mapping
 
-Quand tu utilises `sync()`, OrvexORM convertit tes types de schéma en types de la base :
+When you use `sync()`, OrvexORM converts your schema types to the database's types:
 
-| Type OrvexORM | MySQL / MariaDB | PostgreSQL |
+| OrvexORM type | MySQL / MariaDB | PostgreSQL |
 |---|---|---|
 | `"string"` | `VARCHAR(255)` | `VARCHAR(255)` |
-| `"exact_string"` | `VARCHAR(255)` en `utf8mb4_bin` | `VARCHAR(255)` |
+| `"exact_string"` | `VARCHAR(255)` in `utf8mb4_bin` | `VARCHAR(255)` |
 | `"number"` | `INT` | `INTEGER` |
 | `"float"` | `DOUBLE` | `DOUBLE PRECISION` |
 | `"boolean"` | `TINYINT(1)` | `BOOLEAN` |
@@ -47,29 +47,29 @@ Quand tu utilises `sync()`, OrvexORM convertit tes types de schéma en types de 
 | `"timestamp"` | `TIMESTAMP` | `TIMESTAMPTZ` |
 | `"auto"` | `TEXT` | `TEXT` |
 
-La **clé primaire** est toujours créée en `NOT NULL`, et aussi en `AUTO_INCREMENT` si c'est un champ `"number"`.
+The **primary key** is automatically configured as `NOT NULL`. If it's a `"number"` field, it's also `AUTO_INCREMENT`.
 
-Un champ `"number"` crée une colonne entière : une valeur comme `19.99` y est arrondie par MySQL. Pour stocker des décimales, déclare le champ en `"float"`.
+A `"number"` field creates an integer column: MySQL rounds a value such as `19.99`. To store decimals, declare the field as `"float"`.
 
-Si la clé primaire n'est **pas déclarée** dans `fields` (par exemple l'`id` par défaut, que tu n'as pas listé), `sync()` l'ajoute en première colonne : `` `id` INT UNSIGNED NOT NULL AUTO_INCREMENT ``, la même colonne que `t:id()`. Une clé primaire déclarée est gardée telle quelle.
+If the primary key is **not declared** in `fields` (for example the default `id`, which you did not list), `sync()` adds it as the first column: `` `id` INT UNSIGNED NOT NULL AUTO_INCREMENT ``, the same column as `t:id()`. A declared primary key is kept as is.
 
 ```lua
-local Log = OrvexORM.model("logs", { message = "string" })  -- primaryKey = "id", non déclarée
--- sync() crée : `id` INT UNSIGNED NOT NULL AUTO_INCREMENT, `message` VARCHAR(255), PRIMARY KEY (`id`)
+local Log = OrvexORM.model("logs", { message = "string" })  -- primaryKey = "id", not declared
+-- sync() creates: `id` INT UNSIGNED NOT NULL AUTO_INCREMENT, `message` VARCHAR(255), PRIMARY KEY (`id`)
 ```
 
-Avec `timestamps = true`, `sync()` ajoute aussi `created_at` et `updated_at` ; avec `softDelete = true`, `deleted_at`.
+With `timestamps = true`, `sync()` also adds `created_at` and `updated_at`; with `softDelete = true`, `deleted_at`.
 
 ## Migrations
 
-Une migration versionne un changement de ta base. Chacune a un nom unique, une fonction `up` qui applique le changement et une fonction `down` qui l'annule.
+Migrations let you version your database changes. Each migration has a unique name, an `up` function (apply) and a `down` function (revert).
 
-### Définir des migrations
+### Defining migrations
 
 ```lua
 OrvexORM.migrations({
     {
-        name = "maressource_001_create_users",
+        name = "myresource_001_create_users",
         up = function(schema)
             schema:create("users", function(t)
                 t:primaryString("identifier", 60)
@@ -84,7 +84,7 @@ OrvexORM.migrations({
         end,
     },
     {
-        name = "maressource_002_create_vehicles",
+        name = "myresource_002_create_vehicles",
         up = function(schema)
             schema:create("vehicles", function(t)
                 t:id()
@@ -102,93 +102,93 @@ OrvexORM.migrations({
 })
 ```
 
-### Appliquer les migrations
+### Applying migrations
 
 ```lua
 CreateThread(function()
     local count = OrvexORM.migrate()
-    print(count .. " migration(s) appliquée(s)")
+    print(count .. " migration(s) applied")
 end)
 ```
 
-OrvexORM note les migrations appliquées dans une table `orvex_migrations` : une migration déjà exécutée n'est jamais rejouée.
+OrvexORM keeps track of already applied migrations in an `orvex_migrations` table. Previously executed migrations are never replayed.
 
-### Plusieurs ressources sur la même base
+### Several resources on the same database
 
-`orvex_migrations` est partagée par toutes les ressources qui utilisent la base. Chaque ligne enregistre, dans la colonne `resource`, la **ressource** qui l'a appliquée. Si la table a été créée par une version précédente, cette colonne y est ajoutée automatiquement ; les anciennes lignes restent sans ressource et appartiennent à la ressource qui les liste.
+`orvex_migrations` is shared by every resource using the database. Each row records the **resource** that applied it (`resource` column, added automatically to a table created by an earlier version; older rows have no resource and belong to the resource that lists them).
 
-:::caution[Préfixe tes noms de migration]
-Le nom d'une migration est **unique sur toute la base**. Si deux ressources ont chacune une migration `001_create_users`, la seconde à appeler `migrate()` reçoit une erreur avant toute exécution :
+:::caution[Prefix your migration names]
+A migration name is **unique across the whole database**. If two resources each have a `001_create_users` migration, the second one to call `migrate()` gets an error before anything runs:
 
 ```
 [OrvexORM] Migration '001_create_users' is already recorded by resource 'garage': migration names are shared by every resource on the database, prefix them with your resource name
 ```
 
-Préfixe donc chaque nom par celui de ta ressource : `"garage_001_create_vehicles"`, `"bank_001_create_accounts"`.
+So prefix every name with your resource's: `"garage_001_create_vehicles"`, `"bank_001_create_accounts"`.
 :::
 
-Deux ressources qui appellent `migrate()` au même instant peuvent recevoir le même numéro de lot. C'est sans conséquence : `rollback()` ne touche que les lignes de la ressource qui l'appelle.
+Two resources calling `migrate()` at the same instant may get the same batch number. This is harmless: `rollback()` only touches the rows of the resource that calls it.
 
-### Migrations lancées en même temps
+### Migrations run at the same time
 
-Deux `migrate()` concurrents (deux serveurs sur la même base, ou deux threads) n'exécutent jamais deux fois le même `up`. Avant de lancer `up`, OrvexORM écrit la ligne de suivi de la migration dans `orvex_migrations`, et la contrainte d'unicité sur le nom sert de réservation : un seul appel réussit cet `INSERT`. Celui qui perd s'arrête là et lève une erreur, puisqu'il ne peut pas savoir si le `up` du gagnant a abouti ; le gagnant applique la suite :
-
-```
-[OrvexORM] migration '<nom>' is recorded but its run could not be confirmed (another migrate() may be running it, or the reservation timed out): check it and delete its tracking row to retry
-```
-
-Si un autre `migrate()` tournait bien, il n'y a rien à faire : la migration est appliquée par lui. Sinon (réservation expirée, voir plus bas), vérifie la base avant de supprimer la ligne. De la même façon, `rollback()` réclame chaque ligne avant son `down` en passant son numéro de lot en négatif : deux `rollback()` concurrents n'exécutent jamais deux fois le même `down`.
-
-Limites à connaître :
-
-- si le serveur s'arrête pendant un `up`, la ligne reste enregistrée : la migration est considérée comme appliquée, peut-être en partie, et ne sera pas rejouée. Vérifie la base et supprime la ligne à la main si besoin ;
-- si l'arrêt survient pendant un `down`, la ligne garde un numéro de lot négatif : la migration reste considérée comme appliquée, mais `rollback()` ne la vise plus tant que tu ne lui rends pas son numéro à la main ;
-- une requête qui dépasse `orvex_query_timeout` (voir [Connexion et TLS](/docs/guides/connection#délais-et-annulation)) fait échouer la migration, alors que la base peut encore l'exécuter. Il en va de même pour un `COMMIT_UNKNOWN` ou un `DRIVER_UNRESPONSIVE`. La ligne de suivi est alors **conservée** et `migrate()` lève `[OrvexORM] migration '<nom>' timed out and may still be running on the database server (N migration(s) applied before it): its tracking row is kept, check the schema and delete the row to retry if the migration did not complete: <cause>`. Si c'est l'`INSERT` de réservation qui expire, la migration n'est pas lancée et l'erreur commence par `[OrvexORM] the reservation of migration '<nom>' timed out and may still be written` : si la ligne apparaît ensuite, supprime-la avant de relancer. Augmente ce convar avant une migration longue.
-
-### Quand une migration échoue
-
-`migrate()` s'arrête à la **première** migration en échec et **lève une erreur** :
+Two concurrent `migrate()` calls (two servers on the same database, or two threads) never run the same `up` twice. Before running `up`, OrvexORM writes the migration's tracking row to `orvex_migrations`, and the unique constraint on the name acts as a reservation: only one call's `INSERT` succeeds. The one that loses stops there and raises an error, since it cannot tell whether the winner's `up` succeeded; the winner applies the rest:
 
 ```
-[OrvexORM] Migration of migration 'maressource_003_create_roles' failed (2 migration(s) applied before it): <erreur de la base>
+[OrvexORM] migration '<name>' is recorded but its run could not be confirmed (another migrate() may be running it, or the reservation timed out): check it and delete its tracking row to retry
 ```
 
-- la migration en échec n'est **pas** enregistrée dans `orvex_migrations` (sa réservation est supprimée) : elle sera retentée au prochain `migrate()`. Si cette suppression échoue elle aussi, l'erreur se termine par `the tracking row of migration '<nom>' could not be removed, delete it before retrying` : supprime la ligne à la main avant de relancer ;
-- les migrations suivantes ne sont **pas** lancées ;
-- les migrations précédentes du même appel restent appliquées et enregistrées.
+If another `migrate()` was indeed running, there is nothing to do: it applies the migration. Otherwise (the reservation timed out, see below), check the database before deleting the row. In the same way, `rollback()` claims each row before its `down` by making its batch number negative: two concurrent `rollback()` calls never run the same `down` twice.
 
-Une requête en erreur (le pilote lève une [erreur typée](/docs/guides/errors)) compte comme un échec, de même qu'une requête pour laquelle un pilote personnalisé retourne `nil`. Une erreur levée dans ta fonction `up` aussi.
+Limits to know about:
 
-Si la ligne de suivi ne peut pas être écrite, la migration n'est pas lancée du tout et `migrate()` lève `[OrvexORM] migration '<nom>' could not be recorded, so it was not run (N migration(s) applied before it): <cause>`.
+- if the server stops during an `up`, the row stays recorded: the migration counts as applied, maybe partly, and is not run again. Check the database and delete the row by hand if needed;
+- if it stops during a `down`, the row keeps a negative batch number: the migration still counts as applied, but `rollback()` no longer targets it until you give its number back by hand;
+- a query that exceeds `orvex_query_timeout` (see [Connection and TLS](/docs/guides/connection#timeouts-and-cancellation)) fails the migration, while the database may still run it. The same goes for a `COMMIT_UNKNOWN` or a `DRIVER_UNRESPONSIVE`. The tracking row is then **kept** and `migrate()` raises `[OrvexORM] migration '<name>' timed out and may still be running on the database server (N migration(s) applied before it): its tracking row is kept, check the schema and delete the row to retry if the migration did not complete: <cause>`. If the reservation `INSERT` itself times out, the migration is not run and the error starts with `[OrvexORM] the reservation of migration '<name>' timed out and may still be written`: if the row shows up later, delete it before retrying. Raise this convar before a long migration.
 
-Pour décider quoi faire au démarrage, capture l'erreur :
+### When a migration fails
+
+`migrate()` stops at the **first** failing migration and **raises an error**:
+
+```
+[OrvexORM] Migration of migration 'myresource_003_create_roles' failed (2 migration(s) applied before it): <database error>
+```
+
+- the failing migration is **not** recorded in `orvex_migrations` (its reservation is deleted): it will be retried on the next `migrate()`. If that deletion fails too, the error ends with `the tracking row of migration '<name>' could not be removed, delete it before retrying`: delete the row by hand before retrying;
+- the following migrations are **not** run;
+- the earlier migrations of the same call stay applied and recorded.
+
+A failing statement (the driver raises a [typed error](/docs/guides/errors)) counts as a failure, and so does a statement for which a custom driver returns `nil`. So does an error raised in your `up` function.
+
+If the tracking row cannot be written, the migration is not run at all and `migrate()` raises `[OrvexORM] migration '<name>' could not be recorded, so it was not run (N migration(s) applied before it): <cause>`.
+
+To decide what to do at startup, catch the error:
 
 ```lua
 CreateThread(function()
     local ok, result = pcall(OrvexORM.migrate)
     if not ok then
         print("^1[Migrations] " .. tostring(result) .. "^0")
-        return  -- ne démarre pas la suite du script
+        return  -- do not start the rest of the script
     end
-    print(result .. " migration(s) appliquée(s)")
+    print(result .. " migration(s) applied")
 end)
 ```
 
-:::caution[MySQL ne peut pas annuler le DDL]
-`CREATE TABLE`, `ALTER TABLE` et `DROP TABLE` sont validés immédiatement par MySQL et MariaDB, même dans une transaction. Si une migration contient plusieurs requêtes et que la troisième échoue, les deux premières **restent appliquées**. Corrige la base à la main (ou écris un `up` idempotent, par exemple avec `dropIfExists`) avant de relancer. Une seule modification par migration limite les dégâts.
+:::caution[MySQL cannot roll back DDL]
+`CREATE TABLE`, `ALTER TABLE` and `DROP TABLE` are committed immediately by MySQL and MariaDB, even inside a transaction. If a migration has several statements and the third one fails, the first two **stay applied**. Fix the database by hand (or write an idempotent `up`, for example with `dropIfExists`) before running it again. One change per migration limits the problem.
 
-Sur PostgreSQL, le DDL est transactionnel : toutes les requêtes d'un `up` (ou d'un `down`) partent dans une seule transaction, et une erreur n'en applique **aucune**.
+On PostgreSQL, DDL is transactional: every statement of an `up` (or a `down`) goes in one transaction, and an error applies **none** of them.
 :::
 
-Sur PostgreSQL, cette transaction unique a trois conséquences :
+On PostgreSQL, this single transaction has three consequences:
 
-- **délai** : toute l'étape partage un seul délai, deux fois `orvex_query_timeout`, au lieu d'un délai par requête. Une étape qui enchaîne plusieurs opérations lourdes (des index sur de grosses tables) peut dépasser ce délai alors que chaque requête seule passerait ;
-- **verrous** : chaque `ALTER TABLE` et chaque `CREATE INDEX` (index `LOWER()` compris) verrouille sa table jusqu'au `COMMIT` final. Pendant toute l'étape, les écritures sur cette table attendent, et les lectures aussi après un `ALTER TABLE` : les threads du serveur qui l'interrogent pendant le démarrage de la ressource s'accumulent derrière le verrou. Garde l'index d'une grosse table dans une migration à part ;
-- **requêtes refusées dans une transaction** : `CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY` ou `VACUUM` passés par `schema:raw()` échouent. Déclare alors la migration avec `transaction = false` : ses requêtes partent une par une, comme sur MySQL, et une erreur laisse appliquées celles qui l'ont précédée. Mets-y une seule requête.
+- **timeout**: the whole step shares one timeout, twice `orvex_query_timeout`, instead of one timeout per statement. A step that chains several heavy operations (indexes on large tables) can exceed it while each statement alone would not;
+- **locks**: every `ALTER TABLE` and every `CREATE INDEX` (`LOWER()` indexes included) locks its table until the final `COMMIT`. During the whole step, writes to that table wait, and reads too after an `ALTER TABLE`: server threads that query it during the resource start pile up behind the lock. Keep the index of a large table in a migration of its own;
+- **statements refused inside a transaction**: `CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY` or `VACUUM` passed through `schema:raw()` fail. Declare the migration with `transaction = false` then: its statements are sent one by one, as on MySQL, and an error leaves the earlier ones applied. Put a single statement in it.
 
 ```lua
 {
-    name = "maressource_004_index_concurrent",
+    name = "myresource_004_concurrent_index",
     transaction = false,
     up = function(schema)
         schema:raw({ postgres = 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "players_name_idx" ON "players" (LOWER("name"))' })
@@ -199,24 +199,24 @@ Sur PostgreSQL, cette transaction unique a trois conséquences :
 }
 ```
 
-`transaction = false` ne change rien sur MySQL et MariaDB, où les requêtes partent déjà une par une.
+`transaction = false` changes nothing on MySQL and MariaDB, where statements are already sent one by one.
 
-### Annuler les migrations
+### Rolling back migrations
 
 ```lua
 CreateThread(function()
     local count = OrvexORM.rollback()
-    print(count .. " migration(s) annulée(s)")
+    print(count .. " migration(s) rolled back")
 end)
 ```
 
-`rollback()` annule le **dernier lot de la ressource qui l'appelle** (son dernier `migrate()`), de la plus récente à la plus ancienne. Seules les migrations que cette ressource enregistre avec `OrvexORM.migrations` sont annulées : les migrations d'une autre ressource ne sont jamais touchées. Si un `down` échoue, sa migration **reste enregistrée** avec son numéro de lot d'origine, les suivantes ne sont pas annulées, et une erreur est levée, comme pour `migrate()`. Si ce numéro ne peut pas être rétabli, l'erreur se termine par `the batch of migration '<nom>' could not be restored, set it back to N`. Une ligne qui ne peut pas être réclamée lève `[OrvexORM] migration '<nom>' could not be claimed for rollback: <cause>`.
+`rollback()` reverts the **last batch of the resource that calls it** (its last `migrate()` call), newest first. Only the migrations this resource registers with `OrvexORM.migrations` are rolled back: another resource's migrations are never touched. If a `down` fails, its migration **stays recorded** with its original batch number, the next ones are not rolled back, and an error is raised, as with `migrate()`. If that number cannot be restored, the error ends with `the batch of migration '<name>' could not be restored, set it back to N`. A row that cannot be claimed raises `[OrvexORM] migration '<name>' could not be claimed for rollback: <cause>`.
 
-## Le Schema Builder
+## The Schema Builder
 
-Dans une migration, le **Schema Builder** te permet de décrire tes tables de façon lisible.
+In migrations, you have access to a **Schema Builder** to define your tables in a readable way.
 
-### Créer une table
+### Creating a table
 
 ```lua
 schema:create("players", function(t)
@@ -235,104 +235,104 @@ schema:create("players", function(t)
 end)
 ```
 
-### Types de colonnes disponibles
+### Available column types
 
-| Méthode | Type MySQL | Description |
+| Method | MySQL type | Description |
 |---|---|---|
-| `t:id(name?)` | `INT UNSIGNED AUTO_INCREMENT` | Clé primaire auto-incrément (défaut : `"id"`) |
-| `t:primaryString(name, length?)` | `VARCHAR(n) NOT NULL` | Clé primaire texte (défaut : 60 caractères) |
-| `t:string(name, length?)` | `VARCHAR(n)` | Texte (défaut : 255 caractères) |
-| `t:integer(name)` | `INT` | Nombre entier |
-| `t:bigInteger(name)` | `BIGINT` | Grand nombre entier |
-| `t:float(name)` | `FLOAT` | Nombre décimal (simple précision) |
-| `t:double(name)` | `DOUBLE` | Nombre décimal (double précision) |
-| `t:boolean(name)` | `TINYINT(1)` | Vrai/faux |
-| `t:text(name)` | `TEXT` | Texte long |
-| `t:json(name)` | `JSON` | Données JSON |
-| `t:date(name)` | `DATE` | Date seule |
-| `t:datetime(name)` | `DATETIME` | Date et heure |
-| `t:timestamp(name)` | `TIMESTAMP` | Horodatage (auto `CURRENT_TIMESTAMP`) |
-| `t:binary(name)` | `BLOB` | Données binaires, à écrire avec `ORM.binary()` |
+| `t:id(name?)` | `INT UNSIGNED AUTO_INCREMENT` | Auto-increment primary key (default: `"id"`) |
+| `t:primaryString(name, length?)` | `VARCHAR(n) NOT NULL` | Text primary key (default: 60 characters) |
+| `t:string(name, length?)` | `VARCHAR(n)` | Text (default: 255 characters) |
+| `t:integer(name)` | `INT` | Integer |
+| `t:bigInteger(name)` | `BIGINT` | Large integer |
+| `t:float(name)` | `FLOAT` | Decimal number (single precision) |
+| `t:double(name)` | `DOUBLE` | Decimal number (double precision) |
+| `t:boolean(name)` | `TINYINT(1)` | True/false |
+| `t:text(name)` | `TEXT` | Long text |
+| `t:json(name)` | `JSON` | JSON data |
+| `t:date(name)` | `DATE` | Date only |
+| `t:datetime(name)` | `DATETIME` | Date and time |
+| `t:timestamp(name)` | `TIMESTAMP` | Timestamp (auto `CURRENT_TIMESTAMP`) |
+| `t:binary(name)` | `BLOB` | Binary data, written with `ORM.binary()` |
 
-Les types indiqués sont ceux de MySQL ; la section [Selon la base de données](#selon-la-base-de-données) donne ceux de PostgreSQL.
+The types shown are MySQL's; the [Depending on the database](#depending-on-the-database) section gives PostgreSQL's.
 
-`t:string(name, length?, { caseSensitive = true })` crée une colonne comparée avec sa casse (`utf8mb4_bin` sur MySQL et MariaDB), comme un champ `exact_string` : pour les jetons, licences et hachages.
+`t:string(name, length?, { caseSensitive = true })` creates a column compared with its letter case (`utf8mb4_bin` on MySQL and MariaDB), like an `exact_string` field: for tokens, licenses and hashes.
 
-### Supprimer une table
+### Dropping a table
 
 ```lua
 schema:drop("old_table")
 
--- Ou en mode "safe" (ne fait rien si la table n'existe pas)
+-- Or in "safe" mode (does nothing if the table doesn't exist)
 schema:dropIfExists("maybe_table")
 ```
 
-### Modifier une table existante
+### Modifying an existing table
 
 ```lua
 schema:table("users", function(t)
-    -- Ajouter des colonnes
+    -- Add columns
     t:string("email", 255)
     t:boolean("verified")
 
-    -- Supprimer une colonne
+    -- Drop a column
     t:dropColumn("old_column")
 
-    -- Renommer une colonne
+    -- Rename a column
     t:renameColumn("name", "full_name")
 
-    -- Index et clés étrangères (ADD INDEX / ADD CONSTRAINT)
+    -- Indexes and foreign keys (ADD INDEX / ADD CONSTRAINT)
     t:index("email")                         -- idx_email
     t:unique({ "email", "verified" })        -- uq_email_verified
     t:foreignKey("job_id", "jobs", "id", { onDelete = "SET NULL" })  -- fk_users_job_id
 end)
 ```
 
-Dans un même appel à `table()`, les instructions `ALTER TABLE` sont générées dans cet ordre : ajouts de colonnes, suppressions, renommages, **puis** index, **puis** clés étrangères. Un index ou une clé étrangère peut donc viser une colonne ajoutée ou renommée dans le même appel. `t:id()` dans `table()` ajoute la colonne avec `AUTO_INCREMENT PRIMARY KEY`.
+Within one `table()` call, the `ALTER TABLE` statements are generated in this order: added columns, dropped columns, renames, **then** indexes, **then** foreign keys. An index or a foreign key can therefore target a column added or renamed in the same call. `t:id()` inside `table()` adds the column with `AUTO_INCREMENT PRIMARY KEY`.
 
-### Index et clés étrangères
+### Indexes and foreign keys
 
-| Méthode | Effet | Nom par défaut |
+| Method | Effect | Default name |
 |---|---|---|
-| `t:index(columns, name?, opts?)` | Index simple (`columns` : un nom ou un tableau) | `idx_<colonnes>` |
-| `t:unique(columns, name?, opts?)` | Index unique | `uq_<colonnes>` |
-| `t:foreignKey(column, refTable, refColumn, opts?)` | Clé étrangère ; `opts.onDelete` / `opts.onUpdate` parmi `CASCADE` (défaut), `RESTRICT`, `SET NULL`, `NO ACTION`, `SET DEFAULT` | `fk_<table>_<colonne>` |
-| `t:enum(name, values)` | Colonne `ENUM(...)` | — |
-| `t:timestamps()` | `created_at` et `updated_at` (`DATETIME NULL`, sans valeur par défaut). L'ORM les remplit en UTC ; une ligne insérée en SQL brut (`rawExec`, Studio, script externe) doit les fournir elle-même | — |
+| `t:index(columns, name?, opts?)` | Plain index (`columns`: one name or an array) | `idx_<columns>` |
+| `t:unique(columns, name?, opts?)` | Unique index | `uq_<columns>` |
+| `t:foreignKey(column, refTable, refColumn, opts?)` | Foreign key; `opts.onDelete` / `opts.onUpdate` among `CASCADE` (default), `RESTRICT`, `SET NULL`, `NO ACTION`, `SET DEFAULT` | `fk_<table>_<column>` |
+| `t:enum(name, values)` | `ENUM(...)` column | — |
+| `t:timestamps()` | `created_at` and `updated_at` (`DATETIME NULL`, no default value). The ORM fills them in UTC; a row inserted with raw SQL (`rawExec`, Studio, external script) must provide them itself | — |
 | `t:softDeletes()` | `deleted_at` (`DATETIME NULL`) | — |
 
-Toutes ces méthodes fonctionnent dans `schema:create()` comme dans `schema:table()`.
+They work in `schema:create()` as well as in `schema:table()`.
 
-Sur MySQL, `t:unique("email")` crée un index nommé `uq_email`, alors que `Model.sync()` déclare l'unicité d'un champ dans la colonne (`UNIQUE`), et MySQL nomme alors l'index d'après la colonne (`email`). Pense-y si tu supprimes l'index à la main.
+On MySQL, `t:unique("email")` creates an index named `uq_email`, while `Model.sync()` declares a field's uniqueness in the column (`UNIQUE`), and MySQL then names the index after the column (`email`). Keep it in mind if you drop the index by hand.
 
-### Ordre d'exécution
+### Execution order
 
-Chaque appel au schema builder (`create`, `table`, `drop`, `dropIfExists`, `raw`) ajoute ses requêtes **dans l'ordre où tu l'appelles**, et plusieurs appels à `table()` dans la même migration s'additionnent :
+Each schema builder call (`create`, `table`, `drop`, `dropIfExists`, `raw`) adds its statements **in the order you call it**, and several `table()` calls in the same migration add up:
 
 ```lua
 up = function(schema)
     schema:create("jobs", function(t) t:id() t:string("label") end)
     schema:table("users", function(t) t:integer("job_id") end)
     schema:table("users", function(t)
-        t:foreignKey("job_id", "jobs", "id")  -- jobs existe déjà : créée juste avant
+        t:foreignKey("job_id", "jobs", "id")  -- jobs already exists: created just before
     end)
     schema:raw("INSERT INTO jobs (label) VALUES ('unemployed')")
 end
 ```
 
-`t:renameColumn` génère `RENAME COLUMN`. MariaDB avant 10.5.2 ne le connaît pas : la migration lit alors la définition complète de la colonne (type, collation, valeur par défaut, commentaire, `ON UPDATE`) et passe par `CHANGE COLUMN`. Une colonne JSON, qui est sur MariaDB un `LONGTEXT` avec un contrôle `json_valid()`, garde ce contrôle sous son nouveau nom. Le lanceur de migrations demande lui-même la version du serveur, une fois la première connexion à la base ouverte : `ORM.ready()` n'est pas nécessaire pour ça, même au démarrage de la ressource. Une colonne générée ne peut pas être renommée ainsi : renomme-la à la main.
+`t:renameColumn` generates `RENAME COLUMN`. MariaDB before 10.5.2 does not know it: the migration then reads the whole column definition (type, collation, default, comment, `ON UPDATE`) and goes through `CHANGE COLUMN`. A JSON column, which on MariaDB is a `LONGTEXT` with a `json_valid()` check, keeps that check under its new name. The migration runner asks the server version itself, once the first connection to the database is open: `ORM.ready()` is not needed for that, even at resource start. A generated column cannot be renamed this way: rename it by hand.
 
-`schema:toSQL()` retourne une copie de la liste des requêtes, utile pour vérifier une migration sans l'exécuter.
+`schema:toSQL()` returns a copy of the statement list, handy to check a migration without running it.
 
-### SQL brut
+### Raw SQL
 
-Pour une opération que le builder ne couvre pas, ajoute du SQL brut :
+If you need a special operation, you can add raw SQL:
 
 ```lua
 schema:raw("ALTER TABLE users ADD INDEX idx_job (job)")
 ```
 
-Le SQL brut n'est pas traduit. Si ta ressource tourne sur plusieurs bases, donne une version par dialecte ; la clé de la variante (`mariadb`) passe avant celle du dialecte, et une table sans SQL pour la base utilisée est refusée :
+Raw SQL is not translated. If your resource runs on several databases, give one version per dialect; the key of the variant (`mariadb`) comes before the dialect's, and a table without SQL for the database in use is refused:
 
 ```lua
 schema:raw({
@@ -341,35 +341,35 @@ schema:raw({
 })
 ```
 
-## Selon la base de données
+## Depending on the database
 
-Les migrations et `sync()` écrivent le DDL de la base de la chaîne de connexion. Sur PostgreSQL :
+Migrations and `sync()` write the DDL of the database of the connection string. On PostgreSQL:
 
 | Schema Builder | PostgreSQL |
 |---|---|
-| `t:id()` | `INTEGER GENERATED BY DEFAULT AS IDENTITY` (clé primaire) |
-| `t:integer(name, { unsigned = true })` | `INTEGER` avec `CHECK (col >= 0)` |
-| `t:boolean(name)` | `BOOLEAN` (défaut `FALSE`) |
+| `t:id()` | `INTEGER GENERATED BY DEFAULT AS IDENTITY` (primary key) |
+| `t:integer(name, { unsigned = true })` | `INTEGER` with `CHECK (col >= 0)` |
+| `t:boolean(name)` | `BOOLEAN` (default `FALSE`) |
 | `t:json(name)` | `JSONB` |
 | `t:datetime(name)` | `TIMESTAMP` |
 | `t:timestamp(name)` | `TIMESTAMPTZ` |
-| `t:enum(name, values)` | `VARCHAR` avec `CHECK (col IN (...))`, qui respecte la casse |
+| `t:enum(name, values)` | `VARCHAR` with `CHECK (col IN (...))`, which respects the letter case |
 | `t:binary(name)` | `BYTEA` |
 
-- **Index et casse** : un champ `string` se compare sans casse sur PostgreSQL (`LOWER(col) = LOWER(?)`). Un index ou une unicité sur une colonne `string` (hors clé primaire) est donc créé sur `LOWER(col)` : `License:A` et `license:a` sont un doublon, comme sur MySQL. Pour indexer une colonne existante, la migration lit son type dans la base ; pour une colonne créée ou ajoutée plus tôt dans la même étape (`schema:create()` puis `schema:table()`, ou deux `schema:table()`), elle reprend le type déclaré. `{ caseSensitive = true }` sur `t:string()`, `t:index()` ou `t:unique()` garde l'index sur la colonne elle-même.
-- **Noms d'index** : ils sont globaux à un schéma PostgreSQL, d'où les noms par défaut `<table>_<colonnes>_idx` et `<table>_<colonnes>_key`. Un nom trop long (plus de 63 octets) est raccourci avec un hachage ; un nom que tu donnes et qui dépasse est refusé.
-- **Table de suivi** : `orvex_migrations` est créée avec le DDL de chaque base ; son contrat ne change pas (nom unique, ressource, lot). Sur PostgreSQL, `CREATE TABLE IF NOT EXISTS` peut échouer quand deux ressources créent la table au même instant : la requête est alors renvoyée une fois, et trouve la table. Il en va de même pour les tables et index de `Model.sync()`.
-- **Relecture** : `ORM.introspect()` et `ORM.fromTable()` lisent en `exact_string` une colonne texte couverte par un index unique simple (sans `LOWER`), celui de `{ caseSensitive = true }` par exemple : l'index respecte la casse, le modèle aussi. Sur MySQL, c'est la collation `utf8mb4_bin` qui donne ce type.
-- **Atomicité** : voir [Quand une migration échoue](#quand-une-migration-échoue).
+- **Indexes and letter case**: a `string` field is compared without case on PostgreSQL (`LOWER(col) = LOWER(?)`). An index or a unique constraint on a `string` column (outside the primary key) is therefore built on `LOWER(col)`: `License:A` and `license:a` are a duplicate, as on MySQL. To index an existing column, the migration reads its type from the database; for a column created or added earlier in the same step (`schema:create()` then `schema:table()`, or two `schema:table()` calls), it takes the declared type. `{ caseSensitive = true }` on `t:string()`, `t:index()` or `t:unique()` keeps the index on the column itself.
+- **Index names**: they are global to a PostgreSQL schema, hence the default names `<table>_<columns>_idx` and `<table>_<columns>_key`. A name that is too long (over 63 bytes) is shortened with a hash; a name you give that is too long is refused.
+- **Tracking table**: `orvex_migrations` is created with each database's DDL; its contract does not change (unique name, resource, batch). On PostgreSQL, `CREATE TABLE IF NOT EXISTS` can fail when two resources create the table at the same moment: the statement is then sent once more, and finds the table. The same goes for the tables and indexes of `Model.sync()`.
+- **Reading back**: `ORM.introspect()` and `ORM.fromTable()` read as `exact_string` a text column covered by a plain unique index (without `LOWER`), such as the one of `{ caseSensitive = true }`: the index respects the letter case, so does the model. On MySQL, the `utf8mb4_bin` collation gives that type.
+- **Atomicity**: see [When a migration fails](#when-a-migration-fails).
 
-## Exemples complets
+## Full examples
 
-### Serveur FiveM typique
+### Typical FiveM server
 
 ```lua
 OrvexORM.migrations({
     {
-        name = "maressource_001_create_users",
+        name = "myresource_001_create_users",
         up = function(schema)
             schema:create("users", function(t)
                 t:primaryString("identifier", 60)
@@ -385,7 +385,7 @@ OrvexORM.migrations({
         end,
     },
     {
-        name = "maressource_002_create_vehicles",
+        name = "myresource_002_create_vehicles",
         up = function(schema)
             schema:create("vehicles", function(t)
                 t:id()
@@ -401,7 +401,7 @@ OrvexORM.migrations({
         end,
     },
     {
-        name = "maressource_003_create_roles",
+        name = "myresource_003_create_roles",
         up = function(schema)
             schema:create("roles", function(t)
                 t:id()
@@ -420,19 +420,19 @@ OrvexORM.migrations({
     },
 })
 
--- Au démarrage du serveur
+-- On server startup
 CreateThread(function()
     OrvexORM.migrate()
 end)
 ```
 
-### Ajouter une colonne plus tard
+### Adding a column later
 
 ```lua
 OrvexORM.migrations({
-    -- ... migrations précédentes ...
+    -- ... previous migrations ...
     {
-        name = "maressource_004_add_email_to_users",
+        name = "myresource_004_add_email_to_users",
         up = function(schema)
             schema:table("users", function(t)
                 t:string("email", 255)
@@ -447,21 +447,21 @@ OrvexORM.migrations({
 })
 
 CreateThread(function()
-    OrvexORM.migrate() -- Seule la migration 004 est exécutée
+    OrvexORM.migrate() -- Only migration 004 is executed
 end)
 ```
 
-## Comment ça marche en interne
+## How it works internally
 
-1. OrvexORM crée une table `orvex_migrations` pour suivre les migrations appliquées, avec le DDL de la base (MySQL, MariaDB ou PostgreSQL)
-2. Quand tu appelles `OrvexORM.migrate()`, il compare tes migrations avec celles déjà appliquées
-3. Les nouvelles migrations sont exécutées dans l'ordre ; chaque requête de leur `up` est envoyée dans l'ordre d'appel
-4. La ligne de suivi d'une migration est écrite juste avant son `up`, pour la réserver ; si une requête du `up` échoue, la ligne est supprimée et `migrate()` lève une erreur. Si la ligne ne peut pas être écrite, la migration n'est pas lancée et `migrate()` lève une erreur
-5. Chaque lot de migrations reçoit un numéro de lot (« batch ») et le nom de la ressource (utiles pour le rollback)
-6. `OrvexORM.rollback()` annule uniquement le dernier batch de la ressource qui l'appelle : chaque ligne est réclamée (lot passé en négatif), puis le `down` s'exécute, puis la ligne est supprimée
+1. OrvexORM creates an `orvex_migrations` table to track applied migrations, with the database's DDL (MySQL, MariaDB or PostgreSQL)
+2. When you call `OrvexORM.migrate()`, it compares your migrations with those already applied
+3. New migrations are executed in order; the statements of each `up` are sent in call order
+4. A migration's tracking row is written right before its `up`, to reserve it; if a statement of the `up` fails, the row is deleted and `migrate()` raises an error. If the row cannot be written, the migration is not run and `migrate()` raises an error
+5. Each batch of migrations receives a "batch" number and the resource name (useful for rollback)
+6. `OrvexORM.rollback()` only reverts the last batch of the resource that calls it: each row is claimed (batch made negative), then the `down` runs, then the row is deleted
 
-`OrvexORM.migrate()` et `rollback()` utilisent le nom de la ressource courante (`GetCurrentResourceName()`). Le module bas niveau accepte un nom explicite : `OrvexMigration.migrate(migrations, adapter, resource?)` et `OrvexMigration.rollback(migrations, adapter, resource?)`.
+`OrvexORM.migrate()` and `rollback()` use the current resource's name (`GetCurrentResourceName()`). The low-level module accepts an explicit name: `OrvexMigration.migrate(migrations, adapter, resource?)` and `OrvexMigration.rollback(migrations, adapter, resource?)`.
 
-:::caution[En production]
-Les migrations modifient la structure de ta base de données. Fais toujours une **sauvegarde** avant d'appliquer des migrations en production, et teste-les d'abord sur un serveur de développement.
+:::caution[In production]
+Migrations modify your database structure. Always make a **backup** before applying migrations in production. And test your migrations on a development server first!
 :::

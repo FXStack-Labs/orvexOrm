@@ -1,21 +1,21 @@
 ---
 sidebar_position: 1
 slug: /introduction
-title: "Introduction — ORM Lua pour serveurs FiveM"
+title: "Introduction — Lua ORM for FiveM Servers"
 sidebar_label: "Introduction"
-description: "Découvre OrvexORM, un ORM Lua pour serveurs FiveM : définir un modèle, lire et écrire dans MySQL, MariaDB ou PostgreSQL sans écrire le SQL à la main, et les prérequis."
+description: "Discover OrvexORM, a Lua ORM for FiveM servers: define a model, read and write MySQL, MariaDB or PostgreSQL data without hand-written SQL, and check the requirements."
 ---
 
 # Introduction
 
-## C'est quoi OrvexORM ?
+## What is OrvexORM?
 
-Sur un serveur FiveM, il faut sans cesse enregistrer des données : l'argent d'un joueur, ses véhicules, son job…
+When you build a FiveM server, you often need to save things in a database: a player's money, their vehicles, their job, etc.
 
-Sans outil dédié, tu écris le **SQL** à la main, comme ceci :
+Normally, to do that, you have to write **SQL** by hand. It looks like this:
 
 ```lua
--- Sans ORM : tu écris le SQL toi-même 😩
+-- Without ORM: you write SQL yourself 😩
 MySQL.prepare("SELECT * FROM users WHERE identifier = ?", { identifier }, function(result)
     -- ...
 end)
@@ -25,35 +25,35 @@ MySQL.prepare("UPDATE users SET money = ? WHERE identifier = ?", { 1000, identif
 end)
 ```
 
-C'est long, répétitif, et une faute dans la requête passe vite inaperçue.
+It's tedious, repetitive, and error-prone.
 
-Avec **OrvexORM**, le même travail tient en deux lignes :
+**OrvexORM** lets you do the same thing, but in a much simpler way:
 
 ```lua
--- Avec OrvexORM : c'est propre et lisible 😎
+-- With OrvexORM: clean and readable 😎
 local player = User.find({ identifier = "license:abc" })
 player:update({ money = 1000 })
 ```
 
-**C'est tout.** Tu n'écris pas de SQL : OrvexORM le génère pour toi.
+**That's it.** No need to write SQL. OrvexORM generates it automatically for you.
 
 ---
 
-## Pourquoi utiliser OrvexORM ?
+## Why use OrvexORM?
 
-| Sans ORM | Avec OrvexORM |
+| Without ORM | With OrvexORM |
 |---|---|
-| Tu écris du SQL à la main | Le SQL est généré automatiquement |
-| Risque de fautes dans les requêtes | Requêtes générées, valeurs passées en paramètres liés |
-| Code long et difficile à lire | Code court et lisible |
-| Pas de validation des données | Types vérifiés à chaque écriture par le modèle |
-| Difficile à maintenir | Un modèle par table, plus simple à faire évoluer |
+| You write SQL by hand | SQL is generated automatically |
+| Risk of mistakes in queries | Impossible to get it wrong |
+| Long and hard-to-read code | Short and clear code |
+| No data validation | Types are checked automatically |
+| Hard to maintain | Easy to evolve |
 
 ---
 
-## Comment ça marche en 30 secondes ?
+## How does it work in 30 seconds?
 
-**Étape 1** : tu définis un « modèle », c'est-à-dire la description de ta table SQL en Lua :
+**Step 1**: You define a "model" (a representation of your SQL table):
 
 ```lua
 local User = ORM.model("users", {
@@ -63,31 +63,31 @@ local User = ORM.model("users", {
 })
 ```
 
-**Étape 2** : tu passes par ce modèle pour lire et écrire en base (dans un event, une commande ou un `CreateThread` : chaque appel attend la réponse de la base) :
+**Step 2**: You use this model to interact with the database (in an event, a command or a `CreateThread`: every call waits for the database's answer):
 
 ```lua
--- Créer un joueur
+-- Create a player
 User.create({ identifier = "license:abc", money = 500, job = "unemployed" })
 
--- Chercher un joueur
+-- Find a player
 local player = User.find({ identifier = "license:abc" })
 
--- Modifier son argent
+-- Update their money
 player:update({ money = 1000 })
 
--- Supprimer le joueur
+-- Delete the player
 player:delete()
 ```
 
-Pas de SQL, et pas de callbacks imbriqués : chaque appel renvoie directement son résultat.
+It's as simple as that. No SQL, no complicated callbacks.
 
 ---
 
-## Pré-requis
+## Prerequisites
 
-Pour utiliser OrvexORM, il te faut :
+To use OrvexORM, you need:
 
-- un serveur **FiveM** avec **FXServer 12913 ou plus récent** (il embarque Node 22) ;
-- une base **MySQL 8.0+**, **MariaDB 10.4+** ou **PostgreSQL 14+**.
+- a **FiveM** server running **FXServer 12913 or later** (it embeds Node 22);
+- a **MySQL 8.0+**, **MariaDB 10.4+** or **PostgreSQL 14+** database.
 
-OrvexORM se connecte lui-même à la base, avec son propre pilote : aucune autre ressource de base de données n'est nécessaire. Tu indiques ta base dans une convar, et le même code Lua fonctionne sur les trois. La suite se passe sur la page [Installation](/docs/installation).
+OrvexORM connects to the database by itself, with its own driver: no other database resource is needed. You point at your database in a convar, and the same Lua code works on all three. Head over to the [Installation](/docs/installation) page.

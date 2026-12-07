@@ -2,11 +2,11 @@
 sidebar_position: 1
 ---
 
-# Les Models
+# Models
 
-Un **modele** est le lien entre ton code Lua et une table dans ta base de donnees. C'est grace au modele que tu peux creer, lire, modifier et supprimer des donnees sans ecrire de SQL.
+A **model** is the link between your Lua code and a table in your database. It's through the model that you can create, read, update, and delete data without writing SQL.
 
-## Creer un modele
+## Creating a model
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -16,78 +16,78 @@ local User = OrvexORM.model("users", {
 }, { primaryKey = "identifier" })
 ```
 
-### Les 3 arguments de `OrvexORM.model()`
+### The 3 arguments of `ORM.model()`
 
-| Argument | Description | Exemple |
+| Argument | Description | Example |
 |---|---|---|
-| `tableName` | Le nom exact de ta table MySQL | `"users"` |
-| `fields` | Les colonnes et leurs types | `{ money = "number" }` |
-| `opts` | Options (optionnel) | `{ primaryKey = "identifier" }` |
+| `tableName` | The exact name of your MySQL table | `"users"` |
+| `fields` | The columns and their types | `{ money = "number" }` |
+| `opts` | Options (optional) | `{ primaryKey = "identifier" }` |
 
-## Les types disponibles
+## Available types
 
-Quand tu definis ton schema, tu dois dire quel **type** de donnee chaque colonne contient :
+When defining your schema, you need to specify what **type** of data each column contains:
 
-| Type | Description | Exemple de valeur |
+| Type | Description | Example value |
 |---|---|---|
-| `"string"` | Du texte | `"license:abc"`, `"police"` |
-| `"number"` | Un nombre | `500`, `3.14` |
-| `"boolean"` | Vrai ou faux | `true`, `false` |
-| `"json"` | Une table Lua (sauvegardee en JSON) | `{ x = 1, y = 2 }` |
-| `"date"` | Une date | `"2024-03-15"` |
-| `"datetime"` | Date et heure | `"2024-03-15 14:30:00"` |
-| `"timestamp"` | Horodatage | `"2024-03-15 14:30:00"` |
+| `"string"` | Text | `"license:abc"`, `"police"` |
+| `"number"` | A number | `500`, `3.14` |
+| `"boolean"` | True or false | `true`, `false` |
+| `"json"` | A Lua table (saved as JSON) | `{ x = 1, y = 2 }` |
+| `"date"` | A date | `"2024-03-15"` |
+| `"datetime"` | Date and time | `"2024-03-15 14:30:00"` |
+| `"timestamp"` | Timestamp | `"2024-03-15 14:30:00"` |
 
-### Le type `json` en detail
+### The `json` type in detail
 
-Le type `json` est special : il te permet de sauvegarder des **tables Lua** directement dans la base de donnees. OrvexORM les convertit automatiquement en JSON pour le stockage, et les reconvertit en table quand tu les lis.
+The `json` type is special: it lets you save **Lua tables** directly in the database. OrvexORM automatically converts them to JSON for storage, and converts them back to tables when you read them.
 
 ```lua
 local Player = OrvexORM.model("players", {
     identifier = "string",
-    position   = "json",    -- sera stocke comme '{"x":100,"y":200,"z":50}'
-    inventory  = "json",    -- sera stocke comme '[{"item":"bread","count":5}]'
+    position   = "json",    -- will be stored as '{"x":100,"y":200,"z":50}'
+    inventory  = "json",    -- will be stored as '[{"item":"bread","count":5}]'
 })
 
--- Sauvegarder une position
+-- Save a position
 Player.create({
     identifier = "license:abc",
-    position   = { x = 100.0, y = 200.0, z = 50.0 },   -- table Lua
+    position   = { x = 100.0, y = 200.0, z = 50.0 },   -- Lua table
     inventory  = { { item = "bread", count = 5 } },
 })
 
--- Quand tu lis, c'est automatiquement reconverti en table Lua
+-- When you read it, it's automatically converted back to a Lua table
 local p = Player.find({ identifier = "license:abc" })
-print(p.position.x)  -- 100.0 (c'est une table, pas du texte)
+print(p.position.x)  -- 100.0 (it's a table, not text)
 ```
 
-## La cle primaire
+## The primary key
 
-La **cle primaire** (`primaryKey`) indique a OrvexORM quelle colonne identifie chaque ligne de facon unique.
+The **primary key** (`primaryKey`) tells OrvexORM which column uniquely identifies each row.
 
 ```lua
--- Cle primaire personnalisee
+-- Custom primary key
 local User = OrvexORM.model("users", {
     identifier = "string",
     money      = "number",
 }, { primaryKey = "identifier" })
 
--- Cle primaire par defaut (= "id")
+-- Default primary key (= "id")
 local Vehicle = OrvexORM.model("vehicles", {
     id    = "number",
     plate = "string",
     model = "string",
 })
--- Pas besoin de preciser primaryKey, c'est "id" par defaut
+-- No need to specify primaryKey, it defaults to "id"
 ```
 
-:::info Pourquoi c'est important ?
-La cle primaire est utilisee automatiquement par `:update()` et `:delete()` pour savoir **quelle ligne** modifier ou supprimer. Si tu definis mal la cle primaire, OrvexORM pourrait modifier la mauvaise ligne !
+:::info Why does this matter?
+The primary key is automatically used by `:update()` and `:delete()` to know **which row** to modify or delete. If you set the primary key incorrectly, OrvexORM could modify the wrong row!
 :::
 
-## Exemples de modeles courants
+## Common model examples
 
-### Joueurs
+### Players
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -99,7 +99,7 @@ local User = OrvexORM.model("users", {
 }, { primaryKey = "identifier" })
 ```
 
-### Vehicules
+### Vehicles
 
 ```lua
 local Vehicle = OrvexORM.model("vehicles", {
@@ -113,7 +113,7 @@ local Vehicle = OrvexORM.model("vehicles", {
 }, { primaryKey = "id" })
 ```
 
-### Maisons
+### Houses
 
 ```lua
 local House = OrvexORM.model("houses", {
@@ -126,7 +126,7 @@ local House = OrvexORM.model("houses", {
 }, { primaryKey = "id" })
 ```
 
-### Inventaire
+### Inventory
 
 ```lua
 local Inventory = OrvexORM.model("inventories", {
@@ -138,33 +138,33 @@ local Inventory = OrvexORM.model("inventories", {
 }, { primaryKey = "id" })
 ```
 
-## Colonnes aux noms reserves
+## Reserved column names
 
-Les noms de colonnes et de tables sont toujours entoures de backticks dans le SQL genere : une colonne `group`, `key`, `order` ou `rank` (comme dans l'exemple *Joueurs* ci-dessus) fonctionne sans precaution. Les noms ne peuvent contenir que des lettres, des chiffres, `_` et `.`, sans segment vide (`a..b`, `.a` et `a.` sont refuses).
+Column and table names are always wrapped in backticks in the generated SQL: a `group`, `key`, `order` or `rank` column (like in the *Players* example above) works without any precaution. Names may only contain letters, digits, `_` and `.`, with no empty segment (`a..b`, `.a` and `a.` are refused).
 
-## Ce que le schema controle
+## What the schema controls
 
-Le schema (`fields`) n'est pas qu'une indication : une ecriture avec une cle absente du schema est **refusee** (`Unknown field 'x'`). Declare toutes les colonnes que tu ecris. Seules exceptions : `created_at` / `updated_at` avec `timestamps = true` et `deleted_at` avec `softDelete = true`, que l'ORM gere. Tes donnees ne peuvent pas les ecrire : `deleted_at` jamais (utilise `delete()` / `restore()`), `created_at` / `updated_at` seulement avec `allowManagedColumns = true`. Voir [Validation](/docs/1.3.0/guides/validation#colonnes-inconnues).
+The schema (`fields`) is not just a hint: a write with a key missing from the schema is **rejected** (`Unknown field 'x'`). Declare every column you write. The only exceptions: `created_at` / `updated_at` with `timestamps = true` and `deleted_at` with `softDelete = true`, which the ORM manages. Your data cannot write them: never `deleted_at` (use `delete()` / `restore()`), `created_at` / `updated_at` only with `allowManagedColumns = true`. See [Validation](/docs/1.3.0/guides/validation#unknown-columns).
 
-Chaque type doit etre l'un de `string`, `number`, `boolean`, `json`, `auto`, `date`, `datetime`, `timestamp`. Un type inconnu (une faute de frappe comme `"int"` ou `"text"`) leve une erreur des `OrvexORM.model(...)`, au lieu de desactiver la verification de ce champ.
+Every type must be one of `string`, `number`, `boolean`, `json`, `auto`, `date`, `datetime`, `timestamp`. An unknown type (a typo such as `"int"` or `"text"`) raises an error from `OrvexORM.model(...)` on, instead of disabling the check for that field.
 
-## Toutes les options
+## All options
 
-| Option | Defaut | Role |
+| Option | Default | Role |
 |---|---|---|
-| `primaryKey` | `"id"` | Colonne qui identifie une ligne |
-| `timestamps` | `false` | Remplit `created_at` / `updated_at` |
-| `softDelete` | `false` | `delete()` remplit `deleted_at` au lieu de supprimer |
-| `allowManagedColumns` | `false` | Laisse tes donnees fixer `created_at` / `updated_at` (imports) |
-| `hooks` | `nil` | Un hook par evenement (voir [Hooks](/docs/1.3.0/api/model#hooks-lifecycle)) |
-| `scopes` | `nil` | Filtres reutilisables, appelables comme methodes |
-| `relations` | `nil` | Callback de declaration des relations, lancee par `applyRelations()` |
-| `adapter` | defaut | Adaptateur propre a ce modele |
-| `cache` | cache global | Cache propre a ce modele (voir [Cache](/docs/1.3.0/guides/cache#un-cache-par-modele)) |
+| `primaryKey` | `"id"` | Column that identifies a row |
+| `timestamps` | `false` | Fills `created_at` / `updated_at` |
+| `softDelete` | `false` | `delete()` fills `deleted_at` instead of deleting |
+| `allowManagedColumns` | `false` | Lets your data set `created_at` / `updated_at` (imports) |
+| `hooks` | `nil` | One hook per event (see [Hooks](/docs/1.3.0/api/model#hooks-lifecycle)) |
+| `scopes` | `nil` | Reusable filters, callable as methods |
+| `relations` | `nil` | Callback declaring the relations, run by `applyRelations()` |
+| `adapter` | default | Adapter of this model only |
+| `cache` | global cache | Cache of this model only (see [Cache](/docs/1.3.0/guides/cache#one-cache-per-model)) |
 
-## Hooks et Scopes inline
+## Inline hooks and scopes
 
-Tu peux declarer les hooks et scopes directement dans la definition du modele (un seul hook par evenement dans `hooks` ; utilise `User.hook(event, fn)` pour en ajouter d'autres) :
+You can declare hooks and scopes directly in the model definition (one hook per event in `hooks`; use `User.hook(event, fn)` to add more):
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -175,14 +175,14 @@ local User = OrvexORM.model("users", {
     primaryKey = "identifier",
     hooks = {
         beforeCreate = function(data)
-            data.money = data.money or 500  -- valeur par defaut
+            data.money = data.money or 500  -- default value
         end,
         afterDelete = function(instance)
-            print("Joueur supprime : " .. instance.identifier)
+            print("Player deleted: " .. instance.identifier)
         end,
-        -- Ecriture de classe (User.update(data, where)) : pas d'instance
+        -- Class-level write (User.update(data, where)): no instance
         afterBulkUpdate = function(data, where, affected)
-            print(affected .. " joueur(s) modifie(s)")
+            print(affected .. " player(s) updated")
         end,
     },
     scopes = {
@@ -191,14 +191,14 @@ local User = OrvexORM.model("users", {
     },
 })
 
--- Les scopes sont accessibles comme methodes directes !
+-- Scopes are callable as direct methods!
 local riches = User.rich():get()
 local richCops = User.rich():where({ job = "police" }):get()
 ```
 
-## Relations inline
+## Inline relations
 
-Tu peux aussi declarer les relations dans la definition du modele via une callback :
+You can also declare relations in the model definition through a callback:
 
 ```lua
 local User = OrvexORM.model("users", {
@@ -212,10 +212,10 @@ local User = OrvexORM.model("users", {
     end,
 })
 
--- Appeler apres que tous les modeles sont crees
+-- Call once every model has been created
 User.applyRelations()
 ```
 
-:::tip Pourquoi `applyRelations()` ?
-Les relations referencent d'autres modeles. Si tu les declares inline, il faut que ces modeles existent deja. Appelle `applyRelations()` une fois que tous tes modeles sont crees.
+:::tip Why `applyRelations()`?
+Relations reference other models. When you declare them inline, those models must already exist. Call `applyRelations()` once all your models are created.
 :::

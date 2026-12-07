@@ -4,24 +4,24 @@ sidebar_position: 11
 
 # OrvexORM Studio
 
-OrvexORM Studio est une **interface web** qui te permet de visualiser et gerer ta base de donnees directement depuis ton navigateur. C'est comme Prisma Studio, mais pour FiveM.
+OrvexORM Studio is a **web interface** that lets you visualize and manage your database directly from your browser. It's like Prisma Studio, but for FiveM.
 
-## Lancement
+## Launch
 
-Aucune installation requise. Le studio est 100% Lua, integre directement dans la ressource orvexorm. Il fonctionne avec **oxmysql** et **mysql-async** : les requetes sont routees via l'adaptateur de l'ORM, quelle que soit la librairie installee.
+No installation required. The studio is 100% Lua, built directly into the orvexorm resource. It works with **oxmysql** and **mysql-async**: its queries are routed through the ORM adapter, whichever library is installed.
 
-### Depuis la console txAdmin
+### From the txAdmin console
 
-Tape simplement dans la console :
+Simply type in the console:
 
 ```
 orvexstudio
 ```
 
-Le studio :
-1. Genere un **token secret** avec la source aleatoire du systeme, ou utilise le convar `orvex_studio_token` s'il est defini (il doit etre assez fort, sinon le Studio refuse de demarrer : voir [Token fixe](#token-fixe--orvex_studio_token))
-2. Active les routes web integrees a la ressource
-3. Affiche l'URL d'acces dans la console
+The studio:
+1. Generates a **secret token** from the system's secure random source, or uses the `orvex_studio_token` convar if it is set (it must be strong enough, otherwise the Studio refuses to start: see [Fixed token](#fixed-token-orvex_studio_token))
+2. Enables the web routes built into the resource
+3. Prints the access URL in the console
 
 ```
 ══════════════════════════════════════════════════
@@ -47,152 +47,152 @@ Le studio :
 ══════════════════════════════════════════════════
 ```
 
-L'URL contient le token : la console peut etre recopiee dans txAdmin ou dans des fichiers de log, d'ou l'avertissement juste en dessous. Arrete le Studio des que tu as fini, et ne colle pas la console complete dans un ticket ou un canal public pendant qu'il tourne.
+The URL holds the token: the console may be mirrored to txAdmin or to log files, hence the warning right below it. Stop the Studio as soon as you are done, and do not paste the full console into a ticket or a public channel while it runs.
 
-Pour arreter :
+To stop it:
 ```
 orvexstudio stop
 ```
 
-### Acces a distance : tunnel SSH (recommande)
+### Remote access: SSH tunnel (recommended)
 
-Par defaut, le Studio ne repond **qu'aux connexions locales** (`127.0.0.1` et `::1`). Si ton serveur est distant, ne l'ouvre pas au reseau : cree un tunnel SSH depuis ton PC, qui fait passer ta connexion pour une connexion locale.
+By default, the Studio **only answers local connections** (`127.0.0.1` and `::1`). If your server is remote, do not open the Studio to the network: create an SSH tunnel from your computer, which makes your connection look local.
 
 ```bash
-# Sur ton PC
-ssh -L 30120:127.0.0.1:30120 user@ton-serveur
+# On your computer
+ssh -L 30120:127.0.0.1:30120 user@your-server
 ```
 
-Laisse ce terminal ouvert, puis ouvre dans ton navigateur l'URL affichee dans la console, telle quelle :
+Keep that terminal open, then open the URL printed in the console, as is, in your browser:
 
 ```
 http://localhost:30120/orvexorm/?token=a1b2c3d4...
 ```
 
-Le port `30120` est le port HTTP de FiveM (le meme que ton serveur). Si ton serveur utilise un autre port, adapte les deux cotes du tunnel (`-L 30120:127.0.0.1:<port>`).
+Port `30120` is FiveM's HTTP port (the same as your server). If your server uses another port, adjust both sides of the tunnel (`-L 30120:127.0.0.1:<port>`).
 
-### Autoriser d'autres adresses : `orvex_studio_allow`
+### Allowing other addresses: `orvex_studio_allow`
 
-Le convar `orvex_studio_allow` liste les adresses autorisees. Il est lu **au lancement de `orvexstudio`** : modifie-le avant de lancer le Studio (ou fais `orvexstudio stop` puis `orvexstudio`).
+The `orvex_studio_allow` convar lists the allowed addresses. It is read **when `orvexstudio` starts**: change it before starting the Studio (or run `orvexstudio stop` then `orvexstudio`).
 
-```cfg title="server.cfg (ou console)"
-# Defaut : loopback uniquement
+```cfg title="server.cfg (or console)"
+# Default: loopback only
 set orvex_studio_allow "127.0.0.1, ::1"
 
-# Ajouter un poste du reseau local et une plage IPv4
+# Add a LAN machine and an IPv4 range
 set orvex_studio_allow "127.0.0.1, ::1, 192.168.1.20, 10.0.0.0/24"
 
-# N'importe quelle adresse (deconseille)
+# Any address (not recommended)
 set orvex_studio_allow "*"
 ```
 
-| Entree | Exemple | Effet |
+| Entry | Example | Effect |
 |---|---|---|
-| Adresse IPv4 ou IPv6 exacte | `192.168.1.20`, `::1` | Autorise cette adresse |
-| Plage IPv4 CIDR | `10.0.0.0/24` | Autorise toute la plage |
-| `*` | `*` | Autorise toutes les adresses |
+| Exact IPv4 or IPv6 address | `192.168.1.20`, `::1` | Allows that address |
+| IPv4 CIDR range | `10.0.0.0/24` | Allows the whole range |
+| `*` | `*` | Allows every address |
 
-Les entrees sont separees par des virgules ou des espaces. Une entree invalide est ignoree (un message s'affiche dans la console) ; si aucune entree n'est valide, **personne** n'est autorise. Une valeur vide revient au defaut.
+Entries are separated by commas or spaces. An invalid entry is ignored (a message is printed in the console); if no entry is valid, **nobody** is allowed. An empty value falls back to the default.
 
-:::danger Le trafic est en HTTP clair
-Le Studio n'a pas de HTTPS : en elargissant la liste, le token et le contenu de ta base passent **en clair** sur le reseau. Prefere toujours le tunnel SSH.
+:::danger Traffic is plain HTTP
+The Studio has no HTTPS: when you widen the list, the token and your database contents travel **in cleartext** over the network. Always prefer the SSH tunnel.
 :::
 
-:::caution Derriere un proxy (txAdmin, reverse proxy)
-La liste d'autorisation, la limite de requetes et le verrouillage anti-bruteforce utilisent l'adresse **TCP du pair** (`req.address`), pas un en-tete comme `X-Forwarded-For`. Derriere un proxy, c'est l'adresse **du proxy**, pour tous les clients. Avec un reverse proxy sur la **meme machine**, tout le monde arrive donc en `127.0.0.1` : la liste par defaut (loopback) laisse passer **tous** les clients que le proxy sert, et un seul verrouillage bloque tout le monde. N'expose jamais le chemin `/orvexorm/` du Studio par un proxy public, et n'autorise jamais l'adresse d'un proxy expose sur internet.
+:::caution Behind a proxy (txAdmin, reverse proxy)
+The allowlist, the request limit and the brute-force lockout use the **TCP peer address** (`req.address`), not a header such as `X-Forwarded-For`. Behind a proxy, that is **the proxy's** address, for every client. With a reverse proxy on the **same host**, everyone therefore arrives as `127.0.0.1`: the default (loopback) allowlist admits **every** client the proxy serves, and a single lockout blocks everyone. Never expose the Studio's `/orvexorm/` path through a public proxy, and never allow the address of a proxy exposed to the internet.
 :::
 
-## Securite
+## Security
 
-Le studio est protege par un **token aleatoire** genere a chaque lancement avec `/dev/urandom`. Si cette source n'est pas disponible (serveur **Windows**), le Studio ne genere pas de token previsible : il refuse de demarrer tant que `orvex_studio_token` n'est pas defini.
+The studio is protected by a **random token** generated on every launch from `/dev/urandom`. If that source is unavailable (**Windows** server), the Studio does not generate a predictable token: it refuses to start until `orvex_studio_token` is set.
 
-### Token fixe : `orvex_studio_token`
+### Fixed token: `orvex_studio_token`
 
-Tu peux fournir ton propre token, obligatoire sur Windows :
+You can provide your own token, which is required on Windows:
 
 ```bash
 openssl rand -hex 32
 ```
 
 ```cfg title="server.cfg"
-set orvex_studio_token "colle-ici-les-64-caracteres-generes"
+set orvex_studio_token "paste-the-64-generated-characters-here"
 ```
 
-Le token est **verifie** au lancement : il faut au moins 32 caracteres, au moins 10 caracteres differents et environ 128 bits d'entropie (longueur x log2 du nombre de caracteres differents). Un token trop court ou trop repetitif (`aaaa...`, `12341234...`, un mot de passe) fait refuser le demarrage, avec ce message dans la console :
+The token is **checked** on launch: it needs at least 32 characters, at least 10 distinct characters and about 128 bits of entropy (length x log2 of the number of distinct characters). A token that is too short or too repetitive (`aaaa...`, `12341234...`, a password) makes the Studio refuse to start, with this console message:
 
 ```
 orvex_studio_token is too weak: use at least 32 random characters (128 bits or more). Generate one with: openssl rand -hex 32
 ```
 
-`openssl rand -hex 32` (64 caracteres hexadecimaux) et `openssl rand -base64 32` passent largement.
+`openssl rand -hex 32` (64 hex characters) and `openssl rand -base64 32` pass comfortably.
 
-:::info Hote sans `/dev/urandom` (Windows)
-Le nonce CSP de la page, qui ne protege que contre l'injection de script, est alors tire de `math.random` (initialise avec l'horloge et le token) et la console affiche un avertissement : `No /dev/urandom on this host: the CSP nonce is weaker on this host ...`. Le token, lui, ne retombe jamais sur cette source : il vient de `orvex_studio_token`.
+:::info Host without `/dev/urandom` (Windows)
+The page's CSP nonce, which only guards against script injection, then comes from `math.random` (seeded from the clock and the token) and the console prints a warning: `No /dev/urandom on this host: the CSP nonce is weaker on this host ...`. The token itself never falls back to that source: it comes from `orvex_studio_token`.
 :::
 
 ### Protections
 
-- **Filtrage reseau** : une requete venant d'une adresse hors de `orvex_studio_allow` recoit un simple `404 Not Found`, sans log
-- Studio arrete : toute requete recoit le meme `404 Not Found` (pas de log, rien ne trahit sa presence)
-- Le token dans l'URL (`?token=`) n'est accepte **que pour le premier chargement de la page**. La page le retire de la barre d'adresse, le garde en memoire et l'envoie ensuite dans l'en-tete `X-Studio-Token`. Les routes `/api/*` refusent le token en parametre d'URL (`403`)
-- Recharger la page apres le retrait du token donne un `403` : rouvre l'URL affichee dans la console
-- Aucun cookie d'authentification n'est cree
-- Le token expire apres **30 minutes** ; relance `orvexstudio` pour obtenir une nouvelle session
-- Sans token valide, la requete retourne `403`
-- **Protection anti-bruteforce** : une IP est verrouillee pendant **5 minutes** apres **5 tokens invalides**
-- Les requetes sont limitees a **120 par minute et par adresse** (verifie avant le token) et les corps a **1 Mio** (au-dela : `422`). Le corps n'est lu qu'apres la verification du token
-- Une ecriture (ajout, modification, suppression) n'accepte que des valeurs **chaine, nombre, booleen ou `null`** pour les colonnes et la cle primaire : un objet ou un tableau JSON recoit un `422`
-- Les refus pour limite de requetes ou verrouillage sont journalises **une fois** par fenetre ou par verrouillage, pas a chaque requete
-- La page est servie avec une politique CSP stricte (scripts et styles limites a un nonce par chargement) et les donnees des lignes sont toujours inserees comme du texte : une valeur stockee par un joueur ne peut pas executer de script dans ton navigateur
+- **Network filtering**: a request from an address outside `orvex_studio_allow` gets a plain `404 Not Found`, with no log
+- Stopped Studio: every request gets the same `404 Not Found` (no log, nothing reveals that it exists)
+- The token in the URL (`?token=`) is accepted **only for the first page load**. The page removes it from the address bar, keeps it in memory and then sends it in the `X-Studio-Token` header. The `/api/*` routes refuse the token as a URL parameter (`403`)
+- Reloading the page after the token was removed gives a `403`: reopen the URL printed in the console
+- No authentication cookie is created
+- The token expires after **30 minutes**; run `orvexstudio` again to start a new session
+- Without a valid token, the request returns `403`
+- **Brute-force protection**: an IP is locked out for **5 minutes** after **5 invalid tokens**
+- Requests are limited to **120 per minute per address** (checked before the token), and request bodies to **1 MiB** (beyond that: `422`). The body is only read after the token is verified
+- A write (insert, update, delete) accepts only **string, number, boolean or `null`** values for the columns and the primary key: a JSON object or array gets a `422`
+- Rejections for the request limit or the lockout are logged **once** per window or per lockout, not on every request
+- The page is served with a strict CSP (scripts and styles limited to a per-load nonce) and row data is always inserted as text: a value stored by a player cannot run a script in your browser
 
 :::caution
-OrvexORM Studio est un **outil de developpement**. Tant qu'il tourne, quiconque a le token **et** une adresse autorisee a un acces complet a ta base de donnees. Le token est regenere a chaque demarrage, mais prends l'habitude d'arreter le studio (`orvexstudio stop`) des que tu as fini.
+OrvexORM Studio is a **development tool**. While it runs, anyone with the token **and** an allowed address has full access to your database. The token is regenerated on every start, but the safest habit is to stop the studio (`orvexstudio stop`) as soon as you're done.
 :::
 
-## Fonctionnalites
+## Features
 
-### Voir toutes les tables
+### View all tables
 
-Le panneau gauche affiche toutes les tables de ta base de donnees avec le nombre de lignes. Clique sur une table pour voir son contenu.
+The left panel displays all tables in your database with the row count. Click on a table to view its contents.
 
-### Parcourir les donnees
+### Browse data
 
-- **Pagination** : navigue page par page (10, 25, 50 ou 100 lignes par page)
-- **Tri** : clique sur un en-tete de colonne pour trier (ASC/DESC)
-- **Filtres** : filtre les donnees par colonne avec les operateurs `=`, `!=`, `>`, `<`, `LIKE`, `IS NULL`, etc.
+- **Pagination**: navigate page by page (10, 25, 50 or 100 rows per page)
+- **Sorting**: click on a column header to sort (ASC/DESC)
+- **Filters**: filter data by column with operators `=`, `!=`, `>`, `<`, `LIKE`, `IS NULL`, etc.
 
-### Modifier les donnees
+### Edit data
 
-- **Ajouter une ligne** : clique sur "Add Row", remplis le formulaire, et valide
-- **Modifier une ligne** : utilise le bouton d'edition de la ligne pour ouvrir l'editeur
-- **Supprimer une ligne** : clique sur le bouton de suppression (avec confirmation)
+- **Add a row**: click "Add Row", fill in the form, and submit
+- **Edit a row**: use the row's edit button to open the editor
+- **Delete a row**: click the delete button (with confirmation)
 
-Les champs du formulaire s'adaptent automatiquement au type de la colonne :
+Form fields automatically adapt to the column type:
 
-| Type MySQL | Champ |
+| MySQL Type | Field |
 |---|---|
-| VARCHAR, TEXT | Champ texte |
-| INT, BIGINT, FLOAT | Champ nombre |
-| TINYINT(1) | Case a cocher |
-| JSON | Zone de texte |
-| DATE | Selecteur de date |
-| DATETIME | Selecteur date + heure |
-| ENUM | Liste deroulante |
+| VARCHAR, TEXT | Text input |
+| INT, BIGINT, FLOAT | Number input |
+| TINYINT(1) | Checkbox |
+| JSON | Text area |
+| DATE | Date picker |
+| DATETIME | Date + time picker |
+| ENUM | Dropdown |
 
-### Voir le schema
+### View schema
 
-L'onglet "Schema" affiche la structure de la table (colonnes, types, cles, valeurs par defaut).
+The "Schema" tab displays the table structure (columns, types, keys, default values).
 
-## Raccourcis clavier
+## Keyboard shortcuts
 
-| Raccourci | Action |
+| Shortcut | Action |
 |---|---|
-| `Escape` | Fermer la modale |
+| `Escape` | Close modal |
 
-## Personnaliser `studio.html`
+## Customizing `studio.html`
 
-La page est servie avec une politique CSP sans `'unsafe-inline'`. Si tu modifies `studio.html` :
+The page is served with a CSP without `'unsafe-inline'`. If you edit `studio.html`:
 
-- n'ajoute pas d'attributs `onclick` / `style` inline : ils seraient bloques ;
-- garde le placeholder `{{NONCE}}` sur les balises `<script>` et `<style>` (`<script nonce="{{NONCE}}">`), remplace a chaque chargement par un nonce aleatoire ;
-- n'insere jamais une valeur de ligne avec `innerHTML` : utilise `textContent` ou `.value`.
+- do not add inline `onclick` / `style` attributes: they would be blocked;
+- keep the `{{NONCE}}` placeholder on the `<script>` and `<style>` tags (`<script nonce="{{NONCE}}">`), replaced on every load by a random nonce;
+- never insert a row value with `innerHTML`: use `textContent` or `.value`.

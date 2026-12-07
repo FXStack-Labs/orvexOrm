@@ -8,6 +8,14 @@ version mineure avec des changements cassants, fait exception.
 
 ## [Non publié]
 
+### Changements
+
+- Documentation : l'anglais devient la langue par défaut du site, servi à la racine
+  (`https://fxstack-labs.github.io/orvexOrm/`). Le français passe sous `/fr/` et se choisit dans le
+  sélecteur de langue ; les anciennes adresses en `/en/` n'existent plus.
+- README : `README.md` est désormais en anglais, avec un sélecteur vers `README.fr.md`, qui garde
+  le même contenu en français. Les deux fichiers sont livrés dans le zip de la release.
+
 ## [2.0.0-rc.1] - 2026-11-22
 
 Première version candidate de la 2.0, publiée en préversion pour une période de test : à essayer

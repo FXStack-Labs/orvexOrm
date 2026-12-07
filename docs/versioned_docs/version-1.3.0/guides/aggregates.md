@@ -2,63 +2,63 @@
 sidebar_position: 5
 ---
 
-# Agregations
+# Aggregations
 
-Les **agregations** te permettent de faire des calculs sur tes donnees : compter, additionner, faire une moyenne, etc.
+**Aggregations** let you perform calculations on your data: count, sum, average, etc.
 
-## Les methodes rapides
+## Quick methods
 
-OrvexORM propose des raccourcis simples qui fonctionnent directement sur le modele.
+OrvexORM provides simple shortcuts that work directly on the model.
 
-:::caution Ordre des arguments
-`count(where?)` prend le filtre en premier, alors que `sum`, `avg`, `min` et `max` prennent **la colonne d'abord** : `User.sum("money", { job = "police" })`. Les lignes supprimees en douceur (`softDelete`) sont exclues.
+:::caution Argument order
+`count(where?)` takes the filter first, whereas `sum`, `avg`, `min` and `max` take **the column first**: `User.sum("money", { job = "police" })`. Soft-deleted rows (`softDelete`) are excluded.
 :::
 
-### `count` — Compter
+### `count` — Count
 
 ```lua
--- Compter tous les joueurs
+-- Count all players
 local total = User.count()
 print(total)  -- 150
 
--- Compter les policiers
+-- Count police officers
 local cops = User.count({ job = "police" })
 print(cops)  -- 12
 ```
 
-**SQL genere :**
+**Generated SQL:**
 ```sql
 SELECT COUNT(*) as cnt FROM users
 SELECT COUNT(*) as cnt FROM users WHERE job = ?
 ```
 
-### `sum` — Additionner
+### `sum` — Sum
 
 ```lua
--- Argent total de tous les joueurs
+-- Total money of all players
 local totalMoney = User.sum("money")
 print(totalMoney)  -- 1500000
 
--- Argent total des policiers
+-- Total money of police officers
 local copMoney = User.sum("money", { job = "police" })
 print(copMoney)  -- 250000
 ```
 
-### `avg` — Moyenne
+### `avg` — Average
 
 ```lua
--- Argent moyen par joueur
+-- Average money per player
 local average = User.avg("money")
 print(average)  -- 10000
 
--- Argent moyen des medecins
+-- Average money of medics
 local medicAvg = User.avg("money", { job = "medic" })
 ```
 
 ### `min` — Minimum
 
 ```lua
--- Le joueur le plus pauvre
+-- The poorest player
 local poorest = User.min("money")
 print(poorest)  -- 0
 ```
@@ -66,30 +66,30 @@ print(poorest)  -- 0
 ### `max` — Maximum
 
 ```lua
--- Le joueur le plus riche
+-- The richest player
 local richest = User.max("money")
 print(richest)  -- 999999
 ```
 
 ---
 
-## Via le Query Builder
+## Via the Query Builder
 
-Pour plus de controle, tu peux utiliser les agregations dans le Query Builder :
+For more control, you can use aggregations in the Query Builder:
 
 ```lua
--- Compter les joueurs riches non bannis
+-- Count rich players who aren't banned
 local count = User.query()
     :where("money", ">", 10000)
     :where({ status = OrvexORM.op("!=", "banned") })
     :count()
 
--- Somme de l'argent des travailleurs d'urgence
+-- Sum of money for emergency workers
 local total = User.query()
     :where({ job = OrvexORM.op("IN", { "police", "medic", "firefighter" }) })
     :sum("money")
 
--- Moyenne d'argent par job (avec groupBy)
+-- Average money per job (with groupBy)
 local stats = User.query()
     :select("job, AVG(money) as avg_money, COUNT(*) as nb")
     :groupBy("job")
@@ -98,20 +98,20 @@ local stats = User.query()
     :get()
 
 for _, stat in ipairs(stats) do
-    print(stat.job .. " : " .. stat.avg_money .. "$ en moyenne (" .. stat.nb .. " joueurs)")
+    print(stat.job .. " : " .. stat.avg_money .. "$ on average (" .. stat.nb .. " players)")
 end
--- police : 15000$ en moyenne (12 joueurs)
--- medic : 12000$ en moyenne (8 joueurs)
+-- police : 15000$ on average (12 players)
+-- medic : 12000$ on average (8 players)
 ```
 
 ---
 
-## Recapitulatif
+## Summary
 
-| Methode | Raccourci | Via Builder | Retourne |
+| Method | Shortcut | Via Builder | Returns |
 |---|---|---|---|
-| Compter | `User.count(where?)` | `:count()` | `integer` |
-| Additionner | `User.sum("col", where?)` | `:sum("col")` | `number` |
-| Moyenne | `User.avg("col", where?)` | `:avg("col")` | `number` |
+| Count | `User.count(where?)` | `:count()` | `integer` |
+| Sum | `User.sum("col", where?)` | `:sum("col")` | `number` |
+| Average | `User.avg("col", where?)` | `:avg("col")` | `number` |
 | Minimum | `User.min("col", where?)` | `:min("col")` | `any` |
 | Maximum | `User.max("col", where?)` | `:max("col")` | `any` |

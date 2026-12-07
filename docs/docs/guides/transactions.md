@@ -1,26 +1,26 @@
 ---
 sidebar_position: 7
-title: "Transactions atomiques et interactives — ORM Lua FiveM"
+title: "Atomic and interactive transactions — FiveM Lua ORM"
 sidebar_label: "Transactions"
-description: "Regroupe des écritures atomiques avec OrvexORM sur FiveM (MySQL, MariaDB, PostgreSQL) : syntaxes callback et builder, méthodes tx:*, transactions interactives et un transfert d'argent sûr."
+description: "Group atomic writes with OrvexORM on FiveM (MySQL, MariaDB, PostgreSQL): callback and builder syntaxes, tx:* methods, interactive transactions and a safe money transfer in Lua."
 ---
 
 # Transactions
 
-Une **transaction** exécute plusieurs requêtes de manière **atomique** : soit elles réussissent toutes, soit aucune n'est appliquée. C'est indispensable quand plusieurs écritures doivent rester cohérentes entre elles.
+A **transaction** runs several queries **atomically**: either they all succeed, or none of them is applied. It is essential when several writes must stay consistent with each other.
 
-## Comment ça marche
+## How it works
 
-Une transaction OrvexORM est une **liste de requêtes** : tu les ajoutes avec les méthodes `tx:*`, puis elles partent ensemble au pilote au moment du `commit()`, sur une seule connexion, entre un `BEGIN` et un `COMMIT`. Si l'une d'elles **échoue** (erreur SQL), la base annule toutes les autres.
+An OrvexORM transaction is a **list of queries**: you add them with the `tx:*` methods, then they are sent together to the driver on `commit()`, on a single connection, between a `BEGIN` and a `COMMIT`. If one of them **fails** (SQL error), the database rolls back all the others.
 
-Ce fonctionnement a deux conséquences :
+Two important consequences:
 
-1. **Rien n'est exécuté avant le commit.** Tu ne peux donc pas lire une valeur ni vérifier le résultat d'une requête au milieu d'une transaction. Pour lire puis écrire, utilise une [transaction interactive](#transactions-interactives).
-2. **Une requête qui ne touche aucune ligne n'est pas un échec.** Un `UPDATE ... WHERE money >= ?` qui ne trouve rien réussit (0 ligne modifiée) : les requêtes suivantes s'exécutent quand même et `commit()` retourne `true`. Voir [Transfert d'argent](#transfert-dargent) pour la bonne façon de faire.
+1. **Nothing runs before the commit.** So you cannot read a value or check the result of a query in the middle of a transaction. To read then write, use an [interactive transaction](#interactive-transactions).
+2. **A query that matches no row is not a failure.** An `UPDATE ... WHERE money >= ?` that finds nothing succeeds (0 rows changed): the next queries still run and `commit()` returns `true`. See [Money transfer](#money-transfer) for the right way to do it.
 
-### Syntaxe callback (recommandée)
+### Callback syntax (recommended)
 
-Passe une fonction : le commit est automatique à la fin.
+Pass a function: the commit happens automatically at the end.
 
 ```lua
 local success = OrvexORM.transaction(function(tx)
@@ -28,64 +28,64 @@ local success = OrvexORM.transaction(function(tx)
     tx:update("users", { money = 1000 }, { identifier = "license:def" })
     tx:delete("logs", { identifier = "license:old" })
 end)
--- Auto-commit à la fin de la fonction !
+-- Auto-commit at the end of the function!
 
 if success then
-    print("Transaction réussie !")
+    print("Transaction succeeded!")
 else
-    print("Transaction échouée, rien n'a été appliqué")
+    print("Transaction failed, nothing was applied")
 end
 ```
 
-Si la fonction **lève une erreur**, rien n'est envoyé : la transaction n'est pas commitée et l'erreur remonte à l'appelant.
+If the function **raises an error**, nothing is sent: the transaction is not committed and the error propagates to the caller.
 
-### Syntaxe builder (manuelle)
+### Builder syntax (manual)
 
 ```lua
 local tx = OrvexORM.transaction()
 
--- Ajoute des opérations (rien n'est exécuté pour l'instant)
+-- Add operations (nothing is executed yet)
 tx:insert("users", { identifier = "license:abc", money = 500 })
 tx:update("users", { money = 1000 }, { identifier = "license:def" })
 tx:delete("logs", { identifier = "license:old" })
 
--- Tout est exécuté d'un coup, de manière atomique
+-- Everything is executed at once, atomically
 local success = tx:commit()
 ```
 
-:::tip[Quelle syntaxe choisir ?]
-La **syntaxe callback** est recommandée : tu n'oublies jamais le `commit()`. La syntaxe builder est utile pour construire la transaction dynamiquement (boucles, conditions...).
+:::tip[Which syntax should I choose?]
+The **callback syntax** is recommended: you never forget the `commit()`. The builder syntax is useful to build the transaction dynamically (loops, conditions...).
 :::
 
-## Ce qui fait partie de la transaction (et ce qui n'en fait pas partie)
+## What is part of the transaction (and what is not)
 
-:::danger[Seules les méthodes `tx:*` sont transactionnelles]
-Dans la callback, un appel de modèle (`User.create`, `User.update`, `player:update`, `player:delete`...) est **exécuté tout de suite, hors transaction**. Il n'est pas annulé si la transaction échoue.
+:::danger[Only `tx:*` methods are transactional]
+Inside the callback, a model call (`User.create`, `User.update`, `player:update`, `player:delete`...) is **executed immediately, outside the transaction**. It is not rolled back if the transaction fails.
 
 ```lua
 OrvexORM.transaction(function(tx)
-    tx:delete("vehicles", { owner = id })      -- dans la transaction
-    User.update({ money = 0 }, { identifier = id })  -- PAS dans la transaction : déjà exécuté
+    tx:delete("vehicles", { owner = id })              -- in the transaction
+    User.update({ money = 0 }, { identifier = id })    -- NOT in the transaction: already executed
 end)
 ```
 :::
 
-Les méthodes `tx:insert`, `tx:update`, `tx:upsert` et `tx:delete` génèrent le SQL directement à partir de la table et des données. Elles **ne passent pas** par le modèle, donc :
+The `tx:insert`, `tx:update`, `tx:upsert` and `tx:delete` methods build the SQL straight from the table name and the data. They **do not go through** the model, so:
 
-| Fonctionnalité du modèle | Avec `tx:*` |
+| Model feature | With `tx:*` |
 |---|---|
-| Validation des types et refus des colonnes inconnues | Non |
-| Encodage JSON des colonnes `json` / `auto` | Non : encode toi-même avec `json.encode` |
-| `created_at` / `updated_at` (timestamps) | Non : renseigne-les toi-même |
-| Soft delete (`tx:delete` fait un vrai `DELETE`) | Non |
-| Hooks (`beforeCreate`, `afterUpdate`...) | Non |
-| Invalidation du cache | Oui, après un commit réussi (cache global) |
+| Type validation and unknown-column rejection | No |
+| JSON encoding of `json` / `auto` columns | No: encode yourself with `json.encode` |
+| `created_at` / `updated_at` (timestamps) | No: set them yourself |
+| Soft delete (`tx:delete` is a real `DELETE`) | No |
+| Hooks (`beforeCreate`, `afterUpdate`...) | No |
+| Cache invalidation | Yes, after a successful commit (global cache) |
 
-Le cache partagé par les modèles (`OrvexORM.enableCache`) est invalidé pour chaque table écrite, **une fois le commit réussi** (et vidé entièrement pour un `addRaw` dont la table ne peut pas être déterminée). Un modèle créé avec son propre `opts.cache` n'est pas couvert : appelle `Model.flushCache()` après la transaction.
+The cache shared by models (`OrvexORM.enableCache`) is invalidated for every table written, **once the commit succeeds** (and flushed entirely for an `addRaw` whose table cannot be told). A model created with its own `opts.cache` is not covered: call `Model.flushCache()` after the transaction.
 
-## Les méthodes disponibles
+## Available methods
 
-Les valeurs de `data` passées à `tx:insert`, `tx:update` et `tx:upsert` doivent être des chaînes, des booléens ou des nombres finis. `OrvexORM.NULL` écrit un `NULL` SQL (voir [`ORM.NULL`](/docs/api/orm#ormnull)). Une table, une fonction, `NaN` ou l'infini lèvent `[OrvexORM] <méthode>('<table>') column '<colonne>': the value must be ...` dès l'appel, avant le commit.
+The `data` values given to `tx:insert`, `tx:update` and `tx:upsert` must be strings, booleans or finite numbers. `OrvexORM.NULL` writes a SQL `NULL` (see [`ORM.NULL`](/docs/api/orm#ormnull)). A table, a function, `NaN` or infinity raise `[OrvexORM] <method>('<table>') column '<column>': the value must be ...` right away, before the commit.
 
 ### `tx:insert(table, data)`
 
@@ -111,44 +111,44 @@ tx:delete("users", { identifier = "license:abc" })
 tx:upsert("users", { identifier = "license:abc", money = 2000 })
 ```
 
-Sans modèle, il n'y a pas de clé primaire à viser. Sur PostgreSQL, `conflict` est donc obligatoire et nomme la cible du conflit ; sur MySQL et MariaDB, n'importe quelle clé unique déclenche la mise à jour, et `conflict` retire seulement ses colonnes de la mise à jour :
+Without a model there is no primary key to target. On PostgreSQL `conflict` is therefore required and names the conflict target; on MySQL and MariaDB any unique key triggers the update, and `conflict` only removes its columns from the update:
 
 ```lua
 tx:upsert("users", { identifier = "license:abc", money = 2000 }, { conflict = { "identifier" } })
 ```
 
-`conflict` doit être un tableau de noms de colonnes : une chaîne seule (`{ conflict = "identifier" }`) est refusée sur toutes les bases. Sur MySQL et MariaDB, la cible n'est pas imposée : si `data` porte la clé primaire ou une autre colonne unique d'une autre ligne, c'est cette ligne qui est mise à jour. Ne mets dans `data` aucune clé venue d'un client.
+`conflict` must be an array of column names: a lone string (`{ conflict = "identifier" }`) is refused on every database. On MySQL and MariaDB the target is not enforced: if `data` carries the primary key or another unique column of another row, that row is updated. Put no key that came from a client in `data`.
 
 ### `tx:addRaw(sql, params)`
 
-Pour les requêtes SQL personnalisées (toujours avec des `?`, jamais de concaténation) :
+For custom SQL queries (always with `?`, never string concatenation):
 
 ```lua
 tx:addRaw("UPDATE users SET money = money + ? WHERE job = ?", { 100, "police" })
 ```
 
-Les paramètres sont contrôlés comme ceux d'`ORM.raw` : chaque valeur doit être une chaîne, un booléen ou un nombre fini, sinon l'appel lève `[OrvexORM] tx:addRaw() param <n>: the value must be a string, number or boolean, got table`. Un tableau avec un trou (`{ 1, nil, 3 }`) est refusé lui aussi. `OrvexORM.NULL` est refusé lui aussi (`ORM.NULL is only a write value`) : pour un `NULL`, écris-le directement dans le SQL.
+Params are checked like those of `ORM.raw`: each value must be a string, a boolean or a finite number, otherwise the call raises `[OrvexORM] tx:addRaw() param <n>: the value must be a string, number or boolean, got table`. An array with a hole (`{ 1, nil, 3 }`) is refused too. `OrvexORM.NULL` is refused too (`ORM.NULL is only a write value`): for a `NULL`, write it directly in the SQL.
 
 ### `tx:commit()` → `boolean`
 
-Exécute toutes les requêtes d'un coup et retourne quatre valeurs :
+Executes all the queries at once and returns four values:
 
-1. `success` (`boolean`) : `true` si le driver a tout appliqué, `false` sinon ;
-2. `partiallyCommitted` (`boolean`) : `true` quand un commit en échec a quand même appliqué une partie des requêtes. Cela n'arrive qu'en mode non atomique (adaptateur créé avec `allowNonAtomicTransactions`) ;
-3. `cause` (`string?`) : la raison de l'échec quand l'adaptateur la connaît, par exemple `query 2 failed: UNIQUE_VIOLATION: duplicate value on constraint users_pkey` ;
-4. `err` (`OrvexDbError?`) : avec le pilote intégré, l'erreur typée de la requête qui a échoué, pour comparer `err.code` (et lire `err.index`) plutôt que le texte de `cause`.
+1. `success` (`boolean`): `true` if the driver applied everything, `false` otherwise;
+2. `partiallyCommitted` (`boolean`): `true` when a failed commit still applied some of the queries. This only happens in non-atomic mode (adapter created with `allowNonAtomicTransactions`);
+3. `cause` (`string?`): why the commit failed, when the adapter knows it, for example `query 2 failed: UNIQUE_VIOLATION: duplicate value on constraint users_pkey`;
+4. `err` (`OrvexDbError?`): with the bundled driver, the typed error of the failing query, to compare `err.code` (and read `err.index`) rather than the text of `cause`.
 
-Une transaction vide retourne `true, false` sans rien envoyer. Un échec dont la cause est connue est aussi écrit dans les logs, en avertissement (`[OrvexORM] transaction commit failed`). La première valeur ne change pas : un code qui ne lit que `success` continue de fonctionner. `OrvexORM.transaction(fn)` renvoie les mêmes quatre valeurs.
+An empty transaction returns `true, false` without sending anything. A failure whose cause is known is also logged as a warning (`[OrvexORM] transaction commit failed`). The first value is unchanged: code that only reads `success` keeps working. `OrvexORM.transaction(fn)` returns the same four values.
 
 ```lua
 local success, partial, cause = OrvexORM.transaction(function(tx) ... end)
 if not success and partial then
-    print("^1Commit partiel : " .. tostring(cause) .. "^0")
+    print("^1Partial commit: " .. tostring(cause) .. "^0")
 end
 ```
 
-:::caution[Un échec peut aussi lever une erreur]
-Une requête du lot qui échoue donne `false`, avec la cause `query N failed: CODE: message`. Un délai dépassé ou une connexion perdue pendant une requête du lot donne aussi `false`, avec `query N failed: QUERY_TIMEOUT: ...` ou `query N failed: CONNECTION_LOST: ...`. Seule une panne qui empêche la transaction elle-même lève une [erreur typée](/docs/guides/errors) : base injoignable ou disjoncteur ouvert (`CONNECT_FAILED`), pool saturé avant le début du lot (`POOL_TIMEOUT`, `POOL_BUSY`), connexion perdue pendant le `COMMIT` (`COMMIT_UNKNOWN` : on ne sait pas si les données sont écrites) ou pilote qui ne répond plus (`DRIVER_UNRESPONSIVE`). Si tu dois toujours obtenir un booléen, entoure l'appel d'un `pcall` :
+:::caution[A failure can also raise an error]
+A failing query of the batch gives `false`, with the cause `query N failed: CODE: message`. A timeout or a connection lost during a query of the batch gives `false` too, with `query N failed: QUERY_TIMEOUT: ...` or `query N failed: CONNECTION_LOST: ...`. Only an outage that prevents the transaction itself raises a [typed error](/docs/guides/errors): unreachable database or open breaker (`CONNECT_FAILED`), saturated pool before the batch starts (`POOL_TIMEOUT`, `POOL_BUSY`), connection lost during the `COMMIT` (`COMMIT_UNKNOWN`: nobody knows whether the data is written) or a driver that no longer answers (`DRIVER_UNRESPONSIVE`). If you always need a boolean, wrap the call in `pcall`:
 
 ```lua
 local ok, result = pcall(OrvexORM.transaction, function(tx) ... end)
@@ -158,22 +158,22 @@ local success = ok and result == true
 
 ### `tx:getQueries()` → `table`
 
-Retourne la liste des requêtes en attente (`{ query = "...", values = {...} }`), utile pour le debug.
+Returns the list of pending queries (`{ query = "...", values = {...} }`), useful for debugging.
 
-### Adaptateur personnalisé
+### Custom adapter
 
-`OrvexORM.transaction(fn, adapter)` et `OrvexORM.transaction(adapter)` utilisent l'adaptateur donné au lieu de celui par défaut. Si son driver n'implémente pas `transaction`, `commit()` **lève une erreur**, sauf si l'adaptateur a été créé avec `OrvexAdapter.new(driver, { allowNonAtomicTransactions = true })` : les requêtes partent alors **une par une, sans atomicité** ; si l'une échoue après d'autres déjà appliquées, `commit()` retourne `false` mais invalide le cache des tables touchées. Voir [setAdapter](/docs/api/orm#ormsetadapteradapter).
+`OrvexORM.transaction(fn, adapter)` and `OrvexORM.transaction(adapter)` use the given adapter instead of the default one. If its driver does not implement `transaction`, `commit()` **raises an error**, unless the adapter was created with `OrvexAdapter.new(driver, { allowNonAtomicTransactions = true })`: the queries then run **one by one, without atomicity**; if one fails after others were applied, `commit()` returns `false` but still invalidates the cache of the tables it touched. See [setAdapter](/docs/api/orm#ormsetadapteradapter).
 
-## Transactions interactives
+## Interactive transactions
 
-Depuis la 2.0, `OrvexORM.interactive` ouvre une transaction sur **une connexion réservée** : tu lis une valeur, tu décides, puis tu écris, et tout part au `COMMIT` à la fin de la fonction. Les lignes lues avec `lockForUpdate()` restent verrouillées jusqu'au commit ou au rollback : aucun autre achat ne peut modifier le solde entre ta lecture et ton écriture.
+Since 2.0, `OrvexORM.interactive` opens a transaction on **one reserved connection**: you read a value, decide, then write, and everything is committed when the function returns. Rows read with `lockForUpdate()` stay locked until the commit or the rollback: no other purchase can change the balance between your read and your write.
 
 ```lua
 local ok, result = OrvexORM.interactive(function(tx)
     local Accounts = tx:model(Account)
     local buyer = Accounts.query():where("owner", identifier):lockForUpdate():first()
     if buyer.balance < price then
-        error("solde insuffisant", 0)  -- rollback, rien n'est écrit
+        error("not enough money", 0)  -- rollback, nothing is written
     end
     Accounts.update({ balance = buyer.balance - price }, { owner = identifier })
     tx:query("INSERT INTO vehicles (owner, model) VALUES (?, ?)", { identifier, model })
@@ -181,80 +181,80 @@ local ok, result = OrvexORM.interactive(function(tx)
 end)
 
 if ok then
-    print("Nouveau solde : " .. result)
+    print("New balance: " .. result)
 else
-    print("Achat annulé : " .. tostring(result))
+    print("Purchase cancelled: " .. tostring(result))
 end
 ```
 
-Comme toute requête, `OrvexORM.interactive` doit tourner dans un thread (`CreateThread`, un handler d'événement ou de commande).
+Like every query, `OrvexORM.interactive` must run in a thread (`CreateThread`, an event or command handler).
 
-### Ce que renvoie `OrvexORM.interactive(fn, opts)`
+### What `OrvexORM.interactive(fn, opts)` returns
 
-| Situation | Retour |
+| Situation | Returns |
 |---|---|
-| `fn` se termine et le commit réussit | `true`, puis la valeur renvoyée par `fn` |
-| `fn` lève une erreur | `false`, puis l'erreur ; la transaction est annulée |
-| Une requête échoue (doublon, deadlock...) | `false`, puis l'erreur typée (`err.code`) ; la transaction est annulée |
-| Pas de place pour une session (quota) | `false`, puis l'erreur `POOL_TIMEOUT` |
-| La base refuse le `COMMIT` (`SERIALIZATION_FAILURE`...) | `false`, puis l'erreur ; rien n'est écrit |
-| Connexion perdue pendant le `COMMIT` | erreur **levée** `COMMIT_UNKNOWN` : on ne sait pas si les données sont écrites |
-| Une requête valide la transaction d'elle-même (DDL comme `ALTER TABLE` sur MySQL et MariaDB) | erreur **levée** `COMMIT_UNKNOWN` : ce qui précède est écrit, même si `fn` a intercepté l'erreur ; la suite de la session est refusée |
+| `fn` returns and the commit succeeds | `true`, then the value `fn` returned |
+| `fn` raises an error | `false`, then the error; the transaction is rolled back |
+| A query fails (duplicate, deadlock...) | `false`, then the typed error (`err.code`); the transaction is rolled back |
+| No room for a session (quota) | `false`, then the `POOL_TIMEOUT` error |
+| The database refuses the `COMMIT` (`SERIALIZATION_FAILURE`...) | `false`, then the error; nothing is written |
+| Connection lost during the `COMMIT` | **raised** `COMMIT_UNKNOWN` error: nobody knows whether the data was written |
+| A statement commits the transaction by itself (DDL such as `ALTER TABLE` on MySQL and MariaDB) | **raised** `COMMIT_UNKNOWN` error: what ran before is written, even if `fn` caught the error; the rest of the session is refused |
 
-Dans les cas `false`, rien n'a été écrit par `tx`. `COMMIT_UNKNOWN` est levé exprès : avant de recommencer, vérifie en base si l'écriture a eu lieu.
+In the `false` cases, nothing was written through `tx`. `COMMIT_UNKNOWN` is raised on purpose: before retrying, check in the database whether the write happened.
 
-:::caution[Tout passe par `tx`]
-Dans `fn`, seules les requêtes de `tx:query` et des modèles obtenus par `tx:model` font partie de la transaction. Un modèle non lié (`Account.update(...)`), `OrvexORM.raw` ou `OrvexORM.transaction` partent sur une autre connexion du pool : ils sont validés tout de suite et ne sont pas annulés si la transaction échoue. Pire, s'ils touchent une ligne que la transaction a verrouillée (`lockForUpdate`), ils attendent ce verrou jusqu'à `orvex_transaction_timeout` (30 s par défaut), puis la session est annulée et `OrvexORM.interactive` renvoie `false`, alors que leur écriture est faite.
+:::caution[Everything goes through `tx`]
+Inside `fn`, only the statements of `tx:query` and of the models returned by `tx:model` are part of the transaction. An unbound model (`Account.update(...)`), `OrvexORM.raw` or `OrvexORM.transaction` run on another connection of the pool: they are committed at once and are not rolled back if the transaction fails. Worse, if they touch a row the transaction locked (`lockForUpdate`), they wait for that lock until `orvex_transaction_timeout` (30 s by default); the session is then rolled back and `OrvexORM.interactive` returns `false`, although their write is done.
 
-En mode debug (`OrvexORM.debug(true)`), l'ORM signale chacune de ces requêtes par un avertissement « statement sent on the pool from inside ORM.interactive ».
+In debug mode (`OrvexORM.debug(true)`), the ORM reports each of these statements with a warning "statement sent on the pool from inside ORM.interactive".
 :::
 
-### Les méthodes de `tx`
+### The `tx` methods
 
-- `tx:query(sql, params, opts)` exécute une requête dans la transaction et renvoie le résultat complet (`rows`, `affectedRows`, `insertId`). Les valeurs passent **toujours** par les paramètres `?`, jamais dans le texte SQL.
-- `tx:model(Model)` renvoie le modèle lié à la transaction : mêmes champs, hooks, scopes et relations (y compris ceux ajoutés après `ORM.model`, avec `Model.beforeCreate(...)`, `Model.scope(...)` ou `Model.hasMany(...)`), mais ses requêtes partent sur la connexion réservée et ne lisent jamais le cache. Ses requêtes acceptent `lockForUpdate()`. Un hook ou un scope ajouté sur le modèle lié reste sur lui : le modèle d'origine ne change pas.
-- `tx:isOpen()` indique si la transaction est encore en cours.
+- `tx:query(sql, params, opts)` runs a query in the transaction and returns the full result (`rows`, `affectedRows`, `insertId`). Values **always** go through `?` params, never into the SQL text.
+- `tx:model(Model)` returns the model bound to the transaction: same fields, hooks, scopes and relations (including those added after `ORM.model` with `Model.beforeCreate(...)`, `Model.scope(...)` or `Model.hasMany(...)`), but its queries run on the reserved connection and never read the cache. Its queries accept `lockForUpdate()`. A hook or scope added on the bound model stays on it: the original model does not change.
+- `tx:isOpen()` tells whether the transaction is still running.
 
-`tx:model` refuse un modèle déclaré sur un autre adaptateur (`opts.adapter`), ou avant un `OrvexORM.setAdapter` : ses requêtes partiraient dans la base de la transaction et non dans la sienne. Une relation vers un tel modèle reste déclarée, mais l'utiliser dans la transaction (`include`, `whereHas`) lève la même erreur.
+`tx:model` refuses a model declared on another adapter (`opts.adapter`), or before an `OrvexORM.setAdapter`: its statements would reach the transaction's database instead of its own. A relation to such a model stays declared, but using it inside the transaction (`include`, `whereHas`) raises the same error.
 
-`lockForUpdate()` ajoute `FOR UPDATE` à la requête. Il n'est accepté que sur un modèle obtenu par `tx:model` : hors transaction, le verrou serait relâché à la fin de la requête, et l'appel lève une erreur. Il est refusé avec `distinct`, `groupBy` et `having`, et avec une jointure externe (`leftJoin`, `rightJoin`) : PostgreSQL ne verrouille pas le côté facultatif d'une jointure externe, MySQL si, et le même appel doit se comporter pareil sur les trois bases. `count`, `sum`, `avg`, `min` et `max` d'une requête verrouillée lèvent aussi une erreur, car un agrégat ne verrouille aucune ligne : verrouille les lignes avec `get` ou `first`, puis compte-les.
+`lockForUpdate()` adds `FOR UPDATE` to the query. It is only accepted on a model obtained with `tx:model`: outside a transaction the lock would be released at the end of the query, so the call raises an error. It is refused with `distinct`, `groupBy` and `having`, and with an outer join (`leftJoin`, `rightJoin`): PostgreSQL does not lock the nullable side of an outer join, MySQL does, and the same call must behave the same on all three databases. `count`, `sum`, `avg`, `min` and `max` of a locked query also raise an error, because an aggregate locks no row: lock the rows with `get` or `first`, then count them.
 
-Les relations chargées par `include` passent elles aussi par la transaction : le modèle lié est lié à son tour, et ses lectures voient les écritures de la transaction.
+Relations loaded by `include` also go through the transaction: the related model is bound in turn, and its reads see the transaction's writes.
 
 ### Options
 
 ```lua
 OrvexORM.interactive(fn, {
-    isolation = "SERIALIZABLE",  -- READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ ou SERIALIZABLE
-    readOnly = true,             -- refuse toute écriture
-    timeoutMs = 10000,           -- délai maximal de la transaction
+    isolation = "SERIALIZABLE",  -- READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ or SERIALIZABLE
+    readOnly = true,             -- refuse every write
+    timeoutMs = 10000,           -- time limit of the transaction
 })
 ```
 
-Sans `isolation`, la transaction prend le niveau de `orvex_transaction_isolation_level` (`READ COMMITTED` par défaut).
+Without `isolation`, the transaction uses the level of `orvex_transaction_isolation_level` (`READ COMMITTED` by default).
 
-### Limites et sécurité
+### Limits and safety
 
-- **Délai maximal** : `orvex_transaction_timeout`, 30 s par défaut et 300 s au plus. Au-delà, le pilote interrompt la requête en cours et annule la transaction ; l'appel suivant reçoit `SESSION_EXPIRED`. `opts.timeoutMs` peut seulement raccourcir ce délai. Le `COMMIT` et le `ROLLBACK` reçoivent le temps qui reste, plus 5 s de grâce au plus.
-- **Après une erreur**, la transaction est avortée sur les trois bases : toute requête suivante échoue avec `TX_ABORTED`, même si tu as rattrapé l'erreur avec `pcall`. Il n'y a pas de savepoint.
-- **Une requête à la fois** : deux threads qui utilisent le même `tx` en même temps reçoivent `SESSION_BUSY`. Un `OrvexORM.interactive` imbriqué dans un autre est refusé.
-- **Quota** : 2 transactions interactives ouvertes à la fois par ressource, et au plus `poolSize - 2` en tout. Une troisième attend qu'une place se libère, jusqu'au délai d'attente du pool (`acquireTimeout`, 10 s par défaut), puis renvoie `POOL_TIMEOUT` avec les sessions ouvertes par ta ressource et le nombre total de sessions. Une ressource qui attend sur son propre quota ne bloque jamais les autres, et elle ne peut pas avoir plus de `maxWaiting` transactions en attente : au-delà, `POOL_BUSY` tout de suite.
-- **Arrêt d'une ressource** : ses transactions ouvertes sont annulées tout de suite et leurs verrous libérés. Une autre ressource ne peut pas utiliser la transaction d'une ressource (`SESSION_FOREIGN`).
-- **`COMMIT`, `ROLLBACK`, `SAVEPOINT` et `LOCK TABLES`** sont refusés dans `tx:query` : la fin de la transaction appartient à `OrvexORM.interactive`.
-- **Cache** : les tables écrites par `tx:query` et par les modèles liés sont invalidées après le commit, et aussi après un `COMMIT_UNKNOWN`. Une transaction annulée laisse le cache tel quel.
+- **Time limit**: `orvex_transaction_timeout`, 30 s by default and 300 s at most. Past it, the driver interrupts the running query and rolls the transaction back; the next call gets `SESSION_EXPIRED`. `opts.timeoutMs` can only shorten it. `COMMIT` and `ROLLBACK` get the time left, plus a 5 s grace at most.
+- **After an error**, the transaction is aborted on all three databases: every later query fails with `TX_ABORTED`, even if you caught the error with `pcall`. There are no savepoints.
+- **One query at a time**: two threads using the same `tx` at once get `SESSION_BUSY`. An `OrvexORM.interactive` nested in another one is refused.
+- **Quota**: 2 interactive transactions open at once per resource, and at most `poolSize - 2` in all. A third one waits for a free slot, up to the pool wait (`acquireTimeout`, 10 s by default), then returns `POOL_TIMEOUT` with the sessions your resource has open and the total number of sessions. A resource waiting on its own quota never blocks the others, and it cannot have more than `maxWaiting` transactions waiting: beyond that, `POOL_BUSY` at once.
+- **Resource stop**: its open transactions are rolled back at once and their locks released. Another resource cannot use a resource's transaction (`SESSION_FOREIGN`).
+- **`COMMIT`, `ROLLBACK`, `SAVEPOINT` and `LOCK TABLES`** are refused in `tx:query`: ending the transaction belongs to `OrvexORM.interactive`.
+- **Cache**: the tables written by `tx:query` and by the bound models are invalidated after the commit, and after a `COMMIT_UNKNOWN` too. A rolled back transaction leaves the cache as it was.
 
-Garde la fonction courte : tant qu'elle tourne, elle occupe une connexion du pool et ses verrous bloquent les autres requêtes sur les mêmes lignes. N'attends pas un joueur (`Wait`, événement réseau) au milieu d'une transaction.
+Keep the function short: while it runs, it holds a pool connection and its locks block other queries on the same rows. Never wait for a player (`Wait`, a network event) inside a transaction.
 
-## Exemples concrets
+## Real-world examples
 
-### Transfert d'argent
+### Money transfer
 
-Le piège classique : un débit conditionnel (`AND money >= ?`) suivi d'un crédit. Si le joueur A n'a pas assez d'argent, le débit touche 0 ligne **sans erreur**, le crédit s'exécute quand même et de l'argent apparaît de nulle part. Une transaction ne peut pas l'empêcher, puisqu'elle ne lit pas le nombre de lignes touchées entre deux requêtes.
+The classic trap: a conditional debit (`AND money >= ?`) followed by a credit. If player A does not have enough money, the debit matches 0 rows **without an error**, the credit still runs and money appears out of nowhere. A transaction cannot prevent it, since it does not read the affected row count between two queries.
 
-La solution sûre : **une seule requête conditionnelle** qui débite et crédite en même temps, dont on vérifie ensuite le résultat. Une requête unique est atomique par nature (InnoDB) : soit les deux lignes changent, soit aucune.
+The safe solution: **one conditional statement** that debits and credits at the same time, then a check of its result. A single statement is atomic by nature (InnoDB): either both rows change, or none does.
 
 ```lua
---- Retourne true si le transfert a eu lieu.
+--- Returns true if the transfer happened.
 local function transferMoney(fromId, toId, amount)
     if fromId == toId or type(amount) ~= "number" or amount <= 0 then
         return false
@@ -268,15 +268,15 @@ local function transferMoney(fromId, toId, amount)
         WHERE sender.identifier = ? AND sender.money >= ?
     ]], { toId, amount, amount, fromId, amount })
 
-    -- 2 lignes modifiées (débiteur + créditeur) : transfert fait.
-    -- 0 : solde insuffisant ou joueur introuvable, rien n'a changé.
+    -- 2 rows changed (sender + receiver): transfer done.
+    -- 0: insufficient balance or unknown player, nothing changed.
     return affected == 2
 end
 ```
 
-`OrvexORM.rawExec` retourne pour un `UPDATE` le nombre de lignes trouvées par la condition, sur les trois bases. Il invalide aussi le cache partagé : ici tout le cache, car OrvexORM ne sait pas lire la table d'un `UPDATE ... JOIN` (une requête simple n'invalide que sa table).
+`OrvexORM.rawExec` returns, for an `UPDATE`, the number of rows matched by the condition, on the three databases. It also invalidates the shared cache: here the whole cache, because OrvexORM cannot tell the table of an `UPDATE ... JOIN` (a simple statement only invalidates its table).
 
-`UPDATE ... JOIN` n'existe que sur MySQL et MariaDB. Sur PostgreSQL, ou si tu préfères une version lisible sur les trois bases, fais le transfert dans une [transaction interactive](#transactions-interactives) qui verrouille les deux lignes :
+`UPDATE ... JOIN` only exists on MySQL and MariaDB. On PostgreSQL, or if you prefer a readable version for the three databases, run the transfer in an [interactive transaction](#interactive-transactions) that locks both rows:
 
 ```lua
 local function transferMoney(fromId, toId, amount)
@@ -286,7 +286,7 @@ local function transferMoney(fromId, toId, amount)
     local ok, done = OrvexORM.interactive(function(tx)
         local Users = tx:model(User)
         local rows = Users.query():whereIn("identifier", { fromId, toId })
-            :orderBy("identifier"):lockForUpdate():get()  -- même ordre partout : pas d'interblocage
+            :orderBy("identifier"):lockForUpdate():get()  -- same order everywhere: no deadlock
         local sender, receiver
         for _, row in ipairs(rows) do
             if row.identifier == fromId then sender = row else receiver = row end
@@ -300,17 +300,17 @@ local function transferMoney(fromId, toId, amount)
 end
 ```
 
-### Achat d'un véhicule
+### Buying a vehicle
 
-Cette fois, il faut deux requêtes (un `INSERT` et un `UPDATE`) : impossible de tout faire en une seule. On rend donc **chaque requête conditionnelle à la même vérification**, et on **verrouille** la ligne du joueur avec `FOR UPDATE` pour qu'aucun autre achat ne modifie son solde entre les deux :
+Two statements are needed here (an `INSERT` and an `UPDATE`): they cannot be merged. So **each statement is made conditional on the same check**, and the player's row is **locked** with `FOR UPDATE` so that no other purchase changes the balance in between:
 
 ```lua
---- Retourne true si le véhicule a été acheté.
+--- Returns true if the vehicle was bought.
 local function buyVehicle(playerId, vehicleModel, price)
-    local plate = GeneratePlate()  -- ta fonction, plaques uniques
+    local plate = GeneratePlate()  -- your function, unique plates
 
     local committed = OrvexORM.transaction(function(tx)
-        -- 1. Crée le véhicule seulement si le joueur peut payer, et verrouille sa ligne
+        -- 1. Create the vehicle only if the player can pay, and lock their row
         tx:addRaw([[
             INSERT INTO vehicles (owner, model, plate, fuel)
             SELECT identifier, ?, ?, 100 FROM users
@@ -318,28 +318,28 @@ local function buyVehicle(playerId, vehicleModel, price)
             FOR UPDATE
         ]], { vehicleModel, plate, playerId, price })
 
-        -- 2. Débite avec la même condition (la ligne est verrouillée depuis l'étape 1)
+        -- 2. Debit with the same condition (the row is locked since step 1)
         tx:addRaw(
             "UPDATE users SET money = money - ? WHERE identifier = ? AND money >= ?",
             { price, playerId, price }
         )
     end)
 
-    -- Solde insuffisant : les deux requêtes ont touché 0 ligne, rien n'a changé.
-    -- On vérifie donc que le véhicule existe bien.
+    -- Insufficient balance: both statements matched 0 rows, nothing changed.
+    -- So check that the vehicle really exists.
     return committed and Vehicle.exists({ plate = plate })
 end
 ```
 
-Si le solde est insuffisant, aucune des deux requêtes ne trouve de ligne : rien n'est créé ni débité, et `Vehicle.exists` retourne `false`. Si deux achats arrivent en même temps, le second attend le verrou du premier puis voit le nouveau solde. Si MySQL détecte un interblocage, la transaction échoue en entier.
+If the balance is too low, neither statement finds a row: nothing is created or debited, and `Vehicle.exists` returns `false`. If two purchases arrive at the same time, the second waits for the first one's lock, then sees the new balance. If MySQL detects a deadlock, the whole transaction fails.
 
-:::tip[Alternative sans verrou]
-Quand l'ordre le permet, débite d'abord avec une requête conditionnelle **hors transaction**, vérifie le nombre de lignes touchées, puis crée le véhicule ; en cas d'échec de la création, rembourse. C'est plus simple à lire, mais ce n'est pas atomique : préfère la version ci-dessus.
+:::tip[Lock-free alternative]
+When the order allows it, debit first with a conditional statement **outside a transaction**, check the affected row count, then create the vehicle; if the creation fails, refund. It is easier to read, but not atomic: prefer the version above.
 :::
 
-### Suppression d'un joueur et de ses données
+### Deleting a player and their data
 
-Aucune requête n'est conditionnelle ici : la transaction suffit.
+Here every statement is unconditional: the transaction is enough.
 
 ```lua
 local function deletePlayer(identifier)
@@ -354,10 +354,10 @@ local function deletePlayer(identifier)
 end
 ```
 
-:::tip[Quand utiliser une transaction ?]
-Utilise une transaction quand plusieurs écritures doivent réussir ou échouer **ensemble** et qu'aucune ne dépend du résultat d'une autre. Quand une écriture dépend d'une condition (solde suffisant, stock disponible...), mets la condition **dans chaque requête** et vérifie le résultat, comme dans les exemples ci-dessus.
+:::tip[When should I use a transaction?]
+Use a transaction when several writes must succeed or fail **together** and none depends on the result of another. When a write depends on a condition (enough money, stock available...), put the condition **in every statement** and check the result, as in the examples above.
 :::
 
 :::info[Async]
-`commit()` attend la réponse de la base : appelle-le depuis un thread, un event ou une commande. Voir [Async et threads](/docs/getting-started#async-et-threads).
+`commit()` waits for the database: call it from a thread, an event or a command. See [Async and threads](/docs/getting-started#async-and-threads).
 :::

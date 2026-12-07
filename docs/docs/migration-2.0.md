@@ -1,40 +1,40 @@
 ---
 sidebar_position: 3
 slug: /migration-2.0
-title: "Passer d'OrvexORM 1.x à 2.0 — ORM Lua FiveM"
-sidebar_label: "Migrer vers la 2.0"
-description: "Guide de migration d'OrvexORM 1.x vers 2.0 : prérequis FXServer et Node 22, retrait d'oxmysql, convars, TLS, types, résultats, SQL brut, API, casse, relations et passage à PostgreSQL."
+title: "Upgrading from OrvexORM 1.x to 2.0 — FiveM Lua ORM"
+sidebar_label: "Upgrade to 2.0"
+description: "Migration guide from OrvexORM 1.x to 2.0: FXServer and Node 22 requirements, removing oxmysql, convars, TLS, types, results, raw SQL, API, case, relations and moving to PostgreSQL."
 ---
 
-# Migrer vers la 2.0
+# Upgrade to 2.0
 
-OrvexORM 2.0 se connecte lui-même à la base, sans oxmysql ni mysql-async, et ajoute PostgreSQL, les transactions interactives et les erreurs typées. Le code des modèles change peu, mais plusieurs comportements changent. Lis ce guide en entier avant de mettre à jour un serveur en production, et teste d'abord sur une copie de la base.
+OrvexORM 2.0 connects to the database by itself, without oxmysql or mysql-async, and adds PostgreSQL, interactive transactions and typed errors. Model code changes little, but several behaviours change. Read this whole guide before upgrading a production server, and test on a copy of the database first.
 
-## En bref
+## In short
 
-| Sujet | 1.x | 2.0 |
+| Topic | 1.x | 2.0 |
 |---|---|---|
-| Pilote | oxmysql ou mysql-async, détecté au premier appel | Pilote intégré à `orvexorm` |
-| Prérequis | FiveM, Lua 5.4 | FXServer 12913 ou plus, Node 22 |
-| Bases | MySQL, MariaDB | MySQL 8+, MariaDB 10.4+, PostgreSQL 14+ |
-| Réglage | `mysql_connection_string` (lue par oxmysql) | `orvex_connection_string`, repli `mysql_connection_string` |
-| Base distante | Clair accepté | TLS obligatoire |
-| Erreur SQL | `nil` ou erreur selon le pilote | Erreur levée, avec un `code` stable |
-| `update` / `delete` | Lignes modifiées (oxmysql) | Lignes trouvées |
-| BLOB | Tableau d'octets | Chaîne Lua binaire |
-| Paramètres `@name` | Acceptés | Refusés |
-| Plusieurs requêtes en une | Selon `multipleStatements` | Refusées |
-| Lire puis écrire dans une transaction | Impossible | `OrvexORM.interactive` |
+| Driver | oxmysql or mysql-async, detected on the first call | Driver built into `orvexorm` |
+| Requirements | FiveM, Lua 5.4 | FXServer 12913 or later, Node 22 |
+| Databases | MySQL, MariaDB | MySQL 8+, MariaDB 10.4+, PostgreSQL 14+ |
+| Setting | `mysql_connection_string` (read by oxmysql) | `orvex_connection_string`, falls back to `mysql_connection_string` |
+| Remote database | Clear text accepted | TLS required |
+| SQL error | `nil` or an error, depending on the driver | Raised error, with a stable `code` |
+| `update` / `delete` | Changed rows (oxmysql) | Matched rows |
+| BLOB | Byte array | Binary Lua string |
+| `@name` parameters | Accepted | Refused |
+| Several statements in one | Depending on `multipleStatements` | Refused |
+| Read then write in a transaction | Impossible | `OrvexORM.interactive` |
 
-## 1. Prérequis
+## 1. Requirements
 
-OrvexORM 2.0 demande **FXServer 12913 ou plus récent**, avec son runtime **Node 22**. Le manifeste le déclare (`node_version '22'`, `dependencies { '/server:12913' }`) : sur un serveur plus ancien, la ressource ne démarre pas.
+OrvexORM 2.0 needs **FXServer 12913 or later**, with its **Node 22** runtime. The manifest declares it (`node_version '22'`, `dependencies { '/server:12913' }`): on an older server, the resource does not start.
 
-Si tu ne peux pas mettre FXServer à jour, reste sur la 1.x : le tag `v1.3.0` est la dernière version pour les anciens serveurs.
+If you cannot update FXServer, stay on 1.x: the `v1.3.0` tag is the last version for older servers.
 
-Le pilote est livré déjà construit (`dist/orvex-driver.js`) : rien à installer, pas de Bun ni de npm sur ton serveur.
+The driver ships already built (`dist/orvex-driver.js`): nothing to install, no Bun or npm on your server.
 
-## 2. Retirer oxmysql (si plus rien ne l'utilise)
+## 2. Removing oxmysql (if nothing else uses it)
 
 ```cfg title="server.cfg"
 # 1.x
@@ -45,178 +45,178 @@ ensure orvexorm
 ensure orvexorm
 ```
 
-Si d'autres ressources ont encore besoin d'oxmysql (ESX, QBCore, Qbox), garde-le : les deux cohabitent. Il y a alors **deux pools** de connexions : vérifie que `max_connections` de la base couvre les deux (10 connexions par défaut pour OrvexORM, voir `poolSize`).
+If other resources still need oxmysql (ESX, QBCore, Qbox), keep it: the two live side by side. There are then **two connection pools**: check that the database's `max_connections` covers both (10 connections by default for OrvexORM, see `poolSize`).
 
-Une transaction ne peut pas mêler oxmysql et OrvexORM : chacun a ses propres connexions.
+A transaction cannot mix oxmysql and OrvexORM: each has its own connections.
 
-`orvexorm` n'a plus besoin de démarrer après une librairie MySQL. Elle doit seulement démarrer avant les ressources qui l'importent, sinon leurs appels échouent avec `DRIVER_NOT_LOADED`.
+`orvexorm` no longer needs to start after a MySQL library. It only has to start before the resources that import it, otherwise their calls fail with `DRIVER_NOT_LOADED`.
 
 ## 3. Convars
 
 | 1.x (oxmysql) | 2.0 |
 |---|---|
-| `mysql_connection_string` | `orvex_connection_string`, repli `mysql_connection_string` |
-| `mysql_transaction_isolation_level` | `orvex_transaction_isolation_level`, repli `mysql_transaction_isolation_level` |
-| `orvex_query_timeout` (mysql-async seulement) | `orvex_query_timeout`, pour toutes les requêtes |
+| `mysql_connection_string` | `orvex_connection_string`, falls back to `mysql_connection_string` |
+| `mysql_transaction_isolation_level` | `orvex_transaction_isolation_level`, falls back to `mysql_transaction_isolation_level` |
+| `orvex_query_timeout` (mysql-async only) | `orvex_query_timeout`, for every query |
 | — | `orvex_transaction_timeout`, `orvex_boot_wait_ms`, `orvex_slow_query_ms` |
-| `mysql_slow_query_warning`, `mysql_debug`, `mysql_ui`, `mysql_log_size` | Sans effet |
+| `mysql_slow_query_warning`, `mysql_debug`, `mysql_ui`, `mysql_log_size` | No effect |
 
-Une chaîne de connexion qui marchait avec oxmysql marche en général telle quelle. À vérifier :
+A connection string that worked with oxmysql usually works as is. To check:
 
-- dans une URL, le mot de passe est décodé (encodage pourcent) : un `%` littéral s'écrit `%25` ; un mot de passe qui contient à la fois `@` et `/` doit les écrire `%40` et `%2F` ;
-- les options `multipleStatements`, `charset`, `namedPlaceholders` et les autres options de mysql2 sont ignorées, avec un avertissement ;
-- écris la convar avec `set`, jamais `setr` ni `sets`, qui publient la valeur.
+- in a URL, the password is percent-decoded: a literal `%` is written `%25`; a password that holds both `@` and `/` must write them `%40` and `%2F`;
+- the `multipleStatements`, `charset`, `namedPlaceholders` options and the other mysql2 options are ignored, with a warning;
+- write the convar with `set`, never `setr` or `sets`, which publish the value.
 
-Tout est détaillé dans [Connexion et TLS](/docs/guides/connection).
+Everything is detailed in [Connection and TLS](/docs/guides/connection).
 
-## 4. TLS pour une base distante
+## 4. TLS for a remote database
 
-En 1.x, oxmysql n'activait TLS que si tu le demandais. En 2.0, une base qui n'est pas sur `localhost`, `127.0.0.1`, `::1` ou un socket local **doit** accepter TLS, et son certificat est vérifié. Une base dans un autre conteneur Docker, sur le réseau local ou derrière une IP privée est concernée.
+In 1.x, oxmysql only enabled TLS when asked. In 2.0, a database that is not on `localhost`, `127.0.0.1`, `::1` or a local socket **must** accept TLS, and its certificate is verified. A database in another Docker container, on the local network or behind a private IP is concerned.
 
-Si ton serveur démarre avec `TLS_REQUIRED`, `TLS_UNAVAILABLE` ou `TLS_CERT_INVALID` :
+If your server starts with `TLS_REQUIRED`, `TLS_UNAVAILABLE` or `TLS_CERT_INVALID`:
 
-- active TLS sur la base ([comment faire](/docs/guides/connection#activer-tls-sur-le-serveur)) ;
-- pour un certificat auto-signé, ajoute `?sslmode=verify-ca&sslrootcert=certs/ca.pem` ;
-- si la base tourne sur la même machine, connecte-toi par `127.0.0.1`.
+- enable TLS on the database ([how to](/docs/guides/connection#enabling-tls-on-the-server));
+- for a self-signed certificate, add `?sslmode=verify-ca&sslrootcert=certs/ca.pem`;
+- if the database runs on the same machine, connect through `127.0.0.1`.
 
-## 5. Types renvoyés
+## 5. Returned types
 
-| Colonne | 1.x (oxmysql) | 2.0 |
+| Column | 1.x (oxmysql) | 2.0 |
 |---|---|---|
-| `TINYINT(1)`, `BIT(1)` | booléen | booléen (inchangé) |
-| `BLOB`, `BINARY` | tableau d'octets | chaîne Lua binaire |
-| `BIGINT` au-delà de 2^53 | selon le pilote | chaîne |
-| `DECIMAL` | chaîne | chaîne (inchangé) |
-| `DATETIME`, `DATE`, `TIMESTAMP` | millisecondes | millisecondes (inchangé), fuseau `local` par défaut |
+| `TINYINT(1)`, `BIT(1)` | boolean | boolean (unchanged) |
+| `BLOB`, `BINARY` | byte array | binary Lua string |
+| `BIGINT` beyond 2^53 | depends on the driver | string |
+| `DECIMAL` | string | string (unchanged) |
+| `DATETIME`, `DATE`, `TIMESTAMP` | milliseconds | milliseconds (unchanged), `local` time zone by default |
 
-Pour écrire du binaire, enveloppe la valeur : `OrvexORM.binary(octets)`. Un entier Lua hors de ±2^53 (Discord, Steam64) part en chaîne.
+To write binary, wrap the value: `OrvexORM.binary(bytes)`. A Lua integer outside ±2^53 (Discord, Steam64) is sent as a string.
 
-Les modèles relisent toujours les dates en chaîne `"AAAA-MM-JJ HH:MM:SS"` (voir le point 9). Pour qu'un modèle relise une date telle qu'elle est en base, garde l'option `timezone=local`, la valeur par défaut. L'option `timezone` change seulement la façon dont une date sans fuseau devient des millisecondes, et le fuseau de la session : `TimeZone` sur PostgreSQL (donc `NOW()` et les `timestamptz`), `time_zone` sur MySQL et MariaDB (donc `NOW()`, `CURRENT_TIMESTAMP` et les colonnes `DATETIME` en `DEFAULT CURRENT_TIMESTAMP`, qui passent à l'heure UTC avec `timezone=utc`). Avec `timezone=utc` sur une machine qui n'est pas en UTC, chaque date d'un modèle reviendrait décalée du fuseau de la machine, et ce décalage serait écrit en base au prochain enregistrement.
+Models still read dates back as `"YYYY-MM-DD HH:MM:SS"` strings (see point 9). For a model to read a date back as it is stored, keep the `timezone=local` option, the default. The `timezone` option only changes how a date without a time zone becomes milliseconds, and the session time zone: `TimeZone` on PostgreSQL (so `NOW()` and `timestamptz` values), `time_zone` on MySQL and MariaDB (so `NOW()`, `CURRENT_TIMESTAMP` and `DATETIME` columns with `DEFAULT CURRENT_TIMESTAMP`, which switch to UTC time with `timezone=utc`). With `timezone=utc` on a machine that is not in UTC, every model date would come back shifted by the machine's offset, and that shift would be written to the database on the next save.
 
-## 6. Résultats et erreurs
+## 6. Results and errors
 
-- **`update` et `delete` comptent les lignes trouvées**, plus les lignes modifiées : `User.update({ money = 100 }, where)` renvoie `1` même si `money` valait déjà `100`. Un code qui testait `== 0` pour savoir si la valeur avait changé doit relire la ligne. `ORM.raw` renvoie `changedRows` sur MySQL et MariaDB pour ce cas.
-- **`insertId = 0` devient `nil`** : sur une table sans `AUTO_INCREMENT`, un `create` sans la clé primaire donne une instance sans id. Un `update` ou un `delete` sur cette instance lève `<méthode>(): the instance has no 'id' value` : fournis la clé dans les données.
-- **Les erreurs sont levées**, plus renvoyées en `nil`. Une erreur du pilote est une table avec un `code` stable ; `tostring(err)` donne `[OrvexORM] CODE: message`. Compare `err.code` (ou `OrvexDriver.errorCode(err)`), jamais le texte. Voir [Codes d'erreur](/docs/guides/errors).
-- **Un résultat de plus de 10 000 lignes lève `RESULT_TOO_LARGE`** (option `maxRows`). oxmysql n'avait pas de limite. Pagine les grosses lectures (`paginate`, `chunkById`), ou relève `maxRows` dans la chaîne de connexion si une lecture en a vraiment besoin.
-- `OrvexORM.transaction` garde son retour `(success, partiallyCommitted, cause)`, et `partiallyCommitted` vaut toujours `false` : le pilote est atomique. La cause prend la forme `query N failed: CODE: message`.
+- **`update` and `delete` count matched rows**, no longer changed rows: `User.update({ money = 100 }, where)` returns `1` even if `money` was already `100`. Code that tested `== 0` to know whether the value changed must read the row again. `ORM.raw` returns `changedRows` on MySQL and MariaDB for that case.
+- **`insertId = 0` becomes `nil`**: on a table without `AUTO_INCREMENT`, a `create` without the primary key gives an instance without an id. An `update` or `delete` on that instance raises `<method>(): the instance has no 'id' value`: provide the key in the data.
+- **Errors are raised**, no longer returned as `nil`. A driver error is a table with a stable `code`; `tostring(err)` gives `[OrvexORM] CODE: message`. Compare `err.code` (or `OrvexDriver.errorCode(err)`), never the text. See [Error codes](/docs/guides/errors).
+- **A result of more than 10,000 rows raises `RESULT_TOO_LARGE`** (`maxRows` option). oxmysql had no limit. Paginate large reads (`paginate`, `chunkById`), or raise `maxRows` in the connection string if a read really needs it.
+- `OrvexORM.transaction` keeps its `(success, partiallyCommitted, cause)` return, and `partiallyCommitted` is always `false`: the driver is atomic. The cause reads `query N failed: CODE: message`.
 
-## 7. SQL brut
+## 7. Raw SQL
 
-- **Paramètres nommés refusés** : `OrvexORM.raw("... WHERE id = @id", { ["@id"] = 1 })` lève une erreur. Écris `OrvexORM.raw("... WHERE id = ?", { 1 })`.
-- **Plusieurs requêtes en une refusées** : découpe `"UPDATE ...; UPDATE ..."` en deux appels, ou mets-les dans une `OrvexORM.transaction`.
-- **Paramètres typés** : un entier part en entier, un décimal en flottant. `LIMIT ?` avec `10.5` est refusé par la base.
-- **`BEGIN`, `COMMIT`, `ROLLBACK`, `LOCK TABLES` refusés** dans `OrvexORM.raw` : utilise `OrvexORM.transaction` ou `OrvexORM.interactive`.
-- **Sur PostgreSQL** : `?` est numéroté en `$n` par le pilote, `??` écrit un `?` littéral ; les fonctions MySQL ne sont pas traduites ; `OrvexORM.rawExec("INSERT ...")` renvoie `nil`, écris `INSERT ... RETURNING id` pour obtenir l'id.
+- **Named parameters refused**: `OrvexORM.raw("... WHERE id = @id", { ["@id"] = 1 })` raises an error. Write `OrvexORM.raw("... WHERE id = ?", { 1 })`.
+- **Several statements in one refused**: split `"UPDATE ...; UPDATE ..."` into two calls, or put them in an `OrvexORM.transaction`.
+- **Typed parameters**: an integer goes as an integer, a decimal as a float. `LIMIT ?` with `10.5` is refused by the database.
+- **`BEGIN`, `COMMIT`, `ROLLBACK`, `LOCK TABLES` refused** in `OrvexORM.raw`: use `OrvexORM.transaction` or `OrvexORM.interactive`.
+- **On PostgreSQL**: `?` is numbered as `$n` by the driver, `??` writes a literal `?`; MySQL functions are not translated; `OrvexORM.rawExec("INSERT ...")` returns `nil`, write `INSERT ... RETURNING id` to get the id.
 
 ## 8. API
 
-- **Pilote personnalisé** : `OrvexAdapter.new(driver)` attend toujours `execute` et `scalar`, plus `run(sql, params, opts)` pour `adapter:run()`. `transaction` reste nécessaire pour les transactions, sauf avec `{ allowNonAtomicTransactions = true }`. Un pilote dont la requête a pu s'appliquer malgré l'erreur (délai dépassé, commit incertain) doit lever `OrvexDriver.newError("QUERY_TIMEOUT", message)` ou `"COMMIT_UNKNOWN"`.
-- **Retirés** : la globale `OrvexMySQLDriver` (l'ancien AutoDriver), `Helpers.quoteId`, `Helpers.quoteColumnList`, `Helpers.quoteLiteral` et `Helpers.placeholders`. Les identifiants passent par le dialecte : `OrvexORM.getAdapter().dialect:quoteId(nom)`.
-- **`OrvexORM.introspect` et `OrvexORM.fromTable`** lisent `information_schema` et renvoient une forme normalisée, la même sur les trois bases. Une colonne `utf8mb4_bin` devient `exact_string`, un JSON de MariaDB devient `json`, seul `bit(1)` devient `boolean`. `fromTable` refuse une clé primaire composite sans `opts.primaryKey`.
-- **Studio** : `GET /api/tables/:t/schema` renvoie cette forme normalisée au lieu des lignes de `DESCRIBE`. Un `studio.html` personnalisé doit être adapté.
-- **`orvex_query_timeout`** s'applique à toutes les requêtes (60 s par défaut), plus seulement sous mysql-async.
-- **Threads** : tout appel à la base doit tourner dans un thread, un handler d'événement ou de commande (`THREAD_REQUIRED` sinon), comme en 1.x.
-- **Nouveau** : `OrvexORM.ready()`, `OrvexORM.dialect()`, `OrvexORM.serverInfo()`, `OrvexORM.interactive()`, `OrvexORM.binary()`, `OrvexORM.getAdapter()`. Voir [ORM](/docs/api/orm).
+- **Custom driver**: `OrvexAdapter.new(driver)` still expects `execute` and `scalar`, plus `run(sql, params, opts)` for `adapter:run()`. `transaction` is still needed for transactions, unless `{ allowNonAtomicTransactions = true }`. A driver whose statement may have been applied despite the error (timeout, unknown commit) must raise `OrvexDriver.newError("QUERY_TIMEOUT", message)` or `"COMMIT_UNKNOWN"`.
+- **Removed**: the `OrvexMySQLDriver` global (the old AutoDriver), `Helpers.quoteId`, `Helpers.quoteColumnList`, `Helpers.quoteLiteral` and `Helpers.placeholders`. Identifiers go through the dialect: `OrvexORM.getAdapter().dialect:quoteId(name)`.
+- **`OrvexORM.introspect` and `OrvexORM.fromTable`** read `information_schema` and return a normalized shape, the same on the three databases. A `utf8mb4_bin` column becomes `exact_string`, a MariaDB JSON becomes `json`, only `bit(1)` becomes `boolean`. `fromTable` refuses a composite primary key without `opts.primaryKey`.
+- **Studio**: `GET /api/tables/:t/schema` returns that normalized shape instead of `DESCRIBE` rows. A custom `studio.html` must be adapted.
+- **`orvex_query_timeout`** applies to every query (60 s by default), no longer only under mysql-async.
+- **Threads**: every database call must run in a thread, an event or command handler (`THREAD_REQUIRED` otherwise), as in 1.x.
+- **New**: `OrvexORM.ready()`, `OrvexORM.dialect()`, `OrvexORM.serverInfo()`, `OrvexORM.interactive()`, `OrvexORM.binary()`, `OrvexORM.getAdapter()`. See [ORM](/docs/api/orm).
 
-## 9. Changements déjà publiés dans les versions de développement
+## 9. Changes already made in development versions
 
-Ces changements de la branche principale arrivent aussi avec la 2.0. Le [CHANGELOG](https://github.com/FXStack-Labs/orvexOrm/blob/main/CHANGELOG.md) en donne le détail :
+These changes of the main branch also arrive with 2.0. The [CHANGELOG](https://github.com/FXStack-Labs/orvexOrm/blob/main/CHANGELOG.md) gives the details:
 
-- **Préfixe** : toutes les erreurs de la librairie commencent par `[OrvexORM]`.
-- **`where` vide refusé** : `find({})`, `exists({ discord = nil })`... lèvent `empty where`. Sans argument, ces méthodes restent sans filtre.
-- **Type des valeurs de `where` contrôlé** : `where({ code = 0 })` sur un champ `string` lève une erreur.
-- **Paramètres bruts et valeurs d'écriture contrôlés** : une table, une fonction, `nil`, `NaN` ou un tableau à trou lèvent une erreur. Un `NULL` s'écrit avec `OrvexORM.NULL` dans une écriture, ou en toutes lettres dans du SQL brut.
-- **Dates relues en chaîne** : une colonne `date`, `datetime` ou `timestamp` d'un modèle revient en `"AAAA-MM-JJ[ HH:MM:SS]"`, plus en nombre.
-- **`t:timestamps()`** ne pose plus de valeur par défaut : une ligne insérée en SQL brut fournit `created_at` et `updated_at`.
-- **Écritures** : `createMany`, `Model.sync()` et une écriture sans résultat lèvent une erreur ; `update()` sans colonne aussi ; `include` d'une relation inconnue aussi.
-- **Upsert** : la clé primaire n'est plus réécrite, un modèle `softDelete` est restauré, et `conflict` doit être un tableau.
-- **Migrations** : la ligne de suivi est écrite avant le `up`, deux `migrate()` concurrents n'exécutent jamais deux fois la même migration, et un délai dépassé ou un commit incertain garde la réservation.
-- **Agrégats** : `min()` et `max()` ne convertissent plus que les décimaux canoniques ; `sum`, `avg`, `min` et `max` sur une requête regroupée portent sur les lignes renvoyées.
-- **Relations** : dans `whereHas` vers la même table, la table liée s'appelle `orvex_rel`.
-- **Studio** : en-tête `Host` contrôlé (`orvex_studio_host`), méthodes HTTP limitées, tokens périodiques refusés, `404` sur une ligne absente, clé primaire complète exigée, erreurs sans texte de la base.
+- **Prefix**: every library error starts with `[OrvexORM]`.
+- **Empty `where` refused**: `find({})`, `exists({ discord = nil })`... raise `empty where`. Without an argument, these methods stay unfiltered.
+- **`where` value types checked**: `where({ code = 0 })` on a `string` field raises an error.
+- **Raw parameters and write values checked**: a table, a function, `nil`, `NaN` or an array with a hole raise an error. A `NULL` is written with `OrvexORM.NULL` in a write, or spelled out in raw SQL.
+- **Dates read back as strings**: a model `date`, `datetime` or `timestamp` column comes back as `"YYYY-MM-DD[ HH:MM:SS]"`, no longer as a number.
+- **`t:timestamps()`** no longer sets a default value: a row inserted in raw SQL provides `created_at` and `updated_at`.
+- **Writes**: `createMany`, `Model.sync()` and a write without a result raise an error; so does `update()` without a column, and `include` of an unknown relation.
+- **Upsert**: the primary key is no longer rewritten, a `softDelete` model is restored, and `conflict` must be an array.
+- **Migrations**: the tracking row is written before `up`, two concurrent `migrate()` never run the same migration twice, and a timeout or an unknown commit keeps the reservation.
+- **Aggregates**: `min()` and `max()` only convert canonical decimals; `sum`, `avg`, `min` and `max` on a grouped query work on the returned rows.
+- **Relations**: in `whereHas` towards the same table, the related table is named `orvex_rel`.
+- **Studio**: `Host` header checked (`orvex_studio_host`), HTTP methods limited, periodic tokens refused, `404` on a missing row, full primary key required, errors without the database text.
 
-## 10. Casse et relations
+## 10. Case and relations
 
-- **Sur PostgreSQL, un champ `string` se compare sans casse** (`LOWER()`, `ILIKE`), comme sur MySQL. Les jetons, clés API, hachages et licences dont la casse compte doivent être déclarés `exact_string`, sur toutes les bases.
-- **Callbacks de relation typées** : dans `whereHas`, `include` et `countByRelation`, une valeur est contrôlée contre le type du champ du modèle lié. `q:where("user_id", "5")` sur un champ `number` lève `expected number, got string` : passe `5`.
-- **`conflict` d'un upsert** : un tableau non vide de colonnes. Sur MySQL et MariaDB, la cible n'est pas imposée (toute clé unique déclenche la mise à jour) : ne passe jamais de clé venue d'un client.
-- **Instance sans id** : une instance créée sans id (table sans `AUTO_INCREMENT`) ne peut pas être mise à jour sans clé explicite (voir le point 6).
+- **On PostgreSQL, a `string` field compares without case** (`LOWER()`, `ILIKE`), as on MySQL. Tokens, API keys, hashes and licenses whose case matters must be declared `exact_string`, on every database.
+- **Typed relation callbacks**: in `whereHas`, `include` and `countByRelation`, a value is checked against the type of the related model's field. `q:where("user_id", "5")` on a `number` field raises `expected number, got string`: pass `5`.
+- **Upsert `conflict`**: a non-empty array of columns. On MySQL and MariaDB the target is not enforced (any unique key triggers the update): never pass a key that came from a client.
+- **Instance without an id**: an instance created without an id (table without `AUTO_INCREMENT`) cannot be updated without an explicit key (see point 6).
 
-## 11. Passer de MySQL à PostgreSQL
+## 11. Moving from MySQL to PostgreSQL
 
-Rien ne t'y oblige : MySQL et MariaDB restent pleinement supportés. Si tu veux changer de base, change le début de la chaîne de connexion, migre les données avec un outil dédié, puis lis [Passer de MySQL à PostgreSQL](/docs/guides/databases#passer-de-mysql-à-postgresql). En résumé :
+Nothing forces you to: MySQL and MariaDB stay fully supported. To switch database, change the start of the connection string, migrate the data with a dedicated tool, then read [Moving from MySQL to PostgreSQL](/docs/guides/databases#moving-from-mysql-to-postgresql). In short:
 
-- l'ORM traduit son propre SQL (modèles, builder, relations, migrations), pas ton SQL brut ;
-- une colonne `string` unique reçoit un index `UNIQUE (LOWER(col))` ;
-- un `enum` devient `VARCHAR` + `CHECK (col IN (...))` et respecte la casse, alors que l'`ENUM` de MySQL accepte toute casse ;
-- une clé primaire texte est sensible à la casse ;
-- les accents comptent sur PostgreSQL.
+- the ORM translates its own SQL (models, builder, relations, migrations), not your raw SQL;
+- a unique `string` column gets a `UNIQUE (LOWER(col))` index;
+- an `enum` becomes `VARCHAR` + `CHECK (col IN (...))` and respects case, whereas the MySQL `ENUM` accepts any case;
+- a text primary key is case-sensitive;
+- accents count on PostgreSQL.
 
-## 12. Revenir à la 1.3.0
+## 12. Going back to 1.3.0
 
-Si une régression apparaît en production après la montée, tu peux revenir à la 1.3.0 sur MySQL ou MariaDB. Prépare ce retour avant de monter : le faire pendant l'incident est bien plus risqué.
+If a regression shows up in production after the upgrade, you can go back to 1.3.0 on MySQL or MariaDB. Prepare this before upgrading: doing it during the incident is much riskier.
 
-### Avant de monter en 2.0
+### Before upgrading to 2.0
 
-- Sauvegarde la base (`mysqldump --single-transaction` ou l'outil de ton hébergeur) juste avant la montée, et garde le dossier `orvexorm` 1.3.0 et ton `server.cfg` 1.x à côté.
-- Garde aussi ton connecteur 1.x (oxmysql ou mysql-async) dans `resources/`, même arrêté.
-- Note les migrations que tu ajoutes après la montée : ce sont elles qui compliquent le retour.
+- Back up the database (`mysqldump --single-transaction` or your host's tool) right before the upgrade, and keep the 1.3.0 `orvexorm` folder and your 1.x `server.cfg` aside.
+- Also keep your 1.x connector (oxmysql or mysql-async) in `resources/`, even stopped.
+- Write down the migrations you add after the upgrade: they are what makes going back harder.
 
-### Ce qui casse en revenant
+### What breaks when going back
 
-Le code de tes ressources écrit pour la 2.0 ne tourne pas tel quel sur la 1.3.0 :
+Your resources' code written for 2.0 does not run as is on 1.3.0:
 
-- **API absentes de la 1.3.0** : `OrvexORM.ready()`, `OrvexORM.interactive()` et `tx:model`, `Builder:lockForUpdate()`, `OrvexORM.binary()`, `OrvexORM.dialect()`, `OrvexORM.serverInfo()`, `OrvexORM.getAdapter()`, `OrvexDriver.errorCode()`, le type de champ `exact_string`, `t:binary()`, `schema:raw({ mysql = …, postgres = … })` et `transaction = false` sur une migration. Le code qui s'en sert échoue en 1.3.0.
-- **Erreurs** : la 2.0 lève une erreur avec un `code` stable là où la 1.x renvoyait souvent `nil`. Un `pcall` qui lit `err.code` ne trouve plus de code.
-- **Valeurs lues** : les BLOB, `DECIMAL` et grands `BIGINT` reviennent sous la forme du connecteur 1.x (tableau d'octets, nombres), plus en chaîne. Les dates d'un modèle reviennent en millisecondes, plus en chaîne `"AAAA-MM-JJ HH:MM:SS"`.
-- **`update` et `delete`** comptent de nouveau les lignes modifiées (selon le connecteur) et non les lignes trouvées.
-- **Configuration** : la 1.3.0 ne lit pas `orvex_connection_string` ni les autres convars `orvex_*`. Elle passe par le connecteur 1.x et sa `mysql_connection_string`.
-- **TLS** : avec une base distante, la 1.3.0 n'impose plus TLS. C'est le connecteur 1.x qui décide, et une `mysql_connection_string` sans option SSL se connecte en clair ou sans vérifier le certificat. Active TLS dans la chaîne du connecteur, avec la vérification du certificat, avant de redescendre.
-- **Sécurité** : la 1.3.0 ne reçoit plus de correctifs de sécurité. Ceux de la 2.0 ne lui seront pas reportés, en particulier :
-  - le masquage des mots de passe du journal, à coût quadratique : une valeur envoyée par un client et reprise dans une erreur journalisée peut bloquer le thread Lua plusieurs secondes ;
-  - la détection des tables du cache, faite sur toute la clé (paramètres compris) avec un motif quadratique : une valeur choisie coûte des secondes de CPU à chaque recherche quand le cache est actif ;
-  - le cache global partagé entre adaptateurs : deux modèles du même nom sur deux bases peuvent recevoir les lignes l'un de l'autre.
+- **APIs missing from 1.3.0**: `OrvexORM.ready()`, `OrvexORM.interactive()` and `tx:model`, `Builder:lockForUpdate()`, `OrvexORM.binary()`, `OrvexORM.dialect()`, `OrvexORM.serverInfo()`, `OrvexORM.getAdapter()`, `OrvexDriver.errorCode()`, the `exact_string` field type, `t:binary()`, `schema:raw({ mysql = …, postgres = … })` and `transaction = false` on a migration. Code that uses them fails on 1.3.0.
+- **Errors**: 2.0 raises an error with a stable `code` where 1.x often returned `nil`. A `pcall` that reads `err.code` no longer finds a code.
+- **Values read**: BLOB, `DECIMAL` and large `BIGINT` come back in the 1.x connector's form (byte array, numbers), no longer as strings. A model's dates come back as milliseconds, no longer as a `"YYYY-MM-DD HH:MM:SS"` string.
+- **`update` and `delete`** count changed rows again (depending on the connector), not found rows.
+- **Configuration**: 1.3.0 reads neither `orvex_connection_string` nor the other `orvex_*` convars. It goes through the 1.x connector and its `mysql_connection_string`.
+- **TLS**: with a remote database, 1.3.0 no longer enforces TLS. The 1.x connector decides, and a `mysql_connection_string` without SSL options connects in clear text or without checking the certificate. Enable TLS in the connector's string, with certificate verification, before going back.
+- **Security**: 1.3.0 no longer gets security fixes. Those of 2.0 will not be backported, in particular:
+  - password masking in the log, with a quadratic cost: a value sent by a client and repeated in a logged error can block the Lua thread for several seconds;
+  - cache table detection, done on the whole key (parameters included) with a quadratic pattern: a crafted value costs seconds of CPU on each lookup while the cache is on;
+  - the global cache shared across adapters: two models with the same name on two databases can receive each other's rows.
 
-  Le détail est dans la [section Sécurité de la 2.0.0-rc.1](https://github.com/FXStack-Labs/orvexOrm/blob/main/CHANGELOG.md#s%C3%A9curit%C3%A9) du CHANGELOG. Garde ce retour aussi court que possible.
+  Details are in the [Security section of 2.0.0-rc.1](https://github.com/FXStack-Labs/orvexOrm/blob/main/CHANGELOG.md#s%C3%A9curit%C3%A9) of the CHANGELOG. Keep this rollback as short as possible.
 
-### Les données et `orvex_migrations`
+### Data and `orvex_migrations`
 
-Les données écrites par la 2.0 se relisent en 1.3.0 : ce sont les mêmes tables et les mêmes colonnes. La table `orvex_migrations` a exactement la même structure dans les deux versions (`id`, `name`, `resource`, `batch`, `executed_at`, `name` unique) : la 1.3.0 reprend l'historique sans conversion.
+Data written by 2.0 reads back in 1.3.0: same tables, same columns. The `orvex_migrations` table has exactly the same structure in both versions (`id`, `name`, `resource`, `batch`, `executed_at`, unique `name`): 1.3.0 takes over the history without conversion.
 
-Deux cas à vérifier avant de redescendre :
+Two cases to check before going back:
 
-- Une ligne avec un `batch` négatif ou nul vient d'un retour arrière 2.0 interrompu. La 1.3.0 la compterait comme appliquée sans pouvoir l'annuler. Cherche-les avec `SELECT name, resource, batch FROM orvex_migrations WHERE batch <= 0;` et règle-les sous la 2.0 (relance `OrvexORM.rollback()` ou `OrvexORM.migrate()`) avant de changer de version.
-- Une migration écrite avec une API 2.0 (`t:binary`, `schema:raw` par dialecte, `transaction = false`) reste marquée appliquée : la 1.3.0 ne la rejoue pas, mais son `down` échouerait. Annule-la sous la 2.0 (`OrvexORM.rollback()`) si tu dois pouvoir la défaire en 1.3.0, ou retire-la de la liste de migrations de ta ressource et garde ses tables.
+- A row with a negative or zero `batch` comes from an interrupted 2.0 rollback. 1.3.0 would count it as applied without being able to undo it. Find them with `SELECT name, resource, batch FROM orvex_migrations WHERE batch <= 0;` and settle them under 2.0 (run `OrvexORM.rollback()` or `OrvexORM.migrate()` again) before switching versions.
+- A migration written with a 2.0 API (`t:binary`, per-dialect `schema:raw`, `transaction = false`) stays marked as applied: 1.3.0 does not replay it, but its `down` would fail. Roll it back under 2.0 (`OrvexORM.rollback()`) if you must be able to undo it on 1.3.0, or remove it from your resource's migration list and keep its tables.
 
-### Étapes
+### Steps
 
-1. Vérifie `orvex_migrations` comme ci-dessus, encore en 2.0.
-2. Arrête le serveur.
-3. Remplace le dossier `resources/orvexorm` par celui de la release 1.3.0 (tag `v1.3.0`).
-4. Dans `server.cfg`, remets ton connecteur avant `orvexorm`, avec sa chaîne écrite par `set` (jamais `setr` ni `sets`) :
+1. Check `orvex_migrations` as above, still on 2.0.
+2. Stop the server.
+3. Replace the `resources/orvexorm` folder with the one of the 1.3.0 release (tag `v1.3.0`).
+4. In `server.cfg`, put your connector back before `orvexorm`, with its string written with `set` (never `setr` or `sets`):
 
 ```cfg title="server.cfg"
-set mysql_connection_string "mysql://user:motdepasse@127.0.0.1/fivem"
+set mysql_connection_string "mysql://user:password@127.0.0.1/fivem"
 ensure oxmysql
 ensure orvexorm
 ```
 
-5. Ramène le code de tes ressources à sa version 1.x (voir « Ce qui casse en revenant »).
-6. Redémarre, puis teste les écrans qui écrivent en base. Lis la [documentation 1.3.0](/docs/1.3.0/introduction) pendant ce temps.
+5. Bring your resources' code back to its 1.x version (see "What breaks when going back").
+6. Restart, then test the screens that write to the database. Meanwhile, read the [1.3.0 documentation](/docs/1.3.0/introduction).
 
 ### PostgreSQL
 
-La 1.3.0 ne parle qu'à MySQL et MariaDB. Une base passée sur PostgreSQL n'a pas de retour direct : reste en 2.0, ou recopie les données vers MySQL avant de redescendre (export, import, puis les étapes ci-dessus).
+1.3.0 only talks to MySQL and MariaDB. A database moved to PostgreSQL has no direct way back: stay on 2.0, or copy the data back to MySQL before going back (export, import, then the steps above).
 
-## Liste de contrôle
+## Checklist
 
-1. FXServer 12913 ou plus, Node 22.
-2. `ensure orvexorm` avant les ressources qui l'importent ; `ensure oxmysql` retiré s'il ne sert plus.
-3. `set orvex_connection_string "..."` (ou `mysql_connection_string` gardée).
-4. Base distante : TLS actif et `sslmode` adapté.
-5. `OrvexORM.ready()` avant `OrvexORM.migrate()`.
-6. Recherche dans ton code : `@` dans du SQL brut, requêtes séparées par `;`, tests `== 0` sur `update`, lecture de BLOB, `pcall` qui comparent un texte d'erreur.
-7. Champs secrets déclarés `exact_string`.
-8. Test complet sur une copie de la base.
-9. Sauvegarde de la base prise juste avant la montée, et retour à la 1.3.0 préparé (section 12).
+1. FXServer 12913 or later, Node 22.
+2. `ensure orvexorm` before the resources that import it; `ensure oxmysql` removed if no longer used.
+3. `set orvex_connection_string "..."` (or `mysql_connection_string` kept).
+4. Remote database: TLS enabled and a suitable `sslmode`.
+5. `OrvexORM.ready()` before `OrvexORM.migrate()`.
+6. Search your code for: `@` in raw SQL, statements separated by `;`, `== 0` tests on `update`, BLOB reads, `pcall`s that compare an error text.
+7. Secret fields declared `exact_string`.
+8. Full test on a copy of the database.
+9. Database backup taken right before the upgrade, and the way back to 1.3.0 prepared (section 12).

@@ -98,7 +98,7 @@ jobs:
           # Only the artifact checked by driver.yml (reproducible build, committed copy).
           mkdir -p "$PACKAGE_DIR/dist"
           cp dist/orvex-driver.js "$PACKAGE_DIR/dist/"
-          cp fxmanifest.lua studio.html README.md LICENSE "$PACKAGE_DIR/"
+          cp fxmanifest.lua studio.html README.md README.fr.md LICENSE "$PACKAGE_DIR/"
 
           # Every path or glob quoted in fxmanifest.lua must resolve inside the package.
           missing=0

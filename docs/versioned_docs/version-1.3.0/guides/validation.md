@@ -4,11 +4,11 @@ sidebar_position: 6
 
 # Validation
 
-OrvexORM verifie automatiquement que les donnees que tu envoies correspondent aux types que tu as definis dans ton schema. Ca evite de stocker des donnees incorrectes dans ta base de donnees.
+OrvexORM automatically checks that the data you send matches the types you defined in your schema. This prevents storing incorrect data in your database.
 
-## Comment ca marche ?
+## How does it work?
 
-Quand tu definis un modele, tu declares les types de chaque colonne :
+When you define a model, you declare the types for each column:
 
 ```lua
 local User = ORM.model("users", {
@@ -18,15 +18,15 @@ local User = ORM.model("users", {
 })
 ```
 
-A chaque fois que tu utilises `create`, `update` ou `upsert`, OrvexORM verifie deux choses :
+Every time you use `create`, `update`, or `upsert`, OrvexORM checks two things:
 
-1. chaque cle de tes donnees est une **colonne connue** du modele ;
-2. chaque valeur a le **type declare**.
+1. every key of your data is a **known column** of the model;
+2. every value has the **declared type**.
 
-### Exemple : ca marche
+### Example: this works
 
 ```lua
--- OK : identifier est un string, money est un number
+-- OK: identifier is a string, money is a number
 User.create({
     identifier = "license:abc",
     money      = 500,
@@ -34,21 +34,21 @@ User.create({
 })
 ```
 
-### Exemple : ca plante
+### Example: this fails
 
 ```lua
--- ERREUR : money devrait etre un number, pas un string
+-- ERROR: money should be a number, not a string
 User.create({
     identifier = "license:abc",
-    money      = "beaucoup",   -- ❌ string au lieu de number
+    money      = "a lot",   -- ❌ string instead of number
     job        = "police",
 })
 -- Error: Field 'money': expected number, got string
 ```
 
-## Les types verifies
+## Checked types
 
-| Type declare | Type Lua attendu | Exemples valides |
+| Declared type | Expected Lua type | Valid examples |
 |---|---|---|
 | `"string"` | `string` | `"hello"`, `"license:abc"` |
 | `"number"` | `number` | `500`, `3.14`, `0` |
@@ -57,13 +57,13 @@ User.create({
 | `"date"` | `string` | `"2024-03-15"` |
 | `"datetime"` | `string` | `"2024-03-15 14:30:00"` |
 | `"timestamp"` | `string` | `"2024-03-15 14:30:00"` |
-| `"auto"` | n'importe lequel | une table est encodee en JSON, le reste est ecrit tel quel |
+| `"auto"` | any | a table is encoded as JSON, anything else is written as is |
 
-Le format des dates n'est pas verifie : seul le type Lua (`string`) l'est. MySQL rejettera une date mal formee.
+The date format is not checked, only the Lua type (`string`) is. MySQL will reject a malformed date.
 
-## Colonnes inconnues
+## Unknown columns
 
-Une cle qui n'est **pas dans le schema** du modele est refusee, meme si la colonne existe dans la table MySQL :
+A key that is **not in the model's schema** is rejected, even if the column exists in the MySQL table:
 
 ```lua
 local User = ORM.model("users", {
@@ -75,23 +75,23 @@ User.create({ identifier = "license:abc", money = 500, bank = 1000 })
 -- Error: Unknown field 'bank'
 ```
 
-C'est une protection : une faute de frappe (`mony = 500`) ou un champ venu du client ne finit pas silencieusement en SQL. Declare toutes les colonnes que tu ecris.
+This is a safeguard: a typo (`mony = 500`) or a field coming from the client never silently ends up in SQL. Declare every column you write.
 
-### Les colonnes gerees par l'ORM
+### Columns managed by the ORM
 
-Les colonnes que l'ORM remplit lui-meme sont **acceptees automatiquement** quand l'option correspondante est active, meme si tu ne les declares pas :
+The columns the ORM fills itself are **accepted automatically** when the matching option is on, even if you don't declare them:
 
-| Option | Colonnes acceptees sans declaration |
+| Option | Columns accepted without declaration |
 |---|---|
 | `timestamps = true` | `created_at`, `updated_at` |
 | `softDelete = true` | `deleted_at` |
 
-Elles sont typees `"datetime"` (une chaine `"AAAA-MM-JJ HH:MM:SS"`, en UTC quand c'est l'ORM qui les remplit). Les donnees que tu passes a `create`, `createMany`, `createWith`, `upsert`, `update` / `updateWhere` et `instance:update` ne peuvent **pas** les ecrire, pour qu'un champ venu du client ne falsifie ni une date ni une suppression :
+They are typed `"datetime"` (a `"YYYY-MM-DD HH:MM:SS"` string, in UTC when the ORM fills it). The data you pass to `create`, `createMany`, `createWith`, `upsert`, `update` / `updateWhere` and `instance:update` can **not** write them, so a field coming from the client can forge neither a date nor a deletion:
 
-- `deleted_at` est toujours refuse (`'deleted_at' is managed by soft delete, use delete() / restore() instead`) ;
-- `created_at` / `updated_at` sont refuses, sauf si le modele a l'option `allowManagedColumns = true` (un import qui garde les dates d'origine, par exemple).
+- `deleted_at` is always refused (`'deleted_at' is managed by soft delete, use delete() / restore() instead`);
+- `created_at` / `updated_at` are refused unless the model has the `allowManagedColumns = true` option (an import that keeps the original dates, for example).
 
-L'ORM continue de les remplir lui-meme, et un hook `before*` peut toujours les fixer :
+The ORM still fills them itself, and a `before*` hook can still set them:
 
 ```lua
 local User = ORM.model("users", { identifier = "string" }, { timestamps = true })
@@ -100,7 +100,7 @@ User.create({ identifier = "license:abc", created_at = "2024-01-01 00:00:00" })
 -- Error: create(): 'created_at' is stamped by the ORM (timestamps = true); set allowManagedColumns = true ...
 
 User.beforeCreate(function(data)
-    data.updated_at = "2024-01-01 00:00:00"  -- OK : un hook peut les fixer
+    data.updated_at = "2024-01-01 00:00:00"  -- OK: a hook may set them
 end)
 
 local Imported = ORM.model("users", { identifier = "string" }, {
@@ -110,63 +110,63 @@ local Imported = ORM.model("users", { identifier = "string" }, {
 Imported.create({ identifier = "license:abc", created_at = "2024-01-01 00:00:00" })  -- OK
 ```
 
-`Model.update` et `instance:update` gardent un `updated_at` fixe par un hook (ou par tes donnees avec `allowManagedColumns`) et le remplissent sinon.
+`Model.update` and `instance:update` keep an `updated_at` set by a hook (or by your data with `allowManagedColumns`) and fill it otherwise.
 
-Sans l'option, ces colonnes sont des colonnes comme les autres : elles doivent etre declarees. Si tu les declares toi-meme, ton type est conserve.
+Without the option, these columns are ordinary columns: they must be declared. If you declare them yourself, your type is kept.
 
-:::caution Les hooks sont valides aussi
-Les hooks `before*` s'executent **avant** la validation : une colonne qu'un hook ajoute doit etre declaree (ou etre une colonne geree ci-dessus), sinon l'ecriture echoue avec `Unknown field`.
+:::caution Hooks are validated too
+`before*` hooks run **before** validation: a column a hook adds must be declared (or be one of the managed columns above), otherwise the write fails with `Unknown field`.
 :::
 
-## Les valeurs nil sont acceptees
+## Nil values are accepted
 
-Si tu ne fournis pas une valeur pour un champ, OrvexORM ne la valide pas. Ca permet d'avoir des colonnes optionnelles :
+If you don't provide a value for a field, OrvexORM won't validate it. This allows for optional columns:
 
 ```lua
--- OK : job n'est pas fourni, pas d'erreur
+-- OK: job is not provided, no error
 User.create({
     identifier = "license:abc",
     money      = 500,
-    -- job n'est pas precise → la base de donnees utilisera sa valeur par defaut
+    -- job is not specified → the database will use its default value
 })
 ```
 
-## Quand la validation se declenche
+## When validation triggers
 
-La validation est automatique sur ces methodes :
+Validation is automatic on these methods:
 
-| Methode | Validation |
+| Method | Validation |
 |---|---|
-| `User.create(data)` | Oui |
-| `User.createMany(rows)` | Oui (chaque ligne) |
-| `User.createWith(data)` | Oui (parent et lignes imbriquees, avant toute ecriture) |
-| `User.upsert(data)` | Oui |
-| `User.update(data, where)` / `User.updateWhere(where, data)` | Oui (sur `data` seulement) |
-| `player:update(data)` | Oui |
-| `User.find(where)` | Non (pas de donnees a valider ; les noms de colonnes sont quand meme verifies) |
-| `User.delete(where)` | Non |
-| `increment` / `decrement` | Non |
-| `tx:insert`, `tx:update`, `tx:upsert` (transactions) | **Non** : elles ne passent pas par le modele |
-| `OrvexORM.raw` / `rawExec` | Non |
+| `User.create(data)` | Yes |
+| `User.createMany(rows)` | Yes (every row) |
+| `User.createWith(data)` | Yes (parent and nested rows, before any write) |
+| `User.upsert(data)` | Yes |
+| `User.update(data, where)` / `User.updateWhere(where, data)` | Yes (on `data` only) |
+| `player:update(data)` | Yes |
+| `User.find(where)` | No (no data to validate; column names are still checked) |
+| `User.delete(where)` | No |
+| `increment` / `decrement` | No |
+| `tx:insert`, `tx:update`, `tx:upsert` (transactions) | **No**: they do not go through the model |
+| `OrvexORM.raw` / `rawExec` | No |
 
-## Gerer les erreurs
+## Handling errors
 
-La validation lance une **erreur Lua** si une colonne est inconnue ou si un type ne correspond pas. L'erreur pointe vers **ta** ligne de code (le fichier et la ligne de l'appel a `create`/`update`), pas vers l'interieur d'OrvexORM. Quand plusieurs champs sont invalides, c'est le premier dans l'ordre alphabetique qui est signale, toujours le meme d'un appel a l'autre. Tu peux la capturer avec `pcall` :
+Validation throws a **Lua error** if a column is unknown or a type doesn't match. The error points at **your** line of code (the file and line of the `create`/`update` call), not inside OrvexORM. When several fields are invalid, the one reported is the first in alphabetical order, always the same from one call to the next. You can catch it with `pcall`:
 
 ```lua
 local ok, err = pcall(function()
     User.create({
-        identifier = 123,          -- devrait etre un string
-        money      = "beaucoup",   -- devrait etre un number
+        identifier = 123,          -- should be a string
+        money      = "a lot",      -- should be a number
     })
 end)
 
 if not ok then
-    print("Erreur de validation : " .. err)
-    -- "Erreur de validation : server.lua:12: Field 'identifier': expected string, got number"
+    print("Validation error: " .. err)
+    -- "Validation error: server.lua:12: Field 'identifier': expected string, got number"
 end
 ```
 
-:::tip Conseil
-En general, tu n'as pas besoin de capturer les erreurs de validation. Elles sont la pour te signaler un bug dans ton code — si tu envoies le mauvais type, c'est que quelque chose ne va pas dans ta logique.
+:::tip Advice
+In general, you don't need to catch validation errors. They're there to signal a bug in your code — if you're sending the wrong type, something is wrong with your logic.
 :::

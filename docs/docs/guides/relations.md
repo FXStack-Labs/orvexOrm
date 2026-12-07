@@ -1,30 +1,30 @@
 ---
 sidebar_position: 4
-title: "Relations entre modèles — ORM Lua FiveM"
+title: "Model Relations — Lua ORM for FiveM"
 sidebar_label: "Relations"
-description: "Lier tes tables avec OrvexORM sur FiveM : hasOne, hasMany, belongsTo, belongsToMany, table pivot, eager loading, whereHas et écritures imbriquées en Lua."
+description: "Link your tables with OrvexORM on FiveM: hasOne, hasMany, belongsTo, belongsToMany, pivot tables, eager loading, whereHas and nested writes in Lua."
 ---
 
 # Relations
 
-Les **relations** lient des tables entre elles : un joueur possède plusieurs véhicules, un véhicule appartient à un joueur, et ainsi de suite.
+**Relations** let you link tables together. For example, a player can have multiple vehicles, a vehicle belongs to a player, etc.
 
-## Les 4 types de relations
+## The 4 types of relations
 
-Avant de passer au code, voici les 4 types, chacun illustré par un cas concret :
+Before coding, let's understand the 4 types with real-life examples:
 
-| Type | Exemple | Explication |
+| Type | Example | Explanation |
 |---|---|---|
-| **hasOne** | Un joueur a **un** profil | 1 → 1 |
-| **hasMany** | Un joueur a **plusieurs** véhicules | 1 → N |
-| **belongsTo** | Un véhicule appartient à **un** joueur | N → 1 (l'inverse de hasMany) |
-| **belongsToMany** | Un joueur a **plusieurs** rôles, et un rôle a **plusieurs** joueurs | N → N |
+| **hasOne** | A player has **one** profile | 1 to 1 |
+| **hasMany** | A player has **many** vehicles | 1 to N |
+| **belongsTo** | A vehicle belongs to **one** player | N to 1 (the inverse of hasMany) |
+| **belongsToMany** | A player has **many** roles, and a role has **many** players | N to N |
 
 ---
 
-## Préparation
+## Setup
 
-Tous les exemples de cette page s'appuient sur ces modèles et leurs tables :
+For the examples, we'll use these models and tables:
 
 ```lua
 local User = ORM.model("users", {
@@ -53,48 +53,48 @@ local Role = ORM.model("roles", {
 }, { primaryKey = "id" })
 ```
 
-:::info[C'est quoi une foreignKey ?]
-Une **foreignKey** (clé étrangère), c'est une colonne qui fait le lien entre deux tables.
+:::info[What is a foreignKey?]
+A **foreignKey** (foreign key) is a column that creates the link between two tables.
 
-Dans la table `vehicles`, par exemple, la colonne `owner_id` contient l'identifiant du joueur : c'est elle qui rattache un véhicule à son propriétaire.
+For example, in the `vehicles` table, the `owner_id` column contains the player's identifier. It's the foreignKey that links a vehicle to its owner.
 :::
 
-:::info[Règles communes à toutes les relations]
-- Déclarer une relation (`User.hasMany(...)`) ne fait aucune requête : tu peux le faire au niveau supérieur du script. La charger (`:get()`, `include`, `whereHas`) attend la base : dans un thread, un event ou une commande.
-- Si la clé de liaison vaut `nil` (par exemple un véhicule sans `owner_id`), aucune requête n'est faite : `nil` pour `hasOne` / `belongsTo`, `{}` pour `hasMany` / `belongsToMany`.
-- Si le modèle lié a `softDelete = true`, ses lignes supprimées en douceur sont exclues partout : `:get()`, `include`, `whereHas` et `countByRelation`.
+:::info[Rules shared by every relation]
+- Declaring a relation (`User.hasMany(...)`) runs no query: you can do it at the top level of the script. Loading it (`:get()`, `include`, `whereHas`) waits for the database: in a thread, an event or a command.
+- If the linking key is `nil` (for example a vehicle without `owner_id`), no query runs: `nil` for `hasOne` / `belongsTo`, `{}` for `hasMany` / `belongsToMany`.
+- If the related model has `softDelete = true`, its soft-deleted rows are excluded everywhere: `:get()`, `include`, `whereHas` and `countByRelation`.
 :::
 
 ---
 
-## hasOne (Un à un)
+## hasOne (One to One)
 
-**Un joueur a un seul profil.**
+**A player has a single profile.**
 
-La foreignKey (`user_id`) se trouve dans la **table liée** (profiles).
+The foreignKey (`user_id`) is located in the **related table** (profiles).
 
 ```lua
--- Définir la relation
+-- Define the relation
 User.hasOne("profile", Profile, { foreignKey = "user_id" })
 ```
 
 ```lua
--- Utiliser la relation
+-- Use the relation
 local player = User.find({ identifier = "license:abc" })
 local profile = player:get("profile")
 
 if profile then
-    print(profile.bio)     -- "Salut, je suis nouveau !"
+    print(profile.bio)     -- "Hey I'm new here!"
     print(profile.avatar)  -- "avatar.png"
 end
 ```
 
-**SQL généré en arrière-plan :**
+**SQL generated behind the scenes:**
 ```sql
 SELECT * FROM profiles WHERE user_id = 'license:abc'
 ```
 
-**Schéma visuel :**
+**Visual schema:**
 ```
 users                      profiles
 ┌──────────────┐           ┌──────────────┐
@@ -106,23 +106,23 @@ users                      profiles
 
 ---
 
-## hasMany (Un à plusieurs)
+## hasMany (One to Many)
 
-**Un joueur a plusieurs véhicules.**
+**A player has multiple vehicles.**
 
-La foreignKey (`owner_id`) se trouve dans la **table liée** (vehicles).
+The foreignKey (`owner_id`) is located in the **related table** (vehicles).
 
 ```lua
--- Définir la relation
+-- Define the relation
 User.hasMany("vehicles", Vehicle, { foreignKey = "owner_id" })
 ```
 
 ```lua
--- Utiliser la relation
+-- Use the relation
 local player = User.find({ identifier = "license:abc" })
 local vehicles = player:get("vehicles")
 
-print(#vehicles .. " véhicule(s) trouvé(s)")
+print(#vehicles .. " vehicles found")
 
 for _, v in ipairs(vehicles) do
     print(v.plate .. " — " .. v.model)
@@ -131,12 +131,12 @@ end
 -- XYZ789 — adder
 ```
 
-**SQL généré :**
+**Generated SQL:**
 ```sql
 SELECT * FROM vehicles WHERE owner_id = 'license:abc'
 ```
 
-**Schéma visuel :**
+**Visual schema:**
 ```
 users                      vehicles
 ┌──────────────┐           ┌──────────────┐
@@ -153,19 +153,19 @@ users                      vehicles
 
 ---
 
-## belongsTo (Plusieurs à un)
+## belongsTo (Many to One)
 
-**Un véhicule appartient à un joueur.** C'est l'inverse de hasMany.
+**A vehicle belongs to a player.** This is the inverse of hasMany.
 
-La foreignKey (`owner_id`) se trouve dans **cette table** (vehicles).
+The foreignKey (`owner_id`) is located in **this table** (vehicles).
 
 ```lua
--- Définir la relation
+-- Define the relation
 Vehicle.belongsTo("owner", User, { foreignKey = "owner_id" })
 ```
 
 ```lua
--- Utiliser la relation
+-- Use the relation
 local car = Vehicle.find({ plate = "ABC123" })
 local owner = car:get("owner")
 
@@ -173,24 +173,24 @@ print(owner.identifier)  -- "license:abc"
 print(owner.money)        -- 500
 ```
 
-**SQL généré :**
+**Generated SQL:**
 ```sql
 SELECT * FROM users WHERE identifier = 'license:abc'
 ```
 
-:::tip[hasMany et belongsTo vont ensemble]
-Si `User` **hasMany** `Vehicle`, alors `Vehicle` **belongsTo** `User`. C'est la même relation vue des deux côtés.
+:::tip[hasMany and belongsTo go together]
+If `User` **hasMany** `Vehicle`, then `Vehicle` **belongsTo** `User`. It's the same relation viewed from both sides.
 :::
 
 ---
 
-## belongsToMany (Plusieurs à plusieurs)
+## belongsToMany (Many to Many)
 
-**Un joueur peut avoir plusieurs rôles, et un rôle peut être attribué à plusieurs joueurs.**
+**A player can have multiple roles, and a role can be assigned to multiple players.**
 
-Ce type de relation passe par une **table pivot** (ou table de jonction) qui relie les deux tables.
+This type of relation requires a **pivot table** (also called a junction table) that creates the link between the two tables.
 
-### La table pivot
+### The pivot table
 
 ```sql
 CREATE TABLE `user_roles` (
@@ -200,21 +200,21 @@ CREATE TABLE `user_roles` (
 );
 ```
 
-Elle se résume à deux colonnes : l'une pointe vers `users`, l'autre vers `roles`.
+This table only contains two columns that link `users` and `roles`.
 
-### Définir la relation
+### Defining the relation
 
 ```lua
 User.belongsToMany("roles", Role, {
-    pivot      = "user_roles",    -- nom de la table pivot
-    foreignKey = "user_id",       -- colonne pivot → users
-    otherKey   = "role_id",       -- colonne pivot → roles
+    pivot      = "user_roles",    -- name of the pivot table
+    foreignKey = "user_id",       -- pivot column → users
+    otherKey   = "role_id",       -- pivot column → roles
 })
 ```
 
-`pivot`, `foreignKey` et `otherKey` sont obligatoires : sans l'un d'eux, la définition lève une erreur. Les clés d'une relation (et celles passées à `attach` / `detach`) doivent être des chaînes, des booléens ou des nombres finis ; une autre valeur lève une erreur au lieu de changer la condition de la requête.
+`pivot`, `foreignKey` and `otherKey` are required: without one of them, the definition raises an error. A relation's keys (and those passed to `attach` / `detach`) must be strings, booleans or finite numbers; any other value raises an error instead of changing the query's condition.
 
-### Lire les rôles d'un joueur
+### Reading a player's roles
 
 ```lua
 local player = User.find({ identifier = "license:abc" })
@@ -225,37 +225,37 @@ for _, role in ipairs(roles) do
 end
 ```
 
-**SQL généré :**
+**Generated SQL:**
 ```sql
 SELECT roles.* FROM roles
 INNER JOIN user_roles ON user_roles.role_id = roles.id
 WHERE user_roles.user_id = 'license:abc'
 ```
 
-### Attribuer un rôle (attach)
+### Assigning a role (attach)
 
 ```lua
 local admin = Role.find({ name = "admin" })
 player:attach("roles", admin)
 ```
 
-**SQL généré :**
+**Generated SQL:**
 ```sql
 INSERT INTO user_roles (role_id, user_id) VALUES (?, ?)
 ```
 
-### Retirer un rôle (detach)
+### Removing a role (detach)
 
 ```lua
 player:detach("roles", admin)
 ```
 
-**SQL généré :**
+**Generated SQL:**
 ```sql
 DELETE FROM user_roles WHERE role_id = ? AND user_id = ?
 ```
 
-**Schéma visuel :**
+**Visual schema:**
 ```
 users               user_roles          roles
 ┌──────────────┐    ┌────────────┐    ┌──────────────┐
@@ -267,49 +267,49 @@ users               user_roles          roles
 
 ---
 
-## Définir les relations des deux côtés
+## Defining relations from both sides
 
-Le plus souvent, tu déclareras la relation dans les **deux sens** :
+In general, you want to define the relation in **both directions**:
 
 ```lua
--- Un joueur a plusieurs véhicules
+-- A player has many vehicles
 User.hasMany("vehicles", Vehicle, { foreignKey = "owner_id" })
 
--- Un véhicule appartient à un joueur
+-- A vehicle belongs to a player
 Vehicle.belongsTo("owner", User, { foreignKey = "owner_id" })
 ```
 
-Tu peux alors passer de l'un à l'autre :
+This lets you navigate in both directions:
 
 ```lua
--- Joueur → Véhicules
+-- Player → Vehicles
 local player = User.find({ identifier = "license:abc" })
 local vehicles = player:get("vehicles")
 
--- Véhicule → Joueur
+-- Vehicle → Player
 local car = Vehicle.find({ plate = "ABC123" })
 local owner = car:get("owner")
 ```
 
 ---
 
-## Eager Loading (Chargement avancé)
+## Eager Loading (loading ahead)
 
-Plutôt que d'appeler `:get("relation")` à chaque fois, tu peux charger les relations en même temps que les enregistrements avec `include` :
+Instead of calling `:get("relation")` each time, you can load relations automatically with `include`:
 
 ```lua
 local player = User.find({ identifier = "license:abc" }, {
     include = { "profile", "vehicles" }
 })
 
--- Les relations sont déjà chargées
+-- Relations are already loaded
 print(player.profile.bio)
 print(#player.vehicles)
 ```
 
-### Eager loading sur plusieurs résultats
+### Eager loading on several results
 
-`findAll` (et son raccourci `all`) accepte aussi `include`. Le chargement est **batché** : une requête `WHERE fk IN (...)` par relation, quel que soit le nombre de résultats. Tu évites ainsi le problème **N+1** (une requête par joueur). Au-delà de `OrvexBuilder.MAX_IN_VALUES` clés (10 000 par défaut), les clés sont découpées en lots : une requête par lot et par relation, au lieu de l'erreur `IN(...) accepts at most N values`.
+`findAll` (and its shortcut `all`) also accepts `include`. Loading is **batched**: a single `WHERE fk IN (...)` query per relation, no matter how many results there are. This is what avoids the well-known **N+1** problem (1 query per player). Beyond `OrvexBuilder.MAX_IN_VALUES` keys (10,000 by default), the keys are split into batches: one query per batch and per relation, instead of the `IN(...) accepts at most N values` error.
 
 ```lua
 local cops = User.findAll({ job = "police" }, {
@@ -317,24 +317,24 @@ local cops = User.findAll({ job = "police" }, {
 })
 
 for _, cop in ipairs(cops) do
-    print(cop.profile.bio)   -- déjà chargé, aucune requête
-    print(#cop.vehicles)     -- déjà chargé, aucune requête
+    print(cop.profile.bio)   -- already loaded, no query
+    print(#cop.vehicles)     -- already loaded, no query
 end
 ```
 
-**SQL généré (3 requêtes au total, peu importe le nombre de policiers) :**
+**Generated SQL (3 queries in total, however many officers there are):**
 ```sql
 SELECT * FROM users WHERE job = ?
 SELECT * FROM profiles WHERE user_id IN (?, ?, ?)
 SELECT * FROM vehicles WHERE owner_id IN (?, ?, ?)
 ```
 
-Les clés sont appariées sans tenir compte de leur type, comme le fait MySQL : une clé étrangère `"1"` (chaîne) retrouve bien le parent d'id `1`. Une chaîne non canonique comme `"01"` n'est pas ramenée au nombre.
+Keys are matched regardless of their type, as MySQL does: a `"1"` (string) foreign key finds the parent with id `1`. A non-canonical string such as `"01"` is not turned into the number.
 
-Avec `select`, les colonnes nécessaires au chargement (clé étrangère d'un `belongsTo`, clé locale des autres relations) sont ajoutées d'office : `Vehicle.findAll({}, { select = { "plate" }, include = { "owner" } })` lit `plate`, `id` et `owner_id`, et `owner` est bien chargé.
+With `select`, the columns needed to load the relations (foreign key of a `belongsTo`, local key of the other relations) are added automatically: `Vehicle.findAll({}, { select = { "plate" }, include = { "owner" } })` reads `plate`, `id` and `owner_id`, and `owner` is loaded.
 
 :::info[belongsToMany]
-Le chargement batché fonctionne pour les 4 types de relations. Pour `belongsToMany`, une seule jointure sur la table pivot charge les lignes liées de tous les parents :
+Batched loading works for all 4 relation types. For `belongsToMany`, a single join on the pivot table loads the related rows of every parent:
 
 ```sql
 SELECT roles.*, user_roles.user_id FROM roles
@@ -345,25 +345,25 @@ WHERE user_roles.user_id IN (?, ?, ?)
 
 ---
 
-## whereHas — Filtrer par relation
+## whereHas — Filter by relation
 
-Ne garde que les enregistrements qui ont au moins une ligne liée.
+Retrieves records that have at least one related record.
 
 ```lua
--- Joueurs qui ont au moins un véhicule
+-- Players who have at least one vehicle
 local players = User.whereHas("vehicles"):get()
 ```
 
-Tu peux aussi ajouter des conditions sur la relation :
+You can also add conditions on the relation:
 
 ```lua
--- Joueurs qui ont un véhicule de luxe
+-- Players who have a luxury vehicle
 local players = User.whereHas("vehicles", function(b)
     b:where({ model = "adder" })
 end):get()
 ```
 
-**SQL généré :**
+**Generated SQL:**
 ```sql
 SELECT * FROM users WHERE EXISTS (
     SELECT 1 FROM vehicles WHERE vehicles.owner_id = users.identifier
@@ -371,18 +371,18 @@ SELECT * FROM users WHERE EXISTS (
 )
 ```
 
-La condition de liaison est une contrainte : un `orWhere` dans la callback reste groupé avec elle (`liaison AND (cond1 OR cond2)`) et ne peut pas faire correspondre des véhicules d'autres joueurs. Pour `belongsToMany`, la callback filtre la table **liée** (jointe à la table pivot) : qualifie les colonnes ambiguës (`b:where("roles.name", "admin")`).
+The linking condition is a constraint: an `orWhere` inside the callback stays grouped with it (`link AND (cond1 OR cond2)`) and cannot match other players' vehicles. For `belongsToMany`, the callback filters the **related** table (joined to the pivot table): qualify ambiguous columns (`b:where("roles.name", "admin")`).
 
-La callback connaît les champs déclarés du modèle lié : une valeur y est contrôlée contre leur type, comme dans `Model.query()`. `b:where("user_id", "5")` sur un champ `number` lève donc une erreur (passe `5`) ; sur PostgreSQL, une égalité sur un champ `string` y passe par `LOWER()`.
+The callback knows the declared fields of the related model: a value there is checked against their type, as in `Model.query()`. `b:where("user_id", "5")` on a `number` field therefore raises an error (pass `5`); on PostgreSQL an equality on a `string` field goes through `LOWER()` there.
 
-Une relation peut viser **la même table** que son modèle, par exemple les filleuls d'un joueur :
+A relation can target **the same table** as its model, for example a player's referrals:
 
 ```lua
 User.hasMany("referrals", User, { foreignKey = "referrer_id" })
 
 local sponsors = User.whereHas("referrals", function(b)
-    b:where({ job = "police" })             -- colonne de la table liée
-    -- b:where("orvex_rel.job", "police")   -- forme qualifiée équivalente
+    b:where({ job = "police" })             -- column of the related table
+    -- b:where("orvex_rel.job", "police")   -- equivalent qualified form
 end):get()
 ```
 
@@ -393,38 +393,38 @@ SELECT * FROM `users` WHERE EXISTS (
 )
 ```
 
-Dans ce cas, la table liée est aliasée `orvex_rel` (`OrvexRelations.SUBQUERY_ALIAS`) pour que la sous-requête soit bien corrélée à la ligne parente. Dans la callback, une colonne qualifiée doit s'écrire `orvex_rel.colonne` : `users.job` désignerait le parent. Entre deux tables différentes, le SQL ne change pas.
+In that case, the related table is aliased `orvex_rel` (`OrvexRelations.SUBQUERY_ALIAS`) so that the subquery is correlated with the parent row. In the callback, a qualified column must be written `orvex_rel.column`: `users.job` would designate the parent. Between two different tables, the SQL does not change.
 
 ---
 
-## countByRelation — Compter les relations
+## countByRelation — Count relations
 
-Compte les enregistrements liés à chaque parent avec une requête `GROUP BY` (une par lot de `OrvexBuilder.MAX_IN_VALUES` parents) plutôt qu'avec un `COUNT` par parent. Les lignes liées supprimées en soft delete ne sont pas comptées.
+Counts how many related records each parent has. The counts are fetched with a `GROUP BY` query (one per batch of `OrvexBuilder.MAX_IN_VALUES` parents) instead of one `COUNT` per parent. Soft-deleted related rows are not counted.
 
 ```lua
 local results = User.countByRelation("vehicles")
 
 for _, entry in ipairs(results) do
-    print(entry.instance.identifier .. " a " .. entry.count .. " véhicule(s)")
-    -- Aussi disponible sur l'instance :
+    print(entry.instance.identifier .. " has " .. entry.count .. " vehicle(s)")
+    -- Also available on the instance:
     print(entry.instance._count_vehicles)
 end
 ```
 
 ---
 
-## Nested Writes — Écriture imbriquée
+## Nested Writes — Writing nested records
 
-Crée un enregistrement avec ses relations en un seul appel.
+Creates a record with its relations in a single call.
 
 ```lua
 local player = User.createWith({
     identifier = "license:abc",
     money      = 500,
     job        = "police",
-    -- Crée automatiquement le profil lié
-    profile = { bio = "Nouveau joueur", avatar = "default.png" },
-    -- Crée automatiquement les véhicules liés
+    -- Automatically creates the related profile
+    profile = { bio = "New player", avatar = "default.png" },
+    -- Automatically creates the related vehicles
     vehicles = {
         { plate = "ABC123", model = "sultan" },
         { plate = "XYZ789", model = "adder" },
@@ -432,49 +432,49 @@ local player = User.createWith({
 })
 ```
 
-La foreignKey est remplie automatiquement. On obtient le même résultat qu'avec :
+The foreignKey is automatically filled in. The result is the same as:
 
 ```lua
 local player = User.create({ identifier = "license:abc", money = 500, job = "police" })
-Profile.create({ user_id = "license:abc", bio = "Nouveau joueur", avatar = "default.png" })
+Profile.create({ user_id = "license:abc", bio = "New player", avatar = "default.png" })
 Vehicle.create({ owner_id = "license:abc", plate = "ABC123", model = "sultan" })
 Vehicle.create({ owner_id = "license:abc", plate = "XYZ789", model = "adder" })
 ```
 
-mais en mieux :
+but better:
 
-- toutes les lignes (parent et enfants) sont **validées avant** la première écriture ;
-- les enfants sont insérés en **une requête multi-lignes par table**, dans **une seule transaction** ;
-- si cette transaction échoue, les lignes déjà créées (le parent, et les lignes liées d'un `belongsToMany`) sont **supprimées**, puis une erreur est levée.
+- every row (parent and children) is **validated before** the first write;
+- children are inserted with **one multi-row query per table**, in **a single transaction**;
+- if that transaction fails, the rows already created (the parent, and the related rows of a `belongsToMany`) are **deleted**, then an error is raised.
 
-Le parent et les lignes liées d'un `belongsToMany` (créées avec `create`) déclenchent tous leurs hooks. Les enfants `hasOne` / `hasMany` insérés en lot déclenchent `beforeCreate` (une fois par ligne, clé étrangère déjà remplie) puis `afterBulkCreate` (une fois par relation, après la transaction), mais pas `afterCreate`. Les clés `belongsTo` dans les données sont ignorées.
+The parent and the related rows of a `belongsToMany` (created with `create`) fire all their hooks. The `hasOne` / `hasMany` children inserted in batch fire `beforeCreate` (once per row, foreign key already set) then `afterBulkCreate` (once per relation, after the transaction), but not `afterCreate`. `belongsTo` keys in the data are ignored.
 
-Le parent et les lignes `belongsToMany` sont écrits **avant** la transaction : ce n'est pas une écriture entièrement atomique (voir [`Model.createWith`](/docs/api/model#modelcreatewithdata--orvexinstance)).
+The parent and the `belongsToMany` rows are written **before** the transaction: this is not a fully atomic write (see [`Model.createWith`](/docs/api/model#modelcreatewithdata--orvexinstance)).
 
-:::danger[Filtre les données client]
-Toute clé qui porte le nom d'une relation est une écriture imbriquée. Ne passe jamais une table reçue d'un client à `createWith` telle quelle : un champ `roles` ajouté par le client créerait des lignes liées. Construis `data` avec les seuls champs attendus.
+:::danger[Filter client data]
+Any key named like a relation is a nested write. Never pass a table received from a client to `createWith` as is: a `roles` field added by the client would create related rows. Build `data` from the fields you expect only.
 :::
 
 ---
 
-## Récapitulatif
+## Summary
 
-| Relation | Méthode | ForeignKey sur... | Retourne |
+| Relation | Method | ForeignKey on... | Returns |
 |---|---|---|---|
-| hasOne | `Model.hasOne(name, Related, opts)` | Table liée | Instance ou nil |
-| hasMany | `Model.hasMany(name, Related, opts)` | Table liée | Liste d'instances |
-| belongsTo | `Model.belongsTo(name, Related, opts)` | Cette table | Instance ou nil |
-| belongsToMany | `Model.belongsToMany(name, Related, opts)` | Table pivot | Liste d'instances |
+| hasOne | `Model.hasOne(name, Related, opts)` | Related table | Instance or nil |
+| hasMany | `Model.hasMany(name, Related, opts)` | Related table | List of instances |
+| belongsTo | `Model.belongsTo(name, Related, opts)` | This table | Instance or nil |
+| belongsToMany | `Model.belongsToMany(name, Related, opts)` | Pivot table | List of instances |
 
-| Action pivot | Méthode | Description |
+| Pivot action | Method | Description |
 |---|---|---|
-| Attribuer | `instance:attach("name", related)` | Insère dans la table pivot |
-| Retirer | `instance:detach("name", related)` | Supprime de la table pivot |
+| Assign | `instance:attach("name", related)` | Inserts into the pivot table |
+| Remove | `instance:detach("name", related)` | Deletes from the pivot table |
 
-| Fonctionnalité avancée | Méthode | Description |
+| Advanced feature | Method | Description |
 |---|---|---|
-| Eager Loading | `Model.find(where, { include = {...} })` | Charge les relations automatiquement |
-| Eager Loading (liste) | `Model.findAll(where, { include = {...} })` | Chargement batché, 1 requête par relation |
-| Filtrer par relation | `Model.whereHas("relation")` | WHERE EXISTS |
-| Compter les relations | `Model.countByRelation("relation")` | Compte les liens |
-| Écriture imbriquée | `Model.createWith(data)` | Crée parent + enfants |
+| Eager Loading | `Model.find(where, { include = {...} })` | Loads relations automatically |
+| Eager Loading (list) | `Model.findAll(where, { include = {...} })` | Batched loading, 1 query per relation |
+| Filter by relation | `Model.whereHas("relation")` | WHERE EXISTS |
+| Count relations | `Model.countByRelation("relation")` | Counts the links |
+| Nested write | `Model.createWith(data)` | Creates parent + children |
