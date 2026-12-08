@@ -447,4 +447,42 @@ do
     T.eq(#owners[1].cars, 0, "a non-canonical numeric string is not folded onto the number")
 end
 
+-- ─── Definitions are checked where they are written ────────────────
+
+T.section("Relation definitions are checked")
+
+do
+    local Parent = ORM.model("def_parents", { id = "number", name = "string" })
+    local Child = ORM.model("def_children", { id = "number", parent_id = "number" })
+
+    for _, method in ipairs({ "hasOne", "hasMany", "belongsTo" }) do
+        T.raises(function() Parent[method]("rel_" .. method, Child) end,
+            method .. " without options requires opts.foreignKey", "requires opts.foreignKey")
+        T.raises(function() Parent[method]("rel_" .. method, Child, { localKey = "id" }) end,
+            method .. " without foreignKey is refused", "requires opts.foreignKey")
+        T.raises(function() Parent[method]("rel_" .. method, Child, 42) end,
+            method .. ": opts must be a table", "opts must be a table")
+        T.raises(function() Parent[method]("rel_" .. method, nil, { foreignKey = "parent_id" }) end,
+            method .. ": a nil related model is refused", "relatedModel must be a model")
+        T.raises(function() Parent[method]("rel_" .. method, {}, { foreignKey = "parent_id" }) end,
+            method .. ": a table that is not a model is refused", "relatedModel must be a model")
+        T.raises(function() Parent[method](nil, Child, { foreignKey = "parent_id" }) end,
+            method .. ": a nil name is refused", "name must be a string")
+    end
+    T.raises(function()
+        Parent.belongsToMany("tags", {}, { pivot = "p", foreignKey = "a", otherKey = "b" })
+    end, "belongsToMany: a table that is not a model is refused", "relatedModel must be a model")
+    T.raises(function()
+        Parent.belongsToMany("tags", Child, nil)
+    end, "belongsToMany without options names the missing option", "requires opts.pivot")
+    T.raises(function() ORM.model("def_deferred", { id = "number" }, { relations = 42 }) end,
+        "opts.relations must be a function", "opts.relations must be a function")
+
+    Parent.hasMany("children", Child, { foreignKey = "parent_id" })
+    T.raises(function() Parent.whereHas("children", "x") end, "whereHas: a callback that is not a function is refused",
+        "callback must be a function")
+    T.check(pcall(Parent.whereHas, "children"), "whereHas without callback is still accepted")
+    T.check(pcall(Parent.whereHas, "children", false), "whereHas with a false callback (cond and fn) is still accepted")
+end
+
 T.finish()

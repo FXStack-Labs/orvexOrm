@@ -65,9 +65,10 @@ end
 local function identityOf(self, method)
     local where = whereOf(self)
     local primaryKey = self._primaryKey
-    ensure(where[primaryKey] ~= nil,
-        ("%s(): the instance has no '%s' value to identify its row (select the primary key)")
+    if where[primaryKey] == nil then
+        Helpers.raise(("%s(): the instance has no '%s' value to identify its row (select the primary key)")
             :format(method, primaryKey))
+    end
     return where
 end
 
@@ -92,10 +93,13 @@ local function assignColumns(self, row)
     end
 end
 
+--- A keyless instance is refused before the before* hooks: they would run
+--- for a write that cannot happen.
 ---@param data table<string, any>
----@return integer affected rows the driver reports changed (0: none)
+---@return integer affected rows the driver reports as matched (0: no row matched)
 function Instance:update(data)
     Write.refuseManagedColumns(data, self._schema, "update")
+    local where = identityOf(self, "update")
     data = Helpers.shallowCopy(data)
     Hooks.fire(self._hooks, "beforeUpdate", self, data)
 
@@ -107,7 +111,7 @@ function Instance:update(data)
 
     local encoded = Serializer.encodeRow(data, self._schema.encodeSet)
 
-    local affected = exec(self, self._query.update(self._tableName, encoded, identityOf(self, "update")))
+    local affected = exec(self, self._query.update(self._tableName, encoded, where))
 
     assignColumns(self, data)
     syncWhere(self, data)
@@ -119,9 +123,9 @@ end
 
 ---@return integer affected
 function Instance:delete()
+    local where = identityOf(self, "delete")
     Hooks.fire(self._hooks, "beforeDelete", self)
 
-    local where = identityOf(self, "delete")
     local affected
     if self._softDelete then
         -- An already trashed row keeps its original deletion date.
@@ -140,8 +144,9 @@ end
 
 ---@return integer affected
 function Instance:forceDelete()
+    local where = identityOf(self, "forceDelete")
     Hooks.fire(self._hooks, "beforeDelete", self)
-    local affected = exec(self, self._query.delete(self._tableName, identityOf(self, "forceDelete")))
+    local affected = exec(self, self._query.delete(self._tableName, where))
     Hooks.fire(self._hooks, "afterDelete", self)
     return affected
 end
@@ -165,13 +170,22 @@ end
 ---@return integer affected
 local function adjustColumn(self, column, amount, op)
     local method = Query.adjustMethod(op)
+    -- Checked before the UPDATE: the local value must follow the database once the row is
+    -- touched. A column that was not read (nil) is only adjusted in the database.
+    local current = self:getAttribute(column)
+    local currentNumber = current ~= nil and tonumber(current) or nil
+    if current ~= nil and (type(current) == "boolean" or currentNumber == nil) then
+        Helpers.raise(("%s('%s'): the local value is not a number (%s), refresh() or select the column again")
+            :format(method, column, type(current)))
+    end
     local stamp = Write.touchStamp(self._timestamps)
     local q = self._query[method](self._tableName, column, amount, identityOf(self, method), nil, stamp)
     local affected = exec(self, q)
+    -- No row touched (the row is gone, or filtered out): the instance keeps its values.
+    if affected == 0 then return affected end
     if stamp then assignColumns(self, stamp) end
-    local current = self:getAttribute(column)
-    if current then
-        self[column] = current + (op == "+" and amount or -amount)
+    if currentNumber ~= nil then
+        self[column] = currentNumber + (op == "+" and amount or -amount)
     end
     return affected
 end
@@ -246,7 +260,9 @@ end
 
 -- ─── Reload ───────────────────────────────────────────────────────
 
---- Reloads this instance's columns from the database.
+--- Reloads this instance's columns from the database. The driver leaves a NULL
+--- column out of the row: a declared column missing from it is cleared. Loaded
+--- relations and `_count_*` values are kept.
 ---@return boolean found
 function Instance:refresh()
     local q = self._query.select(self._tableName, identityOf(self, "refresh"), "*")
@@ -255,6 +271,9 @@ function Instance:refresh()
     if not row then return false end
 
     Columns.decodeRow(row, self._schema)
+    for column in pairs(self._schema.allFields) do
+        if row[column] == nil then self[column] = nil end
+    end
     assignColumns(self, row)
     return true
 end

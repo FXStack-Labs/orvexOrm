@@ -60,6 +60,10 @@ T.raises(function() ORM.interactive(function() end, { unknown = 1 }) end, "an un
     "unknown option")
 T.raises(function() ORM.interactive(function() end, { readOnly = "yes" }) end, "readOnly must be a boolean",
     "readOnly must be a boolean")
+T.raises(function() ORM.interactive(function() end, { isolation = 1 }) end, "an isolation that is not text is refused",
+    "opts.isolation must be a string")
+T.raises(function() ORM.interactive(function() end, { timeoutMs = 0 }) end, "timeoutMs = 0 is refused",
+    "opts.timeoutMs must be a positive integer")
 
 -- ─── Failures ─────────────────────────────────────────────────────
 
@@ -123,6 +127,31 @@ Mock.reset()
 Mock.commitResult = DriverMock.failure("SESSION_EXPIRED", "the session exceeded its time limit")
 ok, value = ORM.interactive(function() return 1 end)
 T.eq(Driver.errorCode(value), "SESSION_EXPIRED", "an expired session reports false with SESSION_EXPIRED")
+
+-- A query of the same tx still running in another thread: the driver refuses the COMMIT
+-- and keeps the session open, so it is rolled back instead of waiting for its time limit.
+Mock.reset()
+Mock.commitResult = DriverMock.failure("SESSION_BUSY", "a query of this session is still running")
+ok, value = ORM.interactive(function() return 1 end)
+T.eq(ok, false, "a COMMIT refused with SESSION_BUSY reports false")
+T.eq(Driver.errorCode(value), "SESSION_BUSY", "with SESSION_BUSY")
+T.eq(events(), "begin,commit,rollback", "the busy session is rolled back")
+
+Mock.reset()
+ok, value = ORM.interactive(function(tx) tx:query(nil) end)
+T.eq(ok, false, "tx:query(nil) fails the transaction")
+T.eq(Driver.errorCode(value), "PARAMS_INVALID", "tx:query(nil): the driver's PARAMS_INVALID, not a lexer error")
+T.eq(events(), "begin,rollback", "tx:query(nil): the session is rolled back")
+
+-- Characterization (audit c1-listes-trouees-4, decision pending): unlike ORM.raw and
+-- tx:addRaw, which refuse a nil hole, tx:query sends it and the driver binds it as NULL.
+-- Write ORM.NULL to mean NULL; this test only records the current behaviour.
+Mock.reset()
+ok = ORM.interactive(function(tx) tx:query("UPDATE users SET job = ? WHERE id = ?", { nil, 5 }) end)
+T.eq(ok, true, "tx:query with a nil hole: the transaction commits")
+T.eq(Mock.log[1].n, 2, "tx:query with a nil hole: both params are sent")
+T.eq(Mock.log[1].params[1], nil, "tx:query with a nil hole: the hole is sent as nil (bound as NULL)")
+T.eq(Mock.log[1].params[2], 5, "tx:query with a nil hole: the next param keeps its place")
 
 -- ─── The transaction object ───────────────────────────────────────
 

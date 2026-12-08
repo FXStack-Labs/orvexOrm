@@ -85,9 +85,13 @@ local function applyCall(types, primary, tb)
     end
 end
 
+---@param method string
+---@param tableName string
 ---@param callback fun(table: OrvexTableBuilder)
 ---@return OrvexTableBuilder
-local function buildTable(callback)
+local function buildTable(method, tableName, callback)
+    ensure(Helpers.isCallable(callback),
+        ("[OrvexORM] schema:%s('%s', callback): callback must be a function"):format(method, tableName))
     local tb = TableBuilder.new()
     callback(tb)
     return tb
@@ -111,7 +115,7 @@ end
 ---@param callback fun(table: OrvexTableBuilder)
 function SchemaBuilder:create(tableName, callback)
     assertId(tableName)
-    local tb = buildTable(callback)
+    local tb = buildTable("create", tableName, callback)
     ensureSinglePrimary(tableName, tb)
     self:_pushAll(self._dialect:createTable(tableName, tb._columns, tb._indexes, tb._foreignKeys))
     self._declared[tableName] = { created = true, calls = { tb } }
@@ -168,7 +172,10 @@ local function existingColumnTypes(self, tableName, tb)
         end
     end
     for _, call in ipairs(declared and declared.calls or {}) do applyCall(types, primary, call) end
-    for _, rename in ipairs(tb._renames) do types[rename.to] = types[rename.from] end
+    for _, rename in ipairs(tb._renames) do
+        types[rename.to] = types[rename.from]
+        primary[rename.to], primary[rename.from] = primary[rename.from], nil
+    end
     local primaryKey = {}
     for name in pairs(primary) do primaryKey[#primaryKey + 1] = name end
     table.sort(primaryKey)
@@ -179,7 +186,7 @@ end
 ---@param callback fun(table: OrvexTableBuilder)
 function SchemaBuilder:table(tableName, callback)
     assertId(tableName)
-    local tb = buildTable(callback)
+    local tb = buildTable("table", tableName, callback)
     local columnTypes, primaryKey = existingColumnTypes(self, tableName, tb)
     self:_pushAll(self._dialect:alterTable(tableName, {
         addColumns = tb._columns,

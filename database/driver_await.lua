@@ -1,7 +1,8 @@
 -- database/driver_await.lua
--- Awaits an export of the driver resource under a watchdog (taken from database/mysql.lua):
--- one timer, always armed for the earliest deadline, settles the calls the driver never
--- answers, and the stop of the driver resource settles its pending calls at once.
+-- Awaits an export of the driver resource under a watchdog (taken from the 1.x
+-- database/mysql.lua, removed in 2.0): one timer, always armed for the earliest deadline,
+-- settles the calls the driver never answers, and the stop of the driver resource settles
+-- its pending calls at once and is counted (a restart voids what the old driver answered).
 
 -- luacheck: read globals SetTimeout GetGameTimer AddEventHandler
 
@@ -20,6 +21,8 @@ local pendingAwaits = {}
 local armedAt
 local watchdogGeneration = 0
 local stopHandlerAdded = false
+---@type table<string, integer> real stops of each resource seen since the first call
+local stopCounts = {}
 
 local function nowMs()
     if type(GetGameTimer) == "function" then return GetGameTimer() end
@@ -76,6 +79,7 @@ local function listenForStop()
     stopHandlerAdded = true
     AddEventHandler("onResourceStop", function(name)
         if not raisedByFxServer() then return end
+        stopCounts[name] = (stopCounts[name] or 0) + 1
         for entry in pairs(pendingAwaits) do
             if entry.resource == name then entry.settle(RESOURCE_STOPPED) end
         end
@@ -114,6 +118,22 @@ function Await.call(resource, name, args, deadlineMs)
         entry.settle({ ok = ok, value = value })
     end)
     return Citizen.Await(p)
+end
+
+--- Whether the running code can wait for an export that answers later (a promise): a
+--- FiveM thread or handler, which runs as a coroutine that may yield. The test doubles,
+--- whose exports answer at once, replace it (tests/support/fivem_mock.lua).
+---@return boolean
+function Await.canWait()
+    return coroutine.isyieldable()
+end
+
+--- Real stops of `resource` seen so far (a stop raised by another resource is not counted):
+--- a change tells that the driver restarted since a value was read from it.
+---@param resource string
+---@return integer
+function Await.stopCount(resource)
+    return stopCounts[resource] or 0
 end
 
 Await.TIMED_OUT = TIMED_OUT

@@ -216,6 +216,32 @@ dropped:table("tags", function(t) t:index("label") end)
 T.eq(dropped:toSQL()[3], 'CREATE INDEX IF NOT EXISTS "tags_label_idx" ON "tags" ("label")',
     "a column dropped then added again takes its new type")
 
+local renamedKey = SchemaBuilder.new(PG, {
+    columnInfo = function()
+        return { { name = "code", type = "string", primary = true }, { name = "label", type = "string" } }
+    end,
+})
+renamedKey:table("codes", function(t)
+    t:renameColumn("code", "ref")
+    t:index({ "ref", "label" })
+end)
+local renamedKeySQL = renamedKey:toSQL()
+T.eq(renamedKeySQL[#renamedKeySQL], 'CREATE INDEX IF NOT EXISTS "codes_ref_label_idx" ON "codes" ("ref", LOWER("label"))',
+    "a primary key renamed in the same call is never lowered")
+
+local createdKey = SchemaBuilder.new(PG, { columnInfo = noTable })
+createdKey:create("tokens", function(t)
+    t:primaryString("code")
+    t:string("label")
+end)
+createdKey:table("tokens", function(t)
+    t:renameColumn("code", "ref")
+    t:index("ref")
+end)
+local createdKeySQL = createdKey:toSQL()
+T.eq(createdKeySQL[#createdKeySQL], 'CREATE INDEX IF NOT EXISTS "tokens_ref_idx" ON "tokens" ("ref")',
+    "a primary key created earlier in the step, then renamed and indexed, is never lowered")
+
 -- ─── Outcome unknown keeps the reservation ───
 
 T.section("an unknown outcome keeps the reservation")
@@ -255,6 +281,50 @@ local indexedErr = T.errorOf(function()
 end)
 T.match(indexedErr, "nothing was applied", "postgres indexed failure: the batch was rolled back")
 T.check(indexOf(indexed.log, "DELETE FROM orvex_migrations") ~= nil, "postgres indexed failure: the reservation is released")
+
+--- Answers of a database where `001_items` is recorded in batch 1 for `resource`.
+---@param resource string
+local function itemsRecorded(resource)
+    return emptyDatabase(function(sql)
+        if sql:find("FROM orvex_migrations", 1, true) and sql:match("^SELECT") then
+            return { { id = 1, name = "001_items", batch = 1, resource = resource } }
+        end
+    end)
+end
+
+---@param log { sql: string }[]
+---@param sql string
+---@return integer
+local function countOf(log, sql)
+    local n = 0
+    for _, entry in ipairs(log) do
+        if entry.sql == sql then n = n + 1 end
+    end
+    return n
+end
+
+local downLost = fakeDriver(itemsRecorded("res_a"))
+downLost.transaction = Driver.transaction
+function downLost.batch() error(Driver.newError("COMMIT_UNKNOWN", "the COMMIT answer was lost"), 0) end
+local downErr = T.errorOf(function()
+    Migration.rollback({ itemsMigration() }, Adapter.new(downLost, { dialect = "postgres" }), "res_a")
+end)
+T.match(downErr, "may still be running", "postgres COMMIT_UNKNOWN on a down: the down may have been applied")
+T.match(downErr, "check the schema", "postgres COMMIT_UNKNOWN on a down: the error asks for a schema check")
+T.match(downErr, "COMMIT_UNKNOWN", "postgres COMMIT_UNKNOWN on a down: the cause is kept")
+T.eq(countOf(downLost.log, PG.tracking.setBatchSQL), 2, "postgres COMMIT_UNKNOWN on a down: claimed, then its batch restored")
+T.eq(indexOf(downLost.log, "DELETE FROM orvex_migrations"), nil, "postgres COMMIT_UNKNOWN on a down: the row is kept")
+
+-- ─── ORM.rollback ───
+
+T.section("ORM.rollback rolls back the registered migrations")
+
+local ORM = require("core.orm")
+ORM.migrations({ itemsMigration() })
+local rolled = fakeDriver(itemsRecorded(""))
+T.eq(ORM.rollback(Adapter.new(rolled, { dialect = "mysql" })), 1, "ORM.rollback returns the number of migrations rolled back")
+T.check(indexOf(rolled.log, "DROP TABLE `items`") ~= nil, "ORM.rollback runs the down of the registered migration")
+T.check(indexOf(rolled.log, "DELETE FROM orvex_migrations") ~= nil, "ORM.rollback deletes the tracking row")
 
 -- ─── Concurrent CREATE ... IF NOT EXISTS ───
 

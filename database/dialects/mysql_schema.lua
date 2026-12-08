@@ -11,9 +11,8 @@ local SqlLexer = OrvexSqlLexer or require("utils.sql_lexer")
 local Introspect = OrvexDialectMySQLIntrospect or require("database.dialects.mysql_introspect")
 
 local MYSQL_RULES = SqlLexer.RULES.mysql
-local MAX_VARCHAR_LENGTH = 65535
---- MySQL and MariaDB identifier limit (characters; OrvexORM identifiers are ASCII).
-local MAX_IDENTIFIER_LENGTH = 64
+-- VARCHAR and identifier limits: self.limits of database/dialects/mysql.lua (identifiers
+-- in characters; OrvexORM identifiers are ASCII).
 
 ---@class OrvexDialectMySQLSchema
 local Schema = {}
@@ -80,32 +79,24 @@ end
 ---@param spec OrvexColumnSpec
 ---@return string
 function Schema:columnDefinition(spec)
-    return columnSQL(self, Shared.normalizeSpec(spec, MAX_VARCHAR_LENGTH))
+    return columnSQL(self, Shared.normalizeSpec(spec, self.limits.maxVarchar))
 end
 
 -- ─── Tables ───────────────────────────────────────────────────────
 
 --- Index name: the given one (refused over 64 characters), or idx_/uq_<cols>
 --- shortened with a hash when too long.
+---@param d OrvexDialect
 ---@param index OrvexIndexSpec
 ---@return string
-local function indexName(index)
+local function indexName(d, index)
     Shared.checkIndex(index)
-    if index.name then return Shared.checkNameLength(index.name, MAX_IDENTIFIER_LENGTH) end
-    return Shared.fitName((index.unique and "uq_" or "idx_") .. table.concat(index.columns, "_"), MAX_IDENTIFIER_LENGTH)
+    local maxLength = d.limits.maxIdentifierLength
+    if index.name then return Shared.checkNameLength(index.name, maxLength) end
+    return Shared.fitName((index.unique and "uq_" or "idx_") .. table.concat(index.columns, "_"), maxLength)
 end
 
----@param d OrvexDialect
----@param tableName string
----@param fk OrvexForeignKeySpec
----@return string
-local function foreignKeyClause(d, tableName, fk)
-    local checked = Shared.checkForeignKey(fk)
-    local name = Shared.fitName(("fk_%s_%s"):format(tableName, checked.column), MAX_IDENTIFIER_LENGTH)
-    return ("CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s) ON DELETE %s ON UPDATE %s"):format(
-        d:quoteId(name), d:quoteId(checked.column), d:quoteId(checked.refTable), d:quoteId(checked.refColumn),
-        checked.onDelete, checked.onUpdate)
-end
+local foreignKeyClause = Shared.foreignKeyClause
 
 --- CREATE TABLE IF NOT EXISTS with the primary key, indexes and foreign keys inline.
 ---@param tableName string
@@ -116,14 +107,14 @@ end
 function Schema:createTable(tableName, specs, indexes, foreignKeys)
     local lines, normalized = {}, {}
     for i, spec in ipairs(specs) do
-        normalized[i] = Shared.normalizeSpec(spec, MAX_VARCHAR_LENGTH)
+        normalized[i] = Shared.normalizeSpec(spec, self.limits.maxVarchar)
         lines[i] = "  " .. columnSQL(self, normalized[i])
     end
     local primary = Shared.primaryColumns(normalized)
     if #primary > 0 then lines[#lines + 1] = "  PRIMARY KEY (" .. Shared.quotedList(self, primary) .. ")" end
     for _, index in ipairs(indexes or {}) do
         lines[#lines + 1] = ("  %s %s (%s)"):format(index.unique and "UNIQUE KEY" or "KEY",
-            self:quoteId(indexName(index)), Shared.quotedList(self, index.columns))
+            self:quoteId(indexName(self, index)), Shared.quotedList(self, index.columns))
     end
     for _, fk in ipairs(foreignKeys or {}) do lines[#lines + 1] = "  " .. foreignKeyClause(self, tableName, fk) end
     return { ("CREATE TABLE IF NOT EXISTS %s (\n%s\n) %s"):format(self:quoteId(tableName), table.concat(lines, ",\n"), TABLE_OPTIONS) }
@@ -157,7 +148,7 @@ function Schema:alterTable(tableName, ops)
     local statements = {}
     local function add(clause) statements[#statements + 1] = alter .. clause end
     for _, spec in ipairs(ops.addColumns or {}) do
-        local normalized = Shared.normalizeSpec(spec, MAX_VARCHAR_LENGTH)
+        local normalized = Shared.normalizeSpec(spec, self.limits.maxVarchar)
         add("ADD COLUMN " .. columnSQL(self, normalized) .. (normalized.primary and " PRIMARY KEY" or ""))
     end
     for _, name in ipairs(ops.dropColumns or {}) do add("DROP COLUMN " .. self:quoteId(name)) end
@@ -171,7 +162,7 @@ function Schema:alterTable(tableName, ops)
     end
     for _, index in ipairs(ops.indexes or {}) do
         add(("%s %s (%s)"):format(index.unique and "ADD UNIQUE INDEX" or "ADD INDEX",
-            self:quoteId(indexName(index)), Shared.quotedList(self, index.columns)))
+            self:quoteId(indexName(self, index)), Shared.quotedList(self, index.columns)))
     end
     for _, fk in ipairs(ops.foreignKeys or {}) do add("ADD " .. foreignKeyClause(self, tableName, fk)) end
     return statements

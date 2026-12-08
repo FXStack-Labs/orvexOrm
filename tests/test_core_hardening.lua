@@ -230,9 +230,12 @@ do
     Child.query():get()
     Note.query():get()
     failSecondInsert = true
-    T.raises(function()
+    local err = T.errorOf(function()
         Parent.createWith({ name = "p", children = { { title = "a" } }, notes = { { body = "b" } } })
-    end, "the failed nested write raises", "createWith")
+    end)
+    T.match(err, "createWith", "the failed nested write raises")
+    T.match(err, "may have been committed", "the error says part of the nested rows may be in the database")
+    T.check(not tostring(err):find("were not written", 1, true), "the error does not claim nothing was written")
     local before = #driver.log
     Child.query():get()
     Note.query():get()
@@ -469,6 +472,56 @@ do
     T.raises(function() Owner.all({ include = { "crs" } }) end, "findAll include typo raises", "Unknown relation")
     local owner = Owner.find({ id = 1 }, { include = { "cars" } })
     T.eq(#owner.cars, 1, "find include still loads a declared relation")
+end
+
+T.section("Unknown relations in include raise when no row matches")
+
+do
+    local driver = newDriver()
+    local Owner = newModel("ez_owners", { name = "string" }, driver)
+    local Car = newModel("ez_cars", { owner_id = "number" }, driver)
+    Owner.hasMany("cars", Car, { foreignKey = "owner_id" })
+    for _, entry in ipairs({
+        { "find", function() Owner.find({ id = 1 }, { include = { "crs" } }) end },
+        { "findAll", function() Owner.findAll({ name = "x" }, { include = { "crs" } }) end },
+        { "all", function() Owner.all({ include = { "crs" } }) end },
+        { "find with select", function() Owner.find({ id = 1 }, { select = { "name" }, include = { "crs" } }) end },
+    }) do
+        local before = #driver.log
+        T.raises(entry[2], entry[1] .. ": an include typo raises without rows", "Unknown relation")
+        T.eq(#driver.log, before + 1, entry[1] .. ": only the main query runs")
+    end
+    local before = #driver.log
+    T.eq(Owner.find({ id = 2 }, { include = { "cars" } }), nil, "a declared include without rows finds nothing")
+    T.eq(#driver.log, before + 1, "a declared include without rows sends no relation query")
+end
+
+T.section("include and select must be arrays without holes")
+
+do
+    local driver = newDriver({ respond = function(sql)
+        if sql:match("^SELECT") and sql:find("ia_owners", 1, true) then return { { id = 1, name = "o", money = 2 } } end
+        return defaultAnswer(sql)
+    end })
+    local Owner = newModel("ia_owners", { name = "string", money = "number" }, driver)
+    local Car = newModel("ia_cars", { owner_id = "number" }, driver)
+    local Profile = newModel("ia_profiles", { owner_id = "number" }, driver)
+    Owner.hasMany("cars", Car, { foreignKey = "owner_id" })
+    Owner.hasOne("profile", Profile, { foreignKey = "owner_id" })
+    local function refused(fn, message, fragment)
+        local before = #driver.log
+        T.raises(fn, message, fragment)
+        T.eq(#driver.log, before, message .. " (no query)")
+    end
+    refused(function() Owner.all({ include = "cars" }) end, "include as a string is refused", "include")
+    refused(function() Owner.find({ id = 1 }, { include = "cars" }) end, "find: include as a string is refused", "include")
+    refused(function() Owner.all({ include = { "cars", nil, "profile" } }) end, "include with a hole is refused",
+        "include")
+    refused(function() Owner.all({ include = { cars = true } }) end, "include as a keyed table is refused", "include")
+    refused(function() Owner.all({ select = { "name", nil, "money" } }) end, "select with a hole is refused", "select")
+    local before = #driver.log
+    Owner.all({ select = "name, money", include = { "cars", "profile" } })
+    T.eq(#driver.log, before + 3, "a select string and a dense include are still accepted")
 end
 
 T.finish()

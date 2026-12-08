@@ -314,4 +314,100 @@ local invalidLengthOk = pcall(function()
 end)
 T.eq(invalidLengthOk, false, "migration rejects invalid VARCHAR lengths")
 
+-- ─── ORM.migrations takes a list ─────────────────────────────────────
+
+T.section("ORM.migrations refuses what is not a list of migrations")
+
+do
+    local function migration(name)
+        return { name = name, up = function() end, down = function() end }
+    end
+    T.raises(function() ORM.migrations({ migration("res_hole_1"), nil, migration("res_hole_3") }) end,
+        "a list with a nil hole is refused", "nil hole")
+    T.raises(function() ORM.migrations(migration("res_single")) end,
+        "a single migration passed instead of a list is refused", "array of migrations")
+    T.raises(function() ORM.migrations(nil) end, "nil is refused", "array of migrations")
+    T.check(pcall(ORM.migrations, {}), "an empty list is still accepted")
+
+    -- Nothing of the refused lists was registered: only 001_create_items, already applied.
+    reset()
+    mockResults[1] = {}
+    mockResults[2] = { { COLUMN_NAME = "resource" } }
+    mockResults[3] = { { id = 1, name = "001_create_items", batch = 1, resource = "" } }
+    T.eq(ORM.migrate(), 0, "a refused list registers none of its migrations")
+end
+
+-- ─── Lists with a nil hole in a table definition ─────────────────────
+
+T.section("TableBuilder refuses lists with a nil hole")
+
+T.raises(function()
+    ORM.schema():create("holes", function(t) t:enum("job", { "police", nil, "ems" }) end)
+end, "enum values with a nil hole are refused", "nil hole")
+T.raises(function()
+    ORM.schema():create("holes", function(t)
+        t:string("a")
+        t:string("b")
+        t:unique({ "a", nil, "b" }, "uq_holes_ab")
+    end)
+end, "named unique columns with a nil hole are refused", "nil hole")
+T.raises(function()
+    ORM.schema():table("holes", function(t) t:index({ "a", nil, "b" }) end)
+end, "index columns with a nil hole are refused with an [OrvexORM] error", "nil hole")
+do
+    local stmts = ORM.schema()
+    stmts:create("dense", function(t)
+        t:id()
+        t:enum("job", { "police", "ems" })
+        t:string("a")
+        t:unique("a")
+        t:index({ "a", "job" })
+    end)
+    local sql = stmts:toSQL()[1]
+    T.match(sql, "ENUM%('police', 'ems'%)", "dense enum values are kept")
+    T.match(sql, "UNIQUE KEY `uq_a` %(`a`%)", "a single column passed as a string still makes an index")
+end
+
+-- ─── Option tables and callbacks of the schema builder ───────────────
+
+T.section("Schema builder options and callbacks are checked")
+
+T.raises(function() ORM.schema():create("opts", function(t) t:string("a", 255, 42) end) end,
+    "t:string refuses opts that are not a table", "[OrvexORM]")
+T.raises(function() ORM.schema():create("opts", function(t) t:integer("a", 42) end) end,
+    "t:integer refuses opts that are not a table", "[OrvexORM]")
+T.raises(function() ORM.schema():create("opts", function(t) t:bigInteger("a", true) end) end,
+    "t:bigInteger refuses opts = true", "[OrvexORM]")
+T.raises(function() ORM.schema():create("opts", function(t) t:index("a", nil, 42) end) end,
+    "t:index refuses opts that are not a table", "[OrvexORM]")
+T.raises(function() ORM.schema():create("opts", function(t) t:foreignKey("a", "users", "id", 42) end) end,
+    "t:foreignKey refuses opts that are not a table", "[OrvexORM]")
+T.raises(function()
+    ORM.schema():create("opts", function(t) t:foreignKey("a", "users", "id", { onDelete = 5 }) end)
+end, "t:foreignKey refuses an onDelete that is not a string", "[OrvexORM]")
+T.raises(function()
+    ORM.schema():create("opts", function(t) t:foreignKey("a", "users", "id", { onUpdate = true }) end)
+end, "t:foreignKey refuses an onUpdate that is not a string", "[OrvexORM]")
+do
+    local sb = ORM.schema()
+    sb:create("opts", function(t)
+        t:integer("a", false)
+        t:bigInteger("b", nil)
+        t:foreignKey("a", "users", "id", false)
+        t:foreignKey("b", "users", "id", { onDelete = false })
+    end)
+    local sql = sb:toSQL()[1]
+    T.match(sql, "ON DELETE CASCADE ON UPDATE CASCADE", "opts = false and onDelete = false keep the CASCADE defaults")
+end
+
+T.raises(function() ORM.schema():create("cb", nil) end, "schema:create without a callback is refused",
+    "must be a function")
+T.raises(function() ORM.schema():table("cb", 42) end, "schema:table with a number callback is refused",
+    "must be a function")
+do
+    local sb = ORM.schema()
+    sb:create("cb", setmetatable({}, { __call = function(_, t) t:id() end }))
+    T.match(sb:toSQL()[1], "CREATE TABLE IF NOT EXISTS `cb`", "schema:create takes a callable table")
+end
+
 T.finish()

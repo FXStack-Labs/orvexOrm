@@ -34,7 +34,11 @@ local Crud = {}
 ---@param selectOpt string|string[]
 ---@return string[]
 local function selectEntries(selectOpt)
-    if type(selectOpt) == "table" then return selectOpt end
+    if type(selectOpt) == "table" then
+        -- ipairs would stop at the hole and silently drop the later columns.
+        ensure(not Helpers.hasArrayHole(selectOpt), "findOpts.select: the array has a nil hole")
+        return selectOpt
+    end
     ensure(type(selectOpt) == "string", "findOpts.select must be an array or a comma-separated string")
     local entries = {}
     for entry in selectOpt:gmatch("[^,]+") do
@@ -82,6 +86,26 @@ local function buildColumns(selectOpt, required, d)
     return table.concat(cols, ", ")
 end
 
+local BAD_INCLUDE = "findOpts.include must be an array of relation names, like { \"cars\", \"profile\" }"
+
+--- Checks `findOpts` before any query: `nil` and `false` mean no options (the
+--- `cond and {...}` idiom). An include given as a string, as a keyed table or
+--- with a nil hole would load nothing, or only the relations before the hole.
+---@param findOpts any
+---@param method string
+---@return table findOpts `{}` when omitted
+local function checkedFindOpts(findOpts, method)
+    if not findOpts then return {} end
+    if type(findOpts) ~= "table" then
+        raise(("%s(): findOpts must be a table, got %s"):format(method, type(findOpts)))
+    end
+    local include = findOpts.include
+    if include then
+        ensure(type(include) == "table" and Helpers.isDenseArray(include), BAD_INCLUDE)
+    end
+    return findOpts
+end
+
 --- Table values (ORM.op markers) need the query builder, which also
 --- refuses plain tables: they are never read as `{ operator, value }`.
 ---@param where table<string, any>
@@ -98,7 +122,7 @@ end
 ---@param where any
 ---@param method string
 local function requireEqualities(where, method)
-    ensure(type(where) == "table" and next(where) ~= nil, method .. "() requires a non-empty where table")
+    if type(where) ~= "table" or next(where) == nil then raise(method .. "() requires a non-empty where table") end
     for k, v in pairs(where) do
         ensure(not Helpers.isOp(v),
             ("%s(): where '%s' must be a plain value, not ORM.op (the where is also the created row)")
@@ -110,7 +134,16 @@ end
 ---@param where any
 ---@param method string
 local function requireWhere(where, method)
-    ensure(type(where) == "table" and next(where) ~= nil, method .. "() requires a where clause")
+    if type(where) ~= "table" or next(where) == nil then raise(method .. "() requires a where clause") end
+end
+
+--- `nil` and `false` are accepted: merged() skips them.
+---@param value any
+---@param method string
+---@param label string
+local function ensureOptionalTable(value, method, label)
+    if not value or type(value) == "table" then return end
+    raise(("%s(): %s must be a table, got %s"):format(method, label, type(value)))
 end
 
 ---@param base table<string, any>
@@ -232,6 +265,8 @@ local function installCreate(M, ctx, execWrite)
     ---@return boolean
     function M.createMany(rows)
         ensure(type(rows) == "table" and #rows > 0, "createMany requires at least one row")
+        -- ipairs would stop at the hole and silently drop every later row.
+        ensure(not Helpers.hasArrayHole(rows), "createMany: the rows array has a nil hole")
         for _, row in ipairs(rows) do
             Write.refuseManagedColumns(row, schema, "createMany")
         end
@@ -295,7 +330,7 @@ local function installUpdateDelete(M, ctx, execWrite)
     --- for backward compatibility.
     ---@param data table<string, any>
     ---@param where table<string, any>
-    ---@return integer affected rows the driver reports changed (0: none)
+    ---@return integer affected rows the driver reports as matched (0: no row matched)
     function M.update(data, where)
         requireWhere(where, "update")
         Write.checkWhereTypes(where, schema.allFields, tableName, "update")
@@ -473,8 +508,10 @@ local function installFind(M, ctx)
             instance = wrapRows(selectRows(where, columns, 1))[1]
         end
 
-        if instance and findOpts.include then
-            M._eagerLoad(instance, findOpts.include)
+        -- Also without a row: an unknown relation name raises on every call,
+        -- not only once the table has a matching row.
+        if findOpts.include then
+            M._eagerLoadMany(instance and { instance } or {}, findOpts.include)
         end
         return instance
     end
@@ -492,7 +529,7 @@ local function installFind(M, ctx)
             results = wrapRows(selectRows(where, columns))
         end
 
-        if findOpts.include and #results > 0 then
+        if findOpts.include then
             M._eagerLoadMany(results, findOpts.include)
         end
         return results
@@ -502,7 +539,8 @@ local function installFind(M, ctx)
     ---@param findOpts? { select?: string[], include?: string[] }
     ---@return OrvexInstance|nil
     function M.find(where, findOpts)
-        return findFirst(checkedWhere(where, "find"), findOpts or {})
+        findOpts = checkedFindOpts(findOpts, "find")
+        return findFirst(checkedWhere(where, "find"), findOpts)
     end
 
     --- `findOpts.select` takes an array of column names, whereas the query
@@ -511,21 +549,23 @@ local function installFind(M, ctx)
     ---@param findOpts? { select?: string[], include?: string[] }
     ---@return OrvexInstance[]
     function M.findAll(where, findOpts)
-        return findRows(checkedWhere(where, "findAll"), findOpts or {})
+        findOpts = checkedFindOpts(findOpts, "findAll")
+        return findRows(checkedWhere(where, "findAll"), findOpts)
     end
 
     ---@param findOpts? { select?: string[], include?: string[] }
     ---@return OrvexInstance[]
     function M.all(findOpts)
-        return findRows({}, findOpts or {})
+        return findRows({}, checkedFindOpts(findOpts, "all"))
     end
 
     ---@param where table<string, any>
     ---@param findOpts? { select?: string[], include?: string[] }
     ---@return OrvexInstance
     function M.findOrFail(where, findOpts)
+        findOpts = checkedFindOpts(findOpts, "findOrFail")
         where = checkedWhere(where, "findOrFail")
-        local result = findFirst(where, findOpts or {})
+        local result = findFirst(where, findOpts)
         if not result then
             raise(("Record not found in '%s' where %s"):format(tableName, describeWhere(where)))
         end
@@ -538,6 +578,7 @@ local function installFind(M, ctx)
     ---@return boolean created
     function M.findOrCreate(where, defaults)
         requireEqualities(where, "findOrCreate")
+        ensureOptionalTable(defaults, "findOrCreate", "defaults")
         local existing = findFirst(checkedWhere(where, "findOrCreate"), {})
         if existing then
             return existing, false
@@ -551,6 +592,7 @@ local function installFind(M, ctx)
     ---@return boolean created
     function M.updateOrCreate(where, data)
         requireEqualities(where, "updateOrCreate")
+        ensureOptionalTable(data, "updateOrCreate", "data")
         local existing = findFirst(checkedWhere(where, "updateOrCreate"), {})
         if existing then
             existing:update(data)

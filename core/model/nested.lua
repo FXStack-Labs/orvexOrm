@@ -16,14 +16,21 @@ local Nested = {}
 
 -- ─── Pure helpers ──────────────────────────────────────────────────
 
---- Nested data of a relation as an array of rows (hasOne takes one row).
+--- Nested data of a relation as an array of rows (hasOne takes one row). A hasMany or
+--- belongsToMany list must be an array: ipairs would silently skip the rows after a nil
+--- hole and every non-integer key (an object passed instead of a list).
+---@param relName string
 ---@param rel OrvexRelationDef
 ---@param relData any
 ---@return table[]
-local function nestedRows(rel, relData)
+local function nestedRows(relName, rel, relData)
     ensure(type(relData) == "table", rel.type .. " nested data must be a table")
     if rel.type == Relations.HAS_ONE then return { relData } end
-    return relData
+    if Helpers.isDenseArray(relData) then return relData end
+    ensure(not Helpers.hasArrayHole(relData),
+        ("createWith: '%s' nested rows have a nil hole"):format(relName))
+    Helpers.raise(("createWith: '%s' nested rows must be an array of rows (%s), not an object")
+        :format(relName, rel.type))
 end
 
 ---@param tx OrvexTransaction
@@ -46,35 +53,22 @@ end
 
 --- Compensates a failed nested write: the transaction cannot include the
 --- rows whose generated id it needs, so they are deleted, newest first.
---- Every delete is attempted; the ones that fail are reported.
+--- Every delete is attempted; the ones that fail are reported, as is a row
+--- created without a key (no generated id), which no DELETE can target.
 ---@param created { model: OrvexModel, key: any }[]
 ---@return string[] leftovers `table#key: error` of the rows still in the database
 local function removeCreated(created)
     local leftovers = {}
     for i = #created, 1, -1 do
         local entry = created[i]
-        if entry.key ~= nil then
-            local ok, err = pcall(deleteCreated, entry)
-            if not ok then
-                leftovers[#leftovers + 1] = ("%s#%s: %s")
-                    :format(entry.model._tableName, tostring(entry.key), tostring(err))
-            end
+        local ok, err = false, "no key, cannot be removed"
+        if entry.key ~= nil then ok, err = pcall(deleteCreated, entry) end
+        if not ok then
+            leftovers[#leftovers + 1] = ("%s#%s: %s")
+                :format(entry.model._tableName, tostring(entry.key), tostring(err))
         end
     end
     return leftovers
-end
-
----@param tableName string
----@param cause any
----@param leftovers string[]
----@return string
-local function nestedFailureMessage(tableName, cause, leftovers)
-    if #leftovers == 0 then
-        return ("[OrvexORM] createWith('%s'): nested rows were not written, created rows removed: %s")
-            :format(tableName, tostring(cause))
-    end
-    return ("[OrvexORM] createWith('%s'): nested rows were not written: %s; these created rows could not be removed: %s")
-        :format(tableName, tostring(cause), table.concat(leftovers, "; "))
 end
 
 ---@param created { model: OrvexModel, key: any }[]
@@ -85,6 +79,33 @@ local function createdRowsText(created)
         names[#names + 1] = ("%s#%s"):format(entry.model._tableName, tostring(entry.key))
     end
     return table.concat(names, ", ")
+end
+
+--- After a partial commit (the adapter's non-atomic fallback), the nested rows already
+--- committed stay in the database: the message must not say that nothing was written.
+local PARTIALLY_COMMITTED = "part of the nested rows may have been committed (non-atomic transaction) "
+    .. "and remain in the database"
+
+---@param tableName string
+---@param cause any
+---@param leftovers string[]
+---@param partial? { model: OrvexModel, key: any }[] the created rows, when the nested write partially committed
+---@return string
+local function nestedFailureMessage(tableName, cause, leftovers, partial)
+    if partial then
+        if #leftovers == 0 then
+            return ("[OrvexORM] createWith('%s'): %s; created rows removed (%s): %s")
+                :format(tableName, PARTIALLY_COMMITTED, createdRowsText(partial), tostring(cause))
+        end
+        return ("[OrvexORM] createWith('%s'): %s: %s; these created rows could not be removed: %s")
+            :format(tableName, PARTIALLY_COMMITTED, tostring(cause), table.concat(leftovers, "; "))
+    end
+    if #leftovers == 0 then
+        return ("[OrvexORM] createWith('%s'): nested rows were not written, created rows removed: %s")
+            :format(tableName, tostring(cause))
+    end
+    return ("[OrvexORM] createWith('%s'): nested rows were not written: %s; these created rows could not be removed: %s")
+        :format(tableName, tostring(cause), table.concat(leftovers, "; "))
 end
 
 --- The driver error with the same code and fields and a message that tells what
@@ -99,30 +120,35 @@ end
 --- Wraps an error raised by tx:commit itself. A failing statement that the batch reported
 --- (tx:commit returning false) was rolled back, so its outcome is known even for a timeout.
 local COMMIT_RAISED = {}
+--- Wraps the cause of a commit that failed after applying part of the batch (non-atomic).
+local PARTIAL_COMMIT = {}
 
 ---@param failure any what writeNested raised
 ---@return any cause the error to report
 ---@return boolean commitRaised true when tx:commit raised it
+---@return boolean partial true when the failed commit still applied some statements
 local function unwrapFailure(failure)
-    if type(failure) == "table" and rawget(failure, COMMIT_RAISED) then return failure.cause, true end
-    return failure, false
+    if type(failure) == "table" and rawget(failure, COMMIT_RAISED) then return failure.cause, true, false end
+    if type(failure) == "table" and rawget(failure, PARTIAL_COMMIT) then return failure.cause, false, true end
+    return failure, false, false
 end
 
 --- Raises the failure of the nested transaction. An unknown outcome raised by the commit
 --- (COMMIT_UNKNOWN, DRIVER_UNRESPONSIVE, QUERY_TIMEOUT outside a batch statement) leaves the
 --- created rows in place: the nested rows may have been committed, and deleting their parent
 --- would orphan them. Any other failure, a statement the batch rolled back included, removes
---- the created rows first. A typed driver error keeps its code.
+--- the created rows first; after a partial commit (non-atomic transaction), the message says
+--- that some nested rows may remain. A typed driver error keeps its code.
 ---@param tableName string
 ---@param failure any what writeNested raised
 ---@param created { model: OrvexModel, key: any }[]
 local function raiseNestedFailure(tableName, failure, created)
-    local cause, commitRaised = unwrapFailure(failure)
+    local cause, commitRaised, partial = unwrapFailure(failure)
     if commitRaised and Driver.isOutcomeUnknown(cause) then
         error(retypedError(cause, ("createWith('%s'): the outcome of the nested rows is unknown (%s); "
             .. "these created rows were kept: %s"):format(tableName, cause.message, createdRowsText(created))), 0)
     end
-    local message = nestedFailureMessage(tableName, cause, removeCreated(created))
+    local message = nestedFailureMessage(tableName, cause, removeCreated(created), partial and created or nil)
     if Driver.errorCode(cause) ~= nil then error(retypedError(cause, (message:gsub("^%[OrvexORM%] ", ""))), 0) end
     error(message, 3)
 end
@@ -156,7 +182,7 @@ function Nested.install(M, ctx)
         for relName, relData in pairs(nestedData) do
             local rel = relations[relName]
             if rel.type ~= Relations.BELONGS_TO then
-                local rows = nestedRows(rel, relData)
+                local rows = nestedRows(relName, rel, relData)
                 for _, row in ipairs(rows) do
                     Write.refuseManagedColumns(row, rel.model._schema, "createWith")
                 end
@@ -165,24 +191,37 @@ function Nested.install(M, ctx)
         end
     end
 
+    --- The parent value the nested rows of `rel` link to. Without it (no generated id, a
+    --- local key missing from the data) they would be written without their foreign key:
+    --- the nested write fails instead, which removes the created rows.
     ---@param instance OrvexInstance
+    ---@param relName string
     ---@param rel OrvexRelationDef
     ---@return any
-    local function parentKeyOf(instance, rel)
-        return instance[rel.localKey or primaryKey]
+    local function parentKeyOf(instance, relName, rel)
+        local column = rel.localKey or primaryKey
+        local key = instance[column]
+        if key == nil then
+            error(("the created '%s' row has no '%s' value to link its '%s' rows")
+                :format(ctx.tableName, column, relName), 0)
+        end
+        return key
     end
 
     --- Child rows go through the child model's beforeCreate hooks once the
     --- foreign key is set, as create() would.
     ---@param tx OrvexTransaction
     ---@param instance OrvexInstance
+    ---@param relName string
     ---@param rel OrvexRelationDef
     ---@param relData any
     ---@return table[] rows the rows queued, for afterBulkCreate
-    local function queueChildRows(tx, instance, rel, relData)
-        local parentKey = parentKeyOf(instance, rel)
+    local function queueChildRows(tx, instance, relName, rel, relData)
+        local childRows = nestedRows(relName, rel, relData)
+        if #childRows == 0 then return {} end
+        local parentKey = parentKeyOf(instance, relName, rel)
         local rows = {}
-        for i, childRow in ipairs(nestedRows(rel, relData)) do
+        for i, childRow in ipairs(childRows) do
             local child = Helpers.shallowCopy(childRow)
             child[rel.foreignKey] = parentKey
             rows[i] = child
@@ -194,24 +233,32 @@ function Nested.install(M, ctx)
     end
 
     --- Related rows need their id for the pivot, so they are created one by
-    --- one (and recorded for rollback); the pivot rows are batched.
+    --- one (and recorded for rollback); the pivot rows are batched, in the
+    --- adapter's dialect.
     ---@param tx OrvexTransaction
     ---@param instance OrvexInstance
+    ---@param relName string
     ---@param rel OrvexRelationDef
     ---@param relData table[]
     ---@param created { model: OrvexModel, key: any }[]
-    local function queuePivotRows(tx, instance, rel, relData, created)
+    local function queuePivotRows(tx, instance, relName, rel, relData, created)
+        if #relData == 0 then return end
+        local parentKey = parentKeyOf(instance, relName, rel)
         local related = rel.model
         local pivotRows = {}
         for i, relatedData in ipairs(relData) do
             local relatedKey = related.create(relatedData)[related._primaryKey]
             created[#created + 1] = { model = related, key = relatedKey }
+            if relatedKey == nil then
+                error(("the created '%s' row has no '%s' value to link it to '%s'")
+                    :format(related._tableName, related._primaryKey, ctx.tableName), 0)
+            end
             pivotRows[i] = {
-                [rel.foreignKey] = parentKeyOf(instance, rel),
+                [rel.foreignKey] = parentKey,
                 [rel.otherKey]   = relatedKey,
             }
         end
-        queueInserts(tx, rel.pivot, pivotRows)
+        queueInserts(tx, rel.pivot, pivotRows, Query.with(type(ctx.adapter) == "table" and ctx.adapter.dialect or nil))
     end
 
     --- Writes every nested row in one transaction, then invalidates the
@@ -227,21 +274,25 @@ function Nested.install(M, ctx)
         for relName, relData in pairs(nestedData) do
             local rel = relations[relName]
             if rel.type == Relations.BELONGS_TO_MANY then
-                queuePivotRows(tx, instance, rel, relData, created)
+                queuePivotRows(tx, instance, relName, rel, relData, created)
                 touched[#touched + 1] = { cache = ctx.cache, table = rel.pivot }
             elseif rel.type ~= Relations.BELONGS_TO then
-                local rows = queueChildRows(tx, instance, rel, relData)
+                local rows = queueChildRows(tx, instance, relName, rel, relData)
                 childBatches[#childBatches + 1] = { model = rel.model, rows = rows }
                 touched[#touched + 1] = { cache = rel.model._cache, table = rel.model._tableName }
             end
         end
 
-        local ok, committed, _, cause, err = pcall(tx.commit, tx)
+        local ok, committed, partiallyCommitted, cause, err = pcall(tx.commit, tx)
         for _, entry in ipairs(touched) do
             entry.cache:invalidateTable(entry.table)
         end
         if not ok then error({ [COMMIT_RAISED] = true, cause = committed }, 0) end
-        if not committed then error(err or ("transaction failed: " .. tostring(cause)), 0) end
+        if not committed then
+            local failure = err or ("transaction failed: " .. tostring(cause))
+            if partiallyCommitted then error({ [PARTIAL_COMMIT] = true, cause = failure }, 0) end
+            error(failure, 0)
+        end
         return childBatches
     end
 
@@ -254,6 +305,7 @@ function Nested.install(M, ctx)
     ---@param data table<string, any>
     ---@return OrvexInstance
     function M.createWith(data)
+        ensure(type(data) == "table", "createWith() requires a data table")
         local mainData, nestedData = splitNestedData(data)
         Write.refuseManagedColumns(mainData, ctx.schema, "createWith")
         validateNested(nestedData)

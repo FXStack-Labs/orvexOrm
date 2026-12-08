@@ -79,6 +79,11 @@
     "postgres": "SELECT * FROM \"users\" WHERE \"name\" = ?",
     "params": ["Bob"]
   },
+  "select.qualifiedString": {
+    "mysql": "SELECT * FROM `users` WHERE `users`.`identifier` = ?",
+    "postgres": "SELECT * FROM \"users\" WHERE LOWER(\"users\".\"identifier\") = LOWER(?)",
+    "params": ["License:A"]
+  },
   "selectJoin": {
     "mysql": "SELECT `roles`.* FROM `roles` INNER JOIN `user_roles` ON `user_roles`.`role_id` = `roles`.`id` WHERE `user_roles`.`user_id` = ?",
     "postgres": "SELECT \"roles\".* FROM \"roles\" INNER JOIN \"user_roles\" ON \"user_roles\".\"role_id\" = \"roles\".\"id\" WHERE \"user_roles\".\"user_id\" = ?",
@@ -93,6 +98,11 @@
     "mysql": "UPDATE `users` SET `money` = ? WHERE `identifier` = ?",
     "postgres": "UPDATE \"users\" SET \"money\" = ? WHERE LOWER(\"identifier\") = LOWER(?)",
     "params": [1, "license:x"]
+  },
+  "update.qualifiedString": {
+    "mysql": "UPDATE `users` SET `money` = ? WHERE `users`.`identifier` = ?",
+    "postgres": "UPDATE \"users\" SET \"money\" = ? WHERE LOWER(\"users\".\"identifier\") = LOWER(?)",
+    "params": [1, "License:A"]
   },
   "upsert.conflictExactString": {
     "mysql": "INSERT INTO `users` (`money`, `token`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `money` = VALUES(`money`)",

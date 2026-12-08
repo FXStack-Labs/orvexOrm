@@ -5,8 +5,6 @@
 -- Each call is awaited under the watchdog of database/driver_await.lua, with a deadline
 -- built on the session time limit (orvex_transaction_timeout) instead of the pool wait.
 
--- luacheck: read globals GetConvarInt
-
 local Driver = OrvexDriver or require("database.driver")
 local Result = OrvexResult or require("database.result")
 
@@ -15,21 +13,18 @@ local DEFAULT_TRANSACTION_TIMEOUT_MS = 30000
 local STATEMENT_TIMEOUT_MS = 30000
 --- The driver waits this long for a cancelled query before it rolls back (command-cycle.ts).
 local CANCEL_GRACE_MS = 5000
-local WATCHDOG_MARGIN_MS = 5000
+local WATCHDOG_MARGIN_MS = Driver.WATCHDOG_MARGIN_MS
 local BEGIN_KEYS = { isolation = true, readOnly = true, timeoutMs = true }
+local convarInt, wireOptions = Driver._convarInt, Driver._wireOptions
 
 local function raise(code, message)
     error(Driver.newError(code, message), 0)
 end
 
-local function convarInt(name, default)
-    if type(GetConvarInt) ~= "function" then return default end
-    return GetConvarInt(name, default)
-end
-
 --- The session time limit the driver applies (info() limits, else the convar).
 ---@return integer
 function Driver:_transactionTimeout()
+    self:_forgetStaleAnswers()
     local limits = self._limits
     if type(limits) == "table" and limits.transactionTimeoutMs then return limits.transactionTimeoutMs end
     return convarInt("orvex_transaction_timeout", DEFAULT_TRANSACTION_TIMEOUT_MS)
@@ -75,12 +70,6 @@ function Driver:begin(opts)
     local acquireMs = self:_bounds()
     local deadline = self:_deadline(acquireMs + 2 * self:_statementTimeout())
     return self:_call("begin", table.pack(wire), deadline).sessionId
-end
-
---- Only the options set: an empty Lua table would reach the driver as an empty array.
-local function wireOptions(opts)
-    if type(opts) ~= "table" or next(opts) == nil then return nil end
-    return { columns = opts.columns, insertIdColumn = opts.insertIdColumn, timeoutMs = opts.timeoutMs }
 end
 
 --- Runs one statement inside the session.
@@ -136,13 +125,15 @@ end
 
 --- A batch inside a transaction (createMany, nested writes): its queries run one after the
 --- other in the session; the first failure aborts the whole transaction anyway.
+--- Returns the same values as Driver:transaction, the typed error (OrvexDbError) 4th.
 function SessionDriver:transaction(queries)
     for index, q in ipairs(queries) do
         local ok, err = pcall(self.run, self, q.query, q.values)
         if not ok then
-            local code = Driver.errorCode(err) or "INTERNAL_ERROR"
-            local message = Driver.errorCode(err) and err.message or tostring(err)
-            return false, false, ("query %d failed: %s: %s"):format(index, code, message)
+            local typed = Driver.errorCode(err) ~= nil
+            local code = typed and err.code or "INTERNAL_ERROR"
+            local message = typed and err.message or tostring(err)
+            return false, false, ("query %d failed: %s: %s"):format(index, code, message), typed and err or nil
         end
     end
     return true, false
@@ -159,7 +150,7 @@ end
 function Driver:session(sessionId, state)
     return setmetatable({
         _parent = self, _sessionId = sessionId, _state = state, resource = self.resource,
-        _answered = true,
+        _answered = true, _stops = self._stops,
     }, SessionDriver)
 end
 

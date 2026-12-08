@@ -368,6 +368,8 @@ assertEq(sql, "SELECT `name`, NULL, CURRENT_TIMESTAMP, true, Default FROM `users
 sql = users():select("id, COUNT(*) AS c"):groupBy("job, grade"):toSQL()
 assertEq(sql, "SELECT `id`, COUNT(*) AS c FROM `users` GROUP BY `job`, `grade`",
     "select and groupBy quote plain identifiers only")
+assertEq(users():groupBy(false):toSQL(), users():toSQL(),
+    "groupBy(false) (cond and columns) leaves the query without GROUP BY")
 
 -- ─── #3 Query quotes column identifiers ────────────────────────────
 
@@ -403,6 +405,24 @@ assertEq(q.sql,
     "SELECT `roles`.* FROM `roles` INNER JOIN `user_roles` ON `user_roles`.`role_id` = `roles`.`id`"
     .. " WHERE `user_roles`.`user_id` = ?",
     "selectJoin quotes identifiers")
+
+-- ─── Callbacks and multi-key orWhere ───────────────────────────────
+
+print("\n== chunk callbacks, orWhere with a table ==")
+
+do
+    local emptyScan = fakeAdapter()
+    assertErrors(function() users(emptyScan):chunk(10, nil) end, "chunk without a callback is refused")
+    assertErrors(function() users(emptyScan):chunkById(10, "x") end, "chunkById with a string callback is refused")
+    assertEq(#emptyScan.log, 0, "a refused chunk reads nothing, even on an empty table")
+    local ok = pcall(function() users():chunk(10, setmetatable({}, { __call = function() end })) end)
+    assertEq(ok, true, "chunk accepts a callable table (FiveM function reference)")
+
+    -- Every key of a table orWhere is OR-ed (behaviour kept since 1.3.0, see the docs).
+    sql = users():where("x", 1):orWhere({ a = 1, b = 2 }):toSQL()
+    assertEq(sql, "SELECT * FROM `users` WHERE `x` = ? OR `a` = ? OR `b` = ?",
+        "orWhere with several keys adds each key with OR")
+end
 
 -- ─── Summary ───────────────────────────────────────────────────────
 

@@ -1,3 +1,4 @@
+-- tests/test_errors.lua
 local Errors = require("utils.errors")
 local Logger = require("utils.logger")
 

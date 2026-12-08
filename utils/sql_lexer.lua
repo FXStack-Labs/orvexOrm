@@ -128,7 +128,8 @@ local function commentAt(sql, pos, rules)
         if rules.executableComments and string_find(sql, "^/%*M?!", pos) then return nil end
         return blockCommentEnd(sql, pos, rules.nestedComments)
     end
-    local isDash = two == "--" and (not rules.dashCommentNeedsSpace or string_find(sql, "^%-%-%s", pos))
+    -- MySQL needs a blank or a control character after -- (my_isspace or my_iscntrl).
+    local isDash = two == "--" and (not rules.dashCommentNeedsSpace or string_find(sql, "^%-%-[%s%c]", pos))
     if isDash or (rules.hashComments and string_sub(two, 1, 1) == "#") then
         -- MySQL ends a line comment at \n only; PostgreSQL at \r or \n.
         return string_find(sql, rules.hashComments and "\n" or "[\r\n]", pos) or #sql, true
@@ -188,16 +189,8 @@ function Lexer.spans(sql, rules)
 end
 
 --- `sql` with strings and comments (and quoted identifiers unless kept) blanked
---- out: same length, so positions still match the original text.
----@param sql string
----@param rules OrvexLexerRules
----@param keepIdentifiers? boolean
----@return string
-function Lexer.codeOnly(sql, rules, keepIdentifiers)
-    return Lexer.codeOfSpans(sql, Lexer.spans(sql, rules), keepIdentifiers)
-end
-
---- Lexer.codeOnly on spans already computed.
+--- out, from spans already computed by Lexer.spans: same length, so positions
+--- still match the original text.
 ---@param sql string
 ---@param spans OrvexLexerSpan[]
 ---@param keepIdentifiers? boolean

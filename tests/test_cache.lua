@@ -338,5 +338,58 @@ readForms:set(lateralKey, { 1 })
 readForms:invalidateTable("bans")
 check(not isHit(readForms, lateralKey), "JOIN LATERAL t is indexed under t")
 
+print("\n-- Cache.new checks the type of its options --")
+for _, bad in ipairs({
+    { opts = { ttl = "60" }, field = "ttl" },
+    { opts = { maxEntries = "200" }, field = "maxEntries" },
+    { opts = { maxEntries = -1 }, field = "maxEntries" },
+    { opts = { maxRows = "500" }, field = "maxRows" },
+    { opts = { sweepInterval = "5" }, field = "sweepInterval" },
+}) do
+    local ok, err = pcall(Cache.new, bad.opts)
+    check(not ok and tostring(err):find("[OrvexORM] Cache.new: " .. bad.field, 1, true) ~= nil,
+        "Cache.new refuses a bad " .. bad.field .. " with an [OrvexORM] error: " .. tostring(err))
+end
+for index, good in ipairs({
+    { maxEntries = 0 }, { maxEntries = 1e3, maxRows = 5e3 }, { ttl = -5 }, { ttl = 0.5 },
+    { sweepInterval = 0 }, { sweepInterval = -1 },
+}) do
+    local ok, built = pcall(Cache.new, good)
+    check(ok and pcall(built.set, built, "SELECT * FROM t", { 1 }),
+        "an option set that works today is still accepted (case " .. index .. ")")
+end
+
+print("\n-- a comment right after FROM or JOIN --")
+for _, commentedKey in ipairs({
+    "SELECT * FROM users WHERE id IN (SELECT user_id FROM /* active */ bans)",
+    "SELECT * FROM users WHERE id IN (SELECT user_id FROM -- active\n bans)",
+    "SELECT * FROM users WHERE id IN (SELECT user_id FROM # active\n bans)",
+    "SELECT * FROM users JOIN/* c */bans ON bans.user_id = users.id",
+}) do
+    local commented = Cache.new()
+    commented:set(commentedKey, { 1 })
+    commented:invalidateTable("bans")
+    check(not isHit(commented, commentedKey), "a table after a comment is purged: " .. commentedKey:gsub("\n", " "))
+end
+local plainSubquery = Cache.new()
+plainSubquery:set("SELECT * FROM users WHERE id IN (SELECT user_id FROM bans)", { 1 })
+plainSubquery:invalidateTable("logs")
+check(isHit(plainSubquery, "SELECT * FROM users WHERE id IN (SELECT user_id FROM bans)"),
+    "without a comment, the index stays exact")
+
+print("\n-- a table whose name ends in _join --")
+for _, joinKey in ipairs({
+    "SELECT * FROM `guild_join` WHERE `id` = 1",
+    'SELECT * FROM "user_join" WHERE "id" = 1',
+    "SELECT * FROM guild_join WHERE id = 1",
+    "SELECT * FROM users JOIN `guild_join` ON `guild_join`.`user_id` = `users`.`id`",
+}) do
+    local joinTable = joinKey:match("([%w]+_join)")
+    local joinCache = Cache.new()
+    joinCache:set(joinKey, { 1 })
+    joinCache:invalidateTable(joinTable)
+    check(not isHit(joinCache, joinKey), "a write on " .. joinTable .. " purges " .. joinKey)
+end
+
 print(("\n== Results: %d passed, %d failed ==\n"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

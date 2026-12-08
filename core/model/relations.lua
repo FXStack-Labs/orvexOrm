@@ -132,12 +132,38 @@ function ModelRelations.installDefinitions(M, ctx, deferred)
         end
     end
 
+    --- Checks a definition where it is written: a nil related model (often a model
+    --- declared further down, see opts.relations) or a missing foreign key would
+    --- otherwise surface later as a raw Lua error, when the relation is used.
+    ---@param relType OrvexRelationType
+    ---@param name any
+    ---@param relatedModel any
+    ---@param ropts any
+    ---@return table ropts the options, `{}` when omitted
+    local function checkedOptions(relType, name, relatedModel, ropts)
+        ensure(type(name) == "string", ("%s(name, ...): name must be a string, got %s"):format(relType, type(name)))
+        ensure(type(relatedModel) == "table" and type(relatedModel._tableName) == "string",
+            ("%s('%s'): relatedModel must be a model of ORM.model (declare the relation in opts.relations "
+                .. "when the related model is defined later)"):format(relType, name))
+        ropts = ropts or {}
+        ensure(type(ropts) == "table", ("%s('%s'): opts must be a table, got %s"):format(relType, name, type(ropts)))
+        return ropts
+    end
+
+    ---@param relType OrvexRelationType
+    ---@param name string
+    ---@param ropts table
+    local function requireForeignKey(relType, name, ropts)
+        ensure(type(ropts.foreignKey) == "string", ("%s('%s') requires opts.foreignKey"):format(relType, name))
+    end
+
     ---@param name string
     ---@param relType OrvexRelationType
     ---@param relatedModel OrvexModel
     ---@param ropts? OrvexHasOneOpts|OrvexHasManyOpts
     local function defineLocal(name, relType, relatedModel, ropts)
-        ropts = ropts or {}
+        ropts = checkedOptions(relType, name, relatedModel, ropts)
+        requireForeignKey(relType, name, ropts)
         cascades(M, relatedModel)
         relations[name] = {
             type       = relType,
@@ -156,7 +182,8 @@ function ModelRelations.installDefinitions(M, ctx, deferred)
     end
 
     function M.belongsTo(name, relatedModel, ropts)
-        ropts = ropts or {}
+        ropts = checkedOptions(Relations.BELONGS_TO, name, relatedModel, ropts)
+        requireForeignKey(Relations.BELONGS_TO, name, ropts)
         cascades(relatedModel, M)
         relations[name] = {
             type       = Relations.BELONGS_TO,
@@ -167,7 +194,7 @@ function ModelRelations.installDefinitions(M, ctx, deferred)
     end
 
     function M.belongsToMany(name, relatedModel, ropts)
-        ropts = ropts or {}
+        ropts = checkedOptions(Relations.BELONGS_TO_MANY, name, relatedModel, ropts)
         for _, option in ipairs({ "pivot", "foreignKey", "otherKey" }) do
             ensure(type(ropts[option]) == "string",
                 ("belongsToMany('%s') requires opts.%s"):format(tostring(name), option))
@@ -187,6 +214,8 @@ function ModelRelations.installDefinitions(M, ctx, deferred)
 
     -- Deferred: registered via opts.relations callback after all models are created.
     if deferred then
+        ensure(Helpers.isCallable(deferred),
+            ("opts.relations must be a function(model), got %s"):format(type(deferred)))
         M._pendingRelations = deferred
     end
 
@@ -288,6 +317,10 @@ function ModelRelations.installQueries(M, ctx)
     ---@return OrvexBuilder
     function M.whereHas(relationName, callback)
         local rel = requireRelation(relationName)
+        if callback and not Helpers.isCallable(callback) then
+            Helpers.raise(("whereHas('%s', callback): callback must be a function, got %s")
+                :format(tostring(relationName), type(callback)))
+        end
 
         -- A relation to the parent's own table aliases the related table,
         -- or its name would shadow the outer one and break the correlation.

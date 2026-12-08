@@ -103,6 +103,9 @@ exports = setmetatable({}, {
 -- ─── Load ORM ──────────────────────────────────────────────────────
 
 local ORM       = require("core.orm")
+-- The benchmark runs in the main chunk, outside a thread: its fake exports answer at once,
+-- so the driver facade may treat it as a thread (as tests/support/fivem_mock.lua does).
+OrvexDriverAwait.canWait = function() return true end
 local Query     = require("core.query")
 local Validator = require("utils.validator")
 local CacheLib  = require("utils.cache")

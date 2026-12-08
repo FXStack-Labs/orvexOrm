@@ -444,4 +444,24 @@ do
     T.eq(copy.self, copy, "deepCopy keeps cycles")
 end
 
+-- ─── SQL text arguments ────────────────────────────────────────────
+
+T.section("Raw SQL arguments must be non-empty strings")
+
+do
+    local function users() return BuilderLib.new("users", nil, nil) end
+    T.raises(function() users():whereRaw(nil) end, "whereRaw(nil) is refused", "[OrvexORM] whereRaw()")
+    T.raises(function() users():whereRaw(1) end, "whereRaw(number) is refused", "[OrvexORM] whereRaw()")
+    T.raises(function() users():whereRaw("") end, "whereRaw('') is refused", "[OrvexORM] whereRaw()")
+    T.raises(function() users():whereExists(nil) end, "whereExists(nil) is refused", "[OrvexORM] whereExists()")
+    T.raises(function() users():select(nil) end, "select(nil) is refused", "[OrvexORM] select()")
+    T.raises(function() users():select({ "a", "b" }) end, "select(table) is refused", "[OrvexORM] select()")
+    T.raises(function() users():select("") end, "select('') is refused", "[OrvexORM] select()")
+    T.raises(function() users():groupBy({ "job" }) end, "groupBy(table) is refused", "[OrvexORM] groupBy()")
+    T.raises(function() users():groupBy("") end, "groupBy('') is refused", "[OrvexORM] groupBy()")
+    T.eq(users():groupBy("job"):groupBy(nil):toSQL(), "SELECT * FROM `users`", "groupBy(nil) still removes the GROUP BY")
+    T.eq(users():whereRaw("a = ?", { 1 }):whereExists("SELECT 1"):select("id"):toSQL(),
+        "SELECT `id` FROM `users` WHERE (a = ?) AND EXISTS (SELECT 1)", "valid strings are inserted as they are")
+end
+
 T.finish()

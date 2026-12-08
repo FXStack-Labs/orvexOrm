@@ -11,6 +11,8 @@ local Typed = OrvexQueryTyped or require("core.query.typed")
 
 local assertId = Helpers.assertSafeIdentifier
 local sortedKeys = Helpers.sortedKeys
+local isBindable = BoundValues.isBindable
+local isBinary = BoundValues.isBinary
 local table_concat = table.concat
 
 ---@class OrvexQueryColumns
@@ -31,12 +33,14 @@ end
 ---@param keys string[]
 ---@param where table<string, any>
 local function checkWhereValues(method, keys, where)
+    -- Messages are formatted only on failure: this runs for every where key.
     for _, k in ipairs(keys) do
         local value = where[k]
-        Helpers.ensure(not Helpers.isOp(value),
-            ("%s where '%s': only equality is supported here, use Model.query():where() for ORM.op conditions")
-                :format(method, k))
-        BoundValues.ensureBindable(value, ("%s where '%s'"):format(method, k))
+        if Helpers.isOp(value) then
+            Helpers.raise(("%s where '%s': only equality is supported here, use Model.query():where() for ORM.op "
+                .. "conditions"):format(method, k))
+        end
+        if not isBindable(value) then BoundValues.ensureBindable(value, ("%s where '%s'"):format(method, k)) end
     end
 end
 
@@ -44,11 +48,21 @@ end
 ---@param where table<string, any>
 ---@return string[] keys
 local function whereKeysOf(method, where)
+    if type(where) ~= "table" then Helpers.raise(method .. " requires at least one WHERE condition") end
     local keys = sortedKeys(where)
     validateKeys(keys)
-    Helpers.ensure(#keys > 0, method .. " requires at least one WHERE condition")
+    if #keys == 0 then Helpers.raise(method .. " requires at least one WHERE condition") end
     checkWhereValues(method, keys, where)
     return keys
+end
+
+--- The message is formatted only on failure: this runs for every statement.
+---@param method string e.g. "insert"
+---@param tableName string
+---@param data any
+local function ensureDataTable(method, tableName, data)
+    if type(data) == "table" then return end
+    Helpers.raise(("%s('%s') requires a data table, got %s"):format(method, tableName, type(data)))
 end
 
 --- Every row of a multi-row INSERT must have the same columns (see Query.groupByKeySet).
@@ -58,8 +72,10 @@ local function sharedKeys(rows)
     local keys = sortedKeys(rows[1])
     local signature = table_concat(keys, ",")
     for i = 2, #rows do
-        Helpers.ensure(table_concat(sortedKeys(rows[i]), ",") == signature,
-            ("insertMany: row %d has a different key set than row 1 (group rows with Query.groupByKeySet)"):format(i))
+        if table_concat(sortedKeys(rows[i]), ",") ~= signature then
+            Helpers.raise(("insertMany: row %d has a different key set than row 1 (group rows with "
+                .. "Query.groupByKeySet)"):format(i))
+        end
     end
     return keys
 end
@@ -79,19 +95,15 @@ local function keyList(primaryKey)
     return primaryKey
 end
 
---- Raises unless `conflict` is nil or a non-empty array of column names. A string or a
---- keyed table would iterate as an empty target (ipairs) and silently change the upsert.
+--- Raises unless `conflict` is nil or a non-empty array of column names. A string, a
+--- keyed table or a list with a nil hole would iterate as a shorter target (ipairs) and
+--- silently change the upsert.
 ---@param conflict any
 ---@param label string e.g. "upsert('players')"
 function Statements.checkConflict(conflict, label)
     if conflict == nil then return end
-    local isArray = type(conflict) == "table" and #conflict > 0
-    if isArray then
-        local count = 0
-        for _ in pairs(conflict) do count = count + 1 end
-        isArray = count == #conflict
-    end
-    Helpers.ensure(isArray, ('%s: conflict must be a non-empty array of column names, e.g. { conflict = { "identifier" } }')
+    if type(conflict) == "table" and #conflict > 0 and Helpers.isDenseArray(conflict) then return end
+    Helpers.raise(('%s: conflict must be a non-empty array of column names, e.g. { conflict = { "identifier" } }')
         :format(label))
 end
 
@@ -102,7 +114,7 @@ end
 ---@param inserted table<string, boolean>
 ---@param target string[]
 ---@param primaryKey? string|string[]
-local function refuseForeignKeyInData(label, inserted, target, primaryKey)
+local function refusePrimaryKeyOutsideTarget(label, inserted, target, primaryKey)
     local targeted = asSet(target)
     for _, column in ipairs(keyList(primaryKey) or {}) do
         Helpers.ensure(not inserted[column] or targeted[column], ("%s: the data carries the primary key '%s' but the "
@@ -127,9 +139,12 @@ function Statements.build(d, columns)
     end
 
     --- `NULL` for ORM.NULL, otherwise `?` with the value (or binary marker) appended.
+    --- The label is formatted only for a value that fails the fast check.
     local function dataPlaceholder(label, column, value, params)
         if Helpers.isNull(value) then return "NULL" end
-        BoundValues.ensureWritable(value, ("%s column '%s'"):format(label, column))
+        if not (isBinary(value) or isBindable(value)) then
+            BoundValues.ensureWritable(value, ("%s column '%s'"):format(label, column))
+        end
         params[#params + 1] = Typed.param(d, value, types[column])
         return "?"
     end
@@ -146,19 +161,33 @@ function Statements.build(d, columns)
         return parts
     end
 
+    --- The declared column behind a where key: `c`, or `t.c` when t is the statement's
+    --- own table (as the builder reads it). A key qualified by another table is untyped.
+    ---@param tableName string
+    ---@param key string
+    ---@return string|nil column
+    local function ownColumn(tableName, key)
+        local qualifier, column = key:match("^([^.]+)%.([^.]+)$")
+        if not qualifier then return key end
+        if qualifier == tableName then return column end
+        return nil
+    end
+
     --- `col = ?` per key, case-insensitive on a declared string column (ADR 0007).
-    local function equalities(keys, values, params)
+    local function equalities(tableName, keys, values, params)
         local parts = {}
         for i, k in ipairs(keys) do
             local value = values[k]
-            parts[i] = Typed.comparison(d, q(k), "=", Typed.foldsCase(types[k], k, primaryKey, "=", value))
-            params[#params + 1] = Typed.param(d, value, types[k])
+            local column = ownColumn(tableName, k)
+            local declared = column and types[column]
+            parts[i] = Typed.comparison(d, q(k), "=", Typed.foldsCase(declared, column or k, primaryKey, "=", value))
+            params[#params + 1] = Typed.param(d, value, declared)
         end
         return parts
     end
 
-    local function whereClause(keys, where, params, nullColumns)
-        local parts = equalities(keys, where, params)
+    local function whereClause(tableName, keys, where, params, nullColumns)
+        local parts = equalities(tableName, keys, where, params)
         for _, column in ipairs(nullColumns or {}) do
             assertId(column)
             parts[#parts + 1] = q(column) .. " IS NULL"
@@ -183,6 +212,7 @@ function Statements.build(d, columns)
     ---@return OrvexQueryResult
     function S.insert(tableName, data, opts)
         assertId(tableName)
+        ensureDataTable("insert", tableName, data)
         local keys = sortedKeys(data)
         validateKeys(keys)
         local params = {}
@@ -221,16 +251,19 @@ function Statements.build(d, columns)
     ---@return OrvexQueryResult
     function S.select(tableName, where, selectColumns, limit)
         assertId(tableName)
+        if type(where) ~= "table" then
+            Helpers.raise(("select('%s') requires a where table ({} for every row), got %s")
+                :format(tableName, type(where)))
+        end
         local keys = sortedKeys(where)
         validateKeys(keys)
         checkWhereValues("select", keys, where)
-        if limit ~= nil then
-            Helpers.ensure(math.type(limit) == "integer" and limit > 0,
-                ("select limit must be a positive integer, got '%s'"):format(tostring(limit)))
+        if limit ~= nil and not (math.type(limit) == "integer" and limit > 0) then
+            Helpers.raise(("select limit must be a positive integer, got '%s'"):format(tostring(limit)))
         end
         local sql = "SELECT " .. d:quoteColumnList(selectColumns or "*") .. " FROM " .. q(tableName)
         local params = {}
-        if #keys > 0 then sql = sql .. " WHERE " .. table_concat(equalities(keys, where, params), " AND ") end
+        if #keys > 0 then sql = sql .. " WHERE " .. table_concat(equalities(tableName, keys, where, params), " AND ") end
         return { sql = sql .. d:limitOffset(limit), params = params }
     end
 
@@ -241,15 +274,18 @@ function Statements.build(d, columns)
     ---@return OrvexQueryResult
     function S.update(tableName, data, where, nullColumns)
         assertId(tableName)
+        ensureDataTable("update", tableName, data)
         local setKeys = sortedKeys(data)
         validateKeys(setKeys)
-        Helpers.ensure(#setKeys > 0, ("update('%s') requires at least one column to set"):format(tableName))
+        if #setKeys == 0 then
+            Helpers.raise(("update('%s') requires at least one column to set"):format(tableName))
+        end
         local whereKeys = whereKeysOf("update", where)
         local params = {}
         local setParts = assignments(("update('%s')"):format(tableName), setKeys, data, params)
         return {
             sql = "UPDATE " .. q(tableName) .. " SET " .. table_concat(setParts, ", ")
-                .. whereClause(whereKeys, where, params, nullColumns),
+                .. whereClause(tableName, whereKeys, where, params, nullColumns),
             params = params,
         }
     end
@@ -262,7 +298,8 @@ function Statements.build(d, columns)
         local keys = whereKeysOf("delete", where)
         local params = {}
         return {
-            sql = "DELETE FROM " .. q(tableName) .. " WHERE " .. table_concat(equalities(keys, where, params), " AND "),
+            sql = "DELETE FROM " .. q(tableName) .. " WHERE "
+                .. table_concat(equalities(tableName, keys, where, params), " AND "),
             params = params,
         }
     end
@@ -277,7 +314,7 @@ function Statements.build(d, columns)
         local keys = whereKeysOf("restore", where)
         local params = {}
         local extra = extraAssignments(("restore('%s')"):format(tableName), extraSet, params)
-        local clauses = equalities(keys, where, params)
+        local clauses = equalities(tableName, keys, where, params)
         local deletedAt = q("deleted_at")
         clauses[#clauses + 1] = deletedAt .. " IS NOT NULL"
         return {
@@ -297,6 +334,7 @@ function Statements.build(d, columns)
     ---@return OrvexQueryResult
     function S.upsert(tableName, data, updateFields, conflict)
         assertId(tableName)
+        ensureDataTable("upsert", tableName, data)
         local label = ("upsert('%s')"):format(tableName)
         Statements.checkConflict(conflict, label)
         local keys = sortedKeys(data)
@@ -304,7 +342,7 @@ function Statements.build(d, columns)
         local target = conflict or keyList(primaryKey)
         if target then validateKeys(target) end
         local inserted = asSet(keys)
-        if conflict then refuseForeignKeyInData(label, inserted, conflict, primaryKey) end
+        if conflict then refusePrimaryKeyOutsideTarget(label, inserted, conflict, primaryKey) end
         if d.capabilities.upsertConflictTarget and target then
             for _, column in ipairs(target) do
                 Helpers.ensure(inserted[column], ("upsert('%s') on %s: the conflict target '%s' must be one of the "
@@ -336,15 +374,17 @@ function Statements.build(d, columns)
         assertId(tableName)
         assertId(column)
         local method = op == "+" and "increment" or "decrement"
-        Helpers.ensure(Helpers.isFiniteNumber(amount),
-            ("%s('%s'): the amount must be a finite number, got %s"):format(method, column, tostring(amount)))
+        if not Helpers.isFiniteNumber(amount) then
+            Helpers.raise(("%s('%s'): the amount must be a finite number, got %s")
+                :format(method, column, tostring(amount)))
+        end
         local whereKeys = whereKeysOf(method, where)
         local params = { amount }
         local target = q(column)
         local extra = extraAssignments(("%s('%s')"):format(method, tableName), extraSet, params)
         return {
             sql = "UPDATE " .. q(tableName) .. " SET " .. target .. " = " .. target .. " " .. op .. " ?" .. extra
-                .. whereClause(whereKeys, where, params, nullColumns),
+                .. whereClause(tableName, whereKeys, where, params, nullColumns),
             params = params,
         }
     end

@@ -44,8 +44,11 @@ end
 ---@param value any
 ---@param label string what the value is, e.g. "where('identifier')"
 function BoundValues.ensureBindable(value, label)
-    Helpers.ensure(not Helpers.isNull(value),
-        ("%s: ORM.NULL is only a write value; use whereNull() in a where, or write NULL in raw SQL"):format(label))
+    -- Messages are formatted only on failure: this runs for every bound value.
+    if Helpers.isNull(value) then
+        Helpers.raise(("%s: ORM.NULL is only a write value; use whereNull() in a where, or write NULL in raw SQL")
+            :format(label))
+    end
     local ok, expected = checkBindable(value)
     if ok then return end
     Helpers.raise(("%s: the value must be %s, got %s"):format(label, expected, type(value)))
@@ -111,9 +114,13 @@ function BoundValues.ensureBindableParams(params, label)
         ("%s: params must be a table, got %s"):format(label, type(params)))
     local count, highest = 0, 0
     for key, value in pairs(params) do
-        Helpers.ensure(math.type(key) == "integer" and key >= 1,
-            ("%s: %s"):format(label, BoundValues.NAMED_PARAMS_REFUSED))
-        BoundValues.ensureWritable(value, ("%s param %s"):format(label, tostring(key)))
+        -- Labels are formatted only on failure: this runs for every param.
+        if math.type(key) ~= "integer" or key < 1 then
+            Helpers.raise(("%s: %s"):format(label, BoundValues.NAMED_PARAMS_REFUSED))
+        end
+        if not (BoundValues.isBinary(value) or checkBindable(value)) then
+            BoundValues.ensureWritable(value, ("%s param %s"):format(label, tostring(key)))
+        end
         count = count + 1
         if key > highest then highest = key end
     end

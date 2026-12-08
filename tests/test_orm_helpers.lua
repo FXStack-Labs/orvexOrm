@@ -28,6 +28,17 @@ reset()
 ORM.rawExec("DELETE FROM logs WHERE age > ?", { 30 })
 T.match(dbLog[1].sql, "DELETE FROM logs", "ORM.rawExec: executes SQL")
 
+-- SQL that is not a string reaches the driver, which raises its typed error.
+local Driver = require("database.driver")
+reset()
+local rawOk, rawErr = pcall(ORM.raw, nil)
+T.eq(rawOk, false, "ORM.raw(nil) raises")
+T.eq(Driver.errorCode(rawErr), "PARAMS_INVALID", "ORM.raw(nil): the driver's PARAMS_INVALID, not a lexer error")
+local execOk, execErr = pcall(ORM.rawExec, 42)
+T.eq(execOk, false, "ORM.rawExec(42) raises")
+T.eq(Driver.errorCode(execErr), "PARAMS_INVALID", "ORM.rawExec(42): the driver's PARAMS_INVALID")
+T.eq(#dbLog, 0, "no statement is sent")
+
 -- ─── Test: Debug / Logger ─────────────────────────────────────────
 
 T.section("Debug / Logger")
@@ -48,6 +59,12 @@ ORM.seed(function(orm)
     seedRan = true
 end)
 T.eq(seedRan, true, "ORM.seed: callback executed")
+
+T.raises(function() ORM.seed(nil) end, "ORM.seed(nil) is refused", "fn must be a function")
+T.raises(function() ORM.seed(42) end, "ORM.seed(42) is refused", "fn must be a function")
+local callableRan = false
+ORM.seed(setmetatable({}, { __call = function() callableRan = true end }))
+T.eq(callableRan, true, "ORM.seed takes a callable table")
 
 -- ─── Test: Introspection ─────────────────────────────────────────
 

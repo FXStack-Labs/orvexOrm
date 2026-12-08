@@ -243,6 +243,7 @@ end
 ---@param params? any[]
 ---@return OrvexBuilder
 function Methods:whereRaw(clause, params)
+    Conditions.ensureSqlText(clause, "whereRaw()")
     return andWhere(self, "(" .. clause .. ")", ensureBindableParams(params or {}, "whereRaw()"))
 end
 
@@ -317,6 +318,7 @@ end
 ---@param subParams? any[]
 ---@return OrvexBuilder
 function Methods:whereExists(subSQL, subParams)
+    Conditions.ensureSqlText(subSQL, "whereExists()")
     return andWhere(self, "EXISTS (" .. subSQL .. ")", ensureBindableParams(subParams or {}, "whereExists()"))
 end
 

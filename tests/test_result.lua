@@ -1,5 +1,5 @@
 -- tests/test_result.lua
--- database/result.lua: normalized result shape, binary marker (base64) and legacy results.
+-- database/result.lua: normalized result shape and binary marker (base64).
 -- Run: sh scripts/lua-tests.sh tests/test_result.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path

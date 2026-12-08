@@ -140,6 +140,22 @@ rejects(function() Account.query():where("identifier", MAP):get() end, "where(fi
 rejects(function() Account.query():where("identifier", "=", MAP):get() end, "where(field, op, table)", "string, number or boolean")
 rejects(function() Account.query():whereIn("money", { 1, MAP }):get() end, "whereIn element", "string, number or boolean")
 rejects(function() Account.query():whereIn("money", { 1, nil, 3 }):get() end, "whereIn with a nil hole", "hole")
+-- Filled key by key, as `ids[i] = row.id` does when a row has no id: `#` stops before the hole.
+local holed = {}
+holed[1], holed[3] = 1, 3
+rejects(function() Account.query():whereIn("money", holed):get() end, "whereIn with a hole past # is refused", "hole")
+rejects(function() Account.query():whereNotIn("money", holed):get() end, "whereNotIn with a hole past # is refused",
+    "hole")
+rejects(function() Account.query():where({ money = ORM.op("IN", holed) }):get() end,
+    "ORM.op('IN') with a hole past # is refused", "hole")
+-- Keys of mixed types (a client's array merged into a where) used to fail in table.sort.
+local mixed = { money = 1, [1] = "x" }
+rejects(function() Account.query():where(mixed):get() end, "a where with mixed key types names the bad key",
+    "[OrvexORM] Invalid SQL identifier: '1'")
+rejects(function() Account.findAll(mixed) end, "findAll with mixed key types names the bad key",
+    "[OrvexORM] Invalid SQL identifier: '1'")
+rejects(function() Account.delete({ identifier = "a", [2] = "x" }) end,
+    "delete with mixed key types names the bad key", "[OrvexORM] Invalid SQL identifier: '2'")
 rejects(function() Account.query():whereNotIn("money", { fn }):get() end, "whereNotIn element", "string, number or boolean")
 rejects(function() Account.query():whereBetween("money", MAP, 5):get() end, "whereBetween bound", "string, number or boolean")
 rejects(function() Account.query():where({ money = ORM.op("BETWEEN", { 1, MAP }) }):get() end,

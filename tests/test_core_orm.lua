@@ -199,6 +199,22 @@ T.eq(#cached.log, 2, "an entry older than the ttl is fetched again")
 
 os.time = realTime
 
+-- A ttl read from a convar is a string: refused at the call, not at the next cached read.
+ORM.disableCache()
+T.raises(function() ORM.enableCache({ ttl = "60" }) end, "a string ttl is refused at the call", "ttl must be a number")
+T.raises(function() ORM.enableCache({ ttl = 0 / 0 }) end, "a NaN ttl is refused at the call", "ttl must be a number")
+T.check(pcall(ORM.enableCache, { ttl = math.huge }), "an infinite ttl (never expires) is still accepted")
+ORM.disableCache()
+cached:reset()
+Cached.find({ id = 3 })
+Cached.find({ id = 3 })
+T.eq(#cached.log, 2, "a refused ttl leaves the cache as it was (disabled), and finds still work")
+ORM.enableCache()
+cached:reset()
+Cached.find({ id = 3 })
+Cached.find({ id = 3 })
+T.eq(#cached.log, 1, "enableCache() without a ttl still enables the cache")
+
 -- ─── Model.flushCache ───────────────────────────────────────────────
 
 T.section("Model.flushCache")
@@ -254,5 +270,65 @@ cached:reset()
 Cached.find({ id = 1 })
 Cached.find({ id = 1 })
 T.eq(#cached.log, 2, "disableCache sends every find to the database again")
+
+-- ─── opts.invalidates ───────────────────────────────────────────────
+
+T.section("opts.invalidates")
+
+local depCache = Cache.new({ ttl = 60, enabled = true })
+T.raises(function()
+    ORM.model("orm_inv_text", { id = "number" }, { adapter = cached, cache = depCache, invalidates = "orm_inv_logs" })
+end, "a string opts.invalidates is refused", "opts.invalidates must list table names")
+T.raises(function()
+    ORM.model("orm_inv_hole", { id = "number" },
+        { adapter = cached, cache = depCache, invalidates = { "orm_inv_a", nil, "orm_inv_b" } })
+end, "an opts.invalidates with a nil hole is refused", "opts.invalidates must list table names")
+
+local Source = ORM.model("orm_inv_source", { id = "number", name = "string" },
+    { adapter = cached, cache = depCache, invalidates = { "orm_inv_logs" } })
+local Logs = ORM.model("orm_inv_logs", { id = "number" }, { adapter = cached, cache = depCache })
+cached:reset()
+Logs.find({ id = 1 })
+Logs.find({ id = 1 })
+T.eq(#cached.log, 1, "the dependent table is cached")
+Source.update({ name = "x" }, { id = 1 })
+Logs.find({ id = 1 })
+T.eq(#cached.log, 3, "a dense opts.invalidates still purges the dependent table on a write")
+
+-- ─── Arguments checked at the call ──────────────────────────────────
+
+T.section("ORM.setAdapter refuses what is not an adapter")
+
+local inPlace = ORM.getAdapter()
+T.raises(function() ORM.setAdapter(nil) end, "setAdapter(nil) is refused", "adapter must be an OrvexAdapter")
+T.raises(function() ORM.setAdapter(42) end, "setAdapter(42) is refused", "adapter must be an OrvexAdapter")
+T.eq(ORM.getAdapter(), inPlace, "a refused setAdapter keeps the adapter in place")
+
+T.section("Adapters and options passed as arguments are checked")
+
+T.raises(function() ORM.transaction(true) end, "ORM.transaction(true) is refused at the call",
+    "adapter must be an OrvexAdapter")
+local fnRan = false
+T.raises(function() ORM.transaction(function() fnRan = true end, 42) end,
+    "ORM.transaction(fn, 42) is refused at the call", "adapter must be an OrvexAdapter")
+T.eq(fnRan, false, "the function does not run with an invalid adapter")
+T.eq(ORM.transaction(false)._adapter, inPlace, "ORM.transaction(false) still uses the default adapter")
+T.raises(function() ORM.migrate(42) end, "ORM.migrate(42) is refused", "adapter must be an OrvexAdapter")
+T.raises(function() ORM.rollback(42) end, "ORM.rollback(42) is refused", "adapter must be an OrvexAdapter")
+T.raises(function() ORM.introspect("orm_players", 42) end, "ORM.introspect(name, 42) is refused",
+    "adapter must be an OrvexAdapter")
+T.raises(function() ORM.model("orm_bad_adapter", { id = "number" }, { adapter = 42 }) end,
+    "opts.adapter = 42 is refused when the model is built", "adapter must be an OrvexAdapter")
+T.raises(function() ORM.fromTable("orm_players", { adapter = 42 }) end,
+    "ORM.fromTable with opts.adapter = 42 is refused", "adapter must be an OrvexAdapter")
+
+T.raises(function() ORM.model("orm_bad_opts", { id = "number" }, 42) end,
+    "ORM.model refuses opts that are not a table", "opts must be a table")
+T.raises(function() ORM.model("orm_bad_opts", { id = "number" }, true) end,
+    "ORM.model refuses opts = true", "opts must be a table")
+T.check(pcall(ORM.model, "orm_false_opts", { id = "number" }, false),
+    "ORM.model still takes opts = false (the `cond and {...}` idiom)")
+T.raises(function() ORM.fromTable("orm_players", 42) end,
+    "ORM.fromTable refuses opts that are not a table", "opts must be a table")
 
 T.finish()

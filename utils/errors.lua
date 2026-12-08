@@ -1,3 +1,4 @@
+-- utils/errors.lua
 -- Central error catalogue and safe API error contracts.
 local Errors = {}
 

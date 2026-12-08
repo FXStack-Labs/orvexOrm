@@ -10,11 +10,11 @@
     "diagnostics": {
         "globals": [
             "Citizen", "CreateThread", "Wait", "SetTimeout",
-            "exports", "promise", "json", "lib", "source",
+            "exports", "promise", "json",
             "GetConvar", "GetConvarInt", "GetResourceMetadata", "GetResourcePath",
-            "GetCurrentResourceName", "LoadResourceFile", "SaveResourceFile",
-            "SetHttpHandler", "RegisterCommand", "IsPlayerAceAllowed",
-            "AddEventHandler", "RegisterNetEvent", "TriggerEvent", "GetGameTimer",
+            "GetCurrentResourceName", "LoadResourceFile",
+            "SetHttpHandler", "RegisterCommand",
+            "AddEventHandler", "TriggerEvent", "GetGameTimer",
             "GetNumResourceMetadata", "GetResourceState", "GetInvokingResource", "IsDuplicityVersion"
         ],
         "disable": ["lowercase-global"]

@@ -400,6 +400,32 @@ do
     check(count == 2, "rollback returns the number of rolled back migrations")
 end
 
+-- ─── A nil in the list (a migration file not loaded) ────────────────
+-- ipairs stops at the first nil: the migrations after it would be skipped without a word.
+
+print("\n== migration list with a nil hole ==")
+
+do
+    local holed = { createTableMigration("001_a", "a"), nil, createTableMigration("003_c", "c") }
+    local adapter = fakeAdapter()
+    local ok, err = pcall(Migration.migrate, holed, adapter)
+    check(not ok and contains(tostring(err), "nil hole"), "migrate refuses a list with a nil hole: " .. tostring(err))
+    check(#adapter.db.log == 0, "migrate raises before any query when the list has a nil hole")
+
+    ok, err = pcall(Migration.migrate, { nil, createTableMigration("002_b", "b") }, fakeAdapter())
+    check(not ok and contains(tostring(err), "nil hole"), "migrate refuses a list whose first migration is nil")
+
+    local db = sharedDatabase()
+    seed(db, { { name = "001_a", batch = 1, resource = "res_a" }, { name = "003_c", batch = 1, resource = "res_a" } })
+    ok, err = pcall(Migration.rollback, holed, db:adapter(), "res_a")
+    check(not ok and contains(tostring(err), "nil hole"), "rollback refuses a list with a nil hole: " .. tostring(err))
+    check(#db.log == 0, "rollback raises before any query when the list has a nil hole")
+    check(db:recorded("001_a") and db:recorded("003_c"), "rollback of a list with a nil hole keeps every row")
+
+    check(Migration.migrate({ createTableMigration("001_a", "a") }, fakeAdapter()) == 1,
+        "a dense list still migrates")
+end
+
 -- ─── Rollback scope: one caller never undoes another's migrations ───
 
 print("\n== two resources sharing orvex_migrations ==")
@@ -582,6 +608,62 @@ do
         "the error warns that the row may still be written: " .. tostring(err))
     check(contains(tostring(err), "delete it before retrying"),
         "the error tells to delete a late row, whose up never ran: " .. tostring(err))
+end
+
+print("\n== a reservation without an answer from the driver ==")
+
+do
+    local db = sharedDatabase()
+    local adapter = db:adapter()
+    local scalar = adapter.scalar
+    adapter.scalar = function(self, sql, params)
+        if not contains(sql, "INSERT INTO orvex_migrations") then return scalar(self, sql, params) end
+        error(require("database.driver").newError("DRIVER_UNRESPONSIVE", "no answer from the driver"), 0)
+    end
+    local ok, err = pcall(Migration.migrate, { createTableMigration("001_a", "a") }, adapter, "res_a")
+    check(not ok, "migrate raises when the reservation gets no answer")
+    check(contains(tostring(err), "001_a") and contains(tostring(err), "may still be written"),
+        "DRIVER_UNRESPONSIVE: the error warns that the row may still be written: " .. tostring(err))
+    check(not db:ran("CREATE TABLE IF NOT EXISTS `a`"), "DRIVER_UNRESPONSIVE: up does not run")
+end
+
+print("\n== a reservation whose check read fails ==")
+
+--- Adapter whose reservation INSERT fails with `insertError` (without writing the row),
+--- then whose next read of orvex_migrations times out.
+local function failingRereadAdapter(db, insertError)
+    local adapter = db:adapter()
+    local scalar, execute = adapter.scalar, adapter.execute
+    local inserted = false
+    adapter.scalar = function(self, sql, params)
+        if not contains(sql, "INSERT INTO orvex_migrations") then return scalar(self, sql, params) end
+        inserted = true
+        error(insertError, 0)
+    end
+    adapter.execute = function(self, sql, params)
+        if inserted and contains(sql, "FROM orvex_migrations") then error(timedOut(sql), 0) end
+        return execute(self, sql, params)
+    end
+    return adapter
+end
+
+do
+    local db = sharedDatabase()
+    local adapter = failingRereadAdapter(db, timedOut("INSERT INTO orvex_migrations"))
+    local ok, err = pcall(Migration.migrate, { createTableMigration("001_a", "a") }, adapter, "res_a")
+    check(not ok, "migrate raises when the reservation and its check read both time out")
+    check(contains(tostring(err), "001_a") and contains(tostring(err), "may still be written"),
+        "the timed-out reservation is reported, not the error of the check read: " .. tostring(err))
+    check(not db:ran("CREATE TABLE IF NOT EXISTS `a`"), "up does not run when the check read fails")
+end
+
+do
+    local db = sharedDatabase()
+    local adapter = failingRereadAdapter(db, "Access denied for INSERT")
+    local ok, err = pcall(Migration.migrate, { createTableMigration("001_a", "a") }, adapter, "res_a")
+    check(not ok and contains(tostring(err), "Access denied for INSERT"),
+        "a failed reservation keeps its own error when the check read fails too: " .. tostring(err))
+    check(not contains(tostring(err), "may still be written"), "a plain reservation failure is no timeout")
 end
 
 print("\n== an up that times out ==")
@@ -876,6 +958,26 @@ do
         check(contains(err, "cannot add the resource column"), "any other ALTER failure still raises")
     end
 
+    do
+        local db = concurrentDatabase({ hasResourceColumn = false })
+        local adapter = db:adapter()
+        local columnChecks = 0
+        adapter.scalar = function(_, sql)
+            if contains(sql, "ALTER TABLE") then error("Access denied") end
+            return 0
+        end
+        adapter.execute = function(_, sql)
+            if contains(sql, "information_schema") then
+                columnChecks = columnChecks + 1
+                if columnChecks > 1 then error("connection lost during the check", 0) end
+            end
+            return {}
+        end
+        local err = errorOf(function() Migration.ensureTrackingTable(adapter) end)
+        check(contains(err, "cannot add the resource column") and contains(err, "Access denied"),
+            "a check that fails after a failed ALTER raises the ALTER error: " .. tostring(err))
+    end
+
     -- ─── rollback() claims a row before running down ───────────────────
 
     local function seeded(counter)
@@ -925,8 +1027,28 @@ do
         list[2] = { name = "002_b", up = list[2].up, down = function() error("down boom") end }
         local err = errorOf(function() Migration.rollback(list, db:adapter(), "res") end)
         check(contains(err, "Rollback of migration '002_b' failed"), "the down error is raised as before")
+        check(not contains(err, "may still be running"), "a plain down failure does not say it may still run")
         eq(db:row("002_b") and db:row("002_b").batch, 1, "the row keeps its original batch")
         eq(db:row("001_a") and db:row("001_a").batch, 1, "the next migration is left untouched")
+    end
+
+    print("\n== A down that times out ==")
+
+    do
+        local counter = {}
+        local db, list = seeded(counter)
+        local adapter = db:adapter()
+        local scalar = adapter.scalar
+        adapter.scalar = function(self, sql, params)
+            if contains(sql, "DROP TABLE `b`") then error(timedOut(sql), 0) end
+            return scalar(self, sql, params)
+        end
+        local err = errorOf(function() Migration.rollback(list, adapter, "res") end)
+        check(contains(err, "Rollback of migration '002_b' failed") and contains(err, "QUERY_TIMEOUT"),
+            "the down timeout is raised with its code: " .. tostring(err))
+        check(contains(err, "may still be running") and contains(err, "check the schema"),
+            "the error says the down may still run and asks for a schema check: " .. tostring(err))
+        eq(db:row("002_b") and db:row("002_b").batch, 1, "the row gets its batch back, as after any failed down")
     end
 end
 

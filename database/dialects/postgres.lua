@@ -71,14 +71,14 @@ function Postgres:quoteId(name)
     return text
 end
 
----@param columns string
----@return string
 -- quoteColumnList lexes the list; memoize it per dialect family (quoting is fixed
 -- for every PostgreSQL variant), and hoist the quoteId closure so a cache hit
 -- allocates nothing.
 local columnListCache = SqlLexer.newColumnListCache()
 local function quotePostgresColumnId(name) return Postgres:quoteId(name) end
 
+---@param columns string
+---@return string
 function Postgres:quoteColumnList(columns)
     return SqlLexer.quoteColumnListCached(columnListCache, columns, self.lexerRules, quotePostgresColumnId)
 end

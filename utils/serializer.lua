@@ -89,8 +89,11 @@ local function decodeJsonColumn(value, fieldName)
     return value
 end
 
---- Any epoch above this many seconds is past the year 5138, so it can only be
---- a JavaScript timestamp in milliseconds.
+--- Any epoch beyond this many seconds, either way, is past the year 5138 or
+--- before the year -1199, so it can only be a JavaScript timestamp in
+--- milliseconds (negative before 1970). Below it, in absolute value, a value
+--- is read as seconds: a millisecond timestamp between 1966-10-31 and
+--- 1973-03-03 is therefore still misread.
 local MILLISECONDS_THRESHOLD = 1e11
 local MILLISECONDS_PER_SECOND = 1000
 
@@ -99,7 +102,7 @@ local MILLISECONDS_PER_SECOND = 1000
 ---@param value number
 ---@return integer seconds
 local function toEpochSeconds(value)
-    local seconds = value > MILLISECONDS_THRESHOLD and value / MILLISECONDS_PER_SECOND or value
+    local seconds = math.abs(value) > MILLISECONDS_THRESHOLD and value / MILLISECONDS_PER_SECOND or value
     return math.floor(seconds)
 end
 

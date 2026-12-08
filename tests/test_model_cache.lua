@@ -251,4 +251,60 @@ T.eq(#S8Vehicles.findAll({ owner = 1 }), 0, "a parent write invalidates the tabl
 T.eq(#S8Perms.findAll({ user_id = 1 }), 0, "opts.invalidates lists the tables a write also changes")
 ORM.disableCache()
 
+T.section("Cache: a table whose name ends in _join")
+reset()
+local GuildJoin = ORM.model("guild_join", {
+    id    = "number",
+    money = "number",
+}, { primaryKey = "id", cache = CacheLib.new({ ttl = 60, enabled = true }) })
+mockResults[1] = { { id = 1, money = 500 } }
+T.eq(GuildJoin.find({ id = 1 }).money, 500, "_join table: the first find reads the database")
+GuildJoin.update({ money = 1000 }, { id = 1 })
+mockResults[3] = { { id = 1, money = 1000 } }
+T.eq(GuildJoin.find({ id = 1 }).money, 1000, "_join table: a write purges the cached read")
+T.eq(#dbLog, 3, "_join table: the find after the update hits the database")
+
+T.section("Cache: a whereRaw subquery with a comment after FROM")
+for _, fragment in ipairs({
+    "id IN (SELECT user_id FROM /* active */ wr_bans)",
+    "id IN (SELECT user_id FROM -- active\n wr_bans)",
+}) do
+    reset()
+    local sharedCache = CacheLib.new({ ttl = 60, enabled = true })
+    local WrUsers = ORM.model("wr_users", { id = "number" }, { cache = sharedCache })
+    local WrBans = ORM.model("wr_bans", { id = "number", user_id = "number" }, { cache = sharedCache })
+    mockResults[1] = { { id = 1 } }
+    T.eq(#WrUsers.query():whereRaw(fragment):get(), 1, "whereRaw with a comment: the first read hits the database")
+    WrBans.delete({ id = 1 })
+    mockResults[3] = {}
+    T.eq(#WrUsers.query():whereRaw(fragment):get(), 0, "a write on the subquery's table purges the read")
+    T.eq(#dbLog, 3, "the read after the write hits the database")
+end
+
+T.section("Cache: a createMany split in several INSERTs purges its table and dependents")
+do
+    reset()
+    local sharedCache = CacheLib.new({ ttl = 60, enabled = true })
+    local Items = ORM.model("CmItems", { id = "number", name = "string", qty = "number" },
+        { cache = sharedCache, invalidates = { "cm_views" } })
+    local Views = ORM.model("cm_views", { id = "number" }, { cache = sharedCache })
+    mockResults[1] = { { id = 1, name = "a" } }
+    mockResults[2] = { { id = 9 } }
+    Items.findAll({ name = "a" })
+    Views.findAll({ id = 9 })
+    T.eq(#dbLog, 2, "both reads hit the database once")
+    Items.findAll({ name = "a" })
+    Views.findAll({ id = 9 })
+    T.eq(#dbLog, 2, "the repeated reads come from the cache")
+
+    -- Two key sets: two INSERTs, sent in one transaction.
+    Items.createMany({ { name = "b" }, { name = "c", qty = 2 } })
+    T.eq(#Mock.txLog, 1, "the INSERTs went through one transaction")
+    T.eq(#Mock.txLog[1], 2, "one INSERT per key set")
+    Items.findAll({ name = "a" })
+    T.eq(#dbLog, 3, "the model's read after the commit hits the database")
+    Views.findAll({ id = 9 })
+    T.eq(#dbLog, 4, "the dependent table's read hits the database too")
+end
+
 T.finish()

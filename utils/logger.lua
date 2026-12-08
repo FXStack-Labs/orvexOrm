@@ -205,7 +205,8 @@ local function emit(level, message, context)
     if not delivered then print(line) end
 end
 
-function Logger.setEnabled(enabled) Logger._enabled = enabled end
+--- Debug mode follows the Lua truth of `enabled`, for the query lines and isEnabled alike.
+function Logger.setEnabled(enabled) Logger._enabled = enabled and true or false end
 --- Whether debug mode is on (statements are logged).
 ---@return boolean
 function Logger.isEnabled() return Logger._enabled == true end
