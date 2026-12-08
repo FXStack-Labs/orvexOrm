@@ -54,5 +54,5 @@ rm -f server.csr server.ext ca.srl
 chmod 644 ./*.pem
 echo "test certificates written to $OUT"
 if [ "$RENEWED" = 1 ]; then
-  echo "certificates renewed: restart the running test databases so they load them (down.sh, then up.sh)"
+  echo "certificates renewed: up.sh recreates the running test databases; after a direct call, run down.sh then up.sh"
 fi
