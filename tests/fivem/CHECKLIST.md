@@ -21,6 +21,7 @@ Résultats de la dernière recette : [RESULTS-2.0.0-rc.1.md](RESULTS-2.0.0-rc.1.
 | `j10-spoof/` | `orvex-j10-spoof` | Déclenche un faux `onResourceStop` par `TriggerEvent`, qui ne doit rien changer, commande console `orvexj10spoof` (section 13) |
 | `j11-studio/` | `orvex-j11-studio` | API du Studio sur les trois bases, commande console `orvexj11` (42 contrôles, section 13) |
 | `j12-consumer/` | `orvex-j12-consumer` | Durcissement : requêtes lentes, `stats()`, journaux sans texte du serveur, commande console `orvexj12` (section 12) |
+| `audit-consumer/` | `orvex-audit-consumer` | Corrections de l'audit de consolidation de décembre 2026 vues d'un consommateur, commande console `orvexaudit` (8 contrôles, section 13) |
 | `big-bench/` | `orvex-big-bench` | Gros résultats et `maxRows`, commande console `orvexbig 1000 5000 10000 10001` (section 13) |
 | `rollback-1.3.0/` | `orvex-rollback-trial` | Essai du retour 2.0 → 1.3.0 (guide de migration, section 12), commandes console `rbt_setup`, `rbt_migrate`, `rbt_check`, `rbt_write13`, `rbt_rollback` ([RESULTS-2.0.0-rc.1.md](RESULTS-2.0.0-rc.1.md), 4.6) |
 | `spec/` | — | Tests des fonctions pures de la sonde et du pont (hors serveur) |
@@ -333,7 +334,7 @@ Le nombre d'allers-retours par opération est identique. Avant les deux correcti
 
 ```bash
 mkdir -p "$RESOURCES/[orvex-test]"
-for r in j7-consumer j8-consumer j9-consumer j10-consumer j10-observer j10-spoof j11-studio j12-consumer big-bench; do
+for r in j7-consumer j8-consumer j9-consumer j10-consumer j10-observer j10-spoof j11-studio j12-consumer audit-consumer big-bench; do
   cp -r "tests/fivem/$r" "$RESOURCES/[orvex-test]/orvex-$r"
 done
 ```
@@ -350,6 +351,12 @@ set orvex_connection_string "mysql://orvex_native:<mot de passe>@127.0.0.1:33104
 # PostgreSQL 17 (même forme pour 14 sur 35414)
 set orvex_connection_string "postgres://orvex_scram:<mot de passe>@127.0.0.1:35417/orvex_test"
 
+# Attendus par orvexj12 (seuil des requêtes lentes) et par le Studio (orvexj11, 13.3)
+set orvex_slow_query_ms 200
+set orvex_studio_token "<64 caractères hexadécimaux tirés au hasard : openssl rand -hex 32>"
+# Serveur de recette : ne pas l'annoncer à la liste publique
+sv_master1 ""
+
 ensure orvexorm
 ensure orvex-j7-consumer
 ensure orvex-j8-consumer
@@ -359,6 +366,7 @@ ensure orvex-j10-observer
 ensure orvex-j10-spoof
 ensure orvex-j11-studio
 ensure orvex-j12-consumer
+ensure orvex-audit-consumer
 ensure orvex-big-bench
 ```
 
@@ -373,8 +381,9 @@ Les utilisateurs de test et leurs mots de passe sont créés par `driver/tests/d
 | `orvexj8` | 7/7 (plus `token = exact_string` et `caseSensitiveUnique`) |
 | `orvexj9` | 15/15 ; puis `orvexj9 conns` : pool au repos |
 | `orvexj10` | 10/10 ; `orvexj10 hold` puis `orvexj10spoof` : la session survit ; `orvexj10watch` pendant `stop orvex-j10-consumer` : verrou libéré en moins d'une seconde |
-| `orvexj11` | 42/42 |
-| `orvexj12` | 6/6 |
+| `orvexj11`, puis `orvexstudio`, puis depuis l'hôte `STUDIO_URL=http://127.0.0.1:<port>/orvexorm STUDIO_TOKEN=<jeton> bun tests/fivem/j11-studio/studio-check.js` | `fixtures ready`, puis 42 lignes `OK` et `ALL OK` ; `GET /orvexorm/api/connection` : 200 avec le jeton, 403 sans |
+| `orvexj12` | 6/6 (4/6 sans `set orvex_slow_query_ms 200`) |
+| `orvexaudit` | 8 lignes `OK`, aucune `ECHEC` |
 | `orvexbig 1000 5000 10000 10001` | trois lectures, puis `RESULT_TOO_LARGE` pour 10 001 lignes |
 | 20 × `restart orvexorm`, puis `orvexj9 conns` | autant de connexions qu'au départ, aucune fuite |
 | `quit` | connexions retombées à 0 côté base (l'erreur de segmentation de l'artefact au `quit` est connue) |
