@@ -2,8 +2,9 @@
 -- One source per toolchain version (A-25, A-26): the CI and the local scripts must run the
 -- same Bun, Node and Lua. Bun: packageManager of driver/package.json, read by every setup-bun
 -- step. Node: driver/.node-version, read by setup-node. Lua: the exact luaVersion of the
--- workflows. The local images (driver/tests/docker/compose.yml, profile "tools") are pinned
--- by digest and must carry the same versions, whatever Dependabot bumps first.
+-- workflows. The local images (driver/tests/docker/compose.yml, profile "tools", and the base
+-- image of scripts/luacheck/Dockerfile) are pinned by digest and must carry the same versions,
+-- whatever Dependabot bumps first.
 -- Run: sh scripts/lua-tests.sh tests/test_toolchain_versions.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
@@ -101,14 +102,30 @@ local luaImage = composeImage(compose, "lua") or ""
 local luaVersion = luaImage:match("^nickblah/lua:(%d+%.%d+%.%d+)@")
 T.check(luaVersion ~= nil and luaVersion:match("^5%.4%.") ~= nil, "the local Lua image is an exact 5.4.x: " .. luaImage)
 T.check(luaImage:match(DIGEST) ~= nil, "the local Lua image is pinned by digest")
+
+--- The value of a `luaVersion:` line, whatever its quoting ('5.4.9', "5.4.9" or 5.4.9).
+local function yamlScalar(raw)
+    local value = raw:gsub("%s+#.*$", ""):gsub("%s+$", "")
+    return value:match("^'([^']*)'$") or value:match('^"([^"]*)"$') or value
+end
+
 local luaSetups = 0
 for _, name in ipairs(WORKFLOWS) do
-    for version in readFile(".github/workflows/" .. name):gmatch("luaVersion:%s*'([^']*)'") do
-        luaSetups = luaSetups + 1
-        T.eq(version, luaVersion, name .. ": luaVersion is the Lua of the local image")
+    local workflow = readFile(".github/workflows/" .. name)
+    local setups = #each(workflow, "uses: leafo/gh%-actions%-lua@")
+    local versions = each(workflow, "luaVersion:[ \t]*([^\n]*)")
+    T.eq(#versions, setups, ("%s: each of its %d setup-lua step(s) sets luaVersion"):format(name, setups))
+    for _, raw in ipairs(versions) do
+        T.eq(yamlScalar(raw), luaVersion, name .. ": luaVersion is the Lua of the local image")
     end
+    luaSetups = luaSetups + setups
 end
 T.check(luaSetups >= 2, "test.yml and driver.yml set up Lua")
+
+local luacheckImage = readFile("scripts/luacheck/Dockerfile"):match("\nFROM (%S+)") or ""
+T.eq(luacheckImage:match("^nickblah/lua:(%d+%.%d+%.%d+)%-luarocks@"), luaVersion,
+    "the luacheck image (scripts/luacheck/Dockerfile) is that Lua: " .. luacheckImage)
+T.check(luacheckImage:match(DIGEST) ~= nil, "the luacheck image is pinned by digest")
 
 -- ─── Dependabot ───
 

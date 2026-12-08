@@ -176,6 +176,21 @@ local copiedDirs = release:match('\n%s*cp %-r ([^\n]-) "%$PACKAGE_DIR/"\n')
 T.eq(copiedDirs, table.concat(PACKAGED_DIRS, " "), "release.yml copies exactly core/, database/, utils/ and lib/")
 T.check(copiedDirs ~= nil and not copiedDirs:find("driver", 1, true), "release.yml does not ship driver/")
 
+--- The root files of the zip: the plain `cp <files> "$PACKAGE_DIR/"` line (without -r) must
+--- name every packaged file but the bundle, which has its own line checked above.
+local copiedFiles = {}
+for args in release:gmatch('\n%s*cp ([^\n]-) "%$PACKAGE_DIR/"\n') do
+    if args:sub(1, 3) ~= "-r " then
+        for name in args:gmatch("%S+") do copiedFiles[name] = true end
+    end
+end
+local notCopied = {}
+for path in pairs(PACKAGED_FILES) do
+    if path ~= "dist/orvex-driver.js" and not copiedFiles[path] then notCopied[#notCopied + 1] = path end
+end
+table.sort(notCopied)
+T.eq(table.concat(notCopied, ", "), "", "release.yml copies every packaged root file (fxmanifest.lua, studio.html, READMEs, LICENSE)")
+
 T.section("release notes (A-24)")
 
 --- release.yml writes the GitHub release page with scripts/release-notes.sh: the
