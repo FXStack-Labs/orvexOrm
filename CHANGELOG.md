@@ -140,6 +140,7 @@ version mineure avec des changements cassants, fait exception.
 - chunk, chunkById et whereHas vérifient leur rappel. whereRaw, whereExists, select et groupBy exigent une chaîne SQL non vide. `groupBy(nil)` retire toujours le GROUP BY.
 - Les notes de release pointent vers la documentation française ; les README livrés dans le zip renvoient au CHANGELOG et au guide de contribution sur GitHub.
 - Site : l'image de partage (`social-card.jpg`) est refaite pour la 2.0 et ne cite plus oxmysql ni mysql-async.
+- Tests : `up.sh` recrée les bases de test quand `gen-certs.sh` renouvelle les certificats (moins de 2 jours de validité), pour qu'elles les chargent. Recette FXServer : ressource `tests/fivem/audit-consumer` (`orvexaudit`), `orvex_slow_query_ms` et jeton du Studio ajoutés à la section 13 de la checklist, résultats du 8 décembre dans `RESULTS-2.0.0-rc.1.md`.
 
 ## [2.0.0-rc.1] - 2026-12-01
 

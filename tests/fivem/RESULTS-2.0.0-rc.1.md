@@ -352,3 +352,71 @@ Après ce passage, `bash driver/tests/docker/down.sh` arrête seulement le proje
 Le tag `v2.0.0-rc.1` pointe sur `9d697e5` (2026-12-01), pas sur `9e25d03`. Entre les deux commits, `dist/`, `core/`, `database/`, `utils/`, `lib/`, `fxmanifest.lua` et `studio.html` sont identiques (`git diff 9e25d03 9d697e5` est vide sur ces chemins) : le code chargé par FXServer au tag est celui testé dans cette section.
 
 Ce passage n'a pas suivi à la lettre la recette §13 de `CHECKLIST.md`, écrite juste avant. Il a joué le scénario `orvexfinal` (ressource hors dépôt, section 7.2), et non les commandes `orvexj7` à `orvexj12`, `orvexj10spoof` et `orvexj10watch` de §13.3. Seul `orvexbig` figure ici (section 4.5), joué à la revue G2, avant ce passage. Les contrôles propres à §13 (session usurpée, verrou libéré à l'arrêt d'une ressource, 42 contrôles du Studio) n'ont donc pas été rejoués sous FXServer sur ce code. Pour la RC suivante : rejouer §13, ou décider que `orvexfinal` la remplace et versionner alors sa ressource.
+
+## 8. Recette §13 rejouée après l'audit de consolidation (8 décembre 2026)
+
+Premier passage qui suit la recette §13 de `CHECKLIST.md` à la lettre (l'écart noté en 7.7), sur le code d'après l'audit de consolidation : commit `50a3662` sur `main`, toujours en version `2.0.0-rc.1` (rien n'est tagué ni publié depuis `v2.0.0-rc.1`). Passage joué par l'auteur des corrections, avec un script qui écrit les commandes dans la console du serveur : la relecture par une autre personne reste à faire.
+
+### 8.1 Montage
+
+- FXServer build 38435, Linux (WSL2), clé de licence du poste, `sv_master1 ""`.
+- `orvexorm` installé par `git archive HEAD`, CA de test copiée dans `orvexorm/certs/ca.pem`. Bundle installé : sha256 `e8fd51a3f4cedb6c0f3ba8dac9dd78a558a31cf1d5dd2773a6898aa24eacbc74`, celui du build.
+- Ressources de §13.1, plus `orvex-audit-consumer` (`tests/fivem/audit-consumer/`, ajoutée pour ce passage).
+- `server.cfg` de §13.2. Deux réglages manquaient à la recette et y sont ajoutés : `set orvex_slow_query_ms 200`, sans lequel `orvexj12` donne 4/6, et `set orvex_studio_token` (un jeton trop faible est refusé à l'activation du Studio).
+- Bases de `driver/tests/docker/up.sh` : MySQL 8.4.13, MariaDB 10.4.34, PostgreSQL 17.12.
+
+Déroulé de chaque run : démarrage, `orvexj7`, `orvexj8`, `orvexj9`, `orvexj9 conns`, `orvexj10`, `orvexj10 hold` puis `orvexj10spoof`, `orvexj10watch` puis `stop orvex-j10-consumer`, `orvexj11`, `orvexstudio`, `studio-check.js` depuis l'hôte, `orvexj12`, `orvexbig 1000 5000 10000 10001`, `orvexorm status`, deux `GET /orvexorm/api/connection` (avec et sans jeton), 20 `restart orvexorm` à 3 s d'écart, `orvexj9 conns`, `orvexj7` une seconde fois, `orvexorm status`, `quit`, puis comptage des connexions depuis le conteneur.
+
+### 8.2 Résultats par base
+
+| Contrôle | MySQL 8.4 local (`orvex_sha2`, 33084) | MariaDB 10.4 local (`orvex_native`, 33104) | PostgreSQL 17 local (`orvex_scram`, 35417) | MySQL 8.4 distant (`orvex_tlsonly`, `10.213.84.84`, `sslrootcert=certs/ca.pem`) |
+|---|---|---|---|---|
+| Chargements `ready to use` (démarrage et 20 redémarrages) | 21 | 21 | 21 | 21 |
+| `SCRIPT ERROR` | 0 | 0 | 0 | 0 |
+| J8 à froid | OK | OK | OK | OK |
+| `orvexj7` | 16/16, puis 16/16 après les redémarrages | 16/16, 16/16 | 16/16, 16/16 | 16/16, 16/16 |
+| `orvexj8` | 7/7 | 7/7 | 7/7 | 7/7 |
+| `orvexj9` | 15/15 | 15/15 | 15/15 | 15/15 |
+| `orvexj10` | 10/10 | 10/10 | 10/10 | 10/10 |
+| `orvexj10spoof` (session tenue) | avant 1, après 1 : OK | OK | OK | OK |
+| `orvexj10watch` à l'arrêt du consommateur | verrou libéré en 7 ms | 11 ms | 14 ms | 7 ms |
+| `studio-check.js` | 42 OK, `ALL OK` | 42 OK | 42 OK | 42 OK |
+| Studio avec jeton / sans | 200 / 403 | 200 / 403 | 200 / 403 | 200 / 403 |
+| `orvexj12` | 6/6 | 6/6 | 6/6 | 6/6 |
+| `orvexbig` | trois lectures, `RESULT_TOO_LARGE` à 10 001 | idem | idem | idem |
+| `orvexorm status` | `tls false`, pool au repos, disjoncteur fermé | idem | idem | `tls true`, idem |
+| Connexions : après la charge J9 / après 20 redémarrages / après `quit` | 10 / 1 / 0 | 10 / 1 / 0 | 10 / 1 / 0 | 10 / 1 / 0 |
+
+Les erreurs comptées par `orvexorm status` sont celles que les scénarios forcent. FXServer finit par son erreur de segmentation connue au `quit`, après l'arrêt des ressources (4.4).
+
+### 8.3 Corrections de l'audit vues d'un consommateur (`orvexaudit`)
+
+| Contrôle | MySQL 8.4 | MariaDB 10.4 | PostgreSQL 17 |
+|---|---|---|---|
+| Hors thread (dans le comparateur de `table.sort`) : `THREAD_REQUIRED`, aucune ligne écrite | OK | OK | OK |
+| `tx:commit()` dans le rappel d'`ORM.transaction` : une seule ligne | OK | OK | OK |
+| DDL en échec après une écriture, dans un lot | `COMMIT_UNKNOWN`, écriture gardée | `COMMIT_UNKNOWN`, écriture gardée | tout est annulé |
+| DDL en échec après une écriture, en session | `COMMIT_UNKNOWN`, écriture gardée | `COMMIT_UNKNOWN`, écriture gardée | `DUPLICATE_OBJECT`, tout est annulé |
+| `scope("query")` | refusé | refusé | refusé |
+| `increment` sur une valeur locale non numérique | refusé, base inchangée | idem | idem |
+| `createMany` avec un trou `nil` | refusé | refusé | refusé |
+| Pool au repos, aucune session | OK | OK | OK |
+
+Le script principal d'une ressource est bien un thread sous FXServer (`coroutine.isyieldable()` vrai) : un appel à la base y passe, comme avant.
+
+### 8.4 Distant et TLS (§13.4)
+
+| Chaîne | Résultat |
+|---|---|
+| `mysql://orvex_tlsonly@10.213.84.84:3306/orvex_test?sslrootcert=certs/ca.pem` | connexion, `tls true`, recette complète (8.2) |
+| `…?sslmode=disable` | `TLS_REQUIRED` |
+| sans CA | `TLS_CERT_INVALID` |
+| `mysql://orvex_native@10.213.84.115:3306/…` (`mariadb114-notls`) | `TLS_UNAVAILABLE` |
+
+### 8.5 Non couvert
+
+- Un vrai nom DNS porté par le certificat (seulement par IP ici ; par nom au niveau du pilote, `bun run test:hostname`).
+- Windows avec txAdmin, MariaDB de XAMPP, MySQL 8.0, MariaDB 11.4 et PostgreSQL 14 sous FXServer.
+- Un joueur connecté : la recette ne passe que par la console.
+- Le Studio dans un navigateur servi par FXServer (vérifié à part, hors FXServer, sur une API simulée).
+
