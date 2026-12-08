@@ -11,9 +11,12 @@
 --   state.driverLoaded = false makes every export fail like FiveM's "No such export"
 --   state.hang[name]  = true makes that export never answer (it yields forever)
 --   state.calls       = every export call, as { name, ... }
+--   state.randomBytesResult = envelope answered by the next randomBytes calls (count * 2 hex
+--                       characters by default)
 -- Interactive sessions (begin / sessionQuery / commit / rollback) follow the driver's rules:
 --   state.log[n].session = id of the session a sessionQuery ran in (same log and results)
---   state.sessions[id]   = { status = "open" | "failed" | "closed", opts, owner }
+--   state.sessions[id]   = { status = "open" | "failed" | "closed", opts } (the driver's check of
+--                          the session owner is not simulated)
 --   state.txEvents[n]    = { "begin" | "commit" | "rollback", id }
 --   state.beginResult / state.commitResult = envelope answered by the next begin / commit
 
@@ -206,6 +209,11 @@ function DriverMock.exports(state)
     function driver.stats()
         enter(state, "stats")
         return DriverMock.ok({ counters = { queries = #state.log } })
+    end
+    function driver.randomBytes(_, count)
+        enter(state, "randomBytes", count)
+        if state.randomBytesResult then return state.randomBytesResult end
+        return DriverMock.ok(("a5"):rep(count))
     end
     return driver
 end

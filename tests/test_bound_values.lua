@@ -87,9 +87,25 @@ Mock.results[1] = DriverMock.ok({ rows = { { id = 7, name = "Ann", avatar = { __
     affectedRows = 0, warnings = 0 })
 local fetched = Players.find({ id = 7 })
 T.eq(fetched.avatar, "\0\255", "a fetched binary column comes back as a Lua string")
+-- The Lua core accepts the raw string as it is: a string field takes any bytes.
 Mock.reset()
 T.check(pcall(function() fetched:update({ name = "Ann2", avatar = fetched.avatar }) end),
     "a fetched binary value is written back")
+local sentRaw = false
+for _, param in pairs(Mock.log[1] and Mock.log[1].params or {}) do
+    if param == "\0\255" then sentRaw = true end
+end
+T.check(sentRaw, "the core passes the raw string on unchanged")
+-- The bridge, though, alters raw bytes (0xFF is not UTF-8): the bundled driver needs
+-- ORM.binary() to write them intact, as the docs require.
+Mock.reset()
+T.check(pcall(function() fetched:update({ name = "Ann2", avatar = ORM.binary(fetched.avatar) }) end),
+    "a fetched binary value is written back through ORM.binary()")
+local sentMarker
+for _, param in pairs(Mock.log[1] and Mock.log[1].params or {}) do
+    if BoundValues.isBinary(param) then sentMarker = param end
+end
+T.eq(sentMarker and sentMarker.__orvex_b64, "AP8=", "the driver receives the bytes as a registered ORM.binary() marker")
 
 -- ─── Raw params ───
 

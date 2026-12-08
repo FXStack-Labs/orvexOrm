@@ -27,6 +27,20 @@ local function logLine(message, context)
     return lines[1] or ""
 end
 
+T.section("logger: debug mode, isEnabled agrees with the query lines")
+for _, case in ipairs({
+    { value = true, on = true }, { value = 1, on = true }, { value = "false", on = true },
+    { value = false, on = false }, { value = nil, on = false },
+}) do
+    lines = {}
+    Logger.setEnabled(case.value)
+    Logger.query("SELECT 1", {})
+    local label = ("setEnabled(%s)"):format(type(case.value) == "string" and ('"' .. case.value .. '"') or tostring(case.value))
+    T.eq(Logger.isEnabled(), case.on, label .. ": isEnabled follows the Lua truth of the value")
+    T.eq(#lines, case.on and 1 or 0, label .. ": the query lines follow the same rule")
+end
+Logger.setEnabled(false)
+
 T.section("logger: control characters")
 
 local line = logLine("before\27[31mafter")

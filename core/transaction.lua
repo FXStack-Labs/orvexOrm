@@ -57,8 +57,13 @@ end
 
 ---@param self OrvexTransaction
 ---@param sql string
-local function recordWrite(self, sql)
+---@param tableName? string the table a statement generated here writes: no need to lex it
+local function recordWrite(self, sql, tableName)
     if not self._cache then return end
+    if tableName then
+        self._touched[tableName] = true
+        return
+    end
     local tables = self._query.writtenTables(sql)
     if not tables then
         self._touchesUnknown = true
@@ -84,13 +89,14 @@ end
 ---@param self OrvexTransaction
 ---@param sql string
 ---@param params any[]
+---@param tableName? string the table a statement generated here writes
 ---@return OrvexTransaction
-local function queue(self, sql, params)
+local function queue(self, sql, params, tableName)
     self._queries[#self._queries + 1] = {
         query  = sql,
         values = params,
     }
-    recordWrite(self, sql)
+    recordWrite(self, sql, tableName)
     return self
 end
 
@@ -101,7 +107,19 @@ end
 ---@param params any[]
 ---@return OrvexTransaction
 function Transaction:addRaw(sql, params)
+    Helpers.ensure(type(sql) == "string", "[OrvexORM] tx:addRaw(sql, params): sql must be a string")
     return queue(self, sql, BoundValues.ensureBindableParams(params or {}, "tx:addRaw()"))
+end
+
+--- Queues a statement the library generated for `tableName` (Write.queueInsertGroups):
+--- its params were checked when it was built and its table is known, so it is neither
+--- checked nor lexed again (the driver still checks the params). Internal.
+---@param sql string
+---@param params any[]
+---@param tableName string
+---@return OrvexTransaction
+function Transaction:_queueGenerated(sql, params, tableName)
+    return queue(self, sql, params, tableName)
 end
 
 ---@param tableName string
@@ -109,7 +127,7 @@ end
 ---@return OrvexTransaction
 function Transaction:insert(tableName, data)
     local q = self._query.insert(tableName, data)
-    return queue(self, q.sql, q.params)
+    return queue(self, q.sql, q.params, tableName)
 end
 
 ---@param tableName string
@@ -118,7 +136,7 @@ end
 ---@return OrvexTransaction
 function Transaction:update(tableName, data, where)
     local q = self._query.update(tableName, data, where)
-    return queue(self, q.sql, q.params)
+    return queue(self, q.sql, q.params, tableName)
 end
 
 ---@param tableName string
@@ -126,7 +144,7 @@ end
 ---@return OrvexTransaction
 function Transaction:delete(tableName, where)
     local q = self._query.delete(tableName, where)
-    return queue(self, q.sql, q.params)
+    return queue(self, q.sql, q.params, tableName)
 end
 
 --- Without a model there is no primary key to target: on PostgreSQL `opts.conflict`
@@ -139,7 +157,7 @@ end
 function Transaction:upsert(tableName, data, opts)
     Helpers.ensure(opts == nil or type(opts) == "table", "tx:upsert(table, data, opts): opts must be a table")
     local q = self._query.upsert(tableName, data, nil, opts and opts.conflict)
-    return queue(self, q.sql, q.params)
+    return queue(self, q.sql, q.params, tableName)
 end
 
 ---@return OrvexTransactionQuery[]
@@ -154,6 +172,8 @@ end
 --- (timeout, connection reset): the cache is invalidated before re-raising.
 --- The adapter logs the queries when they are sent. A failure the adapter
 --- explains (`cause`) is logged as a warning.
+--- A successful commit empties the list, so a later commit() never writes the
+--- same queries twice; a failed one keeps it, to be retried.
 ---@return boolean success
 ---@return boolean partiallyCommitted true when a failed commit still applied some queries
 ---@return string? cause why the commit failed, when the adapter tells it
@@ -169,6 +189,9 @@ function Transaction:commit()
     end
     partiallyCommitted = partiallyCommitted == true
     if success or partiallyCommitted then invalidateTouched(self) end
+    if success then
+        self._queries, self._touched, self._touchesUnknown = {}, {}, false
+    end
     if not success and cause then
         Logger.warn("[OrvexORM] transaction commit failed",
             { cause = tostring(cause), partiallyCommitted = partiallyCommitted })

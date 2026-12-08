@@ -34,6 +34,16 @@
     "postgres": "SELECT 1 FROM \"users\" WHERE \"id\" = ? LIMIT 1",
     "params": [3]
   },
+  "exists.aliasOrdered": {
+    "mysql": "SELECT 1 FROM `users` GROUP BY `money` LIMIT 1",
+    "postgres": "SELECT 1 FROM \"users\" GROUP BY \"money\" LIMIT 1",
+    "params": []
+  },
+  "exists.distinctOrdered": {
+    "mysql": "SELECT DISTINCT 1 FROM `users` LIMIT 1",
+    "postgres": "SELECT DISTINCT 1 FROM \"users\" LIMIT 1",
+    "params": []
+  },
   "first.ordered": {
     "mysql": "SELECT * FROM `users` ORDER BY `name` ASC LIMIT 1",
     "postgres": "SELECT * FROM \"users\" ORDER BY \"name\" ASC NULLS FIRST LIMIT 1",
@@ -82,6 +92,11 @@
   "select.joins": {
     "mysql": "SELECT `users`.`name`, `profiles`.`bio` FROM `users` LEFT JOIN `profiles` ON `profiles`.`user_id` = `users`.`id`",
     "postgres": "SELECT \"users\".\"name\", \"profiles\".\"bio\" FROM \"users\" LEFT JOIN \"profiles\" ON \"profiles\".\"user_id\" = \"users\".\"id\"",
+    "params": []
+  },
+  "softDelete.join": {
+    "mysql": "SELECT `users`.`name`, `profiles`.`bio` FROM `users` LEFT JOIN `profiles` ON `profiles`.`user_id` = `users`.`id` WHERE `users`.`deleted_at` IS NULL",
+    "postgres": "SELECT \"users\".\"name\", \"profiles\".\"bio\" FROM \"users\" LEFT JOIN \"profiles\" ON \"profiles\".\"user_id\" = \"users\".\"id\" WHERE \"users\".\"deleted_at\" IS NULL",
     "params": []
   },
   "sum.booleanWhere": {

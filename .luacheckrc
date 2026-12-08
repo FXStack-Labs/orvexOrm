@@ -11,14 +11,14 @@ max_line_length = 240
 -- .lua, .lua-build and .luarocks are created inside the workspace by the CI Lua setup actions.
 exclude_files = { "docs/**", "release/**", ".claude/**", ".lua/**", ".lua-build/**", ".luarocks/**" }
 
--- Natives and runtime globals provided by FiveM / ox_lib.
+-- Natives and runtime globals provided by FiveM (ox_lib is not a dependency: no `lib`).
 local fivemGlobals = {
     "Citizen", "CreateThread", "Wait", "SetTimeout",
-    "exports", "promise", "json", "lib", "source",
+    "exports", "promise", "json",
     "GetConvar", "GetConvarInt", "GetResourceMetadata", "GetResourcePath",
-    "GetCurrentResourceName", "LoadResourceFile", "SaveResourceFile",
-    "SetHttpHandler", "RegisterCommand", "IsPlayerAceAllowed",
-    "AddEventHandler", "RegisterNetEvent", "TriggerEvent", "GetGameTimer",
+    "GetCurrentResourceName", "LoadResourceFile",
+    "SetHttpHandler", "RegisterCommand",
+    "AddEventHandler", "TriggerEvent", "GetGameTimer",
     "GetNumResourceMetadata", "GetResourceState", "GetInvokingResource", "IsDuplicityVersion",
 }
 
@@ -95,6 +95,3 @@ files["tests/**"] = {
 -- The dialects implement one API called with `:`: a method may ignore `self` or an
 -- argument its engine does not need (MySQL has no RETURNING, casts nothing...).
 files["database/dialects/**"] = { ignore = { "212" } }
-
--- First-value extraction from a SHOW TABLES row: the loop runs once on purpose.
-files["lib/studio/api.lua"] = { ignore = { "512" } }

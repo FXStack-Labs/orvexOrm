@@ -97,6 +97,19 @@ reset()
 Players.findAll({ id = 3 })
 T.eq(Mock.log[1].sql, 'SELECT * FROM "players" WHERE "id" = ?', "the primary key keeps =")
 reset()
+Players.findAll({ ["players.identifier"] = "License:A" })
+Players.count({ ["players.identifier"] = "License:A" })
+Players.delete({ ["players.identifier"] = "License:A" })
+T.eq(Mock.log[1].sql, 'SELECT * FROM "players" WHERE LOWER("players"."identifier") = LOWER(?)',
+    "findAll folds the case of a key qualified by its table")
+T.eq(Mock.log[2].sql, 'SELECT COUNT(*) AS cnt FROM "players" WHERE LOWER("players"."identifier") = LOWER(?)',
+    "count folds it the same way")
+T.eq(Mock.log[3].sql, 'DELETE FROM "players" WHERE LOWER("players"."identifier") = LOWER(?)', "delete too")
+reset()
+Players.findAll({ ["players.id"] = 3 })
+T.eq(Mock.log[1].sql, 'SELECT * FROM "players" WHERE "players"."id" = ?', "a qualified primary key keeps =")
+remember()
+reset()
 Players.query():where("name", "LIKE", "%b%"):orderBy("name"):get()
 T.eq(Mock.log[1].sql, 'SELECT * FROM "players" WHERE "name" ILIKE ? ESCAPE \'!\' ORDER BY "name" ASC NULLS FIRST',
     "LIKE becomes ILIKE and NULLs sort first, like MySQL")
@@ -170,6 +183,13 @@ remember()
 reset()
 Mock.results[1] = { { id = 1, name = "u" } }
 Users.countByRelation("posts")
+remember()
+reset()
+local Roles = ORM.model("roles", { id = "number", name = "string" }, { adapter = pg })
+Users.belongsToMany("roles", Roles, { pivot = "user_roles", foreignKey = "user_id", otherKey = "role_id" })
+Users.createWith({ name = "u", roles = { { name = "admin" } } })
+T.eq(Mock.txLog[1] and Mock.txLog[1][1].sql, 'INSERT INTO "user_roles" ("role_id", "user_id") VALUES (?, ?)',
+    "createWith writes the belongsToMany pivot in the adapter's dialect")
 remember()
 
 -- ─── raw SQL and the cache ───

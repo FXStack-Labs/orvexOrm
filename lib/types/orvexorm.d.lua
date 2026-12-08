@@ -5,11 +5,11 @@
 -- checking. Point `workspace.library` of your resource's .luarc.json at the
 -- orvexorm folder to use it.
 --
--- Builder, Instance and Transaction methods are declared on their classes in
--- core/builder.lua (and core/builder/*.lua), core/model/instance.lua and
--- core/transaction.lua. The model class is assembled at runtime by several
--- modules (core/model/*.lua),
--- which LuaLS cannot follow, so its methods are declared here.
+-- Builder and Transaction methods are declared on their classes in
+-- core/builder.lua (and core/builder/*.lua) and core/transaction.lua. The model
+-- class is assembled at runtime by several modules (core/model/*.lua), which
+-- LuaLS cannot follow, so its methods are declared here, like the public
+-- methods of OrvexInstance (core/model/instance.lua defines them).
 
 -- ─── Model options ─────────────────────────────────────────────────
 
@@ -17,9 +17,9 @@
 --- per event. Instance hooks receive the instance; class-level (bulk) writes
 --- receive the data and the where clause, as no instance is loaded.
 ---@class OrvexHookMap
----@field beforeCreate? fun(data: table<string, any>) create, createMany (per row), findOrCreate, updateOrCreate; may modify `data`
+---@field beforeCreate? fun(data: table<string, any>) create, createMany / createWith (per row), findOrCreate, updateOrCreate; may modify `data`
 ---@field afterCreate? fun(instance: OrvexInstance) create, findOrCreate, updateOrCreate
----@field afterBulkCreate? fun(rows: table[]) createMany
+---@field afterBulkCreate? fun(rows: table[]) createMany, createWith (per hasOne / hasMany relation)
 ---@field beforeUpdate? fun(instance: OrvexInstance, data: table<string, any>) Instance:update, updateOrCreate; may modify `data`
 ---@field afterUpdate? fun(instance: OrvexInstance) Instance:update, updateOrCreate
 ---@field beforeDelete? fun(instance: OrvexInstance) Instance:delete, Instance:forceDelete
@@ -103,7 +103,7 @@
 ---@field sqlState? string
 ---@field dbCode? integer
 ---@field constraint? string
----@field index? integer failing query of a batch, 1-based
+---@field index? integer failing query of a batch, 1-based; for a PARAMS_INVALID outside a batch, the position of the refused param
 ---@field retryable boolean
 
 -- ─── NULL sentinel ─────────────────────────────────────────────────
@@ -222,7 +222,7 @@
 ---@field enabled? boolean default true for `OrvexCache.new`
 ---@field maxEntries? integer default 1000; least recently used entries are evicted
 ---@field maxRows? integer default 5000; a result with more rows is not cached
----@field maxBytes? integer default 64 MiB; approximate size of all entries, least recently used evicted first
+---@field maxBytes? integer default 64 MiB; approximate size of the cached rows (the keys, SQL and bound values, are not counted: maxEntries bounds them), least recently used evicted first
 ---@field sweepInterval? number seconds between purges of expired entries, default ttl (min 1)
 
 ---@class OrvexCacheStats
@@ -231,7 +231,7 @@
 ---@field hitRate number hits / (hits + misses)
 ---@field entries integer
 ---@field maxEntries integer
----@field bytes integer approximate size of the cached entries
+---@field bytes integer approximate size of the cached rows (keys not counted)
 ---@field maxBytes integer
 
 -- ─── Driver contract ───────────────────────────────────────────────
@@ -258,7 +258,10 @@
 ---@field execute fun(self: OrvexDriver, query: string, params: any[]): table[] rows of a statement that returns some (SELECT, RETURNING), else { affectedRows, insertId, changedRows }
 ---@field scalar fun(self: OrvexDriver, query: string, params: any[]): any insert id for INSERT (on PostgreSQL the first column of its RETURNING row, nil without), rows of a statement that returns some, else the affected rows
 ---@field run? fun(self: OrvexDriver, query: string, params: any[], opts?: OrvexRunOptions): OrvexResult full result; required by adapter:run, used by model writes and migrations when present
----@field transaction? fun(self: OrvexDriver, queries: OrvexTransactionQuery[]): boolean atomic; without it the adapter refuses transactions unless created with `{ allowNonAtomicTransactions = true }` (then one by one, NOT atomic)
+--- `transaction` is atomic and returns success, partiallyCommitted, the cause and the typed error (ADR 0010).
+--- Without it the adapter refuses transactions unless created with `{ allowNonAtomicTransactions = true }`
+--- (then one by one, NOT atomic).
+---@field transaction? fun(self: OrvexDriver, queries: OrvexTransactionQuery[]): boolean, boolean?, string?, OrvexDbError?
 ---@field begin? fun(self: OrvexDriver, opts?: OrvexInteractiveOpts): string bundled driver: opens an interactive session, returns its id (ORM.interactive needs it)
 ---@field sessionQuery? fun(self: OrvexDriver, sessionId: string, query: string, params?: any[], opts?: OrvexRunOptions): OrvexResult bundled driver: one statement in the session
 ---@field commit? fun(self: OrvexDriver, sessionId: string): true bundled driver

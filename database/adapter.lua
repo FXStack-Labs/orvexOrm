@@ -17,6 +17,8 @@ local Logger = OrvexLogger or require("utils.logger")
 ---@field driver OrvexDriver
 ---@field allowNonAtomicTransactions boolean
 ---@field dialect OrvexDialect the only source of the SQL dialect (plan 2.0 §2.6)
+---@field cacheScope string scope of the cache keys of this adapter (one database's rows never served to another)
+---@field interactive? boolean internal: set by core/interactive.lua on the adapter bound to a session
 local Adapter = {}
 Adapter.__index = Adapter
 

@@ -98,7 +98,8 @@ end
 --- Creates orvex_migrations (sent again once when a concurrent caller created it at
 --- the same moment), and adds the `resource` column to a table created by an older
 --- version. A concurrent caller may add the column between the check and the ALTER:
---- its failure is ignored when the column exists afterwards.
+--- its failure is ignored when the column exists afterwards. When that second check
+--- fails too, the ALTER's error is raised.
 ---@param adapter OrvexAdapter
 local function ensureTrackingTable(adapter)
     local tracking = trackingOf(adapter)
@@ -106,7 +107,9 @@ local function ensureTrackingTable(adapter)
     if hasResourceColumn(adapter) then return end
     local ok, err = pcall(runCheckedWrite, adapter, tracking.addResourceColumnSQL, {},
         "cannot add the resource column to orvex_migrations")
-    if not ok and not hasResourceColumn(adapter) then error(err, 0) end
+    if ok then return end
+    local checked, hasColumn = pcall(hasResourceColumn, adapter)
+    if not (checked and hasColumn) then error(err, 0) end
 end
 
 ---@class OrvexMigrationRecord

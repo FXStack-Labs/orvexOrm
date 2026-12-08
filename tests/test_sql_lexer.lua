@@ -150,6 +150,8 @@ local cases = {
     { PG, "EXPLAIN (ANALYZE) UPDATE bans SET a = 1", "nil", "S9: EXPLAIN (ANALYZE) of a write runs it" },
     { MY, "EXPLAIN ANALYZE DELETE FROM bans", "nil", "S9: MySQL EXPLAIN ANALYZE of a write" },
     { PG, "EXPLAIN SELECT * FROM users", "{}", "EXPLAIN of a read stays a read" },
+    { MY, "DELETE FROM a --\1 'x\n, b USING a JOIN b ON a.id = b.id -- '", "nil",
+        "MySQL: -- before a control character is a comment, so the second table is seen" },
 }
 for _, case in ipairs(cases) do
     local rules, sql, expected, label = case[1], case[2], case[3], case[4]

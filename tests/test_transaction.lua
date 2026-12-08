@@ -78,6 +78,16 @@ T.eq(txResult, true, "tx callback: returns true on success")
 T.eq(#txLog, 1, "tx callback: committed 1 transaction")
 T.eq(#txLog[1], 2, "tx callback: has 2 queries")
 
+-- A callback that commits itself: the automatic commit must not send the batch again.
+reset()
+local selfCommit = { ORM.transaction(function(tx)
+    tx:addRaw("UPDATE users SET money = money + ? WHERE id = ?", { 100, 1 })
+    tx:commit()
+end) }
+T.eq(#txLog, 1, "tx callback that calls commit(): the batch is sent once")
+T.eq(selfCommit[1], true, "tx callback that calls commit(): success is still true")
+T.eq(selfCommit[2], false, "tx callback that calls commit(): partiallyCommitted is still false")
+
 -- Transaction callback with custom adapter
 reset()
 local txResult2 = ORM.transaction(function(tx)
@@ -91,6 +101,41 @@ local txBuilder = ORM.transaction()
 txBuilder:insert("users", { identifier = "license:builder", money = 0 })
 local txCommit = txBuilder:commit()
 T.eq(txCommit, true, "tx builder mode: still works")
+
+-- A successful commit empties the list: a second commit writes nothing twice.
+reset()
+local twice = ORM.transaction()
+twice:insert("users", { identifier = "license:twice", money = 0 })
+twice:commit()
+local again = { twice:commit() }
+T.eq(#txLog, 1, "tx builder: a second commit() sends nothing")
+T.eq(again[1], true, "tx builder: the second commit() returns true")
+T.eq(again[2], false, "tx builder: the second commit() returns partiallyCommitted = false")
+T.eq(#twice:getQueries(), 0, "tx builder: the list is empty after a successful commit")
+twice:update("users", { money = 1 }, { identifier = "license:twice" })
+twice:commit()
+T.eq(#txLog, 2, "tx builder: queries added after a commit are sent by the next one")
+T.eq(#txLog[2], 1, "tx builder: only the queries added after the first commit are sent")
+
+-- A failed commit keeps its list: it can be retried (after a DEADLOCK, for instance).
+do
+    local sent = {}
+    local flaky = {
+        transaction = function(_, queries)
+            sent[#sent + 1] = #queries
+            if #sent == 1 then return false, false, "deadlock" end
+            return true, false
+        end,
+    }
+    local retried = Transaction.new(flaky)
+    retried:addRaw("UPDATE users SET money = ?", { 1 })
+    local first = { retried:commit() }
+    T.eq(first[1], false, "a failed commit reports false")
+    T.eq(first[3], "deadlock", "with its cause")
+    T.eq(retried:commit(), true, "a failed commit can be retried")
+    T.eq(#sent, 2, "the retry sends the batch again")
+    T.eq(sent[2], 1, "the retry sends the same queries")
+end
 
 -- ─── Test: commit that raises ──────────────────────────────────────
 
@@ -108,6 +153,63 @@ local ok, err = pcall(raisingTx.commit, raisingTx)
 T.eq(ok, false, "commit re-raises the driver error")
 T.eq(tostring(err):find("connection reset", 1, true) ~= nil, true, "commit keeps the driver error message")
 T.eq(raisingCache:get("SELECT * FROM `users`"), nil, "commit that raises invalidates the touched tables")
+
+-- ─── Tables written by the transaction methods ─────────────────────
+
+T.section("Tables written by insert / update / delete / upsert are invalidated")
+
+do
+    local touchedCache = CacheLib.new({ enabled = true, ttl = 60 })
+    for _, name in ipairs({ "users", "vehicles", "jobs", "logs", "bans" }) do
+        touchedCache:set(("SELECT * FROM `%s`"):format(name), { { id = 1 } })
+    end
+    local okAdapter = { transaction = function() return true, false end }
+    local touchedTx = Transaction.new(okAdapter, touchedCache)
+    touchedTx:update("Users", { money = 1 }, { id = 1 })
+    touchedTx:delete("garage.vehicles", { id = 2 })
+    touchedTx:insert("LOGS", { line = "x" })
+    touchedTx:upsert("bans", { id = 1, reason = "x" })
+    T.check(touchedCache:get("SELECT * FROM `users`") ~= nil, "nothing is invalidated before the commit")
+    touchedTx:commit()
+    T.eq(touchedCache:get("SELECT * FROM `users`"), nil, "an upper-case table name invalidates its entries")
+    T.eq(touchedCache:get("SELECT * FROM `vehicles`"), nil, "a qualified table name invalidates its entries")
+    T.eq(touchedCache:get("SELECT * FROM `logs`"), nil, "an insert invalidates its table")
+    T.eq(touchedCache:get("SELECT * FROM `bans`"), nil, "an upsert invalidates its table")
+    T.check(touchedCache:get("SELECT * FROM `jobs`") ~= nil, "a table the transaction did not write keeps its entries")
+end
+
+-- ─── addRaw needs SQL text ─────────────────────────────────────────
+
+T.section("addRaw needs SQL text")
+
+T.raises(function() ORM.transaction():addRaw(nil, {}) end, "addRaw(nil) is refused at once", "sql must be a string")
+T.raises(function() Transaction.new(testAdapter):addRaw(42) end,
+    "addRaw(42) without a cache is refused at once too", "sql must be a string")
+
+-- ─── Data and where that are not tables ────────────────────────────
+
+T.section("tx:insert / update / delete / upsert refuse data or a where that is not a table")
+
+do
+    local badTx = Transaction.new(testAdapter)
+    for _, bad in ipairs({ { nil, "nil" }, { 42, "number" }, { true, "boolean" }, { "x", "string" } }) do
+        local value, kind = bad[1], bad[2]
+        T.raises(function() badTx:insert("users", value) end, ("tx:insert with %s data is refused"):format(kind),
+            ("[OrvexORM] insert('users') requires a data table, got %s"):format(kind))
+        T.raises(function() badTx:update("users", value, { id = 1 }) end,
+            ("tx:update with %s data is refused"):format(kind),
+            ("[OrvexORM] update('users') requires a data table, got %s"):format(kind))
+        T.raises(function() badTx:upsert("users", value) end, ("tx:upsert with %s data is refused"):format(kind),
+            ("[OrvexORM] upsert('users') requires a data table, got %s"):format(kind))
+        T.raises(function() badTx:update("users", { money = 1 }, value) end,
+            ("tx:update with a %s where is refused"):format(kind), "[OrvexORM] update requires at least one WHERE condition")
+        T.raises(function() badTx:delete("users", value) end, ("tx:delete with a %s where is refused"):format(kind),
+            "[OrvexORM] delete requires at least one WHERE condition")
+    end
+    T.raises(function() badTx:delete("users", {}) end, "tx:delete with an empty where keeps its message",
+        "[OrvexORM] delete requires at least one WHERE condition")
+    T.eq(#badTx:getQueries(), 0, "a refused call queues nothing")
+end
 
 -- ─── Partial commits report their cause ────────────────────────────
 

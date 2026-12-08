@@ -45,6 +45,15 @@ local function withStableOrder(self)
     return self
 end
 
+--- Checked before the first page: on an empty table a missing callback would
+--- otherwise go unnoticed until the table has rows.
+---@param callback any
+---@param method string
+local function ensureCallback(callback, method)
+    if Helpers.isCallable(callback) then return end
+    Helpers.raise(("%s(size, callback): callback must be a function"):format(method))
+end
+
 --- A limit set on the builder bounds the whole scan: `remaining` rows are
 --- still to read (nil: no limit).
 ---@param size integer
@@ -76,6 +85,7 @@ end
 ---@param callback fun(rows: OrvexInstance[], chunkIndex: integer): boolean?
 function Methods:chunk(size, callback)
     size = toPositiveInteger(size, "chunk size")
+    ensureCallback(callback, "chunk")
     local scanner = withStableOrder(self:_scanner())
     local chunkIndex = 0
     local currentOffset = self._offset or 0
@@ -125,6 +135,7 @@ end
 ---@param column? string defaults to "id"
 function Methods:chunkById(size, callback, column)
     size = toPositiveInteger(size, "chunkById size")
+    ensureCallback(callback, "chunkById")
     ensure(self._offset == nil, "chunkById() cannot be combined with offset(): use where(column, '>', key) instead")
     column = column or "id"
     assertId(column)

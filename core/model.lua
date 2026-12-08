@@ -127,18 +127,18 @@ function Model.new(tableName, fields, adapter, opts, cache, inherited)
         return InstanceLib.wrap(row, class)
     end
 
-    -- Order matters for user-named scopes: they are installed first, so a
-    -- scope named like a built-in method is replaced by that method.
     -- A bound model gets the source's registries as they are now: opts.hooks, opts.scopes and
     -- opts.relations are already in them.
     Hooks.install(M, ctx.hooks, not inherited and opts.hooks or nil)
-    local scopes = Querying.installScopes(M, inherited and inherited.scopes or opts.scopes)
+    local scopes = Querying.installScopes(M)
     ModelRelations.installDefinitions(M, ctx, not inherited and opts.relations or nil)
     M._registries = { hooks = ctx.hooks, scopes = scopes, relations = ctx.relations }
     Crud.install(M, ctx)
     ModelRelations.installQueries(M, ctx)
     Nested.install(M, ctx)
     Querying.install(M, ctx)
+    -- Last: every built-in method is in place, so a scope named like one is refused.
+    Querying.registerScopes(M, inherited and inherited.scopes or opts.scopes)
 
     return M
 end

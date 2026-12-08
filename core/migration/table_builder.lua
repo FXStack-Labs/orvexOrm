@@ -44,11 +44,21 @@ local function addColumn(self, spec)
     return self
 end
 
+--- Raises unless `opts` is nil, false (`cond and { ... }`) or a table.
+---@param opts any
+---@param method string
+local function ensureOptions(opts, method)
+    ensure(not opts or type(opts) == "table",
+        ("[OrvexORM] %s: opts must be a table, got %s"):format(method, type(opts)))
+end
+
 ---@param opts any
 ---@param key string
+---@param method string
 ---@return boolean|nil
-local function booleanOption(opts, key)
-    if opts == nil or opts[key] == nil then return nil end
+local function booleanOption(opts, key, method)
+    ensureOptions(opts, method)
+    if not opts or opts[key] == nil then return nil end
     ensure(type(opts[key]) == "boolean", ("%s must be a boolean, got %s"):format(key, type(opts[key])))
     return opts[key]
 end
@@ -65,7 +75,7 @@ end
 function TableBuilder:string(name, length, opts)
     ensure(not length or isVarcharLength(length), VARCHAR_LENGTH_MESSAGE)
     return addColumn(self, { name = name, type = "string", length = length,
-        caseSensitive = booleanOption(opts, "caseSensitive") })
+        caseSensitive = booleanOption(opts, "caseSensitive", "t:string") })
 end
 
 ---@class OrvexIntegerOpts
@@ -75,6 +85,7 @@ end
 ---@param opts? OrvexIntegerOpts
 ---@return OrvexTableBuilder
 function TableBuilder:integer(name, opts)
+    ensureOptions(opts, "t:integer")
     return addColumn(self, { name = name, type = "integer", unsigned = opts and opts.unsigned and true or nil })
 end
 
@@ -82,6 +93,7 @@ end
 ---@param opts? OrvexIntegerOpts
 ---@return OrvexTableBuilder
 function TableBuilder:bigInteger(name, opts)
+    ensureOptions(opts, "t:bigInteger")
     return addColumn(self, { name = name, type = "bigInteger", unsigned = opts and opts.unsigned and true or nil })
 end
 
@@ -164,6 +176,9 @@ end
 ---@return OrvexTableBuilder
 function TableBuilder:enum(name, values)
     ensure(type(values) == "table" and #values > 0, "enum requires at least one value")
+    -- The dialects read the values with ipairs: those after a nil would be dropped.
+    ensure(not Helpers.hasArrayHole(values),
+        ("[OrvexORM] enum('%s'): the values have a nil hole"):format(tostring(name)))
     return addColumn(self, { name = name, type = "enum", enumValues = values })
 end
 
@@ -193,15 +208,18 @@ end
 ---@param opts? OrvexIndexOpts
 ---@return OrvexTableBuilder
 local function addIndex(self, columns, indexName, unique, opts)
+    local method = unique and "t:unique" or "t:index"
     if type(columns) == "string" then columns = { columns } end
     ensure(type(columns) == "table" and #columns > 0, "an index needs at least one column")
+    -- The dialects read the columns with ipairs: those after a nil would be dropped.
+    ensure(not Helpers.hasArrayHole(columns), ("[OrvexORM] %s: the index columns have a nil hole"):format(method))
     if indexName ~= nil then assertId(indexName) end
     for _, column in ipairs(columns) do assertId(column) end
     self._indexes[#self._indexes + 1] = {
         name = indexName,
         columns = columns,
         unique = unique,
-        caseSensitive = booleanOption(opts, "caseSensitive"),
+        caseSensitive = booleanOption(opts, "caseSensitive", method),
     }
     return self
 end
@@ -230,12 +248,16 @@ end
 ---@param opts? { onDelete?: string, onUpdate?: string }
 ---@return OrvexTableBuilder
 function TableBuilder:foreignKey(column, refTable, refColumn, opts)
+    ensureOptions(opts, "t:foreignKey")
     opts = opts or {}
     assertId(column)
     assertId(refTable)
     assertId(refColumn)
-    local onDelete = (opts.onDelete or "CASCADE"):upper()
-    local onUpdate = (opts.onUpdate or "CASCADE"):upper()
+    local onDelete = opts.onDelete or "CASCADE"
+    local onUpdate = opts.onUpdate or "CASCADE"
+    ensure(type(onDelete) == "string", ("[OrvexORM] t:foreignKey: onDelete must be a string, got %s"):format(type(onDelete)))
+    ensure(type(onUpdate) == "string", ("[OrvexORM] t:foreignKey: onUpdate must be a string, got %s"):format(type(onUpdate)))
+    onDelete, onUpdate = onDelete:upper(), onUpdate:upper()
     ensure(VALID_FK_ACTIONS[onDelete], ("Invalid ON DELETE action: '%s'"):format(onDelete))
     ensure(VALID_FK_ACTIONS[onUpdate], ("Invalid ON UPDATE action: '%s'"):format(onUpdate))
     self._foreignKeys[#self._foreignKeys + 1] = {

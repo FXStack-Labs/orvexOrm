@@ -84,6 +84,15 @@ Golden.check(T, "builder", {
     ["select.joins"] = function(d)
         return users(d):select("users.name, profiles.bio"):leftJoin("profiles", "profiles.user_id", "users.id"):toSQL()
     end,
+    -- The soft delete filter of a model names its table: a joined table's deleted_at
+    -- would make the bare column ambiguous.
+    ["softDelete.join"] = function(d)
+        local ORM = require("core.orm")
+        local Users = ORM.model("users", { id = "number", name = "string" },
+            { softDelete = true, adapter = recorder(d) })
+        return Users.query():select("users.name, profiles.bio")
+            :leftJoin("profiles", "profiles.user_id", "users.id"):toSQL()
+    end,
     ["groupBy.having"] = function(d)
         return users(d):select("money, COUNT(*) AS n"):groupBy("money"):having("COUNT(*) > ?", 1):toSQL()
     end,
@@ -93,6 +102,10 @@ Golden.check(T, "builder", {
     ["aggregate.groupBy"] = function(d) return sent(d, function(b) b:select("money"):groupBy("money"):max("money") end) end,
     pluck = function(d) return sent(d, function(b) b:pluck("name") end) end,
     exists = function(d) return sent(d, function(b) b:where("id", 3):exists() end) end,
+    ["exists.distinctOrdered"] = function(d) return sent(d, function(b) b:distinct():orderBy("name"):exists() end) end,
+    ["exists.aliasOrdered"] = function(d)
+        return sent(d, function(b) b:select("money, COUNT(*) AS n"):groupBy("money"):orderBy("n"):exists() end)
+    end,
     ["first.ordered"] = function(d) return sent(d, function(b) b:orderBy("name"):first() end) end,
     ["paginate.tieBreaker"] = function(d) return sent(d, function(b) b:orderBy("name"):paginate(2, 10) end) end,
     ["paginate.noOrder"] = function(d) return sent(d, function(b) b:paginate(1, 10) end) end,

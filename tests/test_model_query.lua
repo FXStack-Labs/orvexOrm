@@ -226,4 +226,36 @@ TTUser.query():limit(10):exists()
 local _, limitCount = dbLog[1].sql:gsub("LIMIT", "")
 T.eq(limitCount, 1, "exists: single LIMIT clause")
 
+-- The order does not change whether a row exists, and an ORDER BY on a column out of the
+-- DISTINCT list or on a select alias is refused by the database once the select becomes 1.
+reset()
+TTUser.query():distinct():orderBy("name"):exists()
+T.eq(dbLog[1].sql, "SELECT DISTINCT 1 FROM `tt_users` LIMIT 1", "exists: drops the ORDER BY of a distinct query")
+reset()
+local ordered = TTUser.query():orderBy("name")
+ordered:exists()
+T.eq(dbLog[1].sql, "SELECT 1 FROM `tt_users` LIMIT 1", "exists: drops the ORDER BY")
+ordered:get()
+T.eq(dbLog[2].sql, "SELECT * FROM `tt_users` ORDER BY `name` ASC", "exists leaves the builder's order in place")
+
+-- ─── Soft delete filter with joins ─────────────────────────────────
+
+T.section("Soft delete filter names its table")
+
+do
+    local Owner = ORM.model("sd_owners", { id = "number", name = "string" }, { softDelete = true })
+    reset()
+    Owner.query():innerJoin("sd_cars", "sd_cars.owner_id", "sd_owners.id"):get()
+    T.eq(dbLog[1].sql, "SELECT `sd_owners`.* FROM `sd_owners` INNER JOIN `sd_cars` ON `sd_cars`.`owner_id` = "
+        .. "`sd_owners`.`id` WHERE `sd_owners`.`deleted_at` IS NULL",
+        "query(): the deleted_at of a joined table is not ambiguous")
+    reset()
+    mockResults[1] = { { cnt = 0 } }
+    Owner.query():leftJoin("sd_cars", "sd_cars.owner_id", "sd_owners.id"):count()
+    T.match(dbLog[1].sql, "WHERE `sd_owners`%.`deleted_at` IS NULL$", "count(): the filter names its table")
+    reset()
+    Owner.onlyTrashed():leftJoin("sd_cars", "sd_cars.owner_id", "sd_owners.id"):get()
+    T.match(dbLog[1].sql, "WHERE `sd_owners`%.`deleted_at` IS NOT NULL$", "onlyTrashed(): the filter names its table")
+end
+
 T.finish()

@@ -96,4 +96,43 @@ for _, code in ipairs({ "COMMIT_UNKNOWN", "DRIVER_UNRESPONSIVE", "QUERY_TIMEOUT"
     T.match(tostring(err), "we_users#8", "the message names the created rows left in place")
 end
 
+T.section("createWith refuses nested rows when the created parent has no key")
+
+local Roles = ORM.model("we_roles", { id = "number", name = "string" })
+local Badges = ORM.model("we_badges", { id = "number", owner_ref = "string", label = "string" })
+Users.belongsToMany("roles", Roles, { pivot = "we_user_roles", foreignKey = "user_id", otherKey = "role_id" })
+Users.hasMany("badges", Badges, { foreignKey = "owner_ref", localKey = "name" })
+
+reset()
+Mock.results[1] = 0 -- MySQL without AUTO_INCREMENT: the insert id 0 is no id
+err = errorOf(function() Users.createWith({ name = "k", posts = { { title = "p" } } }) end)
+T.eq(#Mock.txLog, 0, "no nested row is sent without the foreign key value")
+T.match(tostring(err), "no 'id' value", "the error names the missing parent key")
+T.match(tostring(err), "we_users#nil", "the error names the parent left in the database")
+T.check(not tostring(err):find("created rows removed", 1, true), "the error does not claim the parent was removed")
+
+reset()
+Mock.results[1] = 0
+err = errorOf(function() Users.createWith({ name = "k", roles = { { name = "admin" } } }) end)
+T.eq(#Mock.log, 1, "no related row is created without the parent key")
+T.eq(#Mock.txLog, 0, "no pivot row is sent without the parent key")
+T.match(tostring(err), "no 'id' value", "belongsToMany: the error names the missing parent key")
+
+reset()
+Mock.results[1] = 7
+Mock.results[2] = 0 -- the related row gets no id either
+err = errorOf(function() Users.createWith({ name = "k", roles = { { name = "admin" } } }) end)
+T.eq(#Mock.txLog, 0, "no pivot row is sent without the related key")
+T.match(tostring(err), "we_roles#nil", "the error names the related row left in the database")
+T.eq(deleteCount(), 1, "the parent, whose key is known, is removed")
+
+reset()
+err = errorOf(function() Users.createWith({ id = 3, badges = { { label = "b" } } }) end)
+T.eq(#Mock.txLog, 0, "a local key missing from the data sends no nested row")
+T.match(tostring(err), "no 'name' value", "the error names the missing local key")
+
+reset()
+Mock.results[1] = 0
+T.check(pcall(Users.createWith, { name = "k", posts = {} }), "an empty nested list needs no parent key")
+
 T.finish()

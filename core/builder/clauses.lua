@@ -74,6 +74,7 @@ Clauses.methods = Methods
 ---@param columns string
 ---@return OrvexBuilder
 function Methods:select(columns)
+    Conditions.ensureSqlText(columns, "select()")
     self._selects = columns
     return self
 end
@@ -110,11 +111,12 @@ end
 
 --- Comma-separated GROUP BY list. Like select(), plain column names are
 --- quoted and any other entry (expressions, functions) is inserted verbatim:
---- the string must NEVER come from client input.
----@param columns string
+--- the string must NEVER come from client input. nil or false removes the GROUP BY.
+---@param columns? string
 ---@return OrvexBuilder
 function Methods:groupBy(columns)
-    self._groupBy = columns
+    if columns then Conditions.ensureSqlText(columns, "groupBy()") end
+    self._groupBy = columns or nil
     return self
 end
 

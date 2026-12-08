@@ -10,18 +10,25 @@ local ensure = Helpers.ensure
 ---@class OrvexModelQuerying
 local Querying = {}
 
---- `M.scope(name, fn)`, `M.scoped(name)` and the scopes given in the options.
---- Installed before the other methods, as before: a scope named like a
---- built-in method is replaced by that method.
+--- `M.scope(name, fn)` and `M.scoped(name)`. The scopes given in the options are
+--- registered by `Querying.registerScopes`, once the built-in methods are installed.
 ---@param M OrvexModel
----@param initial? table<string, fun(builder: OrvexBuilder)> `opts.scopes`
 ---@return table<string, fun(builder: OrvexBuilder)> scopes the model's scope registry
-function Querying.installScopes(M, initial)
+function Querying.installScopes(M)
     local scopes = {} ---@type table<string, function>
 
+    --- A scope is installed as `M[name]`: a name already taken by a built-in method or
+    --- field of the model is refused, since the scope would replace it (`scope("query")`
+    --- would even call itself). A scope can be declared again under the same name.
     ---@param name string
     ---@param fn fun(builder: OrvexBuilder)
     function M.scope(name, fn)
+        ensure(type(name) == "string", ("scope(name, fn): name must be a string, got %s"):format(type(name)))
+        ensure(Helpers.isCallable(fn), ("scope('%s'): fn must be a function, got %s"):format(name, type(fn)))
+        if M[name] ~= nil and scopes[name] == nil then
+            Helpers.raise(("scope('%s'): '%s' is a built-in method or field of the model, choose another scope name")
+                :format(name, name))
+        end
         scopes[name] = fn
         M[name] = function()
             local b = M.query()
@@ -40,12 +47,19 @@ function Querying.installScopes(M, initial)
         return b
     end
 
-    if initial then
-        for name, fn in pairs(initial) do
-            M.scope(name, fn)
-        end
-    end
     return scopes
+end
+
+--- Registers `opts.scopes` (or the scopes a bound model inherits) through `M.scope`.
+--- Called once every built-in method is installed, so a scope named like one is refused.
+---@param M OrvexModel
+---@param initial? table<string, fun(builder: OrvexBuilder)>
+function Querying.registerScopes(M, initial)
+    if not initial then return end
+    ensure(type(initial) == "table", ("opts.scopes must be a table of functions by name, got %s"):format(type(initial)))
+    for name, fn in pairs(initial) do
+        M.scope(name, fn)
+    end
 end
 
 --- Builder filtered by `where`. An omitted where means no filter; an
@@ -71,11 +85,15 @@ function Querying.install(M, ctx)
         return Builder.new(tableName, adapter, M._wrapRow, cache, primaryKey, ctx.schema.allFields)
     end
 
+    --- The soft delete filter names its table: a joined table with its own
+    --- `deleted_at` would make the bare column ambiguous.
+    local deletedAt = tableName .. ".deleted_at"
+
     ---@return OrvexBuilder
     function M.query()
         local b = newBuilder()
         if ctx.softDelete then
-            b:constrain(function(q) q:whereNull("deleted_at") end)
+            b:constrain(function(q) q:whereNull(deletedAt) end)
         end
         return b
     end
@@ -98,7 +116,7 @@ function Querying.install(M, ctx)
     ---@return OrvexBuilder
     function M.onlyTrashed()
         local b = newBuilder()
-        b:constrain(function(q) q:whereNotNull("deleted_at") end)
+        b:constrain(function(q) q:whereNotNull(deletedAt) end)
         return b
     end
 

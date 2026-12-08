@@ -124,6 +124,9 @@ for _, path in ipairs(serverScripts) do
     if not SKIPPED_SCRIPTS[path] and isLuaScript(path) then dofile(path) end
 end
 rawset(_G, "require", realRequire)
+-- The exports of this double answer at once, so the main chunk counts as a FiveM thread
+-- (database calls are refused outside one: tests/test_driver_bridge.lua, THREAD_REQUIRED).
+function OrvexDriverAwait.canWait() return true end
 
 print("\n== Manifest lists the driver bundle ==")
 

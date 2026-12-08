@@ -24,6 +24,10 @@
 -- no instance is built for them.
 -- `before*` hooks receive a copy of the caller's data and may modify it.
 
+local Helpers = OrvexHelpers or require("utils.helpers")
+
+local ensure = Helpers.ensure
+
 ---@class OrvexModelHooks
 local Hooks = {}
 
@@ -34,6 +38,12 @@ Hooks.EVENTS = {
     "beforeBulkUpdate", "afterBulkUpdate", "beforeBulkDelete", "afterBulkDelete",
     "beforeUpsert", "afterUpsert",
 }
+
+--- Hooks.EVENTS as a set: a misspelt event would be registered and never fire.
+---@type table<string, true>
+local KNOWN_EVENTS = {}
+for _, event in ipairs(Hooks.EVENTS) do KNOWN_EVENTS[event] = true end
+local EVENT_LIST = table.concat(Hooks.EVENTS, ", ")
 
 ---@param hooks table<string, function[]>
 ---@param event string
@@ -50,9 +60,14 @@ end
 ---@param hooks table<string, function[]> the model's hook registry
 ---@param initial? table<string, function> `opts.hooks`
 function Hooks.install(M, hooks, initial)
+    --- The event must be one of Hooks.EVENTS and fn callable (a function, or a FiveM
+    --- function reference passed through an export): checked here rather than at the
+    --- first write, which would fail after its statement for an after* hook.
     ---@param event string
     ---@param fn function
     function M.hook(event, fn)
+        ensure(KNOWN_EVENTS[event], ("hook('%s'): unknown event (valid events: %s)"):format(tostring(event), EVENT_LIST))
+        ensure(Helpers.isCallable(fn), ("hook('%s'): fn must be a function, got %s"):format(event, type(fn)))
         if not hooks[event] then
             hooks[event] = {}
         end
@@ -65,6 +80,7 @@ function Hooks.install(M, hooks, initial)
     end
 
     if initial then
+        ensure(type(initial) == "table", ("opts.hooks must be a table of functions by event, got %s"):format(type(initial)))
         for event, fn in pairs(initial) do
             M.hook(event, fn)
         end

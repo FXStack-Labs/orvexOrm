@@ -155,9 +155,14 @@ local function newConsumerRuntime(resourceName)
     return env
 end
 
+--- The exports of this double answer at once, so once imported the consumer's main chunk
+--- counts as a FiveM thread (database calls are refused outside one: test_driver_bridge.lua).
 local function runImport(env)
     local chunk = assert(load(assert(readFile("lib/import.lua")), "@@orvexorm/lib/import.lua", "t", env))
-    return pcall(chunk)
+    local outcome = table.pack(pcall(chunk))
+    local await = rawget(env, "OrvexDriverAwait")
+    if type(await) == "table" then await.canWait = function() return true end end
+    return table.unpack(outcome, 1, outcome.n)
 end
 
 -- ─── Test: import loads the ORM natively in the consumer ───────────

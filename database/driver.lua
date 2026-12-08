@@ -3,12 +3,15 @@
 -- Every call goes through an export of orvexorm, read again at each call (FiveM drops the
 -- proxy on restart), and answers an envelope { ok, value | error } (ADR 0010). Failures
 -- are raised as tables { code, message, ... } whose tostring is "[OrvexORM] CODE: message".
--- An export always yields, so calls must run in a thread; a Lua watchdog
+-- A database call (query, batch, ping, session) yields, so it must run in a thread: outside
+-- one it raises THREAD_REQUIRED before reaching the driver. An export whose answer is already
+-- there (info, stats, randomBytes) does not yield. A Lua watchdog
 -- (database/driver_await.lua) releases the thread if the driver never answers.
 
 -- luacheck: read globals GetConvarInt GetConvar Wait
 
 local Helpers = OrvexHelpers or require("utils.helpers")
+local BoundValues = OrvexBoundValues or require("utils.bound_values")
 local Result = OrvexResult or require("database.result")
 local Await = OrvexDriverAwait or require("database.driver_await")
 local Dialect = OrvexDialect or require("database.dialect")
@@ -37,8 +40,13 @@ local NOT_LOADED = "the orvexorm driver is not loaded: check that orvexorm is st
     .. "console for an [OrvexORM] driver error"
 local UNRESPONSIVE = "the orvexorm driver did not answer within %d ms (resource stopped or stuck)"
 local STOPPED = "the orvexorm resource stopped while this call was waiting"
-local NAMED_PARAMS = "named parameters (@name) are not supported in OrvexORM 2.0: use ? placeholders "
-    .. "and a params array (see the 2.0 migration guide)"
+
+--- Exports served by the pool. They answer later (a promise), so they need a thread: outside
+--- one they are refused before the call, which would otherwise run the statement or open the
+--- session anyway. Their answer tells that the boot wait is over.
+local POOL_EXPORTS = {
+    query = true, batch = true, ping = true, begin = true, sessionQuery = true, commit = true, rollback = true,
+}
 
 --- Ping failures ORM.ready() waits through: the database or the driver is still starting.
 local READY_RETRY = {
@@ -49,8 +57,9 @@ local READY_RETRY = {
 ---@class OrvexDriver
 ---@field resource string
 ---@field serverInfo table|nil cached by ready()
----@field _limits table|nil { acquireTimeoutMs, queryTimeoutMs } reported by info()
----@field _answered boolean the driver answered at least once (boot wait is over)
+---@field _limits table|nil { acquireTimeoutMs, queryTimeoutMs, transactionTimeoutMs } reported by info()
+---@field _answered boolean the pool answered at least once (boot wait is over)
+---@field _stops integer|nil restarts of the driver resource seen when _answered and _limits were kept
 local Driver = {}
 Driver.__index = Driver
 
@@ -132,7 +141,7 @@ function Driver.ensureBindableParams(params)
     if type(params) ~= "table" then raise("PARAMS_INVALID", ("params must be a table, got %s"):format(type(params))) end
     local n = 0
     for key in pairs(params) do
-        if math.type(key) ~= "integer" or key < 1 then raise("PARAMS_INVALID", NAMED_PARAMS) end
+        if math.type(key) ~= "integer" or key < 1 then raise("PARAMS_INVALID", BoundValues.NAMED_PARAMS_REFUSED) end
         if key > MAX_PARAMS then
             raise("PARAMS_INVALID", ("at most %d params per statement"):format(MAX_PARAMS))
         end
@@ -149,6 +158,8 @@ local function convarInt(name, default)
     if type(GetConvarInt) ~= "function" then return default end
     return GetConvarInt(name, default)
 end
+Driver._convarInt = convarInt
+Driver.WATCHDOG_MARGIN_MS = WATCHDOG_MARGIN_MS
 
 local function isYieldError(err)
     local message = tostring(err)
@@ -156,7 +167,8 @@ local function isYieldError(err)
 end
 
 --- Runs fn; outside a thread, the cryptic yield failure becomes THREAD_REQUIRED. A call
---- whose answer is already there never yields and stays valid outside a thread.
+--- whose answer is already there (info, stats, randomBytes) never yields and stays valid
+--- outside a thread; the pool exports never get here outside one (Driver:_call).
 local function runYielding(fn, ...)
     if coroutine.isyieldable() then return fn(...) end
     local outcome = table.pack(pcall(fn, ...))
@@ -201,13 +213,23 @@ end
 ---@param sql? OrvexTimeoutSql named in a timeout error
 ---@return any
 function Driver:_call(name, args, deadlineMs, sql)
+    if POOL_EXPORTS[name] and not Await.canWait() then raise("THREAD_REQUIRED", THREAD_REQUIRED) end
+    self:_forgetStaleAnswers()
     local outcome = runYielding(awaitExport, self.resource, name, args, deadlineMs)
     if outcome == TIMED_OUT then raise("DRIVER_UNRESPONSIVE", UNRESPONSIVE:format(deadlineMs)) end
     if outcome == RESOURCE_STOPPED then raise("DRIVER_UNRESPONSIVE", STOPPED) end
     if not outcome.ok then raiseInvokeError(outcome.value) end
     local value = unwrap(outcome.value, sql)
-    self._answered = true
+    if POOL_EXPORTS[name] then self._answered = true end
     return value
+end
+
+--- After a real restart of the driver resource, what the old driver answered no longer
+--- holds: the new one reads its convars again and its pool waits for its boot.
+function Driver:_forgetStaleAnswers()
+    local stops = Await.stopCount(self.resource)
+    if self._stops == stops then return end
+    self._stops, self._answered, self._limits = stops, false, nil
 end
 
 local function connectionString()
@@ -226,6 +248,7 @@ end
 --- The driver's effective bounds: those info() reported, else read from the convars.
 ---@return integer acquireTimeoutMs, integer queryTimeoutMs
 function Driver:_bounds()
+    self:_forgetStaleAnswers()
     local limits = self._limits
     if type(limits) == "table" and limits.acquireTimeoutMs and limits.queryTimeoutMs then
         return limits.acquireTimeoutMs, limits.queryTimeoutMs
@@ -262,6 +285,7 @@ local function wireOptions(opts)
     if type(opts) ~= "table" or next(opts) == nil then return nil end
     return { columns = opts.columns, insertIdColumn = opts.insertIdColumn, timeoutMs = opts.timeoutMs }
 end
+Driver._wireOptions = wireOptions
 
 ---@param opts? { resource?: string } the resource that runs the driver (orvexorm)
 ---@return OrvexDriver
@@ -349,10 +373,14 @@ function Driver:transaction(queries)
     error(err, 0)
 end
 
---- Also remembers the driver's effective timeouts for the watchdog.
+--- Also remembers the driver's effective timeouts for the watchdog, and ends the boot wait
+--- once the pool has booted (info.ready).
 function Driver:info()
     local info = self:_call("info", table.pack(), SHORT_CALL_MS)
-    if type(info) == "table" and type(info.limits) == "table" then self._limits = info.limits end
+    if type(info) == "table" then
+        if type(info.limits) == "table" then self._limits = info.limits end
+        if info.ready == true then self._answered = true end
+    end
     return info
 end
 
@@ -362,7 +390,7 @@ function Driver:ping() return self:_call("ping", table.pack(), self:_deadline(SH
 
 --- Cryptographically secure random bytes as hex (node:crypto), for the Studio CSP nonce
 --- pool on hosts without /dev/urandom. Not a database call: a short deadline, no boot wait.
---- byteCount is a positive integer (the driver caps it).
+--- byteCount is a positive integer, at most 4096: the driver answers PARAMS_INVALID beyond.
 ---@param byteCount integer
 ---@return string hex `byteCount * 2` hex characters
 function Driver:randomBytes(byteCount)
@@ -387,10 +415,14 @@ function Driver:dialectName()
 end
 
 --- Pings until the database answers (or timeoutMs), checks the dialect, caches the info.
----@param timeoutMs? integer boot wait + 5 s by default
----@return table info { version, dialect, flavor, serverVersion, ready, tls }
+--- timeoutMs may be a numeric string (a GetConvar value), as Lua arithmetic always allowed.
+---@param timeoutMs? integer|string boot wait + 5 s by default
+---@return table info { version, dialect, flavor, serverVersion, ready, tls, limits }
 function Driver:ready(timeoutMs)
-    timeoutMs = timeoutMs or (convarInt("orvex_boot_wait_ms", DEFAULT_BOOT_WAIT_MS) + WATCHDOG_MARGIN_MS)
+    local requested = timeoutMs
+    timeoutMs = tonumber(timeoutMs or (convarInt("orvex_boot_wait_ms", DEFAULT_BOOT_WAIT_MS) + WATCHDOG_MARGIN_MS))
+    Helpers.ensure(timeoutMs ~= nil,
+        ("ready: timeoutMs must be a number of milliseconds, got %s"):format(type(requested)))
     local deadline = nowMs() + timeoutMs
     while true do
         local ok, err = pcall(self._call, self, "ping", table.pack(), math.max(1, deadline - nowMs()))

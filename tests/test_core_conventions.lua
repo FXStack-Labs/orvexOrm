@@ -446,7 +446,8 @@ print("\n== Version from the resource metadata ==")
 assertEq(ORM.version, "dev", "outside FiveM the version falls back to 'dev'")
 
 local metadataCalls = {}
-function GetCurrentResourceName() return "orvexorm" end
+-- Running inside a consumer (lib/import.lua): the version is still orvexorm's.
+function GetCurrentResourceName() return "some_consumer" end
 function GetResourceMetadata(resource, key, index)
     metadataCalls[#metadataCalls + 1] = { resource, key, index }
     return "9.8.7"
@@ -456,7 +457,7 @@ OrvexORM = nil
 local reloaded = require("core.orm")
 assertEq(reloaded.version, "9.8.7", "ORM.version reads the fxmanifest version")
 assertEq(metadataCalls[1] and metadataCalls[1][1] .. ":" .. metadataCalls[1][2] .. ":" .. metadataCalls[1][3],
-    "orvexorm:version:0", "the metadata is read for the current resource")
+    "orvexorm:version:0", "reads orvexorm's metadata, not the current resource's")
 
 function GetResourceMetadata() return nil end
 package.loaded["core.orm"] = nil

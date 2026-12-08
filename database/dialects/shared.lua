@@ -4,7 +4,6 @@
 -- the parsing shared by the introspection readers. Pure functions, no database.
 
 local Helpers = OrvexHelpers or require("utils.helpers")
-local RawSql = OrvexDialectRawSql or require("database.dialects.raw_sql")
 
 local ensure = Helpers.ensure
 local assertId = Helpers.assertSafeIdentifier
@@ -163,6 +162,7 @@ function Shared.normalizeSpec(spec, maxVarchar)
     if out.type == "enum" then
         ensure(type(out.enumValues) == "table" and #out.enumValues > 0,
             ("column '%s': enum requires at least one value"):format(spec.name))
+        ensure(not Helpers.hasArrayHole(out.enumValues), ("column '%s': the enum values have a nil hole"):format(spec.name))
     end
     return out
 end
@@ -188,6 +188,7 @@ end
 function Shared.checkIndex(index)
     ensure(type(index) == "table" and type(index.columns) == "table" and #index.columns > 0,
         "an index needs at least one column")
+    ensure(not Helpers.hasArrayHole(index.columns), "the column list of an index has a nil hole")
     for _, column in ipairs(index.columns) do assertId(column) end
     if index.name ~= nil then assertId(index.name) end
 end
@@ -216,6 +217,20 @@ function Shared.checkForeignKey(fk)
         column = fk.column, refTable = fk.refTable, refColumn = fk.refColumn,
         onDelete = foreignKeyAction(fk.onDelete, "ON DELETE"), onUpdate = foreignKeyAction(fk.onUpdate, "ON UPDATE"),
     }
+end
+
+--- `CONSTRAINT fk_<table>_<column> FOREIGN KEY (...) REFERENCES ... ON DELETE ... ON UPDATE ...`,
+--- the same clause on every dialect; the generated name fits `d.limits.maxIdentifierLength`.
+---@param d OrvexDialect
+---@param tableName string
+---@param fk OrvexForeignKeySpec
+---@return string
+function Shared.foreignKeyClause(d, tableName, fk)
+    local checked = Shared.checkForeignKey(fk)
+    local name = Shared.fitName(("fk_%s_%s"):format(tableName, checked.column), d.limits.maxIdentifierLength)
+    return ("CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s) ON DELETE %s ON UPDATE %s"):format(
+        d:quoteId(name), d:quoteId(checked.column), d:quoteId(checked.refTable), d:quoteId(checked.refColumn),
+        checked.onDelete, checked.onUpdate)
 end
 
 -- ─── Generated names ──────────────────────────────────────────────
@@ -298,15 +313,6 @@ function Shared.versionBelow(version, major, minor, patch)
 end
 
 -- ─── Introspection readers ────────────────────────────────────────
-
---- A raw column type read by introspection, checked against the grammar of
---- database/dialects/raw_sql.lua before it reaches DDL.
----@param rawType any
----@param rules OrvexLexerRules
----@return string
-function Shared.checkRawType(rawType, rules)
-    return RawSql.columnType(rawType, rules)
-end
 
 ---@param value any "YES"/"NO" or a boolean (PostgreSQL)
 ---@return boolean

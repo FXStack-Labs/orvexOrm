@@ -419,4 +419,124 @@ do
     end
 end
 
+-- ─── Rows with a nil hole ──────────────────────────────────────────
+
+T.section("createMany and createWith refuse rows with a nil hole")
+
+do
+    local Row = ORM.model("h_rows", { id = "number", name = "string" })
+    local Owner = ORM.model("h_owners", { id = "number", name = "string" })
+    local Pet = ORM.model("h_pets", { id = "number", owner_id = "number", name = "string" })
+    local Tag = ORM.model("h_tags", { id = "number", name = "string" })
+    Owner.hasMany("pets", Pet, { foreignKey = "owner_id" })
+    Owner.belongsToMany("tags", Tag, { pivot = "h_owner_tags", foreignKey = "owner_id", otherKey = "tag_id" })
+
+    ---@param fn function
+    ---@param message string
+    ---@param fragment string
+    local function refusedBeforeWriting(fn, message, fragment)
+        reset()
+        T.raises(fn, message, fragment)
+        T.eq(#dbLog + #txLog, 0, message .. " (nothing written)")
+    end
+
+    refusedBeforeWriting(function() Row.createMany({ { name = "a" }, nil, { name = "c" } }) end,
+        "createMany refuses a hole in the middle", "nil hole")
+    refusedBeforeWriting(function() Row.createMany({ nil, { name = "b" } }) end,
+        "createMany refuses a hole at the start", "createMany")
+    local built = {}
+    built[1], built[3] = { name = "a" }, { name = "c" }
+    refusedBeforeWriting(function() Row.createMany(built) end, "createMany refuses a hole past the border # returns",
+        "nil hole")
+
+    refusedBeforeWriting(function()
+        Owner.createWith({ name = "o", pets = { { name = "p1" }, nil, { name = "p3" } } })
+    end, "createWith refuses a hasMany hole", "nil hole")
+    refusedBeforeWriting(function() Owner.createWith({ name = "o", pets = { nil, { name = "p2" } } }) end,
+        "createWith refuses a hasMany hole at the start", "nil hole")
+    refusedBeforeWriting(function()
+        Owner.createWith({ name = "o", tags = { { name = "t1" }, nil, { name = "t3" } } })
+    end, "createWith refuses a belongsToMany hole", "nil hole")
+
+    reset()
+    Row.createMany({ { name = "a" }, { name = "b" } })
+    T.eq((dbLog[1] or {}).sql, "INSERT INTO `h_rows` (`name`) VALUES (?), (?)", "a dense list is still inserted")
+    reset()
+    Owner.createWith({ name = "o", pets = {} })
+    T.eq(#dbLog, 1, "an empty hasMany list writes the parent only")
+
+    refusedBeforeWriting(function() Owner.createWith({ name = "o", pets = { name = "p" } }) end,
+        "createWith refuses a hasMany object instead of a list", "array of rows")
+    refusedBeforeWriting(function() Owner.createWith({ name = "o", pets = { { name = "p1" }, name = "p2" } }) end,
+        "createWith refuses a hasMany list with a named key", "array of rows")
+    refusedBeforeWriting(function() Owner.createWith({ name = "o", tags = { name = "t" } }) end,
+        "createWith refuses a belongsToMany object instead of a list", "array of rows")
+end
+
+-- ─── Data that is not a table ──────────────────────────────────────
+
+T.section("Writes refuse data that is not a table")
+
+do
+    local Row = ORM.model("d_rows", { id = "number", name = "string" })
+    local fired = 0
+    Row.beforeCreate(function() fired = fired + 1 end)
+
+    local function refused(fn, message)
+        reset()
+        T.raises(fn, message, "requires a data table")
+        T.eq(#dbLog + #txLog, 0, message .. " (nothing sent)")
+    end
+    refused(function() Row.create(nil) end, "create(nil)")
+    refused(function() Row.create("x") end, "create(string)")
+    refused(function() Row.update(nil, { id = 1 }) end, "update(nil, where)")
+    refused(function() Row.upsert(nil) end, "upsert(nil)")
+    refused(function() Row.createWith(nil) end, "createWith(nil)")
+    refused(function() Row._wrapRow({ id = 1, name = "a" }):update(nil) end, "instance:update(nil)")
+    refused(function() Row.createMany({ 5 }) end, "createMany with a row that is not a table")
+    fired = 0
+    refused(function() Row.createMany({ { name = "a" }, "b" }) end, "createMany with a later row that is not a table")
+    T.eq(fired, 0, "no beforeCreate hook ran before the bad row was refused")
+
+    reset()
+    Mock.results[1] = { { id = 1, name = "a" } }
+    T.raises(function() Row.updateOrCreate({ id = 1 }, nil) end, "updateOrCreate(where, nil) on a found row",
+        "requires a data table")
+    T.eq(#dbLog, 1, "updateOrCreate only ran its lookup")
+end
+
+T.section("Statements refuse data and where that are not tables")
+
+do
+    local Query = require("core.query")
+    local tx = ORM.transaction()
+    for _, entry in ipairs({
+        { "tx:insert(nil)", function() tx:insert("t", nil) end },
+        { "tx:insert(number)", function() tx:insert("t", 5) end },
+        { "tx:update(nil data)", function() tx:update("t", nil, { id = 1 }) end },
+        { "tx:update(boolean where)", function() tx:update("t", { a = 1 }, true) end },
+        { "tx:delete(nil where)", function() tx:delete("t", nil) end },
+        { "tx:delete(string where)", function() tx:delete("t", "id = 1") end },
+        { "tx:upsert(nil)", function() tx:upsert("t", nil, { conflict = { "id" } }) end },
+        { "Query.select(string where)", function() Query.select("t", "id = 1") end },
+    }) do
+        T.raises(entry[2], entry[1] .. " raises an [OrvexORM] error", "[OrvexORM]")
+    end
+    T.eq(#tx:getQueries(), 0, "nothing was queued")
+    T.raises(function() tx:delete("t", {}) end, "an empty where keeps its message", "requires at least one WHERE")
+end
+
+T.section("upsert conflict lists must be dense")
+
+do
+    local Query = require("core.query")
+    local conflict = {}
+    conflict[1], conflict[2], conflict[4], conflict[6] = "a", "b", "d", "f"
+    T.raises(function() Query.upsert("t", { a = 1, b = 2, d = 3, f = 4 }, nil, conflict) end,
+        "a conflict list with holes is refused", "conflict must be a non-empty array")
+    T.raises(function() ORM.model("d_conflicts", { a = "string" }).upsert({ a = "x" }, { conflict = conflict }) end,
+        "Model.upsert refuses it too", "conflict must be a non-empty array")
+    T.check(pcall(Query.upsert, "t", { a = 1, b = 2 }, nil, { "a", "b" }), "a dense conflict list is accepted")
+end
+
 T.finish()

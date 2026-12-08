@@ -207,6 +207,31 @@ Citizen.Await = savedAwait
 T.eq(Driver.errorCode(outside), "THREAD_REQUIRED", "a yield outside a thread raises THREAD_REQUIRED")
 T.match(tostring(outside), "Citizen.CreateThread", "the message says where to run the call")
 
+-- Outside a thread, a pool export (a promise) can never be awaited: it is refused before
+-- the call, so no statement runs and no session stays open until its time limit.
+require("database.driver_session")
+reset()
+Mock.outsideThread = true
+T.eq(Driver.errorCode(caught(function() driver:run("UPDATE users SET money = 0") end)), "THREAD_REQUIRED",
+    "outside a thread, a statement raises THREAD_REQUIRED")
+T.eq(Driver.errorCode(caught(function() driver:begin() end)), "THREAD_REQUIRED",
+    "outside a thread, begin raises THREAD_REQUIRED")
+T.eq(Driver.errorCode(caught(function() driver:transaction({ { query = "DELETE FROM a", values = {} } }) end)),
+    "THREAD_REQUIRED", "outside a thread, a batch raises THREAD_REQUIRED")
+T.eq(#Mock.calls, 0, "nothing reached the driver: no statement ran, no session was opened")
+T.eq(type(driver:info()), "table", "info() still answers outside a thread")
+T.eq(type(driver:stats()), "table", "stats() too")
+T.eq(#driver:randomBytes(4), 8, "randomBytes() too")
+Mock.outsideThread = nil
+T.eq(#driver:run("SELECT 1").rows, 0, "inside a thread the same driver runs statements")
+
+-- What the doubles replace: the real check is whether the running code may yield.
+local mockedAwait = OrvexDriverAwait
+local realAwait = assert(loadfile("database/driver_await.lua"))()
+OrvexDriverAwait = mockedAwait
+T.eq(realAwait.canWait(), false, "the main chunk is not a FiveM thread")
+T.eq(coroutine.wrap(function() return realAwait.canWait() end)(), true, "a FiveM thread (a coroutine) can wait")
+
 -- ─── Legacy contract ───
 
 T.section("execute / scalar")
@@ -369,6 +394,24 @@ local mismatch = caught(function() ORM.ready(1000) end)
 T.eq(Driver.errorCode(mismatch), "CONFIG_INVALID", "a dialect that differs from the driver's is refused")
 T.match(tostring(mismatch), "restart orvexorm", "the message says to restart orvexorm")
 
+T.section("ORM.ready: timeoutMs")
+
+reset()
+local readyPings = 0
+Mock.pingResult = function()
+    readyPings = readyPings + 1
+    return DriverMock.ok({ latencyMs = 1 })
+end
+T.eq(ORM.ready("5000").flavor, "mariadb", "a numeric string (a GetConvar value) is accepted, as before")
+T.eq(ORM.ready(false).flavor, "mariadb", "false takes the default wait, as before")
+T.eq(readyPings, 2, "both pinged the driver")
+for _, bad in ipairs({ "soon", true, {} }) do
+    local badErr = caught(function() ORM.ready(bad) end)
+    T.match(tostring(badErr), "%[OrvexORM%] ready: timeoutMs must be a number of milliseconds, got " .. type(bad),
+        ("a %s timeoutMs raises an [OrvexORM] error, not a Lua arithmetic error"):format(type(bad)))
+end
+T.eq(readyPings, 2, "an invalid timeoutMs sends nothing")
+
 T.section("review fixes: watchdog, limits, batch errors")
 
 --- Runs fn in a coroutine whose awaits yield (a second FiveM thread), so another call can
@@ -487,6 +530,104 @@ rawset(exports, "orvexorm_dev", nil)
 T.eq(Driver.errorCode(devStopped), "DRIVER_UNRESPONSIVE", "the stop of the driver's own resource releases its calls")
 T.check(clock - devStartedAt < 1000, "at once, whatever the resource is named")
 
+-- The raw text of the exception stays in the message for now (a decision of the maintainer).
+reset()
+rawset(exports, "orvexorm_boom", { query = function() error("boom", 0) end })
+local boom = caught(function() Driver.new({ resource = "orvexorm_boom" }):run("SELECT 1") end)
+rawset(exports, "orvexorm_boom", nil)
+T.eq(Driver.errorCode(boom), "INTERNAL_ERROR", "an export that raises gives INTERNAL_ERROR")
+
+T.section("boot wait: only an answer of the pool ends it")
+
+--- Time a ping the driver never answers takes to be released.
+local function hungPingMs(subject)
+    Mock.hang.ping = true
+    local startedAt = clock
+    caught(function() subject:ping() end)
+    return clock - startedAt
+end
+
+reset()
+Mock.serverInfo = DriverMock.defaultServerInfo()
+Mock.serverInfo.ready = false
+local coldInfo = Driver.new()
+coldInfo:info()
+T.eq(hungPingMs(coldInfo), 10000 + 60000 + 5000,
+    "info() of a pool not booted yet keeps the boot wait (10 s + orvex_boot_wait_ms + 5 s)")
+
+reset()
+local coldStats = Driver.new()
+coldStats:stats()
+coldStats:randomBytes(16)
+T.eq(hungPingMs(coldStats), 10000 + 60000 + 5000, "stats() and randomBytes() keep the boot wait too")
+
+reset()
+local bootedInfo = Driver.new()
+bootedInfo:info()
+T.eq(hungPingMs(bootedInfo), 10000 + 10000 + 5000, "info() of a booted pool ends the boot wait")
+
+T.section("restart of orvexorm: a living consumer forgets what the old driver answered")
+
+local function stopResource(name)
+    for _, handler in ipairs(eventHandlers.onResourceStop or {}) do handler(name) end
+end
+
+--- Time a query the driver never answers takes to be released.
+local function hungQueryMs(subject)
+    Mock.hang.query = true
+    local startedAt = clock
+    caught(function() subject:run("SELECT 1") end)
+    return clock - startedAt
+end
+
+reset()
+local survivor = Driver.new()
+Mock.serverInfo = DriverMock.defaultServerInfo()
+Mock.serverInfo.limits = { acquireTimeoutMs = 10000, queryTimeoutMs = 60000 }
+survivor:ready(1000)
+stopResource("orvexorm")
+convars.orvex_query_timeout = "180000"
+T.eq(hungQueryMs(survivor), 180000 + 60000 + 5000,
+    "after a restart, the convars and the boot wait apply again (not the old limits)")
+
+reset()
+local answeredBefore = Driver.new()
+answeredBefore:run("SELECT 1")
+stopResource("orvexorm")
+convars.orvex_query_timeout = "180000"
+T.eq(hungQueryMs(answeredBefore), 180000 + 60000 + 5000, "a driver that answered before the restart waits for the boot again")
+
+reset()
+local otherStopped = Driver.new()
+otherStopped:run("SELECT 1")
+stopResource("another_resource")
+convars.orvex_query_timeout = "1000"
+T.eq(hungQueryMs(otherStopped), 1000 + 10000 + 5000, "the stop of another resource keeps what the driver answered")
+
+reset()
+local spoofedStop = Driver.new()
+spoofedStop:run("SELECT 1")
+GetInvokingResource = function() return "evil" end
+stopResource("orvexorm")
+GetInvokingResource = savedInvoking
+convars.orvex_query_timeout = "1000"
+T.eq(hungQueryMs(spoofedStop), 1000 + 10000 + 5000, "a stop raised by another resource is not a restart")
+
+T.section("randomBytes")
+
+reset()
+local rng = Driver.new()
+T.eq(rng:randomBytes(16), ("a5"):rep(16), "randomBytes returns the hex the export answers")
+T.eq(Mock.calls[1][2], 16, "the byte count reaches the export")
+for _, bad in ipairs({ 0, -1, 1.5, "16" }) do
+    T.eq(Driver.errorCode(caught(function() rng:randomBytes(bad) end)), "PARAMS_INVALID",
+        "byteCount " .. tostring(bad) .. " is PARAMS_INVALID")
+end
+T.eq(#Mock.calls, 1, "an invalid byteCount never reaches the driver")
+Mock.randomBytesResult = DriverMock.failure("PARAMS_INVALID", "randomBytes count must be an integer in [1, 4096]")
+T.eq(Driver.errorCode(caught(function() rng:randomBytes(4097) end)), "PARAMS_INVALID",
+    "a failed envelope is raised as a typed error")
+
 T.section("Interactive sessions under the watchdog")
 
 require("database.driver_session")
@@ -507,6 +648,22 @@ ORM.setAdapter(Adapter.new(Driver.new()))
 Mock.hang.commit = true
 local unknown = caught(function() ORM.interactive(function() end) end)
 T.eq(Driver.errorCode(unknown), "COMMIT_UNKNOWN", "an unanswered COMMIT is raised as COMMIT_UNKNOWN")
+
+-- A batch inside a session returns the typed error as its 4th value, like Driver:transaction
+-- (ADR 0010, A-09): createMany and createWith raise the same code in ORM.interactive.
+reset()
+local batchSessionDriver = Driver.new()
+local batchSession = batchSessionDriver:session(batchSessionDriver:begin(), { open = true })
+Mock.results[2] = DriverMock.failure("UNIQUE_VIOLATION", "duplicate value on constraint b_v")
+local sessionOk, sessionPartial, sessionCause, sessionErr = batchSession:transaction({
+    { query = "INSERT INTO a (v) VALUES (?)", values = { 1 } },
+    { query = "INSERT INTO b (v) VALUES (?)", values = { 2 } },
+})
+T.eq(sessionOk, false, "a failed query in a session batch returns false")
+T.eq(sessionPartial, false, "partiallyCommitted stays false")
+T.eq(sessionCause, "query 2 failed: UNIQUE_VIOLATION: duplicate value on constraint b_v",
+    "the cause names the query and the code")
+T.eq(Driver.errorCode(sessionErr), "UNIQUE_VIOLATION", "the 4th value is the typed error")
 
 T.section("Result stays reachable")
 T.eq(Driver.binary("x").__orvex_b64, Result.binary("x").__orvex_b64, "Driver.binary is Result.binary")

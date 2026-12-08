@@ -65,6 +65,23 @@ Dialects.each(function(d)
     end
 end)
 
+-- ─── Lists with a nil hole ───
+
+T.section("lists with a nil hole")
+
+Dialects.each(function(d)
+    local holedValues = {}
+    holedValues[1], holedValues[3] = "police", "ems"
+    T.raises(function() d:columnDefinition({ name = "job", type = "enum", enumValues = holedValues }) end,
+        d.name .. ": an enum whose values have a nil hole is refused", "nil hole")
+    local holedColumns = {}
+    holedColumns[1], holedColumns[3] = "a", "c"
+    T.raises(function() d:alterTable("t", { indexes = { { name = "uq_t_ac", columns = holedColumns, unique = true } } }) end,
+        d.name .. ": a named index whose columns have a nil hole is refused", "nil hole")
+    T.raises(function() d:createTable("t", { { name = "a", type = "integer" } }, { { columns = holedColumns } }) end,
+        d.name .. ": a generated index name over a nil hole is refused", "nil hole")
+end)
+
 -- ─── Identifier lengths ───
 
 T.section("identifier lengths")

@@ -50,6 +50,13 @@ Citizen = {
 
 local orvexExports = DriverMock.exports(Mock)
 
+-- The exports of this double answer at once, so a suite's main chunk counts as a FiveM
+-- thread; Mock.outsideThread = true plays code outside one (THREAD_REQUIRED).
+local DriverAwait = require("database.driver_await")
+function DriverAwait.canWait()
+    return not Mock.outsideThread
+end
+
 -- exports.orvexorm is the driver double; any other resource resolves to a no-op.
 exports = setmetatable({}, {
     __index = function(_, resource)
@@ -81,7 +88,9 @@ function Mock.reset()
     Mock.serverInfo = nil
     Mock.batchResult = nil
     Mock.pingResult = nil
+    Mock.randomBytesResult = nil
     Mock.driverLoaded = nil
+    Mock.outsideThread = nil
 end
 
 return Mock

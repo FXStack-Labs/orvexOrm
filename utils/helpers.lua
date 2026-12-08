@@ -56,6 +56,8 @@ end
 -- ─── Sorted keys ───────────────────────────────────────────────────
 -- Sorting is what keeps the generated SQL (and so the cache keys) stable.
 -- A fresh array is returned on every call: callers may modify it.
+-- Callers only sort column or method names: any other key is refused before the sort,
+-- which could not compare a number with a string.
 
 ---@param t table
 ---@return string[]
@@ -63,6 +65,9 @@ function Helpers.sortedKeys(t)
     local keys = {}
     local n = 0
     for k in pairs(t) do
+        if type(k) ~= "string" then
+            Helpers.raise(("Invalid SQL identifier: '%s'"):format(tostring(k)))
+        end
         n = n + 1
         keys[n] = k
     end
@@ -256,6 +261,47 @@ end
 
 -- ─── Where tables ──────────────────────────────────────────────────
 
+--- True when a list has a nil hole: its positive integer keys do not run
+--- from 1 to the highest one. `#` and ipairs cannot tell (`#` may return any
+--- border, ipairs stops at the first nil), so the keys are counted with pairs.
+--- Non-integer keys are ignored.
+---@param list table
+---@return boolean
+function Helpers.hasArrayHole(list)
+    local count, highest = 0, 0
+    for key in pairs(list) do
+        if math.type(key) == "integer" and key >= 1 then
+            count = count + 1
+            if key > highest then highest = key end
+        end
+    end
+    return count ~= highest
+end
+
+--- True when a table is a plain array: every key is one of 1..n, without a
+--- nil hole and without a named key. An empty table is a dense array.
+---@param list table
+---@return boolean
+function Helpers.isDenseArray(list)
+    local count, highest = 0, 0
+    for key in pairs(list) do
+        if math.type(key) ~= "integer" or key < 1 then return false end
+        count = count + 1
+        if key > highest then highest = key end
+    end
+    return count == highest
+end
+
+--- Whether `value` can be called: a function, or a table with a __call
+--- metamethod (a FiveM function reference passed through an export).
+---@param value any
+---@return boolean
+function Helpers.isCallable(value)
+    if type(value) == "function" then return true end
+    local mt = type(value) == "table" and getmetatable(value) or nil
+    return type(mt) == "table" and mt.__call ~= nil
+end
+
 --- Refuses a where with no condition. An omitted where (nil) means "no
 --- filter", but an empty table is usually a lookup whose value was nil
 --- (`{ discord = nil }` is `{}` in Lua) and must not match every row; any
@@ -293,7 +339,9 @@ function Helpers.trim(s)
 end
 
 -- ─── Statement verbs ───────────────────────────────────────────────
--- MySQL rules of utils/sql_lexer.lua; the dialects call the lexer with their own.
+-- Internal, MySQL rules only (utils/sql_lexer.lua): the ORM no longer calls them, it
+-- asks the adapter's dialect (dialect:sqlVerb, dialect:isReadStatement), which knows
+-- the PostgreSQL rules too. Kept for code that reached them through OrvexHelpers.
 
 --- First keyword of a statement, upper-cased, after leading whitespace, comments
 --- and parentheses. `/*! ... */` (MySQL) and `/*M! ... */` (MariaDB) are not

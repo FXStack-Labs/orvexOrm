@@ -5,7 +5,6 @@
 -- table in core/migration/tracking.lua.
 
 local Helpers  = OrvexHelpers or require("utils.helpers")
-local Driver   = OrvexDriver or require("database.driver")
 local Schema   = OrvexMigrationSchema or require("core.migration.schema_builder")
 local Tracking = OrvexMigrationTracking or require("core.migration.tracking")
 local Step     = OrvexMigrationStep or require("core.migration.step")
@@ -22,6 +21,8 @@ local LEGACY_RESOURCE = Tracking.LEGACY_RESOURCE
 --- Errors after which a statement may still have been applied by the server (timeout,
 --- COMMIT_UNKNOWN, DRIVER_UNRESPONSIVE): the reservation of the migration is kept.
 local outcomeUnknown = Tracking.outcomeUnknown
+
+local NIL_HOLE = "[OrvexORM] the migration list has a nil hole: a listed migration is nil (is its file loaded?)"
 
 ---@class OrvexMigration
 ---@field name string
@@ -54,12 +55,14 @@ end
 
 -- ─── migrate / rollback ─────────────────────────────────────────────
 
---- Checks the list before anything runs: a nil name would crash the
+--- Checks the list before anything runs: a nil in it (a migration file not
+--- loaded) would skip the migrations after it, a nil name would crash the
 --- lookups, a duplicate would run `up` twice, and a missing `down` would
 --- only show up at rollback time.
 ---@param migrations OrvexMigration[]
 local function validateMigrations(migrations)
     ensure(type(migrations) == "table", "[OrvexORM] migrations must be an array")
+    ensure(not Helpers.hasArrayHole(migrations), NIL_HOLE)
     local seen = {}
     for index, mig in ipairs(migrations) do
         local label = ("[OrvexORM] Migration #%d"):format(index)
@@ -144,9 +147,9 @@ end
 local RESERVATION_UNCONFIRMED = "[OrvexORM] migration '%s' is recorded but its run could not be confirmed "
     .. "(another migrate() may be running it, or the reservation timed out): check it and delete its tracking row to retry"
 
---- Raised when the reservation INSERT timed out before its row was seen:
---- MySQL may still write it, and a late row would mark as applied a
---- migration whose `up` never ran.
+--- Raised when the reservation INSERT timed out (or got no answer) before its
+--- row was seen: MySQL may still write it, and a late row would mark as
+--- applied a migration whose `up` never ran.
 local RESERVATION_TIMED_OUT = "[OrvexORM] the reservation of migration '%s' timed out and may still be written, "
     .. "so it was not run (%d migration(s) applied before it): if its tracking row appears, delete it before retrying"
 
@@ -161,7 +164,8 @@ local UP_TIMED_OUT = "[OrvexORM] migration '%s' timed out and may still be runni
 --- Raises when the INSERT failed: the error names the owning resource when
 --- another one recorded the name, and asks for a manual check when the row
 --- belongs to the caller's resource, since this call cannot tell whether
---- `up` ran.
+--- `up` ran. When the rows cannot be read back, the INSERT's own error is
+--- raised (as a timed out reservation when its outcome is unknown).
 ---@param adapter OrvexAdapter
 ---@param mig OrvexMigration
 ---@param batch number
@@ -172,8 +176,9 @@ local function reserveMigration(adapter, mig, batch, resource, migByName, applie
     local ok, err = pcall(Tracking.record, adapter, mig.name, batch, resource,
         ("migration '%s' could not be recorded, so it was not run (%d migration(s) applied before it)"):format(mig.name, applied))
     if ok then return end
-    local record = indexRecordsByName(readRecords(adapter))[mig.name]
-    if not record and Driver.isQueryTimeout(err) then
+    local read, records = pcall(readRecords, adapter)
+    local record = read and indexRecordsByName(records)[mig.name] or nil
+    if not record and outcomeUnknown(err) then
         error(RESERVATION_TIMED_OUT:format(mig.name, applied), 0)
     end
     if not record then error(err, 0) end
@@ -288,6 +293,11 @@ local function restoreClaim(adapter, record)
     return not ok and tostring(err) or nil
 end
 
+--- Added to the error of a `down` whose outcome is unknown (timeout, COMMIT_UNKNOWN,
+--- DRIVER_UNRESPONSIVE): its batch is restored, but the database may still run it.
+local DOWN_MAY_STILL_RUN = "its down may still be running on the database server, "
+    .. "check the schema before retrying: %s"
+
 --- Runs `down` on a claimed row; on failure, restores the row and raises.
 ---@param adapter OrvexAdapter
 ---@param mig OrvexMigration
@@ -296,6 +306,7 @@ end
 local function rollBackClaimed(adapter, mig, record, rolledBack)
     local ok, err = pcall(runSchemaStep, mig, mig.down, adapter)
     if ok then return end
+    if outcomeUnknown(err) then err = DOWN_MAY_STILL_RUN:format(tostring(err)) end
     local restoreErr = restoreClaim(adapter, record)
     if restoreErr then err = ("%s; %s"):format(tostring(err), restoreErr) end
     raiseStepFailure("Rollback", "rolled back", mig, rolledBack, err)

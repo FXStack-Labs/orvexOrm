@@ -15,8 +15,7 @@ local Shared = OrvexDialectShared or require("database.dialects.shared")
 local SqlLexer = OrvexSqlLexer or require("utils.sql_lexer")
 
 local PG_RULES = SqlLexer.RULES.postgres
-local MAX_VARCHAR_LENGTH = 10485760
-local MAX_IDENTIFIER_LENGTH = 63
+-- VARCHAR and identifier limits: self.limits of database/dialects/postgres.lua.
 local DEFAULT_ENUM_LENGTH = 255
 
 ---@class OrvexDialectPostgresSchema
@@ -82,7 +81,7 @@ end
 ---@param spec OrvexColumnSpec
 ---@return string
 function Schema:columnDefinition(spec)
-    return columnSQL(self, Shared.normalizeSpec(spec, MAX_VARCHAR_LENGTH))
+    return columnSQL(self, Shared.normalizeSpec(spec, self.limits.maxVarchar))
 end
 
 -- ─── Indexes ──────────────────────────────────────────────────────
@@ -94,9 +93,10 @@ end
 ---@return string
 local function createIndexSQL(d, tableName, index, stringColumns)
     Shared.checkIndex(index)
-    local name = index.name and Shared.checkNameLength(index.name, MAX_IDENTIFIER_LENGTH)
+    local maxLength = d.limits.maxIdentifierLength
+    local name = index.name and Shared.checkNameLength(index.name, maxLength)
         or Shared.fitName(("%s_%s_%s"):format(tableName, table.concat(index.columns, "_"), index.unique and "key" or "idx"),
-            MAX_IDENTIFIER_LENGTH)
+            maxLength)
     local columns = {}
     for i, column in ipairs(index.columns) do
         local lowered = stringColumns[column] and not index.caseSensitive
@@ -106,17 +106,7 @@ local function createIndexSQL(d, tableName, index, stringColumns)
         d:quoteId(name), d:quoteId(tableName), table.concat(columns, ", "))
 end
 
----@param d OrvexDialect
----@param tableName string
----@param fk OrvexForeignKeySpec
----@return string
-local function foreignKeyClause(d, tableName, fk)
-    local checked = Shared.checkForeignKey(fk)
-    local name = Shared.fitName(("fk_%s_%s"):format(tableName, checked.column), MAX_IDENTIFIER_LENGTH)
-    return ("CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s) ON DELETE %s ON UPDATE %s"):format(
-        d:quoteId(name), d:quoteId(checked.column), d:quoteId(checked.refTable), d:quoteId(checked.refColumn),
-        checked.onDelete, checked.onUpdate)
-end
+local foreignKeyClause = Shared.foreignKeyClause
 
 -- ─── Tables ───────────────────────────────────────────────────────
 
@@ -130,7 +120,7 @@ end
 function Schema:createTable(tableName, specs, indexes, foreignKeys)
     local lines, normalized, columnTypes, uniqueIndexes = {}, {}, {}, {}
     for i, spec in ipairs(specs) do
-        local column = Shared.normalizeSpec(spec, MAX_VARCHAR_LENGTH)
+        local column = Shared.normalizeSpec(spec, self.limits.maxVarchar)
         normalized[i], lines[i] = column, "  " .. columnSQL(self, column)
         columnTypes[column.name] = column.caseSensitive and "exact_string" or column.type
         if column.unique and isLowered(column) then
@@ -166,7 +156,7 @@ function Schema:alterTable(tableName, ops)
     local function push(sql) statements[#statements + 1] = sql end
     local stringColumns = Shared.loweredColumns(ops.columnTypes, ops.primaryKey)
     for _, spec in ipairs(ops.addColumns or {}) do
-        local column = Shared.normalizeSpec(spec, MAX_VARCHAR_LENGTH)
+        local column = Shared.normalizeSpec(spec, self.limits.maxVarchar)
         if isLowered(column) then stringColumns[column.name] = true end
         push(alter .. "ADD COLUMN " .. columnSQL(self, column) .. (column.primary and " PRIMARY KEY" or ""))
         if column.unique and isLowered(column) then

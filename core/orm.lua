@@ -43,6 +43,19 @@ local defaultAdapter = Adapter.new(bridgeDriver)
 ---@type OrvexCache
 local globalCache = Cache.new({ ttl = 60, enabled = false })
 
+local ADAPTER_REQUIRED = "[OrvexORM] %s: adapter must be an OrvexAdapter"
+
+--- `adapter`, or the default adapter when it is nil or false. Anything else that is not
+--- a table raises here, at the call, instead of at the first query.
+---@param adapter any
+---@param caller string
+---@return OrvexAdapter
+local function adapterOrDefault(adapter, caller)
+    local chosen = adapter or defaultAdapter
+    Helpers.ensure(type(chosen) == "table", ADAPTER_REQUIRED:format(caller))
+    return chosen
+end
+
 --- Operator condition for a table-form where:
 --- `User.findAll({ money = ORM.op(">", 1000) })`. Only values built here
 --- are read as operators; any other table value raises, so data shaped
@@ -50,8 +63,9 @@ local globalCache = Cache.new({ ttl = 60, enabled = false })
 --- turn an equality into another comparison.
 ORM.op = Helpers.op
 
---- Escapes `%`, `_` and `\` so client text matches literally in a LIKE
---- pattern: `whereLike("name", "%" .. ORM.escapeLike(search) .. "%")`.
+--- Escapes `!`, `%` and `_` (prefixing them with `!`, the escape character the builder
+--- declares) so client text matches literally in a LIKE pattern:
+--- `whereLike("name", "%" .. ORM.escapeLike(search) .. "%")`.
 ORM.escapeLike = Helpers.escapeLike
 
 --- Write value that sets a column to SQL NULL:
@@ -64,11 +78,17 @@ ORM.NULL = Helpers.NULL
 ---@return OrvexModel
 function ORM.model(tableName, fields, opts)
     opts = opts or {}
-    local adapter = opts.adapter or defaultAdapter
+    Helpers.ensure(type(opts) == "table",
+        ("[OrvexORM] ORM.model('%s'): opts must be a table"):format(tostring(tableName)))
+    local adapter = adapterOrDefault(opts.adapter, "ORM.model")
     local cache = opts.cache or globalCache
-    for _, dependent in ipairs(opts.invalidates or {}) do
-        Helpers.ensure(type(dependent) == "string",
-            ("[OrvexORM] ORM.model('%s'): opts.invalidates must list table names"):format(tostring(tableName)))
+    local invalidates = opts.invalidates or {}
+    local badInvalidates = ("[OrvexORM] ORM.model('%s'): opts.invalidates must list table names")
+        :format(tostring(tableName))
+    -- A string or a nil hole would register nothing past it, without a word.
+    Helpers.ensure(type(invalidates) == "table" and not Helpers.hasArrayHole(invalidates), badInvalidates)
+    for _, dependent in ipairs(invalidates) do
+        Helpers.ensure(type(dependent) == "string", badInvalidates)
         cache:addDependent(tableName, dependent)
     end
     return ModelFactory.new(tableName, fields, adapter, opts, cache)
@@ -84,6 +104,9 @@ end
 --- With a function, returns what `commit()` returns: success, then
 --- whether a failed commit still applied some queries, then the cause,
 --- then the typed error of the failing statement (bundled driver).
+--- The function does not need to call `tx:commit()`: it is committed once it
+--- returns. A successful commit empties the list, so the automatic commit then
+--- sends only the queries added since (none: it returns true, false).
 ---@param adapterOrFn fun(tx: OrvexTransaction)
 ---@param adapter? OrvexAdapter
 ---@return boolean success
@@ -93,12 +116,12 @@ end
 ---@overload fun(adapter?: OrvexAdapter): OrvexTransaction
 function ORM.transaction(adapterOrFn, adapter)
     if type(adapterOrFn) == "function" then
-        local tx = Transaction.new(adapter or defaultAdapter, globalCache)
+        local tx = Transaction.new(adapterOrDefault(adapter, "ORM.transaction"), globalCache)
         adapterOrFn(tx)
         return tx:commit()
     end
 
-    return Transaction.new(adapterOrFn or defaultAdapter, globalCache)
+    return Transaction.new(adapterOrDefault(adapterOrFn, "ORM.transaction"), globalCache)
 end
 
 --- Interactive transaction: fn(tx) reads, decides and writes on one connection, then it
@@ -121,6 +144,9 @@ end
 ---@param opts? { ttl?: number }
 function ORM.enableCache(opts)
     opts = opts or {}
+    -- A string (a convar read with GetConvar) would only fail at the next cached read.
+    Helpers.ensure(opts.ttl == nil or (type(opts.ttl) == "number" and opts.ttl == opts.ttl),
+        "[OrvexORM] ORM.enableCache: ttl must be a number of seconds")
     if opts.ttl then
         globalCache._ttl = opts.ttl
     end
@@ -142,6 +168,7 @@ end
 
 ---@param adapter OrvexAdapter
 function ORM.setAdapter(adapter)
+    Helpers.ensure(type(adapter) == "table", ADAPTER_REQUIRED:format("ORM.setAdapter(adapter)"))
     defaultAdapter = adapter
 end
 
@@ -162,7 +189,8 @@ end
 local function runRaw(method, sql, params)
     BoundValues.ensureBindableParams(params, method == "execute" and "ORM.raw()" or "ORM.rawExec()")
     local ok, result = pcall(defaultAdapter[method], defaultAdapter, sql, params)
-    Transaction.invalidateWritten(globalCache, sql, defaultAdapter.dialect)
+    -- SQL that is not a string never ran: the driver's PARAMS_INVALID is raised as is.
+    if type(sql) == "string" then Transaction.invalidateWritten(globalCache, sql, defaultAdapter.dialect) end
     if not ok then error(result, 0) end
     return result
 end
@@ -230,8 +258,16 @@ end
 ---@type OrvexMigration[]
 local registeredMigrations = {}
 
+--- Checked before anything is registered: a nil in the list (a migration file not
+--- loaded) or a single migration passed alone would register nothing past it, without
+--- a word.
 ---@param migrations OrvexMigration[]
 function ORM.migrations(migrations)
+    local notAList = "[OrvexORM] ORM.migrations(list): expected an array of migrations"
+    Helpers.ensure(type(migrations) == "table", notAList)
+    Helpers.ensure(not Helpers.hasArrayHole(migrations),
+        "[OrvexORM] ORM.migrations(list): the list has a nil hole: a listed migration is nil (is its file loaded?)")
+    Helpers.ensure(next(migrations) == nil or migrations[1] ~= nil, notAList)
     for _, mig in ipairs(migrations) do
         registeredMigrations[#registeredMigrations + 1] = mig
     end
@@ -252,13 +288,13 @@ end
 ---@param adapter? OrvexAdapter
 ---@return number count
 function ORM.migrate(adapter)
-    return runMigrations(Migration.migrate, adapter or defaultAdapter)
+    return runMigrations(Migration.migrate, adapterOrDefault(adapter, "ORM.migrate"))
 end
 
 ---@param adapter? OrvexAdapter
 ---@return number count
 function ORM.rollback(adapter)
-    return runMigrations(Migration.rollback, adapter or defaultAdapter)
+    return runMigrations(Migration.rollback, adapterOrDefault(adapter, "ORM.rollback"))
 end
 
 --- Schema builder in the dialect of the default adapter (its statements can be printed
@@ -270,6 +306,7 @@ end
 
 ---@param fn fun(orm: OrvexORM)
 function ORM.seed(fn)
+    Helpers.ensure(Helpers.isCallable(fn), "[OrvexORM] ORM.seed(fn): fn must be a function")
     Logger.info("Running seed...")
     fn(ORM)
     Logger.info("Seed complete.")
@@ -287,7 +324,7 @@ end
 ---@return string primaryKey
 ---@return OrvexIntrospection details
 function ORM.introspect(tableName, adapter)
-    return Introspect.run(tableName, adapter or defaultAdapter)
+    return Introspect.run(tableName, adapterOrDefault(adapter, "ORM.introspect"))
 end
 
 --- A model of an existing table. A composite primary key needs `opts.primaryKey`: a
@@ -296,9 +333,12 @@ end
 ---@param opts? OrvexModelOpts
 ---@return OrvexModel
 function ORM.fromTable(tableName, opts)
+    opts = opts or {}
+    Helpers.ensure(type(opts) == "table",
+        ("[OrvexORM] ORM.fromTable('%s'): opts must be a table"):format(tostring(tableName)))
     -- Copy: the detected primary key must not leak into the caller's opts.
-    opts = Helpers.shallowCopy(opts or {})
-    local adapter = opts.adapter or defaultAdapter
+    opts = Helpers.shallowCopy(opts)
+    local adapter = adapterOrDefault(opts.adapter, "ORM.fromTable")
     local fields, pk, details = ORM.introspect(tableName, adapter)
     Helpers.ensure(opts.primaryKey or not details.compositeKey,
         ("[OrvexORM] table '%s' has a composite primary key (%s): pass opts.primaryKey to ORM.fromTable")
@@ -310,7 +350,7 @@ end
 ---@return fun(tableName: string, fields: table<string, OrvexFieldType>, opts?: OrvexModelOpts): OrvexModel model
 ---@return fun(sql: string, params?: any[]): table[] raw
 ---@return fun(adapter?: OrvexAdapter): number migrate
----@return (fun(fn: fun(tx: OrvexTransaction), adapter?: OrvexAdapter): boolean)|(fun(adapter?: OrvexAdapter): OrvexTransaction) transaction
+---@return (fun(fn: fun(tx: OrvexTransaction), adapter?: OrvexAdapter): boolean, boolean, string?, OrvexDbError?)|(fun(adapter?: OrvexAdapter): OrvexTransaction) transaction
 function ORM.unpack()
     return ORM.model, ORM.raw, ORM.migrate, ORM.transaction
 end

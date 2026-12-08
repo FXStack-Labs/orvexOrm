@@ -9,6 +9,7 @@ local Typed     = OrvexQueryTyped or require("core.query.typed")
 
 local ensure = Helpers.ensure
 local ensureBindable = BoundValues.ensureBindable
+local isBindable = BoundValues.isBindable
 
 ---@class OrvexBuilderConditions
 local Conditions = {}
@@ -32,6 +33,19 @@ function Conditions.toPositiveInteger(n, label)
     local integer = Conditions.toNonNegativeInteger(n, label)
     ensure(integer >= 1, label .. " must be >= 1")
     return integer
+end
+
+--- Alias of `Helpers.isCallable` (a function, or a table with a __call metamethod).
+Conditions.isCallable = Helpers.isCallable
+
+--- Raises unless `text` is a non-empty string: SQL text inserted as it is.
+--- The message is formatted only on failure (whereRaw runs on hot paths).
+---@param text any
+---@param label string e.g. "whereRaw(clause)"
+function Conditions.ensureSqlText(text, label)
+    if type(text) == "string" and text:find("%S") ~= nil then return end
+    Helpers.raise(("%s requires a non-empty SQL string, got %s")
+        :format(label, type(text) == "string" and "''" or type(text)))
 end
 
 ---@param direction? string
@@ -126,9 +140,10 @@ end
 
 -- ─── SQL of a single condition ────────────────────────────────────
 
---- Copy of an IN / BETWEEN array whose elements are all bindable. `#`
---- must match the ipairs count: a nil hole would leave more placeholders
---- than bound values and shift every later parameter.
+--- Copy of an IN / BETWEEN array whose elements are all bindable. A nil
+--- hole is refused: ipairs stops at it, so the values after it would be
+--- silently dropped (`#` may stop at the hole too, so the keys are counted).
+--- The label of an element is only formatted for a value that is refused.
 ---@param field string
 ---@param op string
 ---@param values any[]
@@ -136,10 +151,12 @@ end
 local function bindableList(field, op, values)
     local list = {}
     for i, element in ipairs(values) do
-        ensureBindable(element, ("%s('%s') element %d"):format(op, field, i))
+        if not isBindable(element) then
+            ensureBindable(element, ("%s('%s') element %d"):format(op, field, i))
+        end
         list[i] = element
     end
-    ensure(#list == #values, ("%s('%s'): the array has a nil hole"):format(op, field))
+    ensure(not Helpers.hasArrayHole(values), ("%s('%s'): the array has a nil hole"):format(op, field))
     return list
 end
 

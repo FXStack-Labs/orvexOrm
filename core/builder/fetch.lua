@@ -172,10 +172,14 @@ function Methods:pluck(column)
     return values
 end
 
+--- The order does not change whether a row exists, and it may name a column
+--- the probe's `SELECT 1` no longer has (outside the DISTINCT list, a select
+--- alias): it is dropped, unless rows are locked (FOR UPDATE keeps the order).
 ---@return boolean
 function Methods:exists()
     local probe = self:clone()
     probe._limit = 1
+    if not probe._lock then probe._orderBy = nil end
     local sql, params = probe:_buildSQL("1")
     local rows = self:_cachedExecute(sql, params)
     return #rows > 0

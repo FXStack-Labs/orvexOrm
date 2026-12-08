@@ -61,6 +61,12 @@ Golden.check(T, "query", {
     ["select.exactString"] = function(d) return unpackQuery(typed(d).select("users", { token = "AbC" })) end,
     ["select.booleanWhere"] = function(d) return unpackQuery(typed(d).select("users", { vip = 1 })) end,
     ["select.untyped"] = function(d) return unpackQuery(Query.with(d).select("users", { name = "Bob" })) end,
+    ["select.qualifiedString"] = function(d)
+        return unpackQuery(typed(d).select("users", { ["users.identifier"] = "License:A" }))
+    end,
+    ["update.qualifiedString"] = function(d)
+        return unpackQuery(typed(d).update("users", { money = 1 }, { ["users.identifier"] = "License:A" }))
+    end,
     ["update.softDelete"] = function(d)
         return unpackQuery(typed(d).update("users", { vip = 0, name = NULL }, { id = 3 }, { "deleted_at" }))
     end,

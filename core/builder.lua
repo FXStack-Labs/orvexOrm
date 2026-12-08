@@ -15,7 +15,7 @@ local Scan       = OrvexBuilderScan or require("core.builder.scan")
 
 local assertId = Helpers.assertSafeIdentifier
 
----@alias OrvexWhereOperator "="|"!="|">"|"<"|">="|"<="|"LIKE"|"NOT LIKE"|"IN"|"NOT IN"|"BETWEEN"|"IS"|"IS NOT"
+---@alias OrvexWhereOperator "="|"!="|"<>"|">"|"<"|">="|"<="|"LIKE"|"NOT LIKE"|"IN"|"NOT IN"|"BETWEEN"|"IS"|"IS NOT"
 
 ---@alias OrvexWhereValue string|number|boolean|OrvexOpMarker
 
@@ -66,6 +66,8 @@ Builder.MAX_IN_VALUES = 10000
 --- Where value type checks, shared with the model's write paths.
 Builder.checkWhereType = Conditions.checkWhereType
 Builder.declaredType = Conditions.declaredType
+--- Alias of `Helpers.isCallable` (function or __call table), kept for callers of the builder.
+Builder.isCallable = Conditions.isCallable
 
 ---@param tableName string
 ---@param adapter OrvexAdapter

@@ -27,7 +27,7 @@ end
 ---@param adapter OrvexAdapter
 ---@return boolean
 local function hasFullResult(adapter)
-    return type(adapter.driver) == "table" and adapter.driver.run ~= nil and adapter.run ~= nil
+    return type(adapter.driver) == "table" and adapter.driver.run ~= nil and type(adapter.run) == "function"
 end
 
 --- Sends a write and returns its answer. The table's cache is invalidated whatever the
@@ -134,12 +134,15 @@ end
 --- Refuses caller data that sets a column the ORM manages: deleted_at
 --- always (it is what delete() / restore() write), created_at / updated_at
 --- unless the model sets `allowManagedColumns = true`. Hooks run after this
---- check and may still set them.
----@param data any the caller's row; anything but a table is left to the write
+--- check and may still set them. Data that is not a table is refused here, with
+--- the method's name, before any hook or statement.
+---@param data any the caller's row
 ---@param schema OrvexSchema
 ---@param method string
 function Write.refuseManagedColumns(data, schema, method)
-    if type(data) ~= "table" then return end
+    if type(data) ~= "table" then
+        Helpers.raise(("%s() requires a data table, got %s"):format(method, type(data)))
+    end
     for _, column in ipairs(Helpers.sortedKeys(schema.managedColumns)) do
         if data[column] ~= nil then
             if schema.managedColumns[column] == "softDelete" then
@@ -154,7 +157,9 @@ function Write.refuseManagedColumns(data, schema, method)
 end
 
 --- Queues one multi-row INSERT per group (insertMany needs rows that
---- share their columns, see `Query.groupByKeySet`).
+--- share their columns, see `Query.groupByKeySet`). The statements are
+--- generated here for a known table: they are queued without checking
+--- their params or lexing their SQL again, as tx:addRaw would.
 ---@param tx OrvexTransaction
 ---@param tableName string
 ---@param groups table[][] encoded rows grouped by key set
@@ -163,7 +168,7 @@ function Write.queueInsertGroups(tx, tableName, groups, query)
     local insertMany = (query or Query).insertMany
     for _, group in ipairs(groups) do
         local q = insertMany(tableName, group)
-        tx:addRaw(q.sql, q.params)
+        tx:_queueGenerated(q.sql, q.params, tableName)
     end
 end
 

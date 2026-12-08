@@ -97,12 +97,15 @@ end
 function Tx:query(sql, params, opts)
     Helpers.ensure(self._state.open, "[OrvexORM] this interactive transaction is finished: "
         .. "use the tx only inside its ORM.interactive function")
-    local recorder = recorderFor(self, self._cache)
-    local tables = Query.with(self._adapter.dialect).writtenTables(sql)
-    if tables then
-        for _, name in ipairs(tables) do recorder:invalidateTable(name) end
-    else
-        recorder:flush()
+    -- SQL that is not a string never runs: the driver raises PARAMS_INVALID.
+    if type(sql) == "string" then
+        local recorder = recorderFor(self, self._cache)
+        local tables = Query.with(self._adapter.dialect).writtenTables(sql)
+        if tables then
+            for _, name in ipairs(tables) do recorder:invalidateTable(name) end
+        else
+            recorder:flush()
+        end
     end
     return self._adapter:run(sql, params or {}, opts)
 end
@@ -167,8 +170,9 @@ local function finish(tx, driver, sessionId, value)
         if code == "COMMIT_UNKNOWN" then error(err, 0) end
         error(Driver.newError("COMMIT_UNKNOWN", COMMIT_UNANSWERED), 0)
     end
-    -- An aborted session refused the COMMIT and is still open: roll it back.
-    if code == "TX_ABORTED" then rollBack(driver, sessionId) end
+    -- An aborted session, or one whose query still runs in another thread (SESSION_BUSY),
+    -- refused the COMMIT and is still open: roll it back (the driver interrupts that query).
+    if code == "TX_ABORTED" or code == "SESSION_BUSY" then rollBack(driver, sessionId) end
     Logger.warn("[OrvexORM] interactive transaction not committed", { cause = tostring(err) })
     return false, err
 end

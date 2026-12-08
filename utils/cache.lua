@@ -7,6 +7,7 @@
 -- cache its pre-write rows (see `snapshot` / `setIfFresh`).
 
 local Helpers = OrvexHelpers or require("utils.helpers")
+local WrittenTables = OrvexSqlWrittenTables or require("utils.sql_written_tables")
 
 ---@class OrvexCacheEntry
 ---@field key string
@@ -63,10 +64,21 @@ local TABLE_KEYWORDS = { "from", "join", "into", "update" }
 local TABLE_PREFIX_KEYWORDS = { "only", "lateral" }
 
 --- A FROM name followed by a comma before any parenthesis: an implicit join
---- whose later tables the keyword scan cannot see. False positives
---- (e.g. `LIMIT 10, 20`) only over-invalidate.
+--- whose later tables the keyword scan cannot see. False positives only
+--- over-invalidate: a GROUP BY or ORDER BY on several columns after a plain
+--- FROM (`GROUP BY a, b`, a paginate sorted by a column then the key) is
+--- purged by any write.
 local FROM_NAME_PATTERN = "%f[%w_]from%s+[%w_$`\"%.]+()"
 local LIST_DELIMITERS = "[,()]"
+
+--- A comment right after FROM or JOIN (`FROM /* c */ t`, `-- c`, `# c`, in a raw
+--- fragment): the keyword scan cannot see the table behind it.
+local COMMENTED_TABLE_PATTERNS = {}
+for _, clause in ipairs({ "from", "join" }) do
+    for _, opener in ipairs({ "/%*", "%-%-", "#" }) do
+        COMMENTED_TABLE_PATTERNS[#COMMENTED_TABLE_PATTERNS + 1] = "%f[%w_]" .. clause .. "%s*" .. opener
+    end
+end
 
 local TYPE_TAGS = { string = "s", number = "n", boolean = "b" }
 
@@ -161,12 +173,9 @@ end
 
 -- ─── Table index ───────────────────────────────────────────────────
 
----@param identifier string e.g. users, `users`, db.users, `db`.`users`, "public"."users"
----@return string
-local function bareTableName(identifier)
-    local name = identifier:gsub("[`\"]", "")
-    return name:match("([^%.]+)$") or name
-end
+--- e.g. users, `users`, db.users, `db`.`users`, "public"."users" give users: the same
+--- normalisation as the tables a raw write reports (utils/sql_written_tables.lua).
+local bareTableName = WrittenTables.bareTableName
 
 --- The SQL text of a key built by `makeKey` (its header starts with the SQL
 --- length), so bound values never feed the table scan; any other key whole.
@@ -197,13 +206,27 @@ local function hasTableList(lowered)
     return false
 end
 
---- `sql` lowered, with ONLY / LATERAL removed after FROM and JOIN, and every
---- underscore-prefixed JOIN (STRAIGHT_JOIN) spaced out, so the keyword scan
---- sees the table name.
+--- Most statements hold no comment: three plain searches for the openers then spare the
+--- six pattern searches, which all need one of them.
+---@param lowered string
+---@return boolean
+local function hasCommentedTable(lowered)
+    if not (lowered:find("--", 1, true) or lowered:find("/*", 1, true) or lowered:find("#", 1, true)) then
+        return false
+    end
+    for _, pattern in ipairs(COMMENTED_TABLE_PATTERNS) do
+        if lowered:find(pattern) then return true end
+    end
+    return false
+end
+
+--- `sql` lowered, with ONLY / LATERAL removed after FROM and JOIN, and the
+--- STRAIGHT_JOIN keyword spaced out, so the keyword scan sees the table name.
+--- Only the whole keyword is spaced out: a table named `guild_join` keeps its name.
 ---@param sql string
 ---@return string
 local function normalisedSql(sql)
-    local lowered = sql:lower():gsub("_join%f[^%w_]", " join")
+    local lowered = sql:lower():gsub("%f[%w_]straight_join%f[^%w_]", "straight join")
     for _, clause in ipairs({ "from", "join" }) do
         for _, keyword in ipairs(TABLE_PREFIX_KEYWORDS) do
             lowered = lowered:gsub("%f[%w_]" .. clause .. "%s+" .. keyword .. "%f[^%w_]", clause)
@@ -225,7 +248,7 @@ local function tablesReferencedBy(key)
             end
         end
     end
-    if #tables == 0 or hasTableList(lowered) then
+    if #tables == 0 or hasTableList(lowered) or hasCommentedTable(lowered) then
         tables[#tables + 1] = ANY_TABLE
     end
     return tables
@@ -259,6 +282,12 @@ function Cache.new(opts)
     self._maxBytes      = opts.maxBytes or DEFAULT_MAX_BYTES
     Helpers.ensure(math.type(self._maxBytes) == "integer" and self._maxBytes > 0,
         "[OrvexORM] Cache.new: maxBytes must be a positive integer")
+    Helpers.ensure(type(self._ttl) == "number", "[OrvexORM] Cache.new: ttl must be a number (seconds)")
+    Helpers.ensure(type(self._maxEntries) == "number" and self._maxEntries >= 0,
+        "[OrvexORM] Cache.new: maxEntries must be a number, 0 or more")
+    Helpers.ensure(type(self._maxRows) == "number", "[OrvexORM] Cache.new: maxRows must be a number")
+    Helpers.ensure(opts.sweepInterval == nil or type(opts.sweepInterval) == "number",
+        "[OrvexORM] Cache.new: sweepInterval must be a number (seconds)")
     self._sweepInterval = opts.sweepInterval
     self._enabled       = opts.enabled ~= false
     self._hits          = 0

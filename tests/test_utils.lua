@@ -110,6 +110,29 @@ do
     T.eq(Ser.decode(1710000000, "datetime"), localDateTime, "datetime decode: seconds stay seconds")
     T.eq(Ser.decode(1710000000123.0, "datetime"), localDateTime, "datetime decode: fractional milliseconds are floored")
 
+    -- Before 1970 the driver sends negative milliseconds: 1955-03-07 is -467769600000 ms.
+    -- The threshold is symmetric, so they are not read as seconds (year -12854).
+    T.eq(Ser.decode(-467769600000, "date"), os.date("%Y-%m-%d", -467769600),
+        "date decode: negative milliseconds before 1966-10-31 are converted to seconds")
+    T.eq(Ser.decode(-467769600000, "datetime"), os.date("%Y-%m-%d %H:%M:%S", -467769600),
+        "datetime decode: negative milliseconds before 1966-10-31 are converted to seconds")
+    T.eq(Ser.decode(-3600, "datetime"), os.date("%Y-%m-%d %H:%M:%S", -3600),
+        "datetime decode: small negative seconds of a custom driver stay seconds")
+
+    -- Known limit, frozen here until it is decided (lua-utils-1): within ±1e11 a value is
+    -- read as seconds, so a driver timestamp in milliseconds between 1966-10-31 and
+    -- 1973-03-03 is misread. 1972-01-01 is 63072000000 ms and decodes as that many seconds.
+    T.eq(Ser.decode(63072000000, "datetime"), os.date("%Y-%m-%d %H:%M:%S", 63072000000),
+        "datetime decode: milliseconds between 1970 and 1973-03-03 are still read as seconds (known limit)")
+    T.eq(Ser.decode(-63158400000, "datetime"), os.date("%Y-%m-%d %H:%M:%S", -63158400000),
+        "datetime decode: milliseconds between 1966-10-31 and 1970 are still read as seconds (known limit)")
+    T.eq(Ser.decode(100000000000, "datetime"), os.date("%Y-%m-%d %H:%M:%S", 100000000000),
+        "datetime decode: exactly 1e11 is still read as seconds")
+    T.eq(Ser.decode(100000000001, "datetime"), os.date("%Y-%m-%d %H:%M:%S", 100000000),
+        "datetime decode: just past 1e11 is read as milliseconds (1973-03-03)")
+    T.eq(Ser.decode(-100000000001, "datetime"), os.date("%Y-%m-%d %H:%M:%S", -100000001),
+        "datetime decode: just past -1e11 is read as milliseconds (1966-10-31)")
+
     local strDate = Ser.decode("2024-01-15", "date")
     T.eq(strDate, "2024-01-15", "date decode: string passthrough unchanged")
 
@@ -204,6 +227,39 @@ do
         "WITH whose statement verb cannot be told stays a read, as before")
     T.eq(Helpers.isReadStatement("UPDATE t SET a = 1"), false, "UPDATE is a write")
     T.eq(Helpers.isReadVerb("CALL"), false, "isReadVerb keeps CALL out (cache invalidation flushes for procedures)")
+end
+
+T.section("Helpers.hasArrayHole")
+do
+    T.eq(Helpers.hasArrayHole({}), false, "empty list has no hole")
+    T.eq(Helpers.hasArrayHole({ 1, 2, 3 }), false, "dense list has no hole")
+    T.eq(Helpers.hasArrayHole({ 1, nil, 3 }), true, "hole in the middle")
+    T.eq(Helpers.hasArrayHole({ nil, 2 }), true, "hole at the start")
+    T.eq(Helpers.hasArrayHole({ [1] = "a", [2] = "b", [4] = "d" }), true, "hole before the last key, whatever # returns")
+    T.eq(Helpers.hasArrayHole({ 1, 2, extra = true }), false, "non-integer keys are ignored")
+end
+
+T.section("Helpers.sortedKeys: column names only")
+do
+    T.raises(function() Helpers.sortedKeys({ [1] = "x", name = "a" }) end,
+        "mixed keys raise an [OrvexORM] error, not a raw sort error", "[OrvexORM] Invalid SQL identifier: '1'")
+    T.raises(function() Helpers.sortedKeys({ [true] = 1 }) end,
+        "a boolean key is refused too", "[OrvexORM] Invalid SQL identifier: 'true'")
+    T.eq(table.concat(Helpers.sortedKeys({ b = 1, a = 2 }), ","), "a,b", "string keys are sorted as before")
+end
+
+T.section("Helpers.isDenseArray and Helpers.isCallable")
+do
+    T.eq(Helpers.isDenseArray({}), true, "an empty table is a dense array")
+    T.eq(Helpers.isDenseArray({ "a", "b" }), true, "a list is a dense array")
+    T.eq(Helpers.isDenseArray({ "a", nil, "c" }), false, "a hole is not dense")
+    T.eq(Helpers.isDenseArray({ "a", extra = true }), false, "a named key is not a dense array")
+    T.eq(Helpers.isDenseArray({ name = "x" }), false, "an object is not a dense array")
+    T.eq(Helpers.isCallable(print), true, "a function is callable")
+    T.eq(Helpers.isCallable(setmetatable({}, { __call = function() end })), true, "a table with __call is callable")
+    T.eq(Helpers.isCallable({}), false, "a plain table is not callable")
+    T.eq(Helpers.isCallable("print"), false, "a string is not callable")
+    T.eq(Helpers.isCallable(nil), false, "nil is not callable")
 end
 
 T.finish()
