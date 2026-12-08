@@ -1,3 +1,4 @@
+-- tests/test_studio.lua
 local passed, failed = 0, 0
 
 local function check(condition, message)
@@ -393,9 +394,18 @@ local unauthenticated
 for _ = 1, 125 do
     unauthenticated = request("/api/connection", "GET", BAD_TOKEN, nil, "127.0.0.4:30120")
 end
-check(unauthenticated.status == 429, "rate limit applies before token validation")
+check(unauthenticated.status == 429, "repeated bad tokens end in a 429 (the lockout engages after 5)")
 local forbiddenLogs = countLogs(function(event) return event.errorCode == "FORBIDDEN" end)
 check(forbiddenLogs <= 5, "bad-token rejections stop being logged once the address is locked out (got " .. forbiddenLogs .. ")")
+
+-- One bad token after the window is full: no lockout yet, so only the rate limit can refuse it.
+clearLogs()
+for _ = 1, 120 do request("/api/connection", "GET", {}, nil, "127.0.0.9:30120") end
+local overLimit = request("/api/connection", "GET", BAD_TOKEN, nil, "127.0.0.9:30120")
+local rateExceededLogs = countLogs(function(event) return event.technicalMessage == "Studio request rate exceeded" end)
+local lockoutLogsBefore = countLogs(function(event) return event.technicalMessage == "Studio token lockout" end)
+check(overLimit.status == 429 and rateExceededLogs == 1 and lockoutLogsBefore == 0,
+    "rate limit applies before token validation (got " .. tostring(overLimit.status) .. ", " .. rateExceededLogs .. " rate log)")
 
 clearLogs()
 for _ = 1, 5 do request("/api/connection", "GET", BAD_TOKEN, nil, "127.0.0.5:30120") end
@@ -472,6 +482,15 @@ check(request("/api/tables/users/rows", "PUT", AUTH, json.encode({ pk = "id", pk
     "nulls must be a list of column names")
 check(request("/api/tables/users/rows", "PUT", AUTH, json.encode({ pk = "id", pkValue = 4, data = { bio = "x" }, nulls = { "bio" } })).status == 422,
     "a column cannot be both set and NULL")
+check(request("/api/tables/users/rows", "PUT", AUTH, json.encode({ pk = "id", pkValue = 4, data = {}, nulls = { "bio", "bio" } })).status == 422,
+    "a column listed twice in nulls is refused on update")
+check(request("/api/tables/users/rows", "POST", AUTH, json.encode({ data = { name = "kim" }, nulls = { "bio", "bio" } })).status == 422,
+    "a column listed twice in nulls is refused on insert")
+-- JSON null decodes to nil: whatever border # picks, a hole is refused, never a partial write.
+for _, rawNulls in ipairs({ '["bio",null,"name","note","money"]', '["bio",null,"note"]', '[null,"bio"]' }) do
+    check(request("/api/tables/users/rows", "PUT", AUTH, '{"pk":"id","pkValue":4,"data":{},"nulls":' .. rawNulls .. '}').status == 422,
+        "a null inside nulls is refused: " .. rawNulls)
+end
 check(#sentQueries == 0, "rejected NULL writes send no query")
 
 sentQueries = {}
@@ -730,6 +749,41 @@ end)
 check(request("/api/connection", "GET", AUTH).status == 404, "without /dev/urandom an unconfigured token still refuses activation")
 check(noTokenOutput:find("openssl rand -hex 32", 1, true) ~= nil, "the token refusal still explains how to configure one")
 
+-- ─── CSP nonce from the driver's secure RNG ─────────────────────────
+
+print("\n== Studio CSP nonce from the driver ==")
+
+-- Without /dev/urandom (Windows), activation fills the nonce pool from the driver's node:crypto.
+local realGetAdapter = OrvexORM.getAdapter
+local function activateWithDriver(driver)
+    OrvexORM.getAdapter = function() return { dialect = Dialect.get("mysql"), driver = driver } end
+    local pages = {}
+    local output = capturePrints(function()
+        withoutSecureRandom(function()
+            studioCommand(0, { "stop" })
+            convars = { orvex_studio_token = configuredToken }
+            studioCommand(0, {})
+            pages[1] = request("/?token=" .. configuredToken, "GET")
+        end)
+    end)
+    OrvexORM.getAdapter = realGetAdapter
+    return output, pages[1]
+end
+
+local unreachableOutput = activateWithDriver({ randomBytes = function() error("driver unreachable") end })
+check(countOccurrences(unreachableOutput, NONCE_WARNING) == 1 and not unreachableOutput:find("secure RNG", 1, true),
+    "a driver that cannot provide randomness leaves the weaker-nonce warning")
+
+local requestedBytes
+local driverOutput, driverPage = activateWithDriver({ randomBytes = function(_, byteCount)
+    requestedBytes = byteCount
+    return string.rep("5a", byteCount)
+end })
+check(driverOutput:find("secure RNG", 1, true) ~= nil, "without /dev/urandom the nonce pool is filled from the driver's secure RNG")
+check(countOccurrences(driverOutput, NONCE_WARNING) == 0, "no weaker-nonce warning once the driver filled the pool")
+check(math.type(requestedBytes) == "integer" and requestedBytes >= 16, "the driver is asked for whole bytes, at least one nonce")
+check(nonceOf(driverPage) == string.rep("5a", 16), "the page nonce is taken from the driver's bytes")
+
 -- ─── Writes that match no row ───────────────────────────────────────
 
 print("\n== Studio writes that match no row ==")
@@ -790,6 +844,101 @@ check(deleteBody:find("if (isRowGone(e)) loadRows();", 1, true) ~= nil,
 local _, deleteCloseCount = deleteBody:gsub("closeModal%(%)", "")
 check(deleteCloseCount == 1,
     "a late NOT_FOUND on a delete does not close a modal opened since")
+
+-- A response that arrives after another table (or page) was opened must not replace the
+-- view: an edit would send the old rows' keys to the new table.
+local selectBody = functionBody(pageHtml, "selectTable")
+local loadRowsBody = functionBody(pageHtml, "loadRows")
+check(pageHtml:find("\nlet viewSeq = 0;", 1, true) ~= nil and selectBody:find("const seq = ++viewSeq;", 1, true) ~= nil
+    and loadRowsBody:find("const seq = ++viewSeq;", 1, true) ~= nil, "opening a table or loading rows starts a new view")
+check(selectBody:find("/schema');\n        if (seq !== viewSeq) return;", 1, true) ~= nil,
+    "a schema that arrives after another table was opened is ignored")
+check(loadRowsBody:find("/rows?' + p.toString());\n        if (seq !== viewSeq", 1, true) ~= nil,
+    "rows that arrive after the view changed are ignored")
+check(loadRowsBody:find("} catch (error) {\n        if (seq !== viewSeq", 1, true) ~= nil,
+    "a late failure does not replace the grid of the current view")
+-- A table whose schema cannot be read (a listed `a-b` the server refuses) leaves the
+-- table on screen open: its grid, key and name stay together.
+local schemaAt = selectBody:find("/schema')", 1, true)
+local tableAssignedAt = selectBody:find("currentTable = name; currentPage = 1; currentSort = null;", 1, true)
+check(schemaAt ~= nil and tableAssignedAt ~= nil and tableAssignedAt > schemaAt and not selectBody:find("currentTable = null", 1, true),
+    "a table that fails to open leaves the previous one selected")
+
+-- Each /count is an introspection plus a COUNT(*): the sidebar reads each table once,
+-- then only the opened table and the table just written to.
+local renderTablesBody = functionBody(pageHtml, "renderTables")
+check(not renderTablesBody:find("api(", 1, true) and renderTablesBody:find("if (!tableCounts.has(t)) requestCount(t);", 1, true) ~= nil,
+    "re-rendering or filtering the table list only counts the tables never counted")
+check(selectBody:find("requestCount(name);", 1, true) ~= nil, "opening a table refreshes its own count only")
+local submitAddBody = functionBody(pageHtml, "submitAdd")
+check(submitAddBody:find("requestCount(currentTable);", 1, true) ~= nil
+    and deleteBody:find("requestCount(currentTable);", 1, true) ~= nil,
+    "an insert or a delete refreshes the count of the current table")
+
+-- A double click must not send the insert (or the update) twice.
+check(submitAddBody:find("button.disabled = true;\n    try {", 1, true) ~= nil
+    and submitAddBody:find("} finally {\n        releaseButton(button);", 1, true) ~= nil,
+    "the insert button is disabled until the server answers")
+check(submitEdit:find("button.disabled = true;\n    try {", 1, true) ~= nil
+    and submitEdit:find("} finally {\n        releaseButton(button);", 1, true) ~= nil,
+    "the save button is disabled until the server answers")
+check(functionBody(pageHtml, "releaseButton"):find("if (!document.contains(button)) return;\n    button.disabled = false;", 1, true) ~= nil,
+    "a submit button comes back usable when its modal stays open")
+check(pageHtml:find("'submit-add': el => submitAdd(el),", 1, true) ~= nil
+    and pageHtml:find("'submit-edit': el => submitEditCurrent(el),", 1, true) ~= nil,
+    "the clicked button is handed to the submit handlers")
+
+-- Deleting the only row of the last page shows the new last page, without looping when
+-- the SELECT and the COUNT disagree.
+local renderGridBody = functionBody(pageHtml, "renderGrid")
+check(renderGridBody:find("const lastPage = Math.max(1, Math.ceil(total / currentPerPage));", 1, true) ~= nil
+    and renderGridBody:find("if (total > 0 && lastPage < currentPage) { currentPage = lastPage; loadRows(); return; }", 1, true) ~= nil,
+    "an empty page past the last one reloads the last page")
+
+-- A generated column is read-only: its disabled field (a checkbox sends 0, a select its
+-- first option) must not reach the insert, which the server refuses.
+check(functionBody(pageHtml, "collectFormData"):find("if (column && isReadOnly(column)) return;", 1, true) ~= nil,
+    "read-only fields are left out of the form data")
+
+-- PostgreSQL reports a boolean DEFAULT TRUE as the expression 'true'.
+check(functionBody(pageHtml, "fieldValue"):find("if (!row && column.type === 'boolean' && BOOLEAN_DEFAULTS.has(column.default))", 1, true) ~= nil,
+    "a boolean default of 'true' or 'false' ticks the new row's checkbox accordingly")
+
+-- The catalogue's generic texts promise highlighted fields and a sign-in form: the page has neither.
+check(pageHtml:find("REASON_MESSAGES[error.reason] || CODE_MESSAGES[error.code] || error.message", 1, true) ~= nil
+    and pageHtml:find("\n    VALIDATION_ERROR: '", 1, true) ~= nil and pageHtml:find("\n    AUTHENTICATION_REQUIRED: '", 1, true) ~= nil
+    and pageHtml:find("run orvexstudio again", 1, true) ~= nil,
+    "invalid requests and an expired session get messages that match this page")
+
+-- Rows loaded while the Schema tab is shown (Add row from Schema, or a slow load) stay off the schema view.
+check(loadRowsBody:find("if (isSchemaTabShown()) return;\n    const seq = ++viewSeq;", 1, true) ~= nil
+    and loadRowsBody:find("if (seq !== viewSeq || isSchemaTabShown()) return;\n        renderGrid(", 1, true) ~= nil,
+    "rows are not drawn under the Schema tab")
+
+-- The filter badge and its Clear button follow the filter even when nothing matches.
+local badgeAt = renderGridBody:find("fa.classList.toggle('show', !!fc.value);", 1, true)
+local emptyAt = renderGridBody:find("if (!rows.length) {", 1, true)
+check(badgeAt ~= nil and emptyAt ~= nil and badgeAt < emptyAt, "the filter badge is updated before the empty-result branch")
+
+-- A text selection dragged from a field onto the backdrop must not close the editor.
+check(pageHtml:find("document.addEventListener('mousedown', e => { overlayPressed = isOverlay(e.target); });", 1, true) ~= nil
+    and pageHtml:find("if (isOverlay(e.target)) { if (overlayPressed) closeModal(); return; }", 1, true) ~= nil,
+    "the backdrop closes the modal only when the press started on it")
+
+-- Re-rendering removes the focused row, sort or page button: the focus stays in the main area.
+check(pageHtml:find('<h2 class="page-title" tabindex="-1"></h2>', 1, true) ~= nil
+    and loadRowsBody:find("renderGrid(d.rows || [], d.total || 0);\n        if (hadGridFocus) keepFocusInMain();", 1, true) ~= nil,
+    "the focus lost by a grid reload moves to the table title")
+
+-- Each NULL checkbox names its column for screen readers.
+check(functionBody(pageHtml, "nullToggle"):find("'aria-label': 'NULL: ' + String(column.name)", 1, true) ~= nil,
+    "the NULL checkbox is labelled with its column")
+
+-- The table list says why it is empty, as a list item.
+check(functionBody(pageHtml, "loadTables"):find("tablesFailed = true;", 1, true) ~= nil
+    and pageHtml:find("'Tables could not be loaded.'", 1, true) ~= nil
+    and renderTablesBody:find("h('div', { className: 'sidebar-empty', role: 'listitem' }, emptyTablesMessage())", 1, true) ~= nil,
+    "the table list tells a load failure, an empty database and no match apart")
 
 -- ─── Lockout from cross-site requests ───────────────────────────────
 
@@ -941,6 +1090,17 @@ local parsedOk, parsed = pcall(json.decode, encoded)
 check(parsedOk, "the response parses with a strict JSON decoder")
 check(parsedOk and parsed.rows[1].note == 'quote " back \\ nl \n tab \t', "escaped strings decode back to the original text")
 check(parsedOk and parsed.rows[1].name == "a\1b\0c\8\12\31\127", "control characters decode back to the original bytes")
+
+-- A DOUBLE keeps every digit: tostring stops at 14 significant digits.
+local doubles = { 0.1 + 0.2, 2 ^ 53 + 0.0, 123456789.123456789, 1234.5678901234567 }
+tableRows = { { id = 3, a = doubles[1], b = doubles[2], c = doubles[3], d = doubles[4], e = 0.5 } }
+local precise = request("/api/tables/users/rows", "GET", AUTH).body
+local preciseOk, preciseParsed = pcall(json.decode, precise)
+local preciseRow = preciseOk and preciseParsed.rows[1] or {}
+check(preciseRow.a == doubles[1] and preciseRow.b == doubles[2] and preciseRow.c == doubles[3] and preciseRow.d == doubles[4],
+    "doubles survive the JSON round trip exactly")
+check(precise:find('"e":0.5', 1, true) ~= nil and precise:find('"b":9007199254740992', 1, true) ~= nil,
+    "a float keeps its shortest exact text")
 tableRows = {}
 
 -- ─── Dialect ────────────────────────────────────────────────────────

@@ -2,7 +2,8 @@
 -- Reading a Studio HTTP request: headers, path and query string, the
 -- correlation id, the token carrier and the request body.
 
-local Errors = OrvexErrors or require("utils.errors")
+local Errors  = OrvexErrors or require("utils.errors")
+local Helpers = OrvexHelpers or require("utils.helpers")
 
 local MAX_BODY_BYTES = 1024 * 1024
 local MAX_PATH_LENGTH = 2048
@@ -83,18 +84,10 @@ end
 -- to req.setDataHandler, and only when the request has one (Content-Length
 -- > 0 or chunked). Without a body that callback never runs, so answer at once.
 -- A declared oversize is refused before buffering; a chunked one on delivery.
---- FXServer passes its functions as function references, callable tables (type "table").
----@param value any
----@return boolean
-local function isCallable(value)
-    if type(value) == "function" then return true end
-    local meta = type(value) == "table" and getmetatable(value) or nil
-    return type(meta) == "table" and meta.__call ~= nil
-end
-
+-- FXServer passes its functions as function references, callable tables (type "table").
 local function readRequestBody(req, onBody, onTooLarge)
     local declared = declaredBodyLength(req.headers or {})
-    if (declared and declared <= 0) or not isCallable(req.setDataHandler) then return onBody("") end
+    if (declared and declared <= 0) or not Helpers.isCallable(req.setDataHandler) then return onBody("") end
     if declared and declared > MAX_BODY_BYTES then return onTooLarge() end
     req.setDataHandler(function(data)
         if type(data) ~= "string" or #data > MAX_BODY_BYTES then return onTooLarge() end
