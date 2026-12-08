@@ -111,6 +111,8 @@ const requireBuiltin = (id: string): unknown => {
 /** Runs the bundle with the FiveM natives the driver calls, as FXServer's Node runtime would. */
 const events: string[] = [];
 const stopHandlers: Array<(resource: string) => void> = [];
+/** What GetInvokingResource answers: a consumer calling the exports; null for an event FXServer raises. */
+let invokingResource: string | null = "consumer";
 
 function runRealBundle(code: string, nodeVersion: string, convars: Record<string, string> = {}): Registered {
   const registered: Registered = new Map();
@@ -121,7 +123,7 @@ function runRealBundle(code: string, nodeVersion: string, convars: Record<string
     exports: (name: string, handler: (...args: unknown[]) => unknown) => registered.set(name, handler),
     GetConvar: (name: string, fallback: string) => convars[name] ?? fallback,
     GetCurrentResourceName: () => "orvexorm",
-    GetInvokingResource: () => "consumer",
+    GetInvokingResource: () => invokingResource,
     GetResourcePath: () => "/resources/orvexorm",
     ScheduleResourceTick: () => undefined,
     RegisterCommand: (name: string) => events.push(`command:${name}`),
@@ -220,7 +222,14 @@ describe("buildBundle", () => {
     // Port 1: the warm-up connection is refused at once, nothing listens there.
     const registered = runRealBundle(built, "22.12.0", { orvex_connection_string: "postgres://app@localhost:1/game" });
     expect(await registered.get("info")?.()).toMatchObject({ ok: true, value: { dialect: "postgres" } });
-    for (const stop of stopHandlers.splice(0)) stop("orvexorm");
+    // The real stop has no invoking resource: one raised by "consumer" would be ignored.
+    invokingResource = null;
+    try {
+      for (const stop of stopHandlers.splice(0)) stop("orvexorm");
+    } finally {
+      invokingResource = "consumer";
+    }
+    expect(await registered.get("stats")?.()).toMatchObject({ ok: true, value: { pool: { closed: true } } });
   });
 
   test("on Node 20, every export answers RUNTIME_UNSUPPORTED", async () => {

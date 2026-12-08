@@ -97,6 +97,23 @@ describe("begin / query / commit", () => {
   });
 });
 
+describe("unexpected exception in a session query", () => {
+  test("is INTERNAL_ERROR with a generic message, the original kept as its cause", async () => {
+    const { host, sessions } = setup();
+    const id = await open(sessions);
+    const thrown = new TypeError("secret-value");
+    const connection = host.created[0];
+    if (connection === undefined) throw new Error("no connection");
+    connection.answer = () => {
+      throw thrown;
+    };
+    const error = await failure(sessions.query("shop", id, "SELECT 1", [], 0, undefined));
+    expect(error.code).toBe("INTERNAL_ERROR");
+    expect(error.message).not.toContain("secret-value");
+    expect(error.cause).toBe(thrown);
+  });
+});
+
 describe("one query at a time, aborted sessions", () => {
   test("a concurrent call is SESSION_BUSY and does not disturb the running query", async () => {
     const { host, sessions } = setup();
@@ -126,7 +143,9 @@ describe("one query at a time, aborted sessions", () => {
       expect((await failure(sessions.query("shop", id, "SELECT 1", [], 0, undefined))).code).toBe("TX_ABORTED");
       expect((await failure(sessions.commit("shop", id))).code).toBe("TX_ABORTED");
       expect(await sessions.rollback("shop", id)).toEqual({ alreadyClosed: false });
-      expect(connection.sql()).toEqual(["START TRANSACTION", "INSERT INTO t VALUES (1)", "ROLLBACK"]);
+      // MySQL / MariaDB: DO 0 reads the transaction state again after the error (still held).
+      const probe = dialect === "mysql" ? ["DO 0"] : [];
+      expect(connection.sql()).toEqual(["START TRANSACTION", "INSERT INTO t VALUES (1)", ...probe, "ROLLBACK"]);
     }
   });
 
@@ -354,5 +373,68 @@ describe("a statement that ends the transaction (implicit commit, S5)", () => {
     );
     expect(connection.sql()).toEqual(["START TRANSACTION", "INSERT INTO t (a) VALUES (?)", "ALTER TABLE t ADD c INT"]);
     expect(await sessions.rollback("shop", id)).toEqual({ alreadyClosed: false });
+  });
+});
+
+describe("a failing statement that ended the transaction (MySQL / MariaDB)", () => {
+  const INSERT = "INSERT INTO t (a) VALUES (?)";
+  const CREATE = "CREATE TABLE t (id INT)";
+  const EXISTS = new DriverError("DUPLICATE_OBJECT", "object already exists (server error 1050)", { dbCode: 1050 });
+
+  /**
+   * Opens a session whose `failing` statement answers `error` after the server ended the
+   * transaction: as on MySQL, the ERR carries no status, only the next OK (DO 0) shows it.
+   */
+  async function sessionEndedBy(failing: string, error: DriverError, dialect: "mysql" | "postgres" = "mysql") {
+    const { host, sessions } = setup({ dialect });
+    const id = await open(sessions);
+    const connection = host.created[0];
+    if (connection === undefined) throw new Error("no connection");
+    let ended = false;
+    connection.answer = (sql) => {
+      if (sql === failing) {
+        ended = true;
+        return error;
+      }
+      if (sql === "DO 0" && ended) connection.holdsTransaction = false;
+      return okRows();
+    };
+    await sessions.query("shop", id, INSERT, [1], 1, undefined);
+    return { sessions, id, connection };
+  }
+
+  test("a DDL that fails after its implicit commit is COMMIT_UNKNOWN, as a DDL that succeeds", async () => {
+    const { sessions, id, connection } = await sessionEndedBy(CREATE, EXISTS);
+    const error = await failure(sessions.query("shop", id, CREATE, [], 0, undefined));
+    expect(error.code).toBe("COMMIT_UNKNOWN");
+    expect(error.details.retryable).toBe(false);
+    expect((await failure(sessions.query("shop", id, INSERT, [2], 1, undefined))).code).toBe("TX_ABORTED");
+    expect(connection.sql()).toEqual(["START TRANSACTION", INSERT, CREATE, "DO 0"]);
+    expect(await sessions.rollback("shop", id)).toEqual({ alreadyClosed: false });
+  });
+
+  test("an error that leaves the transaction held is probed and kept as it is", async () => {
+    const duplicate = new DriverError("UNIQUE_VIOLATION", "duplicate value", { dbCode: 1062 });
+    const { host, sessions } = setup();
+    const id = await open(sessions);
+    const connection = host.created[0];
+    if (connection === undefined) throw new Error("no connection");
+    connection.answer = (sql) => (sql === INSERT ? duplicate : okRows());
+    expect((await failure(sessions.query("shop", id, INSERT, [1], 1, undefined))).code).toBe("UNIQUE_VIOLATION");
+    expect(connection.sql()).toEqual(["START TRANSACTION", INSERT, "DO 0"]);
+  });
+
+  test("DEADLOCK ends the transaction itself: no probe, its code kept", async () => {
+    const deadlock = new DriverError("DEADLOCK", "deadlock", { dbCode: 1213, retryable: true });
+    const { sessions, id, connection } = await sessionEndedBy("UPDATE t SET a = 1", deadlock);
+    expect((await failure(sessions.query("shop", id, "UPDATE t SET a = 1", [], 0, undefined))).code).toBe("DEADLOCK");
+    expect(connection.sql()).not.toContain("DO 0");
+  });
+
+  test("PostgreSQL never commits implicitly: no probe, the error kept", async () => {
+    const pgExists = new DriverError("DUPLICATE_OBJECT", "object already exists", { sqlState: "42P07" });
+    const { sessions, id, connection } = await sessionEndedBy(CREATE, pgExists, "postgres");
+    expect((await failure(sessions.query("shop", id, CREATE, [], 0, undefined))).code).toBe("DUPLICATE_OBJECT");
+    expect(connection.sql()).not.toContain("DO 0");
   });
 });

@@ -2,6 +2,8 @@
 // URL form: scheme://user:password@host:port/database?key=value&key=value
 // The user info ends at the last '@' before the query, so an unencoded '@', '/' or '#'
 // in a password still parses; '?', '%' and ':' in a user name must be percent-encoded.
+// A '?' in a password must be written %3F too: the query starts at the first '?', so an
+// unencoded one cuts the password (and what follows a '@' before it would read as the host).
 // A password holding both '@' and '/' is refused as ambiguous: "u:p@db.lan/game@x" could
 // otherwise send the password to host "x".
 

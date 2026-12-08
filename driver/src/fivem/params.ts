@@ -13,7 +13,10 @@ export const MAX_PARAMS = 65535;
 
 const CANONICAL_POSITIVE_INTEGER = /^[1-9][0-9]*$/;
 
-/** Key of the binary marker built by database/driver.lua (S1: raw bytes are corrupted by the bridge). */
+/**
+ * Key of the binary marker built by BoundValues.binary (utils/bound_values.lua), through
+ * Result.binary (database/result.lua) (S1: raw bytes are corrupted by the bridge).
+ */
 export const BINARY_MARKER = "__orvex_b64";
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 

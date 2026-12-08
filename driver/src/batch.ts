@@ -5,6 +5,8 @@
 // query being cancelled) is destroyed instead, which makes the server roll back.
 // Losing the connection during COMMIT is COMMIT_UNKNOWN: nobody can tell what was written,
 // and so is a query that ended the transaction itself (implicit commit of a DDL statement).
+// A query that fails is checked too on MySQL / MariaDB: a DDL statement commits before it
+// runs, so one that then fails has written the queries before it (endedByFailure).
 // Bounds of a whole batch: the result limits apply to the sum of its results, and its
 // queries share BATCH_TIMEOUT_FACTOR x the query timeout (START TRANSACTION and COMMIT keep
 // their own query timeout each).
@@ -14,7 +16,7 @@ import type { ResultLimits } from "./mysql/result-set";
 import { DriverError } from "./protocol/envelope";
 import type { DbQueryResult } from "./protocol/query-result";
 import type { BatchQuery } from "./request";
-import { abort, begin, commit, type TxConnection, typed } from "./transaction-steps";
+import { abort, begin, commit, endedByFailure, type TxConnection, type TxDialect, typed } from "./transaction-steps";
 
 export type BatchConnection = TxConnection;
 
@@ -27,7 +29,7 @@ type Used = { readonly rows: number; readonly bytes: number };
 
 function withIndex(error: unknown, index: number): DriverError {
   const failure = typed(error);
-  return new DriverError(failure.code, failure.message, { ...failure.details, index });
+  return new DriverError(failure.code, failure.message, { ...failure.details, index }, failure.cause);
 }
 
 function implicitCommit(index: number): DriverError {
@@ -79,6 +81,7 @@ async function runQueries(
   connection: BatchConnection,
   queries: readonly BatchQuery[],
   options: QueryOptions,
+  dialect: TxDialect,
 ): Promise<TimedResult[]> {
   const timeoutMs = options.timeoutMs ?? 0;
   const deadline = timeoutMs > 0 ? performance.now() + BATCH_TIMEOUT_FACTOR * timeoutMs : null;
@@ -93,6 +96,7 @@ async function runQueries(
       results.push({ ...result, durationMs: performance.now() - startedAt });
       used = { rows: used.rows + result.rows.length, bytes: used.bytes + connection.lastResultBytes };
     } catch (error) {
+      if (await endedByFailure(connection, typed(error), dialect, options)) throw implicitCommit(index);
       await abort(connection, options);
       throw failureOf(error, options, index);
     }
@@ -105,10 +109,11 @@ export async function runBatch(
   connection: BatchConnection,
   queries: readonly BatchQuery[],
   options: QueryOptions,
+  dialect: TxDialect,
 ): Promise<TimedResult[]> {
   const statementOptions: QueryOptions = { ...options, limits: undefined };
   await begin(connection, statementOptions);
-  const results = await runQueries(connection, queries, options);
+  const results = await runQueries(connection, queries, options, dialect);
   await commit(connection, statementOptions);
   return results;
 }

@@ -26,6 +26,24 @@ function fakeTarget(
   };
 }
 
+/** A side connection whose KILL runs until destroy(), which then fails it as a lost socket. */
+function hangingTarget(): KillTarget & { readonly running: Promise<void> } {
+  let started = (): void => undefined;
+  let lose: (error: DriverError) => void = () => undefined;
+  const running = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  return {
+    running,
+    query: () =>
+      new Promise((_resolve, reject) => {
+        lose = reject;
+        started();
+      }),
+    destroy: () => lose(new DriverError("CONNECTION_LOST", "socket destroyed", { retryable: true })),
+  };
+}
+
 describe("KillSwitch", () => {
   test("opens one side connection and reuses it, with the id as a bound param", async () => {
     const calls: Call[] = [];
@@ -102,9 +120,91 @@ describe("KillSwitch", () => {
     kill.close();
     expect(target.destroyed).toBe(true);
   });
+
+  test("close during the opening: the opening is aborted, the late connection destroyed, no KILL runs", async () => {
+    const calls: Call[] = [];
+    const target = fakeTarget(calls);
+    const reasons: string[] = [];
+    let opens = 0;
+    let openSignal: AbortSignal | undefined;
+    let finishOpening = (): void => undefined;
+    let opened = (): void => undefined;
+    const opening = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    const kill = new KillSwitch(
+      (signal) => {
+        opens += 1;
+        openSignal = signal;
+        opened();
+        return new Promise<KillTarget>((resolve) => {
+          finishOpening = () => resolve(target);
+        });
+      },
+      undefined,
+      (reason) => reasons.push(reason),
+    );
+    const first = kill.cancel(11);
+    const second = kill.cancel(12);
+    await opening;
+    kill.close();
+    expect(openSignal?.aborted).toBe(true);
+    finishOpening();
+    await expect(first).resolves.toBeUndefined();
+    await expect(second).resolves.toBeUndefined();
+    await expect(kill.cancel(13)).resolves.toBeUndefined();
+    expect(target.destroyed).toBe(true);
+    expect(calls).toEqual([]);
+    expect(opens).toBe(1);
+    expect(reasons).toEqual([]);
+  });
 });
 
 describe("KillSwitch: failed cancellations are reported (S12)", () => {
+  test("a KILL running when close() destroys the side connection is not reported as a failure", async () => {
+    const reasons: string[] = [];
+    const side = hangingTarget();
+    const kill = new KillSwitch(
+      async () => side,
+      undefined,
+      (reason) => reasons.push(reason),
+    );
+    const first = kill.cancel(11);
+    await side.running;
+    kill.close();
+    await expect(first).resolves.toBeUndefined();
+    expect(reasons).toEqual([]);
+  });
+
+  test("a retried KILL running when close() destroys the side connection is not reported either", async () => {
+    const reasons: string[] = [];
+    const calls: Call[] = [];
+    const retry = hangingTarget();
+    let opens = 0;
+    let lost = false;
+    const kill = new KillSwitch(
+      async () => {
+        opens += 1;
+        if (opens > 1) return retry;
+        return fakeTarget(calls, () =>
+          lost
+            ? Promise.reject(new DriverError("CONNECTION_LOST", "idle timeout", { retryable: true, dbCode: 4031 }))
+            : Promise.resolve(),
+        );
+      },
+      undefined,
+      (reason) => reasons.push(reason),
+    );
+    await kill.cancel(10);
+    lost = true;
+    const second = kill.cancel(11);
+    await retry.running;
+    kill.close();
+    await expect(second).resolves.toBeUndefined();
+    expect(opens).toBe(2);
+    expect(reasons).toEqual([]);
+  });
+
   test("a side connection that cannot open is reported", async () => {
     const reasons: string[] = [];
     const kill = new KillSwitch(
@@ -126,6 +226,34 @@ describe("KillSwitch: failed cancellations are reported (S12)", () => {
     await kill.cancel(7);
     expect(reasons).toEqual([expect.stringContaining("1095")]);
     expect(reasons[0]).not.toContain("secret text");
+  });
+
+  test("a side connection closed by the server while idle (ERR 4031) is reopened, the KILL retried", async () => {
+    const reasons: string[] = [];
+    const calls: Call[] = [];
+    const targets: Array<ReturnType<typeof fakeTarget>> = [];
+    let lost = false;
+    const kill = new KillSwitch(
+      async () => {
+        const first = targets.length === 0;
+        const target = fakeTarget(calls, () =>
+          first && lost
+            ? Promise.reject(new DriverError("CONNECTION_LOST", "idle timeout", { retryable: true, dbCode: 4031 }))
+            : Promise.resolve(),
+        );
+        targets.push(target);
+        return target;
+      },
+      undefined,
+      (reason) => reasons.push(reason),
+    );
+    await kill.cancel(11);
+    lost = true;
+    await kill.cancel(12);
+    expect(targets.length).toBe(2);
+    expect(targets[0]?.destroyed).toBe(true);
+    expect(calls.map((call) => call.params)).toEqual([[11], [12], [12]]);
+    expect(reasons).toEqual([]);
   });
 
   test("an unknown thread (the query already ended) is not a failure", async () => {

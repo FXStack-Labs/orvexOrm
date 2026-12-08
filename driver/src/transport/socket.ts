@@ -27,6 +27,7 @@ export type OpenSocketOptions = {
   readonly track: SocketTracker;
 };
 
+/** X509 verification codes of Node's TLS: the certificate was rejected, the server does speak TLS. */
 const CERTIFICATE_ERRORS: ReadonlySet<string> = new Set([
   "DEPTH_ZERO_SELF_SIGNED_CERT",
   "SELF_SIGNED_CERT_IN_CHAIN",
@@ -44,6 +45,12 @@ const CERTIFICATE_ERRORS: ReadonlySet<string> = new Set([
   "INVALID_PURPOSE",
   "HOSTNAME_MISMATCH",
   "ERR_TLS_CERT_ALTNAME_INVALID",
+  "PATH_LENGTH_EXCEEDED",
+  "UNSPECIFIED",
+  "UNABLE_TO_DECRYPT_CERT_SIGNATURE",
+  "UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY",
+  "ERROR_IN_CERT_NOT_BEFORE_FIELD",
+  "ERROR_IN_CERT_NOT_AFTER_FIELD",
 ]);
 
 const NETWORK_LOSS: ReadonlySet<string> = new Set(["ECONNRESET", "EPIPE", "ECONNABORTED"]);

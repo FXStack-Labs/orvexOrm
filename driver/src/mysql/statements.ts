@@ -110,9 +110,11 @@ export class StatementCache {
       return await this.executeChecked(context, statement, params, signal);
     } catch (error) {
       if (!needsReprepare(error)) throw error;
+      // Queued like an eviction: closed now, or at the start of the next query if this one
+      // timed out meanwhile (no command is sent after the timeout).
       this.cache.delete(sql);
-      signal.throwIfAborted();
-      await closeStatement(context, statement.id);
+      this.toClose = [...this.toClose, statement.id];
+      await this.flushCloses(context, signal);
       const fresh = await this.statementFor(context, sql, signal);
       return this.executeChecked(context, fresh, params, signal);
     }

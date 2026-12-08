@@ -45,7 +45,7 @@ describe("ByteQueue", () => {
     expect(queue.length).toBe(1);
   });
 
-  test("peek copies only the leading bytes it needs, not the whole queue", () => {
+  test("peek merges only the leading chunks it needs, once, not the whole queue", () => {
     const queue = new ByteQueue();
     queue.push(Buffer.from([1, 2]));
     queue.push(Buffer.from([3, 4]));

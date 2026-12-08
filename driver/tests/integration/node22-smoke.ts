@@ -174,7 +174,12 @@ function queryChecks(server: Server): Check[] {
   ];
 }
 
-/** Linear first-keyword scan under V8 (its backtracking regex engine made the old pattern exponential). */
+/**
+ * Linear first-keyword scan under V8 (its backtracking regex engine made the old pattern exponential).
+ * A deliberate exception to "no absolute time budget" (A-13): a scan takes about 1 ms cold, the
+ * exponential pattern took orders of magnitude more than 20 ms on 10 000 characters, and an n/2n
+ * ratio on times below 1 ms would depend on the JIT and the GC (scaling.lua needs a floor for that).
+ */
 const SCAN_BUDGET_MS = 20;
 const SCAN_INPUTS = [
   `\n${" ".repeat(10_000)}INSERT INTO t VALUES (?)`,

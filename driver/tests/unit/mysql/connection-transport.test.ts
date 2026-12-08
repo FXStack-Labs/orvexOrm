@@ -1,9 +1,9 @@
 // driver/tests/unit/mysql/connection-transport.test.ts
 // Framing, timeouts, TLS negotiation and peer checks against the scripted fake server.
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { LookupAddress } from "node:dns";
-import { createServer } from "node:net";
+import { createServer, type Server } from "node:net";
 import { networkInterfaces } from "node:os";
 import type { EncryptedPolicy } from "../../../src/config/tls-policy";
 import { connectMysql, type MysqlConnection } from "../../../src/mysql/connection";
@@ -11,6 +11,9 @@ import { CAPABILITIES as C } from "../../../src/mysql/constants";
 import { type FakeServer, type Script, startFakeServer } from "../../support/fake-mysql-server";
 import { LOOPBACK_CLEAR, REMOTE_VERIFY_FULL, tcpParams } from "../../support/mysql-connect-params";
 import { greeting, MYSQL_SERVER_CAPS, moreData, okPacket } from "../../support/mysql-packets";
+import { TEST_TIMEOUT_MS, waitUntil } from "../../support/wait";
+
+setDefaultTimeout(TEST_TIMEOUT_MS);
 
 let server: FakeServer | undefined;
 let connection: MysqlConnection | undefined;
@@ -18,8 +21,11 @@ let connection: MysqlConnection | undefined;
 afterEach(async () => {
   connection?.destroy();
   connection = undefined;
+  // A failed expect inside a script only blocks its reply: report it instead of a bare timeout.
+  const errors = server?.scriptErrors() ?? [];
   await server?.close();
   server = undefined;
+  expect(errors).toEqual([]);
 });
 
 async function serve(script: Script, host?: string): Promise<FakeServer> {
@@ -70,7 +76,12 @@ describe("connectMysql: framing", () => {
 
   test("close() sends COM_QUIT and ends the socket", async () => {
     const quit: number[][] = [];
+    let ended = false;
     const fake = await serve(async (client) => {
+      // Listening from the start: the end of the stream can arrive with the COM_QUIT itself.
+      client.socket.once("end", () => {
+        ended = true;
+      });
       await client.send(greeting(), 0);
       await client.read();
       await client.reply(moreData(Buffer.from([0x03])));
@@ -79,7 +90,7 @@ describe("connectMysql: framing", () => {
     });
     connection = await connectMysql(tcpParams(fake.port));
     connection.close();
-    await Bun.sleep(50);
+    expect(await waitUntil(() => ended)).toBe(true);
     expect(quit).toEqual([[0x01]]);
   });
 });
@@ -212,26 +223,67 @@ describe("connectMysql: local peer checks (ADR 0003)", () => {
     expect(connection.tls).toBe(false);
   });
 
-  test("localhost tries every loopback address, IPv4 first, until one accepts", async () => {
+  test("localhost tries every loopback address until one accepts", async () => {
     const fake = await serve(async (client) => {
       await client.send(greeting(), 0);
       await client.read();
       await client.reply(moreData(Buffer.from([0x03])));
       await client.reply(okPacket());
     });
+    // Same family, so the order is kept: 127.0.0.2 refuses (the fake server listens on 127.0.0.1 only).
     const lookup = (
       _host: string,
       _options: unknown,
       callback: (error: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void,
     ) =>
       callback(null, [
-        { address: "::1", family: 6 },
+        { address: "127.0.0.2", family: 4 },
         { address: "127.0.0.1", family: 4 },
       ]);
     connection = await connectMysql(
       tcpParams(fake.port, { endpoint: { kind: "tcp", host: "localhost", port: fake.port }, lookup }),
     );
     expect(connection.serverVersion).toBe("8.4.13");
+  });
+
+  const ipv6Loopback = Object.values(networkInterfaces())
+    .flat()
+    .some((entry) => entry?.internal === true && entry.family === "IPv6" && entry.address === "::1");
+
+  test.skipIf(!ipv6Loopback)("localhost tries the IPv4 loopback before ::1", async () => {
+    const fake = await serve(async (client) => {
+      await client.send(greeting(), 0);
+      await client.read();
+      await client.reply(moreData(Buffer.from([0x03])));
+      await client.reply(okPacket());
+    });
+    let ipv6Connections = 0;
+    const ipv6: Server = createServer((socket) => {
+      ipv6Connections += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve, reject) => {
+      ipv6.once("error", reject);
+      ipv6.listen(fake.port, "::1", resolve);
+    });
+    try {
+      const lookup = (
+        _host: string,
+        _options: unknown,
+        callback: (error: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void,
+      ) =>
+        callback(null, [
+          { address: "::1", family: 6 },
+          { address: "127.0.0.1", family: 4 },
+        ]);
+      connection = await connectMysql(
+        tcpParams(fake.port, { endpoint: { kind: "tcp", host: "localhost", port: fake.port }, lookup }),
+      );
+      expect(connection.serverVersion).toBe("8.4.13");
+      expect(ipv6Connections).toBe(0);
+    } finally {
+      await new Promise<void>((resolve) => ipv6.close(() => resolve()));
+    }
   });
 
   const external = Object.values(networkInterfaces())

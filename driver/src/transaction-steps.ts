@@ -4,11 +4,13 @@
 // nothing was written; losing the connection (or the time limit) during COMMIT is
 // COMMIT_UNKNOWN: nobody can tell what was written. Abandoning sends ROLLBACK on an idle
 // connection and destroys any other one, which makes the server roll back.
+// MySQL and MariaDB commit before running a DDL statement, even one that then fails: after a
+// server error, endedByFailure reads the transaction state again (an ERR packet has none).
 
 import type { IsolationLevel } from "./config/settings";
 import type { BindValue } from "./fivem/params";
 import type { ConnectionState, QueryOptions } from "./mysql/connection";
-import { DriverError } from "./protocol/envelope";
+import { DriverError, type ErrorCode } from "./protocol/envelope";
 import type { DbQueryResult } from "./protocol/query-result";
 
 export type TxConnection = {
@@ -32,11 +34,15 @@ export type StartOptions = {
 export const DEFAULT_START: StartOptions = { isolation: null, readOnly: false };
 
 const UNEXPECTED_MESSAGE = "unexpected driver error while running the transaction";
+/** A no-op statement: its OK answer carries the transaction state the ERR before it lacked. */
+const STATE_PROBE = "DO 0";
+/** Errors that roll the transaction back by themselves: their own code says what happened. */
+const ROLLED_BACK_BY_SERVER: ReadonlySet<ErrorCode> = new Set(["DEADLOCK", "LOCK_TIMEOUT", "SERIALIZATION_FAILURE"]);
 const COMMIT_UNKNOWN_MESSAGE =
   "the connection was lost during COMMIT: the transaction may or may not have been written; check before retrying";
 
 export function typed(error: unknown): DriverError {
-  return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE);
+  return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE, {}, error);
 }
 
 /** The server answered (MySQL errno or PostgreSQL SQLSTATE), as opposed to a lost connection. */
@@ -60,6 +66,28 @@ export function startStatements(dialect: TxDialect, options: StartOptions = DEFA
   }
   const level = options.isolation === null ? [] : [`SET TRANSACTION ISOLATION LEVEL ${options.isolation}`];
   return [...level, options.readOnly ? "START TRANSACTION READ ONLY" : "START TRANSACTION"];
+}
+
+/**
+ * MySQL / MariaDB: true when a statement answered by a server error had already ended the
+ * transaction (implicit commit of a DDL statement that then failed). Only a server answer on
+ * an idle connection is probed, with one DO 0; a probe that fails proves nothing (false).
+ * PostgreSQL never commits implicitly: it is never probed.
+ */
+export async function endedByFailure(
+  connection: TxConnection,
+  error: DriverError,
+  dialect: TxDialect,
+  options: QueryOptions,
+): Promise<boolean> {
+  if (dialect !== "mysql" || connection.state !== "idle") return false;
+  if (!isServerAnswer(error) || ROLLED_BACK_BY_SERVER.has(error.code)) return false;
+  try {
+    await connection.query(STATE_PROBE, [], options);
+  } catch {
+    return false;
+  }
+  return !connection.holdsTransaction;
 }
 
 /** ROLLBACK on an idle connection; anything else is destroyed (the server then rolls back). */

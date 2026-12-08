@@ -13,6 +13,8 @@ const HEX_PREFIX = "\\x";
 const INTEGER = /^-?[0-9]+$/;
 const OCTAL_ESCAPE = /^[0-3][0-7]{2}$/;
 const BACKSLASH = 0x5c;
+const TRUE_TEXT = 0x74;
+const FALSE_TEXT = 0x66;
 
 function integer(text: string): number | string {
   if (!INTEGER.test(text)) throw protocolError("malformed integer value");
@@ -41,6 +43,13 @@ function unescapeBytea(bytes: Buffer): Buffer {
   return Buffer.from(out);
 }
 
+/** The server sends exactly "t" or "f"; anything else is not a boolean answer. */
+function bool(bytes: Buffer): boolean {
+  const byte = bytes[0];
+  if (bytes.length !== 1 || (byte !== TRUE_TEXT && byte !== FALSE_TEXT)) throw protocolError("malformed boolean value");
+  return byte === TRUE_TEXT;
+}
+
 function bytea(bytes: Buffer): WireValue {
   if (bytes.toString("latin1", 0, 2) !== HEX_PREFIX) return binaryValue(unescapeBytea(bytes));
   const hex = bytes.toString("latin1", 2);
@@ -57,7 +66,7 @@ export function decodeValue(oid: number, bytes: Buffer, settings: DecodeSettings
     case OID.INT8:
       return integer(bytes.toString("latin1"));
     case OID.BOOL:
-      return bytes[0] === 0x74;
+      return bool(bytes);
     case OID.FLOAT4:
     case OID.FLOAT8:
       return Number(bytes.toString("latin1"));

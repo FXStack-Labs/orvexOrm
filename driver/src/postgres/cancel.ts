@@ -1,12 +1,14 @@
 // driver/src/postgres/cancel.ts
 // Server-side cancellation of a timed-out query (plan §3.6): a CancelRequest with the
-// backend's process id and secret key, on a connection of its own, under the same TLS
-// policy and peer check as the main one (the key is never sent in clear to a remote host).
+// backend's process id and secret key, on a connection of its own to the address the main one
+// reached, under the same TLS policy and peer check (the key is never sent in clear to a
+// remote host).
 // The server answers nothing and closes the socket once it has handled the request.
 // Never rejects: the caller's grace period decides what happens to the connection. A
 // request that could not be sent is reported through onCancelFailure.
 
 import type { Socket } from "node:net";
+import type { Endpoint } from "../config/fields";
 import { assertLoopbackPeer } from "../config/local-host";
 import { DriverError } from "../protocol/envelope";
 import { openSocket } from "../transport/socket";
@@ -16,7 +18,15 @@ import { type PgConnectParams, socketEndpoint } from "./startup";
 
 const CANCEL_TIMEOUT_MS = 5000;
 
-export type CancelTarget = { readonly processId: number; readonly secretKey: Buffer };
+export type CancelTarget = {
+  readonly processId: number;
+  readonly secretKey: Buffer;
+  /**
+   * The address the connection to cancel reached. A host name resolved again could name
+   * another server (round-robin DNS, several poolers): the request goes to this address.
+   */
+  readonly peer?: Endpoint | null;
+};
 
 /** Resolves when the server closed the cancel connection, or after CANCEL_TIMEOUT_MS. */
 function closed(socket: Socket): Promise<void> {
@@ -37,7 +47,9 @@ async function send(params: PgConnectParams, target: CancelTarget, sockets: Sock
   };
   const endpoint = socketEndpoint(params.endpoint);
   const loopback = params.tls.peerCheck === "loopback";
-  let socket: Socket = await openSocket({ endpoint, loopbackOnly: loopback, lookup: params.lookup, track });
+  // TLS still names the configured host (SNI, verify-full): only the address comes from the peer.
+  const reach = target.peer ?? endpoint;
+  let socket: Socket = await openSocket({ endpoint: reach, loopbackOnly: loopback, lookup: params.lookup, track });
   if (loopback) assertLoopbackPeer(socket.remoteAddress);
   if (params.tls.mode !== "none") socket = await negotiateTls(socket, endpoint, params.tls, params.ca, track);
   const done = closed(socket);

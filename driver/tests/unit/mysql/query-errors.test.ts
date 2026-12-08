@@ -19,6 +19,8 @@ describe("queryError: errno mapping", () => {
     [1406, "22001", "DATA_TOO_LONG", false],
     [1264, "22003", "OUT_OF_RANGE", false],
     [1690, "22003", "OUT_OF_RANGE", false],
+    // Invalid geometry: the server classes it 22003, as a number out of range.
+    [1416, "22003", "OUT_OF_RANGE", false],
     [1366, "HY000", "INVALID_VALUE", false],
     [1292, "22007", "INVALID_VALUE", false],
     [1210, "HY000", "INVALID_VALUE", false],
@@ -63,7 +65,9 @@ describe("queryError: SQLSTATE fallback", () => {
   });
 
   test("no SQL state at all → DB_ERROR", () => {
-    expect(queryError({ errno: 9999, sqlState: null, message: "" }).details.sqlState).toBeUndefined();
+    const error = queryError({ errno: 9999, sqlState: null, message: "" });
+    expect(error.code).toBe("DB_ERROR");
+    expect(error.details.sqlState).toBeUndefined();
   });
 });
 

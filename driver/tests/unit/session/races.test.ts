@@ -137,10 +137,20 @@ describe("isolation between resources", () => {
     });
     const a1 = await sessions.begin("a", undefined);
     await sessions.begin("a", undefined);
+    // Ordered, not timed (A-13): held back, "b" would only start once "a"'s third begin had
+    // settled (its acquire timeout). Observer only: a failure of `third` surfaces at `await third`.
+    let thirdSettled = false;
     const third = sessions.begin("a", undefined);
-    const startedAt = performance.now();
+    third.then(
+      () => {
+        thirdSettled = true;
+      },
+      () => {
+        thirdSettled = true;
+      },
+    );
     await sessions.begin("b", undefined);
-    expect(performance.now() - startedAt).toBeLessThan(50);
+    expect(thirdSettled).toBe(false);
     await sessions.commit("a", a1.sessionId);
     expect((await third).sessionId).toMatch(/-/);
   });

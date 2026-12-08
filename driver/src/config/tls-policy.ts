@@ -14,7 +14,11 @@ export type SslMode = "disable" | "allow" | "prefer" | "require" | "verify-ca" |
 
 export type EncryptedMode = "require" | "verify-ca" | "verify-full";
 
-/** CA used to verify the server: the system store, or a file relative to the resource. */
+/**
+ * CA used to verify the server: "system" = the public authorities Node knows (its bundled
+ * Mozilla list, plus NODE_EXTRA_CA_CERTS), not the operating system's store; or a file
+ * relative to the resource.
+ */
 export type RootCert = { readonly kind: "system" } | { readonly kind: "file"; readonly path: string };
 
 /**

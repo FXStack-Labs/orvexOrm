@@ -33,7 +33,7 @@ async function inCommand<T>(channel: PacketChannel, run: () => Promise<Outcome<T
   try {
     outcome = await run();
   } catch (error) {
-    const typed = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED);
+    const typed = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED, {}, error);
     channel.abort(typed);
     throw typed;
   }

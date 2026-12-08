@@ -57,8 +57,11 @@ let connection: MysqlConnection | undefined;
 afterEach(async () => {
   connection?.destroy();
   connection = undefined;
+  // A failed expect inside a script only blocks its reply: report it instead of a bare timeout.
+  const errors = server?.scriptErrors() ?? [];
   await server?.close();
   server = undefined;
+  expect(errors).toEqual([]);
 });
 
 async function serve(script: Script): Promise<FakeServer> {

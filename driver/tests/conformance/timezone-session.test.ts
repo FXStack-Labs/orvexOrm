@@ -49,9 +49,13 @@ describe.each(SERVERS)("$service, server time_zone -05:00", (server) => {
       "INSERT INTO conf_tz_session VALUES (1, '2024-07-01 12:00:00.250')",
     );
     setGlobalTimeZone(server, SERVER_TIME_ZONE);
-    for (const query of ["timezone=utc", "timezone=+02:00", ""]) opened.push(await openDriver(server, query));
-    // New sessions take the global value from now on; put it back before other suites run.
-    setGlobalTimeZone(server, "SYSTEM");
+    try {
+      for (const query of ["timezone=utc", "timezone=+02:00", ""]) opened.push(await openDriver(server, query));
+    } finally {
+      // New sessions take the global value from now on; put it back before other suites run,
+      // even when an opening failed.
+      setGlobalTimeZone(server, "SYSTEM");
+    }
   });
 
   afterAll(async () => {

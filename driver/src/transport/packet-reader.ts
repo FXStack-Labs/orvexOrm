@@ -29,7 +29,8 @@ export class PacketReader {
   }
 
   private take(count: number): number {
-    if (count > this.remaining) throw protocolError("truncated packet");
+    // Also refuses a negative or NaN count, which would move the cursor back.
+    if (!(count >= 0 && count <= this.remaining)) throw protocolError("truncated packet");
     const start = this.offset;
     this.offset += count;
     return start;

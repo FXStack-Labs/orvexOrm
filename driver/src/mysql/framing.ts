@@ -70,7 +70,10 @@ export class MysqlFramer {
     while (this.queue.length >= HEADER_BYTES) {
       const header = this.queue.peek(HEADER_BYTES);
       const length = header.readUIntLE(0, 3);
-      if (this.partsLength + length > this.maxPacketBytes) throw protocolError("packet larger than maxPacketBytes");
+      if (this.partsLength + length > this.maxPacketBytes) {
+        // After authentication the limit is 64 MiB: a longer row closes the connection.
+        throw protocolError(`packet larger than the size limit (${this.maxPacketBytes} bytes)`);
+      }
       if (this.queue.length < HEADER_BYTES + length) return null;
       const seq = header[3];
       if (seq !== this.sequence) {

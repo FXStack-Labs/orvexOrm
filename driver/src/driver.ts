@@ -25,6 +25,7 @@ import { readBatch, readQueryOptions, readSql } from "./request";
 import { readSessionId } from "./session/begin-options";
 import { type SessionConnection, SessionRegistry, type SessionStats } from "./session/sessions";
 import { altersSession, assertPoolSafe } from "./statement-guard";
+import type { TxDialect } from "./transaction-steps";
 import { DRIVER_VERSION } from "./version";
 
 export type { QueryResult } from "./driver-results";
@@ -243,6 +244,7 @@ export class Driver {
             connection,
             queries,
             batchOptions(options, this.canceller, this.resultLimits()),
+            this.dialect(),
           );
           this.warnLargeResult(
             owner,
@@ -360,6 +362,12 @@ export class Driver {
     if (this.failure !== null) throw this.failure;
     if (this.pool === null) throw new DriverError("INTERNAL_ERROR", "the driver has no connection pool");
     return this.pool;
+  }
+
+  /** Only reached once requirePool passed: the configuration is valid. */
+  private dialect(): TxDialect {
+    if (!this.config.ok) throw new DriverError("INTERNAL_ERROR", "the driver has no configuration");
+    return this.config.config.connection.dialect;
   }
 
   private requireSessions(): SessionRegistry<DriverConnection> {

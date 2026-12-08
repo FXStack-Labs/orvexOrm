@@ -13,7 +13,7 @@ import { PACKET, SERVER_STATUS } from "./constants";
 import { parseErrPacket } from "./err-packet";
 import { isEofPacket, type OkPacket, parseEofPacket, parseOkPacket } from "./ok-packet";
 import { queryError } from "./query-errors";
-import { type Row, toRow, type WireValue } from "./values";
+import { type Row, rowBuilder, type WireValue } from "./values";
 
 export type ResultLimits = { readonly maxRows: number; readonly maxResultBytes: number };
 export type RowDecoder = (payload: Buffer, columns: readonly Column[]) => Array<WireValue | null>;
@@ -77,7 +77,8 @@ async function readColumns(channel: PacketChannel, count: number, limits: Result
   return { columns, bytes };
 }
 
-function tooLarge(limits: ResultLimits): DriverError {
+/** A result over maxRows or maxResultBytes (MySQL and PostgreSQL alike). */
+export function tooLarge(limits: ResultLimits): DriverError {
   return new DriverError(
     "RESULT_TOO_LARGE",
     `the result has more than ${limits.maxRows} rows or ${limits.maxResultBytes} bytes; paginate the query (LIMIT)`,
@@ -90,7 +91,7 @@ async function readRows(
   decode: RowDecoder,
   limits: ResultLimits,
 ): Promise<Outcome<Response>> {
-  const names = columns.map((column) => column.name);
+  const buildRow = rowBuilder(columns.map((column) => column.name));
   let rows: Row[] = [];
   let bytes = columnBytes;
   let overflow = bytes > limits.maxResultBytes;
@@ -109,7 +110,7 @@ async function readRows(
       rows = [];
       continue;
     }
-    rows.push(toRow(names, decode(payload, columns)));
+    rows.push(buildRow(decode(payload, columns)));
   }
 }
 

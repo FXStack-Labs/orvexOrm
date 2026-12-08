@@ -3,6 +3,9 @@
 // identifiers, dollar quotes and comments left alone, "??" for jsonb operators), rows found
 // by UPDATE / DELETE (CommandComplete), insertId through RETURNING, multiple statements and
 // COPY refused, result limits, and a table altered under a running connection.
+// The tests run in file order on purpose: the first one inserts the rows the next ones read
+// (its insertId depends on the sequence RESTART, so they cannot be seeded before it), and the
+// UPDATE test sets the v = 7 the literal, ?? and ALTER tests look for. Run the file whole.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { PostgresConnection } from "../../src/postgres/connection";
@@ -68,6 +71,8 @@ describe.each(PG_SERVERS)("$service", (server) => {
   test("SQL already numbered with $n runs as is; mixing or a wrong count is PARAMS_INVALID", async () => {
     expect((await driver.query("SELECT $2::int - $1::int AS v", [1, 5])).rows).toEqual([{ v: 4 }]);
     expect(await codeOf(driver.query("SELECT $1::int, ?::int", [1, 2]))).toBe("PARAMS_INVALID");
+    // The count matches (one ? and $1 for one param): only the mixing guard refuses it.
+    expect(await codeOf(driver.query("SELECT $1::int, ?::int", [1]))).toBe("PARAMS_INVALID");
     expect(await codeOf(driver.query("SELECT ?::int", [1, 2]))).toBe("PARAMS_INVALID");
   });
 

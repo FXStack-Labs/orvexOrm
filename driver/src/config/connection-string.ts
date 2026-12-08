@@ -47,10 +47,10 @@ function toEndpoint(parts: ConnectionParts, dialect: Dialect): Endpoint {
 const IGNORED_HOST_WARNING =
   "the host is ignored because socketPath is also given; remove one of them to make the target explicit";
 
-/** A remote host next to a socket path: the socket wins, which the admin may not expect. */
+/** A remote host, or a host socket path, next to socketPath: socketPath wins, which the admin may not expect. */
 function partsWarnings(parts: ConnectionParts): string[] {
   const ignoresRemoteHost = parts.socketPath !== null && parts.host !== null && !isLocalHost(parts.host);
-  return ignoresRemoteHost ? [IGNORED_HOST_WARNING] : [];
+  return ignoresRemoteHost || parts.socketHostIgnored === true ? [IGNORED_HOST_WARNING] : [];
 }
 
 /**

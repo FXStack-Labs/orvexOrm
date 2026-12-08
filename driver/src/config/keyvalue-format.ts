@@ -2,7 +2,8 @@
 // oxmysql key=value form: "host=localhost;user=root;password=...;database=es", with its
 // aliases. Always the MySQL dialect. Values are taken as written (no percent-decoding),
 // so a password cannot contain ';'. Keys and values are trimmed, except the password,
-// which keeps its spaces as oxmysql does.
+// which keeps its spaces as oxmysql does: only when it is the last key without a final ';'
+// does it lose its trailing spaces, since the whole string is trimmed first.
 
 import {
   addOption,
@@ -71,6 +72,7 @@ function toParts(fields: ReadonlyMap<Field, Entry>, options: OptionMap): Connect
     password: fields.get("password")?.rawValue ?? "",
     database: fields.get("database")?.value || null,
     options,
+    socketHostIgnored: hostIsSocket && socket !== undefined,
   };
 }
 

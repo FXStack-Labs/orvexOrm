@@ -3,7 +3,8 @@
 // and remote over TLS (bridge address), every sslmode, wrong passwords, TLS-only users.
 // Each server is tested with a user of its default plugin (caching_sha2_password on MySQL).
 
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { TEST_TIMEOUT_MS, waitUntil } from "../support/wait";
 import {
   assertServersUp,
   CA,
@@ -21,6 +22,9 @@ import {
   TLS_ONLY,
   TLS_SERVERS,
 } from "./servers";
+
+// Polling file: the deadline of waitUntil must end before the test does (support/wait.ts).
+setDefaultTimeout(TEST_TIMEOUT_MS);
 
 beforeAll(assertServersUp);
 
@@ -107,6 +111,8 @@ describe("verify-full checks the host name, not only the chain", () => {
 // MySQL 8.0.24+ sends ERR 4031 (sequence id 0) before closing an idle connection.
 describe.each(MYSQL_SERVERS)("$service: idle timeout", (server) => {
   const IDLE_TIMEOUT_S = 2;
+  /** Above the idle timeout, below the test's own 10 s. */
+  const CLOSE_DEADLINE_MS = 6000;
 
   test("the unsolicited ERR 4031 fails the connection as a retryable CONNECTION_LOST", async () => {
     runAsRoot(server.service, `SET GLOBAL wait_timeout = ${IDLE_TIMEOUT_S}`);
@@ -116,7 +122,8 @@ describe.each(MYSQL_SERVERS)("$service: idle timeout", (server) => {
     } finally {
       runAsRoot(server.service, "SET GLOBAL wait_timeout = DEFAULT");
     }
-    await Bun.sleep((IDLE_TIMEOUT_S + 1.5) * 1000);
+    // The connection sees the ERR 4031 and the close while idle: poll for it (A-13).
+    await waitUntil(() => !connection.isOpen, { deadlineMs: CLOSE_DEADLINE_MS });
     await expect(connection.ping()).rejects.toMatchObject({
       code: "CONNECTION_LOST",
       details: { dbCode: 4031, retryable: true },

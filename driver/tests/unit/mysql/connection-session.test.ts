@@ -128,6 +128,35 @@ describe("MysqlConnection: idle connection", () => {
     await expect(connection.ping()).rejects.toMatchObject({ code: "CONNECTION_LOST" });
   });
 
+  test.each([
+    ["an unknown packet", [0x01]],
+    ["a truncated ERR", [0xff]],
+    ["a truncated OK", [0x00]],
+  ])("COM_PING answered by %s is PROTOCOL_ERROR and the connection is not reused", async (_name, bytes) => {
+    const fake = await serve(async (client) => {
+      await authenticateFast(client);
+      await client.read();
+      await client.reply(Buffer.from(bytes));
+    });
+    connection = await connectMysql(tcpParams(fake.port));
+    await expect(connection.ping()).rejects.toMatchObject({ code: "PROTOCOL_ERROR" });
+    expect(connection.isOpen).toBe(false);
+  });
+
+  test("COM_PING answered by a well-formed ERR is DB_ERROR and the connection stays usable", async () => {
+    const fake = await serve(async (client) => {
+      await authenticateFast(client);
+      await client.read();
+      await client.reply(errPacket(1053, "08S01", "Server shutdown in progress"));
+      await client.read();
+      await client.reply(okPacket());
+    });
+    connection = await connectMysql(tcpParams(fake.port));
+    await expect(connection.ping()).rejects.toMatchObject({ code: "DB_ERROR", details: { dbCode: 1053 } });
+    expect(connection.isOpen).toBe(true);
+    await connection.ping();
+  });
+
   test("two pings in a row reuse the connection", async () => {
     const fake = await serve(async (client) => {
       await authenticateFast(client);

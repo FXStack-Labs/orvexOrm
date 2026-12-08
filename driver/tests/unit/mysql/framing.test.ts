@@ -102,7 +102,9 @@ describe("MysqlFramer.push", () => {
   test("refuses a packet announced above maxPacketBytes before receiving it", () => {
     const framer = new MysqlFramer(1024);
     const header = Buffer.from([0x01, 0x04, 0x00, 0x00]);
-    expect(() => framer.push(header)).toThrow(expect.objectContaining({ code: "PROTOCOL_ERROR" }));
+    expect(() => framer.push(header)).toThrow(
+      expect.objectContaining({ code: "PROTOCOL_ERROR", message: expect.stringContaining("(1024 bytes)") }),
+    );
   });
 
   test("refuses split frames whose total exceeds maxPacketBytes", () => {

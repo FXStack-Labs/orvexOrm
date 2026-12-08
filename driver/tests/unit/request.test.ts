@@ -71,6 +71,7 @@ describe("readQueryOptions", () => {
     [{ timeoutMs: "100" }, "a string"],
     [{ columns: "yes" }, "columns not a boolean"],
     [{ insertIdColumn: 3 }, "insertIdColumn not a string"],
+    [{ insertIdColumn: "" }, "empty insertIdColumn"],
     [{ unknown: true }, "an unknown option"],
     ["fast", "not a table"],
   ])("refuses %p (%s)", (raw) => {
@@ -117,9 +118,26 @@ describe("readBatch", () => {
     }
   });
 
+  test.each(["LOCK TABLES t WRITE", "BEGIN"])(
+    "%p is refused with a batch's own advice, not « through batch »",
+    (sql) => {
+      try {
+        readBatch([{ sql }]);
+        throw new Error("expected a failure");
+      } catch (error) {
+        expect(error).toMatchObject({ code: "STATEMENT_UNSUPPORTED", details: { index: 1 } });
+        const { message } = error as Error;
+        expect(message.startsWith("batch query 1: ")).toBe(true);
+        expect(message).toContain("inside a batch");
+        expect(message).not.toContain("through batch");
+      }
+    },
+  );
+
   test("invalid params name the query index, not the param position", () => {
+    // The nested table is param 2 of query 1: the two numbers differ.
     try {
-      readBatch([{ sql: "SELECT ?", params: [{ nested: true }], n: 1 }]);
+      readBatch([{ sql: "SELECT ?, ?", params: [1, { nested: true }], n: 2 }]);
       throw new Error("expected PARAMS_INVALID");
     } catch (error) {
       expect(error).toMatchObject({ code: "PARAMS_INVALID", details: { index: 1 } });
@@ -131,8 +149,9 @@ describe("readBatch", () => {
     expect(codeOf(() => readBatch(raw))).toBe("PARAMS_INVALID");
   });
 
-  test("refuses more than MAX_BATCH_SIZE queries", () => {
-    const queries = Array.from({ length: MAX_BATCH_SIZE + 1 }, () => ({ sql: "SELECT 1", n: 0 }));
-    expect(codeOf(() => readBatch(queries))).toBe("PARAMS_INVALID");
+  test("accepts exactly MAX_BATCH_SIZE queries, refuses one more", () => {
+    const queries = Array.from({ length: MAX_BATCH_SIZE }, () => ({ sql: "SELECT 1", n: 0 }));
+    expect(readBatch(queries)).toHaveLength(MAX_BATCH_SIZE);
+    expect(codeOf(() => readBatch([...queries, { sql: "SELECT 1", n: 0 }]))).toBe("PARAMS_INVALID");
   });
 });

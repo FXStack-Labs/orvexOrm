@@ -35,7 +35,7 @@ const UNEXPECTED_OPEN = "unexpected error while opening a pooled connection";
 type Timer = ReturnType<typeof setTimeout>;
 
 function toDriverError(error: unknown): DriverError {
-  return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_OPEN);
+  return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_OPEN, {}, error);
 }
 
 function unref(timer: Timer): Timer {
@@ -92,13 +92,17 @@ export class Pool<C extends PoolConnection> {
     if (ready !== null) return { connection: ready, waitMs: this.now() - startedAt };
     this.assertUsable(this.now());
     if (this.waiters.length >= this.settings.maxWaiting) {
+      // maxWaiting 0: no waiter ever asks for a connection, so the refused request does, or the
+      // pool would never grow past the warm-up connection nor replace a lost one.
+      if (this.waiters.length === 0) this.openNext(true);
       throw new DriverError(
         "POOL_BUSY",
         `too many requests are waiting for a database connection (${this.waiters.length} queued)`,
         { retryable: true },
       );
     }
-    const pending = this.waiters.add(this.waitTimeout(startedAt), () => this.timeoutError());
+    const timeoutMs = this.waitTimeout(startedAt);
+    const pending = this.waiters.add(timeoutMs, () => this.timeoutError(timeoutMs));
     this.openNext(false);
     const connection = await pending;
     return { connection, waitMs: this.now() - startedAt };
@@ -190,14 +194,17 @@ export class Pool<C extends PoolConnection> {
     return !this.booted && bootLeft > 0 ? bootLeft : this.settings.acquireTimeoutMs;
   }
 
-  /** Before the first connection, the reason it fails says more than POOL_TIMEOUT. */
-  private timeoutError(): DriverError {
+  /**
+   * Before the first connection, the reason it fails says more than POOL_TIMEOUT. `waitedMs`:
+   * what the request was granted (the rest of the boot wait, or acquireTimeoutMs after it).
+   */
+  private timeoutError(waitedMs: number): DriverError {
     if (!this.booted) {
       return (
         this.breaker.lastError ??
         new DriverError(
           "CONNECT_TIMEOUT",
-          `the database did not answer within the boot wait (${this.settings.bootWaitMs} ms)`,
+          `the database did not answer within ${waitedMs} ms (no connection opened yet)`,
           { retryable: true },
         )
       );

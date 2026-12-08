@@ -4,7 +4,7 @@
 
 import type { RawOption } from "./fields";
 import { invalid } from "./fields";
-import { isKnownKey, isOptionKey, OPTION_ALIASES, type OptionField } from "./option-keys";
+import { CONNECTION_FIELD_ALIASES, isKnownKey, isOptionKey, OPTION_ALIASES, type OptionField } from "./option-keys";
 import {
   type IntegerSpec,
   parseBoolean,
@@ -62,6 +62,7 @@ const INTEGER_SPECS: Readonly<Record<IntegerField, IntegerSpec>> = {
 
 /** Keys whose value is in seconds (libpq spelling); every other duration is in milliseconds. */
 const SECOND_KEYS: ReadonlySet<string> = new Set(["connect_timeout"]);
+const URL_AUTHORITY = "scheme://user:password@host:port/database";
 
 // ─── Helpers ───
 
@@ -89,13 +90,24 @@ function optional<T>(option: RawOption | undefined, parse: (option: RawOption) =
   return option === undefined ? fallback : parse(option);
 }
 
+/**
+ * Why a known key is ignored, naming the key only. A connection field reaches the options
+ * only from a URL query (key=value reads it as a field): it belongs elsewhere in the URL.
+ */
+function ignoredReason(lowerKey: string): string {
+  const field = CONNECTION_FIELD_ALIASES.get(lowerKey);
+  if (field === "socketPath") return "in a URL, give the socket path as socketPath=/path or host=/path";
+  if (field !== undefined) return `in a URL, write it in the authority (${URL_AUTHORITY})`;
+  return "it has no effect in OrvexORM 2.0";
+}
+
 function warningsFor(raw: ReadonlyMap<string, RawOption>): string[] {
   const warnings: string[] = [];
   for (const [lowerKey, option] of raw) {
     if (isOptionKey(lowerKey)) continue;
     warnings.push(
       isKnownKey(lowerKey)
-        ? `ignored option "${option.key}": it has no effect in OrvexORM 2.0`
+        ? `ignored option "${option.key}": ${ignoredReason(lowerKey)}`
         : `ignored unknown option at position ${option.position}`,
     );
   }

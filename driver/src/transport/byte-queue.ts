@@ -1,8 +1,9 @@
 // driver/src/transport/byte-queue.ts
 // Received chunks kept as they arrived: bytes are copied only once a whole frame is there,
 // so an announced length never causes an allocation before the data is received.
-// Every operation copies at most the bytes it returns: a header split across reads must
-// not make each later chunk re-copy the whole queue (risk R5, event loop).
+// take copies exactly the bytes it returns; peek merges the leading chunks it needs, once,
+// and later peeks re-copy nothing. A header split across reads must not make each later
+// chunk re-copy the whole queue (risk R5, event loop).
 
 /** Consumed chunks are dropped from the array once this many have piled up at its head. */
 const COMPACT_AFTER = 1024;

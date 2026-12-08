@@ -111,6 +111,19 @@ export function serverError(notice: PgNotice): DriverError {
   return build(mapping.code, mapping.text, notice, RETRYABLE.has(mapping.code));
 }
 
+/** FATAL or PANIC: the server closes the session right after this message. */
+export function endsSession(notice: PgNotice): boolean {
+  return FATAL_SEVERITIES.has(notice.severity);
+}
+
+/** The server ended the session: CONNECTION_LOST, keeping its SQLSTATE and text in the details. */
+export function sessionEnded(notice: PgNotice): DriverError {
+  return new DriverError("CONNECTION_LOST", "the database server ended the session", {
+    ...serverError(notice).details,
+    retryable: true,
+  });
+}
+
 const CONNECT_MAPPINGS: ReadonlyMap<string, readonly [ErrorCode, string, boolean]> = new Map([
   ["28P01", ["AUTH_FAILED", "the database server refused the user name or password", false]],
   [

@@ -57,9 +57,16 @@ describe("readParams: reading values", () => {
     expect(paramsErrorOf(() => readParams([() => 1], 1)).code).toBe("PARAMS_INVALID");
   });
 
-  test("rejects params that are not a table", () => {
+  test("rejects params that are not a table when n > 0", () => {
     expect(paramsErrorOf(() => readParams("a", 1)).code).toBe("PARAMS_INVALID");
     expect(paramsErrorOf(() => readParams(42, 1)).code).toBe("PARAMS_INVALID");
+  });
+
+  test("with n = 0 the params are never read: even a value that is not a table gives none", () => {
+    // Characterization: nothing is bound, and the Lua facade refuses such params first.
+    // Refusing them here too would change what the export accepts (open point).
+    expect(readParams("a", 0)).toEqual([]);
+    expect(readParams(42, 0)).toEqual([]);
   });
 });
 

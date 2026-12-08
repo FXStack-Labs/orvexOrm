@@ -3,7 +3,7 @@
 // and any run replays from the base printed in its log.
 
 import { describe, expect, test } from "bun:test";
-import { fuzzBaseSeed, parserSeed } from "./seed";
+import { DEFAULT_FUZZ_RUNS, fuzzBaseSeed, fuzzRuns, parserSeed } from "./seed";
 
 describe("fuzzBaseSeed", () => {
   test("unset or empty: 0, the fixed seeds of the CI", () => {
@@ -19,6 +19,25 @@ describe("fuzzBaseSeed", () => {
   test("anything else is refused, so a typo never silently replays another run", () => {
     for (const bad of ["-1", "1.5", "abc", "4294967296", "0x10"]) {
       expect(() => fuzzBaseSeed(bad)).toThrow("ORVEX_FUZZ_SEED");
+    }
+  });
+});
+
+describe("fuzzRuns", () => {
+  test("unset or empty: 50 000, the CI run", () => {
+    expect(DEFAULT_FUZZ_RUNS).toBe(50_000);
+    expect(fuzzRuns(undefined)).toBe(50_000);
+    expect(fuzzRuns("")).toBe(50_000);
+  });
+
+  test("a positive decimal integer is the number of inputs per parser", () => {
+    expect(fuzzRuns("50000")).toBe(50_000);
+    expect(fuzzRuns(" 1000000 ")).toBe(1_000_000);
+  });
+
+  test("anything else is refused, so a typo never passes without testing a single input", () => {
+    for (const bad of ["abc", "0", "-5", "1 000 000", "1_000_000", "1e6", "2.5", "99999999999999999999"]) {
+      expect(() => fuzzRuns(bad)).toThrow("ORVEX_FUZZ_RUNS");
     }
   });
 });

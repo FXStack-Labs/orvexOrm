@@ -42,7 +42,11 @@ export class PgFramer {
     const header = this.queue.peek(HEADER_BYTES);
     const length = header.readUInt32BE(1);
     if (length < LENGTH_BYTES) throw protocolError("invalid message length");
-    if (length - LENGTH_BYTES > this.maxMessageBytes) throw protocolError("message larger than the size limit");
+    // The limit is named: a row above it (64 MiB by default, whatever maxResultBytes) is a
+    // PROTOCOL_ERROR that closes the connection, not RESULT_TOO_LARGE.
+    if (length - LENGTH_BYTES > this.maxMessageBytes) {
+      throw protocolError(`message larger than the size limit (${this.maxMessageBytes} bytes)`);
+    }
     if (this.queue.length < 1 + length) return null;
     const type = String.fromCharCode(header[0] as number);
     this.queue.take(HEADER_BYTES);

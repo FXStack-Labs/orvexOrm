@@ -65,6 +65,15 @@ describe("PacketReader", () => {
     protocolError(() => new PacketReader(Buffer.from([0x01])).bytes(2));
     protocolError(() => new PacketReader(Buffer.alloc(0)).u8());
   });
+
+  test("a negative or NaN length is a protocol error and never moves the cursor back", () => {
+    const reader = new PacketReader(Buffer.from([1, 2, 3, 4]));
+    reader.u16();
+    protocolError(() => reader.bytes(-1));
+    protocolError(() => reader.bytes(Number.NaN));
+    expect(reader.remaining).toBe(2);
+    expect(reader.u16()).toBe(0x0403);
+  });
 });
 
 describe("PacketWriter", () => {

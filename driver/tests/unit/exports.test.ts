@@ -72,6 +72,19 @@ describe("query", () => {
     expect(envelope).toMatchObject({ ok: false, error: { code: "PARAMS_INVALID", index: 1 } });
   });
 
+  test("hands its options to the connection", async () => {
+    const connector = fakeDriverConnector();
+    const options = { columns: true, insertIdColumn: "id", timeoutMs: 1000 };
+    const envelope = await registerWith("mysql://root@localhost/es", connector).get("query")?.(
+      "SELECT ?",
+      [7],
+      1,
+      options,
+    );
+    expect(envelope).toMatchObject({ ok: true });
+    expect(connector.created[0]?.options[0]).toMatchObject(options);
+  });
+
   test("records the calling resource, read synchronously at entry", async () => {
     const exported = registerWith("mysql://root@localhost/es");
     shim.setInvokingResource("es_extended");
@@ -96,6 +109,33 @@ describe("batch", () => {
     ]);
     expect(envelope).toMatchObject({ ok: false, error: { code: "SYNTAX_ERROR", index: 3 } });
   });
+
+  test("hands its options to the connection (timeoutMs below the 60 s default)", async () => {
+    const connector = fakeDriverConnector();
+    const envelope = await registerWith("mysql://root@localhost/es", connector).get("batch")?.(
+      [{ sql: "INSERT a", n: 0 }],
+      { timeoutMs: 1000 },
+    );
+    expect(envelope).toMatchObject({ ok: true });
+    const connection = connector.created[0];
+    expect(connection?.sent).toEqual(["START TRANSACTION", "INSERT a", "COMMIT"]);
+    expect(connection?.options[0]?.timeoutMs).toBe(1000);
+    expect(connection?.options[1]?.timeoutMs).toBeLessThanOrEqual(1000);
+  });
+});
+
+describe("sessionQuery", () => {
+  test("hands its options to the connection", async () => {
+    const connector = fakeDriverConnector();
+    const exported = registerWith("mysql://root@localhost/es", connector);
+    const begun = (await exported.get("begin")?.()) as { value: { sessionId: string } };
+    const options = { columns: true, insertIdColumn: "id", timeoutMs: 1000 };
+    const envelope = await exported.get("sessionQuery")?.(begun.value.sessionId, "SELECT ?", [7], 1, options);
+    expect(envelope).toMatchObject({ ok: true });
+    const connection = connector.created[0];
+    expect(connection?.sent).toEqual(["START TRANSACTION", "SELECT ?"]);
+    expect(connection?.options[1]).toMatchObject(options);
+  });
 });
 
 describe("randomBytes", () => {
@@ -107,6 +147,15 @@ describe("randomBytes", () => {
 
   test("rejects an invalid count with an error envelope, never a rejection", () => {
     expect(registerWith("mysql://root@localhost/es").get("randomBytes")?.(0)).toMatchObject({ ok: false });
+  });
+
+  test("a count out of [1, 4096] is PARAMS_INVALID (bad input, not a driver bug), naming no value", () => {
+    const exported = registerWith("mysql://root@localhost/es");
+    for (const count of [0, 4097, 123457]) {
+      expect(exported.get("randomBytes")?.(count)).toMatchObject({ ok: false, error: { code: "PARAMS_INVALID" } });
+    }
+    const envelope = exported.get("randomBytes")?.(123457) as { error: { message: string } };
+    expect(envelope.error.message).not.toContain("123457");
   });
 });
 

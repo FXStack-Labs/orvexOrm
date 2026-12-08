@@ -10,6 +10,7 @@ import type { BindValue } from "../fivem/params";
 import { CommandCycle, type ConnectionState, DEFAULT_CANCEL_GRACE_MS } from "../protocol/command-cycle";
 import { DriverError } from "../protocol/envelope";
 import { attemptConnection } from "../transport/connect-attempt";
+import { protocolError } from "../transport/packet-reader";
 import type { SocketTracker } from "../transport/socket";
 import type { PacketChannel } from "./channel";
 import { type CommandContext, runText } from "./commands";
@@ -162,16 +163,30 @@ export class MysqlConnection {
       this.channel.beginCommand();
       const reply = await this.withDeadline(this.exchange(Buffer.from([COMMAND.PING])));
       this.channel.endCommand();
-      if (reply[0] === PACKET.ERR) {
-        const error = parseErrPacket(reply);
-        throw new DriverError("DB_ERROR", `ping failed (server error ${error.errno})`, {
-          dbCode: error.errno,
-          dbMessage: error.message,
-        });
-      }
-      this.status = parseOkPacket(reply).statusFlags;
+      const answer = this.readPingAnswer(reply);
+      if (answer instanceof DriverError) throw answer;
+      this.status = answer;
     } finally {
       this.cycle.release();
+    }
+  }
+
+  /**
+   * The status flags of an OK, or DB_ERROR for a well-formed ERR (the connection stays usable).
+   * Any other answer leaves the stream unknown: the channel fails, as for any command.
+   */
+  private readPingAnswer(reply: Buffer): number | DriverError {
+    try {
+      if (reply[0] !== PACKET.ERR) return parseOkPacket(reply).statusFlags;
+      const error = parseErrPacket(reply);
+      return new DriverError("DB_ERROR", `ping failed (server error ${error.errno})`, {
+        dbCode: error.errno,
+        dbMessage: error.message,
+      });
+    } catch (error) {
+      const failure = error instanceof DriverError ? error : protocolError("malformed ping answer");
+      this.channel.abort(failure);
+      throw failure;
     }
   }
 
@@ -289,6 +304,7 @@ async function setupSessionOrClose(connection: MysqlConnection, params: MysqlCon
     if (connection.tls || connection.flavor === "mariadb") await connection.readThreadId();
     const zone = sessionTimeZone(params.results?.timezone ?? "local");
     if (zone !== null) await setSessionTimeZone(connection, zone);
+    if (params.setupSql !== undefined) await connection.query(params.setupSql);
   } catch (error) {
     connection.destroy();
     throw error;

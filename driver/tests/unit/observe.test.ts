@@ -35,6 +35,24 @@ describe("Observer recent latency and peaks (A-19)", () => {
     expect(queries.recent).toEqual({ windowMs: 60_000, count: 100, p50Ms: 50, p95Ms: 95, p99Ms: 99, maxMs: 100 });
   });
 
+  test("nearest rank rounds the rank up: on 10 calls, p95 and p99 are the slowest", async () => {
+    let now = 0;
+    const observer = new Observer(() => now);
+    for (let ms = 1; ms <= 10; ms += 1) {
+      await observer.track("queries", "res", async () => {
+        now += ms;
+      });
+    }
+    expect(observer.latency().queries.recent).toEqual({
+      windowMs: 60_000,
+      count: 10,
+      p50Ms: 5,
+      p95Ms: 10,
+      p99Ms: 10,
+      maxMs: 10,
+    });
+  });
+
   test("no call in the window: zeros", () => {
     expect(new Observer(() => 0).latency().pings.recent).toEqual({
       windowMs: 60_000,

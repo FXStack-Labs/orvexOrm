@@ -8,6 +8,7 @@
 import { createHash, createHmac, pbkdf2, randomBytes, timingSafeEqual } from "node:crypto";
 import { DriverError } from "../../protocol/envelope";
 import { OneAtATime } from "./one-at-a-time";
+import { inTable, L_CAT, PROHIBITED_OUTPUT, RAND_AL_CAT, UNASSIGNED } from "./saslprep-tables";
 
 export const SCRAM_SHA_256 = "SCRAM-SHA-256";
 export const MIN_ITERATIONS = 4096;
@@ -33,26 +34,47 @@ const CHANNEL_BINDING = "biws";
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const PRINTABLE_NONCE = /^[\x21-\x2b\x2d-\x7e]+$/;
 const ITERATIONS = /^[1-9][0-9]{0,9}$/;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what SASLprep prohibits.
-const PROHIBITED = /[\u0000-\u001f\u007f-\u009f\ufff9-\ufffd]/;
-const NON_ASCII_SPACE = /[\u00a0\u1680\u2000-\u200b\u202f\u205f\u3000]/g;
+const SPACE = 0x20;
+/** RFC 3454 table C.1.2: non-ASCII spaces, mapped to SPACE (checked before B.1, as PostgreSQL does). */
+const NON_ASCII_SPACES: ReadonlySet<number> = new Set([
+  0x00a0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x200b,
+  0x202f, 0x205f, 0x3000,
+]);
 /** RFC 3454 table B.1: code points SASLprep removes (soft hyphen, joiners, variation selectors). */
 const MAPPED_TO_NOTHING: ReadonlySet<number> = new Set([
-  0x00ad, 0x034f, 0x1806, 0x180b, 0x180c, 0x180d, 0x200c, 0x200d, 0x2060, 0xfe00, 0xfe01, 0xfe02, 0xfe03, 0xfe04,
-  0xfe05, 0xfe06, 0xfe07, 0xfe08, 0xfe09, 0xfe0a, 0xfe0b, 0xfe0c, 0xfe0d, 0xfe0e, 0xfe0f, 0xfeff,
+  0x00ad, 0x034f, 0x1806, 0x180b, 0x180c, 0x180d, 0x200b, 0x200c, 0x200d, 0x2060, 0xfe00, 0xfe01, 0xfe02, 0xfe03,
+  0xfe04, 0xfe05, 0xfe06, 0xfe07, 0xfe08, 0xfe09, 0xfe0a, 0xfe0b, 0xfe0c, 0xfe0d, 0xfe0e, 0xfe0f, 0xfeff,
 ]);
 
 function authFailed(detail: string): DriverError {
   return new DriverError("AUTH_FAILED", `SCRAM-SHA-256 authentication failed: ${detail}`);
 }
 
-/** Simplified SASLprep (RFC 4013), as PostgreSQL applies it; the raw text when it is prohibited. */
+/** RFC 3454 §6: with a right-to-left character, no left-to-right one, and right-to-left at both ends. */
+function breaksBidiRule(codes: readonly number[]): boolean {
+  if (!codes.some((code) => inTable(RAND_AL_CAT, code))) return false;
+  const ends = [codes[0] as number, codes[codes.length - 1] as number];
+  return codes.some((code) => inTable(L_CAT, code)) || !ends.every((code) => inTable(RAND_AL_CAT, code));
+}
+
+/**
+ * SASLprep (RFC 4013) as PostgreSQL's pg_saslprep applies it, which the server also applies when
+ * it stores the password: map, then check the mapped code points (PostgreSQL checks them before
+ * NFKC), then normalize. When pg_saslprep refuses the text (empty once mapped, prohibited or
+ * unassigned in Unicode 3.2, bidi rule), PostgreSQL keeps the raw password: so does the client.
+ */
 function saslPrep(password: string): string {
-  const kept = [...password.replace(NON_ASCII_SPACE, " ")].filter(
-    (char) => !MAPPED_TO_NOTHING.has(char.codePointAt(0) as number),
-  );
-  const prepared = kept.join("").normalize("NFKC");
-  return PROHIBITED.test(prepared) ? password : prepared;
+  const mapped = [...password]
+    .map((char) => char.codePointAt(0) as number)
+    .map((code) => (NON_ASCII_SPACES.has(code) ? SPACE : code))
+    .filter((code) => !MAPPED_TO_NOTHING.has(code));
+  if (mapped.length === 0) return password;
+  if (mapped.some((code) => inTable(PROHIBITED_OUTPUT, code) || inTable(UNASSIGNED, code))) return password;
+  if (breaksBidiRule(mapped)) return password;
+  return mapped
+    .map((code) => String.fromCodePoint(code))
+    .join("")
+    .normalize("NFKC");
 }
 
 function hmac(key: Buffer, data: string | Buffer): Buffer {

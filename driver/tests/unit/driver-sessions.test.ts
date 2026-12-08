@@ -63,6 +63,13 @@ describe("session exports", () => {
     expect(await call("shop", "rollback", id)).toEqual({ ok: true, value: { alreadyClosed: true } });
   });
 
+  test("begin hands its options to the transaction start", async () => {
+    const { connector, call } = setup();
+    const begun = await call("shop", "begin", { isolation: "SERIALIZABLE" });
+    expect(begun.ok).toBe(true);
+    expect(connector.created[0]?.sent).toEqual(["SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", "START TRANSACTION"]);
+  });
+
   test("an invalid session id is PARAMS_INVALID", async () => {
     const { call } = setup();
     expect(await call("shop", "commit", 42)).toMatchObject({ ok: false, error: { code: "PARAMS_INVALID" } });

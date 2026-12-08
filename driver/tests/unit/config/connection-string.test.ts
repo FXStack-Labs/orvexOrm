@@ -337,6 +337,19 @@ const VALID: ReadonlyArray<readonly [string, Expected]> = [
     },
   ],
   [
+    "user=root;host=localhost;database=es;password= pw  ",
+    {
+      dialect: "mysql",
+      scheme: "keyvalue",
+      endpoint: tcp("localhost", 3306),
+      user: "root",
+      database: "es",
+      // Current behavior: as the last key without a final ';', the password loses its trailing
+      // spaces (the whole string is trimmed first). Its leading space is kept.
+      password: " pw",
+    },
+  ],
+  [
     "host=/var/run/mysqld/mysqld.sock;user=root;database=es",
     {
       dialect: "mysql",
@@ -465,6 +478,13 @@ describe("parseConnectionString: warnings", () => {
       socket("//./pipe/MySQL.8-4_a", 3306),
     );
     expect(parseConnectionString("postgres://u:p@/db?host=//./pipe/pg").endpoint).toEqual(socket("//./pipe/pg", 5432));
+  });
+
+  test("warns, by key name only, that host=/path is ignored next to socketPath", () => {
+    const parsed = parseConnectionString("user=root;host=/var/run/a.sock;socketPath=/var/run/b.sock");
+    expect(parsed.endpoint).toEqual(socket("/var/run/b.sock", 3306));
+    expect(parsed.warnings).toEqual([expect.stringContaining("socketPath")]);
+    expect(parsed.warnings.join()).not.toContain("a.sock");
   });
 
   test("does not warn for a local host next to a socket path", () => {

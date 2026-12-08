@@ -49,7 +49,10 @@ async function readCapped(handle: FileHandle): Promise<Buffer> {
   return Buffer.from(buffer.subarray(0, length));
 }
 
-/** The CA content, or undefined for the system store (or no root certificate at all). */
+/**
+ * The CA content, or undefined for "system" (Node's bundled Mozilla list plus
+ * NODE_EXTRA_CA_CERTS, not the operating system's store) or no root certificate at all.
+ */
 export async function loadRootCert(resourceDir: string, rootCert: RootCert | null): Promise<Buffer | undefined> {
   if (rootCert === null) return undefined;
   const file = rootCertFile(resourceDir, rootCert);

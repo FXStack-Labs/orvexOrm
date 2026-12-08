@@ -1,6 +1,7 @@
 // driver/tests/unit/index.test.ts
 
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { Driver } from "../../src/driver";
 import { EXPORT_NAMES } from "../../src/exports";
 import { type FiveMShim, installFiveMShim } from "../support/fivem-shim";
 
@@ -85,8 +86,19 @@ describe("index", () => {
 
 describe("index: resource stops", () => {
   test("the stop of another resource releases its sessions, not the driver", () => {
-    expect(() => shim.emit("onResourceStop", "some-consumer")).not.toThrow();
-    const envelope = callExport("info") as { ok: true; value: Record<string, unknown> };
-    expect(envelope.ok).toBe(true);
+    // info answers ok even after shutdown: only the calls tell the two wirings apart (ADR 0006).
+    const shutdown = spyOn(Driver.prototype, "shutdown");
+    const releaseOwner = spyOn(Driver.prototype, "releaseOwner");
+    try {
+      expect(() => shim.emit("onResourceStop", "some-consumer")).not.toThrow();
+      expect(shutdown).not.toHaveBeenCalled();
+      expect(releaseOwner).toHaveBeenCalledTimes(1);
+      expect(releaseOwner).toHaveBeenCalledWith("some-consumer");
+      const envelope = callExport("info") as { ok: true; value: Record<string, unknown> };
+      expect(envelope.ok).toBe(true);
+    } finally {
+      shutdown.mockRestore();
+      releaseOwner.mockRestore();
+    }
   });
 });

@@ -27,6 +27,8 @@ function expectError(result: ConfigResult, code: string): string {
   return result.error.message;
 }
 
+const AUTHORITY = "scheme://user:password@host:port/database";
+
 describe("loadDriverConfig: convar sources", () => {
   test("both convars empty → CONFIG_MISSING naming both convars", () => {
     const message = expectError(loadDriverConfig(convars({})), "CONFIG_MISSING");
@@ -106,6 +108,25 @@ describe("loadDriverConfig: TLS policy", () => {
     const message = expectError(loadDriverConfig(convars({ orvex_connection_string: raw })), "CONFIG_INVALID");
     expect(message).toContain("orvex_connection_string");
     expect(message).toContain("sslrootcert");
+  });
+
+  test.each([
+    ["postgres://app:pw@/game?host=/var/run/postgresql&port=5433", "port"],
+    ["mysql://root@db.lan/es?pwd=s3cret-value", "pwd"],
+    ["mysql://root@db.lan/es?dbname=other", "dbname"],
+  ])("a connection field in the URL query points to the authority (%s)", (raw, key) => {
+    const result = loadDriverConfig(convars({ orvex_connection_string: raw }));
+    if (!result.ok) throw result.error;
+    expect(result.warnings).toEqual([`ignored option "${key}": in a URL, write it in the authority (${AUTHORITY})`]);
+    expect(result.warnings.join()).not.toContain("s3cret-value");
+  });
+
+  test("socket in the URL query points to socketPath= or host=/path", () => {
+    const result = loadDriverConfig(convars({ orvex_connection_string: "mysql://root@db.lan/es?socket=/tmp/m.sock" }));
+    if (!result.ok) throw result.error;
+    expect(result.warnings).toEqual([
+      'ignored option "socket": in a URL, give the socket path as socketPath=/path or host=/path',
+    ]);
   });
 
   test("warns when a remote host is ignored for a socket path", () => {
@@ -240,11 +261,15 @@ describe("loadDriverConfig: query timeout", () => {
 
 describe("loadDriverConfig: never throws", () => {
   test("turns a failing convar reader into INTERNAL_ERROR", () => {
+    const original = new Error(`native exploded ${SENTINEL}`);
     const result = loadDriverConfig(() => {
-      throw new Error(`native exploded ${SENTINEL}`);
+      throw original;
     });
     const message = expectError(result, "INTERNAL_ERROR");
     expect(message).not.toContain(SENTINEL);
+    // Kept for the console line of the bridge (type and stack frames only), never in the envelope.
+    expect(result.ok ? undefined : result.error.cause).toBe(original);
+    expect(JSON.stringify(result.ok ? null : result.error.toEnvelope())).not.toContain(SENTINEL);
   });
 });
 

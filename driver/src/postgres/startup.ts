@@ -83,6 +83,8 @@ export type PgEstablished = {
   readonly processId: number;
   readonly secretKey: Buffer;
   readonly txStatus: TxStatus;
+  /** The address the TCP connection reached (null on a Unix socket): CancelRequest goes there. */
+  readonly peer: Endpoint | null;
 };
 
 export const MIN_SERVER_MAJOR = 14;
@@ -225,7 +227,16 @@ export function socketEndpoint(endpoint: Endpoint): Endpoint {
   return { ...endpoint, path: join(endpoint.path, `${SOCKET_FILE_PREFIX}${endpoint.port}`) };
 }
 
-async function openTransport(params: PgConnectParams, track: SocketTracker): Promise<Socket> {
+/** The address a TCP socket reached, read before any TLS layer; null on a Unix socket. */
+function reachedPeer(endpoint: Endpoint, socket: Socket): Endpoint | null {
+  const { remoteAddress, remotePort } = socket;
+  if (endpoint.kind !== "tcp" || remoteAddress === undefined || remotePort === undefined) return null;
+  return { kind: "tcp", host: remoteAddress, port: remotePort };
+}
+
+type Transport = { readonly socket: Socket; readonly peer: Endpoint | null };
+
+async function openTransport(params: PgConnectParams, track: SocketTracker): Promise<Transport> {
   const endpoint = socketEndpoint(params.endpoint);
   const socket = await openSocket({
     endpoint,
@@ -234,8 +245,9 @@ async function openTransport(params: PgConnectParams, track: SocketTracker): Pro
     track,
   });
   if (params.tls.peerCheck === "loopback") assertLoopbackPeer(socket.remoteAddress);
-  if (params.tls.mode === "none") return socket;
-  return negotiateTls(socket, endpoint, params.tls, params.ca, track);
+  const peer = reachedPeer(endpoint, socket);
+  if (params.tls.mode === "none") return { socket, peer };
+  return { socket: await negotiateTls(socket, endpoint, params.tls, params.ca, track), peer };
 }
 
 type Ready = { processId: number; secretKey: Buffer; txStatus: TxStatus };
@@ -253,7 +265,7 @@ async function readUntilReady(channel: PgChannel): Promise<Ready> {
 }
 
 export async function establishPostgres(params: PgConnectParams, track: SocketTracker): Promise<PgEstablished> {
-  const socket = await openTransport(params, track);
+  const { socket, peer } = await openTransport(params, track);
   const state = newSessionState();
   const framer = new PgFramer(STARTUP_MAX_MESSAGE_BYTES);
   const channel = new PgChannel(framer, {
@@ -277,5 +289,5 @@ export async function establishPostgres(params: PgConnectParams, track: SocketTr
   state.timeZone = state.parameters.get("TimeZone") ?? null;
   channel.setMaxMessageBytes(params.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES);
   channel.endCommand();
-  return { socket, channel, state, tls: params.tls.mode !== "none", authMethod, serverVersion, ...ready };
+  return { socket, channel, state, tls: params.tls.mode !== "none", authMethod, serverVersion, peer, ...ready };
 }

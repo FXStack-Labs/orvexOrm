@@ -5,7 +5,8 @@
 
 import { describe, expect, test } from "bun:test";
 import { DriverError } from "../../src/protocol/envelope";
-import { altersSession, assertPoolSafe, leadingKeyword } from "../../src/statement-guard";
+import { codeReadings } from "../../src/statement-code";
+import { altersSession, assertPoolSafe, leadingKeyword, mayCallSessionFunction } from "../../src/statement-guard";
 
 function codeOf(run: () => unknown): string {
   try {
@@ -68,11 +69,14 @@ describe("assertPoolSafe", () => {
   });
 
   test("the message names no value and points to batch", () => {
+    let message = "no error";
     try {
-      assertPoolSafe("START TRANSACTION");
+      assertPoolSafe("LOCK TABLES secret_table WRITE");
     } catch (error) {
-      expect((error as DriverError).message).toContain("batch");
+      message = (error as DriverError).message;
     }
+    expect(message).toContain("batch");
+    expect(message).not.toContain("secret_table");
   });
 });
 
@@ -83,6 +87,8 @@ describe("altersSession", () => {
     "SET SESSION sql_mode = ''",
     "USE other_db",
     "CREATE TEMPORARY TABLE tmp (id INT)",
+    "CREATE OR REPLACE TEMPORARY TABLE t (id INT)",
+    "HANDLER t OPEN",
     "PREPARE s FROM 'SELECT 1'",
     "SELECT GET_LOCK('job', 10)",
     "DO get_lock ( 'job' , 0 )",
@@ -112,7 +118,7 @@ describe("altersSession", () => {
     "UPDATE t SET target = 1",
     "SELECT pg_advisory_xact_lock(1)",
     "SELECT @@version",
-    "INSERT INTO t (a) VALUES (?)",
+    "CREATE OR REPLACE TABLE t (id INT)",
   ])("%p does not", (sql) => {
     expect(altersSession(sql)).toBe(false);
   });
@@ -210,11 +216,95 @@ describe("named locks hidden by literals, executable comments or escaped names (
     'SELECT u&"pg_advisory\\005flock"(1)',
     'SELECT U&"pg_\\+000061dvisory_lock"(1)',
     "SELECT U&\"pg_!0061dvisory_lock\" UESCAPE '!'(1)",
+    // The name only appears once decoded or once its quotes are gone.
+    'SELECT U&"pg_advisory_\\006Cock"(1)',
+    "SELECT U&\"set_\\0063onfig\"('a', 'b', false)",
+    "SELECT '/*', get_lo`ck`/**/('x', 1)",
+    'SELECT "get_lo""ck"(1)',
+    "SELECT get_lo`ck`(1)",
   ])("%p changes the session", (sql) => {
     expect(altersSession(sql)).toBe(true);
   });
 
   test.each(['SELECT U&"d\\0061ta" FROM t', "SELECT 1--1, 2"])("%p does not", (sql) => {
     expect(altersSession(sql)).toBe(false);
+  });
+});
+
+describe("the code readings are skipped only when none of them could match (long INSERT)", () => {
+  /** Pieces that the lexings unquote, unwrap, decode or blank. */
+  const PIECES = [
+    "get_lo",
+    "ck",
+    "lo",
+    "LOCK",
+    "pg_advisory_",
+    "set_con",
+    "fig",
+    "te",
+    "mp",
+    "into ",
+    "INTO ",
+    "temp",
+    '"',
+    "`",
+    '""',
+    "``",
+    "'",
+    "/*",
+    "*/",
+    "/*!",
+    "/*M!50700",
+    "--",
+    "-- ",
+    "#",
+    "\n",
+    "\r",
+    "$$",
+    "$t$",
+    'U&"',
+    'u&"',
+    "\\006C",
+    "\\0063",
+    "\\+00006C",
+    " UESCAPE '!'",
+    "!006C",
+    "E'",
+    "\\",
+    "(1)",
+    " ",
+    "x",
+  ];
+  const RUNS = 20_000;
+  const MAX_PIECES = 10;
+  const HINT = /lock|set_config|temp/i;
+
+  /** Mulberry32: a fixed sequence, so a failure always replays. */
+  function generator(seed: number): () => number {
+    let state = seed;
+    return () => {
+      state = (state + 0x6d2b79f5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  test("a statement whose code readings could name a lock, set_config or a temporary table is never skipped", () => {
+    const next = generator(1);
+    const pick = () => PIECES[Math.floor(next() * PIECES.length)] as string;
+    const missed: string[] = [];
+    for (let run = 0; run < RUNS; run += 1) {
+      const sql = Array.from({ length: 1 + Math.floor(next() * MAX_PIECES) }, pick).join("");
+      if (!mayCallSessionFunction(sql) && codeReadings(sql).some((text) => HINT.test(text))) missed.push(sql);
+    }
+    expect(missed).toEqual([]);
+  });
+
+  test("a long INSERT naming none of them skips the code readings", () => {
+    const rows = Array.from({ length: 1000 }, (_, row) => `(${row}, 'name ${row}', "it's")`).join(", ");
+    expect(mayCallSessionFunction(`INSERT INTO players (id, name, note) VALUES ${rows}`)).toBe(false);
+    expect(mayCallSessionFunction('SELECT "get_lo""ck"(1)')).toBe(true);
+    expect(mayCallSessionFunction('SELECT U&"x"')).toBe(true);
   });
 });
