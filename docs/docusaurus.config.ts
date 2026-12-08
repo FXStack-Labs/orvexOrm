@@ -81,6 +81,9 @@ const config: Config = {
   projectName: 'orvexOrm',
 
   onBrokenLinks: 'throw',
+  // Anchors come from the translated headings: a heading reworded in one language must not
+  // break a link silently.
+  onBrokenAnchors: 'throw',
 
   i18n: {
     defaultLocale: 'en',

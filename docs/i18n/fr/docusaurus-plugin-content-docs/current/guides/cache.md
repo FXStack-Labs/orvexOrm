@@ -82,7 +82,7 @@ L'invalidation est **exacte** : écrire dans `users` ne vide que les entrées qu
 
 ### Tables modifiées par une clé étrangère
 
-Une clé étrangère `ON DELETE CASCADE` ou `SET NULL` (le défaut des migrations) ou un trigger modifie d'autres tables que celle écrite. L'ORM invalide ces tables quand il connaît le lien :
+Une clé étrangère `ON DELETE CASCADE` (le défaut des migrations) ou `SET NULL`, ou un trigger modifie d'autres tables que celle écrite. L'ORM invalide ces tables quand il connaît le lien :
 
 - une relation `belongsTo` déclarée sur l'enfant, ou `hasOne` / `hasMany` sur le parent : écrire dans le parent vide aussi le cache de l'enfant ;
 - `belongsToMany` : écrire dans l'un des deux modèles vide aussi la table pivot ;

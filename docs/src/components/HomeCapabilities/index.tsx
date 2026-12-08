@@ -53,7 +53,7 @@ end`;
 
 const MIGRATIONS_CODE = `OrvexORM.migrations({
     {
-        name = "maressource_001_create_users",
+        name = "myresource_001_create_users",
         up = function(schema)
             schema:create("users", function(t)
                 t:primaryString("identifier", 60)

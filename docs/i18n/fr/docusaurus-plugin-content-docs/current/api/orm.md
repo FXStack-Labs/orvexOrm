@@ -65,7 +65,9 @@ Crée un nouveau modèle lié à une table de la base.
 
 Un autre type (une faute de frappe comme `"int"` ou `"text"`) lève une erreur dès la définition du modèle : `[OrvexORM] Field 'x': unknown type 'int' (supported: string, exact_string, number, float, boolean, json, auto, date, datetime, timestamp)`.
 
-Les champs `date`, `datetime` et `timestamp` sont décodés à chaque lecture : si le pilote renvoie un nombre (epoch en millisecondes, ou en secondes pour un pilote personnalisé), le modèle le convertit en chaîne `"AAAA-MM-JJ"` ou `"AAAA-MM-JJ HH:MM:SS"`, en heure locale du serveur, identique à la valeur stockée. Une chaîne reste telle quelle. `created_at`, `updated_at` et `deleted_at` sont décodés aussi. Une valeur lue peut donc être réécrite telle quelle.
+Les champs `date`, `datetime` et `timestamp` sont décodés à chaque lecture d'une instance (`pluck`, `min` et `max` rendent la valeur du pilote telle quelle) : si le pilote renvoie un nombre (epoch en millisecondes, ou en secondes pour un pilote personnalisé), le modèle le convertit en chaîne `"AAAA-MM-JJ"` ou `"AAAA-MM-JJ HH:MM:SS"`, en heure locale du serveur, identique à la valeur stockée. Une chaîne reste telle quelle. `created_at`, `updated_at` et `deleted_at` sont décodés aussi. Une valeur lue peut donc être réécrite telle quelle.
+
+Une limite demeure : un nombre compris entre -10¹¹ et 10¹¹ est lu comme des secondes. Avec le pilote intégré, qui renvoie toujours des millisecondes, une date comprise entre le 31 octobre 1966 et le 3 mars 1973 est donc mal décodée par les modèles : ils la changent en une autre date. La valeur brute d'`OrvexORM.raw`, de `pluck`, de `min` et de `max` reste juste.
 
 ### Retour
 
@@ -209,6 +211,8 @@ Active le cache global avec un TTL optionnel. Le cache global garde au plus **10
 |---|---|---|---|
 | `ttl` | `number` | `60` | Durée de vie en secondes |
 
+Un `ttl` qui n'est pas un nombre (une chaîne lue avec `GetConvar`, par exemple) lève `[OrvexORM] ORM.enableCache: ttl must be a number of seconds`.
+
 Le cache vit dans la ressource qui l'active : avec `lib/import.lua`, chaque ressource a le sien.
 
 ### Exemple
@@ -316,7 +320,7 @@ OrvexORM.setAdapter(OrvexAdapter.new(setmetatable({}, MyDriver), {
 
 Dans ce mode, un échec retourne `false`. Si des requêtes étaient déjà passées avant l'échec (commit partiel), la transaction invalide quand même le cache de toutes les tables qu'elle touche (tout le cache pour une requête brute dont les tables sont inconnues) : aucune lecture ne peut servir de ligne périmée. La base, elle, garde ces modifications partielles. Les méthodes du driver peuvent *yield* (`Citizen.Await`).
 
-Le pilote livré est `OrvexDriver` : l'adaptateur par défaut est `OrvexAdapter.new(OrvexDriver.new())`, voir [Connexion et TLS](/docs/guides/connection). Un pilote personnalisé dont la requête a pu s'appliquer malgré l'erreur (délai dépassé, commit incertain) doit lever `OrvexDriver.newError("QUERY_TIMEOUT", message)` ou `OrvexDriver.newError("COMMIT_UNKNOWN", message)` : avec une autre erreur, une migration en échec libère sa réservation. Sans `dialectName`, l'adaptateur prend le dialecte de la chaîne de connexion.
+Le pilote livré est `OrvexDriver` : l'adaptateur par défaut est `OrvexAdapter.new(OrvexDriver.new())`, voir [Connexion et TLS](/docs/guides/connection). Un pilote personnalisé dont la requête a pu s'appliquer malgré l'erreur (délai dépassé, commit incertain) doit lever `OrvexDriver.newError("QUERY_TIMEOUT", message)` ou `OrvexDriver.newError("COMMIT_UNKNOWN", message)` : avec une autre erreur, une migration en échec libère sa réservation. Sans `dialectName`, et sans `{ dialect = "postgres" }` passé à `OrvexAdapter.new`, l'adaptateur parle `mysql` : seul `OrvexDriver` lit la chaîne de connexion.
 
 ---
 

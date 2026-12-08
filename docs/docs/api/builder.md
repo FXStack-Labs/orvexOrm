@@ -19,7 +19,7 @@ local builder = User.query()
 - Operators are limited to `=`, `!=`, `<>`, `>`, `<`, `>=`, `<=`, `LIKE`, `NOT LIKE`, `IN`, `NOT IN`, `BETWEEN`, `IS`, `IS NOT`.
 - `:whereRaw()`, `:having()`, `:whereExists()`, `:whereInSub()` and `:whereNotInSub()` are inserted **as is**: never put player data in them, pass it as parameters. Their params are checked: each value must be a string, a boolean or a finite number (a table, a function or `nil` raise `[OrvexORM] <method> param <n>: the value must be a string, number or boolean, got <type>`; `OrvexORM.NULL` raises `... ORM.NULL is only a write value; use whereNull() in a where, or write NULL in raw SQL`), and an array with a hole (`{ 1, nil, 3 }`) is refused. `:groupBy()` and `:select()` also keep as is the entries that are not plain column names (expressions, functions): never pass them a value that comes from the client. `:whereIn()` / `:whereNotIn()` only accept an array, always bound as parameters: a string (for example a malformed client event payload) raises an error instead of being inserted as a subquery.
 
-A model with `softDelete` adds the `deleted_at IS NULL` filter as a **constraint**: it is always combined with `AND` in front of your conditions, and an `orWhere` cannot bypass it.
+A model with `softDelete` adds the `<table>.deleted_at IS NULL` filter (qualified by its table, so that a joined table with its own `deleted_at` does not make it ambiguous) as a **constraint**: it is always combined with `AND` in front of your conditions, and an `orWhere` cannot bypass it.
 :::
 
 ---
@@ -72,7 +72,7 @@ In the table form, only a value created by `OrvexORM.op` (alias `OrvexBuilder.op
 
 ### `:orWhere(conditions)`
 
-Adds a condition joined with OR. Same forms as `:where()`.
+Adds a condition joined with OR. Same forms as `:where()`. In the table form, **each key** is joined with OR, in key order: `:where("x", 1):orWhere({ a = 1, b = 2 })` gives `x = ? OR a = ? OR b = ?`, not `x = ? OR (a = ? AND b = ?)`.
 
 ```lua
 :where({ job = "police" })
@@ -80,7 +80,7 @@ Adds a condition joined with OR. Same forms as `:where()`.
 -- SQL: WHERE `job` = ? OR `job` = ?
 
 -- On a model with softDelete, your conditions are grouped after the filter:
--- WHERE `deleted_at` IS NULL AND (`job` = ? OR `job` = ?)
+-- WHERE `users`.`deleted_at` IS NULL AND (`job` = ? OR `job` = ?)
 ```
 
 :::caution[AND / OR precedence]
@@ -295,7 +295,7 @@ Keeps the rows where the column is not NULL.
 
 ### `:whereIn(column, values)`
 
-Filters with a list of values, bound as parameters. An empty list raises an error (`whereIn requires a non-empty array`): check `#values > 0` before calling. Any type other than an array raises an error: for a subquery, use `:whereInSub()`. The list is capped at `OrvexBuilder.MAX_IN_VALUES` values (10,000 by default): above that an error is raised before anything is sent.
+Filters with a list of values, bound as parameters. An empty list raises an error (`whereIn requires a non-empty array`): check `#values > 0` before calling. A list with a hole (`{ "police", nil, "medic" }`) raises `[OrvexORM] IN('job'): the array has a nil hole`. Any type other than an array raises an error: for a subquery, use `:whereInSub()`. The list is capped at `OrvexBuilder.MAX_IN_VALUES` values (10,000 by default): above that an error is raised before anything is sent.
 
 ```lua
 :whereIn("job", { "police", "medic", "fire" })
@@ -527,6 +527,8 @@ local min = User.query():min("money")
 
 `min` and `max` only turn a canonical decimal string into a number (`"42"`, `"-3.25"`, `"0.5"`, `"0"`). Any other value is returned as is: `"0612345678"`, `"0x1F"`, `" 12 "` or `"1e5"` stay strings, which keeps phone numbers, plates and codes intact. A number of more than 19 digits is converted to a float. `sum` and `avg` always return a number (`0` when there is no row).
 
+`min`, `max` and `pluck` return the driver's value, without the decoding an instance gets: with the bundled driver, a `date`, `datetime` or `timestamp` column gives a number of milliseconds (`1700000000000`), where an instance reads a `"YYYY-MM-DD HH:MM:SS"` string, and a `json` column gives its text.
+
 ---
 
 ### `:max(column)` → `any`
@@ -541,7 +543,7 @@ local max = User.query():max("money")
 
 ### `:pluck(column)` → `any[]`
 
-Returns an array with the values of a single column. A qualified column (`"users.job"`) works too. The name is always wrapped in backticks: `pluck("CURRENT_USER")` reads a column named `CURRENT_USER`, never the SQL function.
+Returns an array with the values of a single column. A qualified column (`"users.job"`) works too. The name is always wrapped in backticks: `pluck("CURRENT_USER")` reads a column named `CURRENT_USER`, never the SQL function. The values are those of the driver, as for `min` and `max` (a date in milliseconds).
 
 ```lua
 local jobs = User.query():pluck("job")

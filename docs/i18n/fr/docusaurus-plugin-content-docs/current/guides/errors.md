@@ -21,7 +21,7 @@ L'erreur levée est une table Lua (`OrvexDbError`) :
 | `sqlState` | Code SQLSTATE de la base, quand il y en a un |
 | `dbCode` | Numéro d'erreur MySQL ou MariaDB |
 | `constraint` | Nom de la contrainte en cause, quand la base le donne |
-| `index` | Dans un lot, numéro de la requête en échec (à partir de 1) |
+| `index` | Dans un lot, numéro de la requête en échec (à partir de 1). Pour un `PARAMS_INVALID` hors lot, position du paramètre fautif (à partir de 1) |
 | `dbMessage` | Texte brut renvoyé par la base |
 
 `tostring(err)` donne `[OrvexORM] CODE: message`, donc un `print(err)` ou une erreur non rattrapée restent lisibles.
@@ -78,15 +78,15 @@ Les transactions ne lèvent pas toujours :
 | `POOL_CLOSED` | La ressource `orvexorm` s'arrête | — |
 | `CONNECTION_LOST` | Connexion coupée pendant la requête | La requête a pu s'appliquer : vérifie avant de recommencer |
 | `QUERY_TIMEOUT` | Requête plus longue qu'`orvex_query_timeout` ; elle est annulée sur le serveur | Une écriture a pu s'appliquer : vérifie avant de recommencer |
-| `RESULT_TOO_LARGE` | Résultat au-delà de `maxRows` ou `maxResultBytes` | Pagine (`paginate`, `chunkById`) |
+| `RESULT_TOO_LARGE` | Résultat au-delà de `maxRows` ou `maxResultBytes` (une ligne seule de plus de 64 Mio donne plutôt `PROTOCOL_ERROR`) | Pagine (`paginate`, `chunkById`) |
 
 ## Requêtes
 
 | Code | Cause |
 |---|---|
 | `PARAMS_INVALID` | Paramètres incorrects : nombre de `?` différent du nombre de valeurs, table imbriquée, `NaN`, plus de 65 535 paramètres, `?` et `$n` mêlés |
-| `STATEMENT_UNSUPPORTED` | Requête interdite hors transaction (`BEGIN`, `COMMIT`, `LOCK TABLES`...) ou qui ne peut pas être préparée |
-| `PROTOCOL_ERROR` | Réponse illisible du serveur ; la connexion est fermée |
+| `STATEMENT_UNSUPPORTED` | Instruction de contrôle de transaction ou de verrou (`BEGIN`, `COMMIT`, `SAVEPOINT`, `LOCK TABLES`...), refusée pour une requête seule, dans un lot et dans une transaction interactive ; ou requête qui ne peut pas être préparée |
+| `PROTOCOL_ERROR` | Réponse illisible du serveur, ou message de plus de 64 Mio (une ligne de résultat, par exemple) ; la connexion est fermée |
 | `SYNTAX_ERROR` | Erreur de syntaxe SQL |
 | `UNDEFINED_TABLE` | Table inconnue |
 | `UNDEFINED_COLUMN` | Colonne inconnue |
@@ -104,7 +104,7 @@ Les transactions ne lèvent pas toujours :
 | `NOT_NULL_VIOLATION` | `NULL` dans une colonne `NOT NULL` |
 | `CHECK_VIOLATION` | Contrainte `CHECK` non respectée (une valeur hors d'un `enum` sur PostgreSQL, par exemple) |
 | `DATA_TOO_LONG` | Texte trop long pour la colonne |
-| `OUT_OF_RANGE` | Nombre hors des bornes de la colonne |
+| `OUT_OF_RANGE` | Nombre hors des bornes de la colonne, ou autre valeur que le serveur classe sous le SQLSTATE `22003` (une géométrie illisible, erreur 1416 sur MySQL et MariaDB) |
 | `INVALID_VALUE` | Valeur que la colonne refuse (date ou nombre mal formé) |
 
 ## Concurrence et transactions
@@ -115,7 +115,7 @@ Les transactions ne lèvent pas toujours :
 | `SERIALIZATION_FAILURE` | Conflit en isolation `SERIALIZABLE` ou `REPEATABLE READ` | Recommence toute la transaction |
 | `LOCK_TIMEOUT` | Verrou attendu trop longtemps | Raccourcis les transactions qui tiennent ce verrou |
 | `TX_ABORTED` | Requête envoyée après une erreur dans une transaction interactive | Laisse la transaction s'annuler |
-| `COMMIT_UNKNOWN` | Connexion perdue pendant le `COMMIT` : on ne sait pas si les données sont écrites | Vérifie en base avant de recommencer |
+| `COMMIT_UNKNOWN` | Pas de réponse du serveur au `COMMIT` (connexion perdue, délai dépassé, pilote qui ne répond plus), ou instruction qui a validé d'elle-même la transaction d'un lot ou d'une transaction interactive (DDL sur MySQL et MariaDB, même en échec) : on ne sait pas ce qui est écrit | Vérifie en base avant de recommencer |
 | `SESSION_EXPIRED` | Transaction interactive plus longue qu'`orvex_transaction_timeout` ; elle a été annulée | Raccourcis la fonction |
 | `SESSION_BUSY` | Deux requêtes en même temps sur la même transaction interactive | Une requête à la fois |
 | `SESSION_FOREIGN` | Une ressource utilise la transaction d'une autre | — |
@@ -125,7 +125,7 @@ Les transactions ne lèvent pas toujours :
 
 | Code | Cause | Que faire |
 |---|---|---|
-| `THREAD_REQUIRED` | Appel à la base hors d'un thread | Appelle depuis `CreateThread`, un handler d'événement ou de commande |
+| `THREAD_REQUIRED` | Appel à la base hors d'un thread, levé avant que l'appel n'atteigne le pilote : rien n'est envoyé à la base | Appelle depuis `CreateThread`, un handler d'événement ou de commande |
 | `DRIVER_NOT_LOADED` | Les exports de `orvexorm` sont absents | Démarre `orvexorm` avant ta ressource ; vérifie FXServer 12913 ou plus et Node 22 dans la console |
 | `DRIVER_UNRESPONSIVE` | Le pilote n'a pas répondu à temps, ou `orvexorm` s'est arrêtée pendant l'appel | Regarde la console de `orvexorm` ; une écriture a pu s'appliquer |
 

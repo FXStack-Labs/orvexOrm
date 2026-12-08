@@ -82,7 +82,7 @@ Invalidation is **exact**: writing to `users` only drops the entries that read `
 
 ### Tables changed by a foreign key
 
-A foreign key with `ON DELETE CASCADE` or `SET NULL` (the migrations' default) or a trigger changes other tables than the one written. The ORM invalidates those tables when it knows the link:
+A foreign key with `ON DELETE CASCADE` (the migrations' default) or `SET NULL`, or a trigger changes other tables than the one written. The ORM invalidates those tables when it knows the link:
 
 - a `belongsTo` relation declared on the child, or `hasOne` / `hasMany` on the parent: writing to the parent also drops the child's cache;
 - `belongsToMany`: writing to either model also drops the pivot table;

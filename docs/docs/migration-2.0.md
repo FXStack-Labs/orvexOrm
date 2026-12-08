@@ -113,7 +113,7 @@ Models still read dates back as `"YYYY-MM-DD HH:MM:SS"` strings (see point 9). F
 
 - **Custom driver**: `OrvexAdapter.new(driver)` still expects `execute` and `scalar`, plus `run(sql, params, opts)` for `adapter:run()`. `transaction` is still needed for transactions, unless `{ allowNonAtomicTransactions = true }`. A driver whose statement may have been applied despite the error (timeout, unknown commit) must raise `OrvexDriver.newError("QUERY_TIMEOUT", message)` or `"COMMIT_UNKNOWN"`.
 - **Removed**: the `OrvexMySQLDriver` global (the old AutoDriver), `Helpers.quoteId`, `Helpers.quoteColumnList`, `Helpers.quoteLiteral` and `Helpers.placeholders`. Identifiers go through the dialect: `OrvexORM.getAdapter().dialect:quoteId(name)`.
-- **`OrvexORM.introspect` and `OrvexORM.fromTable`** read `information_schema` and return a normalized shape, the same on the three databases. A `utf8mb4_bin` column becomes `exact_string`, a MariaDB JSON becomes `json`, only `bit(1)` becomes `boolean`. `fromTable` refuses a composite primary key without `opts.primaryKey`.
+- **`OrvexORM.introspect` and `OrvexORM.fromTable`** read `information_schema` and return a normalized shape, the same on the three databases. A `utf8mb4_bin` column becomes `exact_string`, a MariaDB JSON becomes `json`, only `tinyint(1)` (signed or not) and `bit(1)` become `boolean` (a wider `bit(n)` no longer does). `fromTable` refuses a composite primary key without `opts.primaryKey`.
 - **Studio**: `GET /api/tables/:t/schema` returns that normalized shape instead of `DESCRIBE` rows. A custom `studio.html` must be adapted.
 - **`orvex_query_timeout`** applies to every query (60 s by default), no longer only under mysql-async.
 - **Threads**: every database call must run in a thread, an event or command handler (`THREAD_REQUIRED` otherwise), as in 1.x.
@@ -178,7 +178,7 @@ Your resources' code written for 2.0 does not run as is on 1.3.0:
   - cache table detection, done on the whole key (parameters included) with a quadratic pattern: a crafted value costs seconds of CPU on each lookup while the cache is on;
   - the global cache shared across adapters: two models with the same name on two databases can receive each other's rows.
 
-  Details are in the [Security section of 2.0.0-rc.1](https://github.com/FXStack-Labs/orvexOrm/blob/main/CHANGELOG.md#s%C3%A9curit%C3%A9) of the CHANGELOG. Keep this rollback as short as possible.
+  Details are in the [Security section of 2.0.0-rc.1](https://github.com/FXStack-Labs/orvexOrm/blob/v2.0.0-rc.1/CHANGELOG.md#s%C3%A9curit%C3%A9) of the CHANGELOG. Keep this rollback as short as possible.
 
 ### Data and `orvex_migrations`
 

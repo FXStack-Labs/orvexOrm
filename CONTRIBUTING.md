@@ -24,6 +24,8 @@ de là.
 ```bash
 # Toutes les suites, comme la CI
 for f in tests/test_*.lua; do lua "$f" || echo "FAIL $f"; done
+# La CI lance aussi la spec de la sonde FXServer, hors de tests/test_*.lua
+lua tests/fivem/spec/report_spec.lua
 
 # Une seule suite
 lua tests/test_core_builder.lua
@@ -35,8 +37,9 @@ luacheck .
 Sans Lua ni luacheck installés, les mêmes contrôles passent par Docker :
 
 ```bash
-sh scripts/lua-tests.sh                          # toutes les suites, image Lua épinglée par digest
+sh scripts/lua-tests.sh                          # toutes les suites tests/test_*.lua, image Lua épinglée par digest
 sh scripts/lua-tests.sh tests/test_release.lua   # une suite, sortie complète
+sh scripts/lua-tests.sh tests/fivem/spec/report_spec.lua   # la spec de la sonde, lancée aussi par la CI
 sh scripts/luacheck.sh                           # luacheck 1.2.0 (image construite depuis scripts/luacheck/Dockerfile)
 ```
 
@@ -179,8 +182,8 @@ Le numéro de version a une seule source : `version` dans `fxmanifest.lua`.
    retirées : la section stable doit se lire seule.
 4. Faire le commit sur `main` : `chore(release): X.Y.Z`.
 5. Sur ce commit, vérifier avant de taguer :
-   - `ORVEX_RELEASE_TAG=vX.Y.Z lua tests/test_release.lua` (ou
-     `docker run --rm -e ORVEX_RELEASE_TAG=vX.Y.Z -v "$PWD":/app:ro -w /app nickblah/lua:5.4 lua tests/test_release.lua`) ;
+   - `ORVEX_RELEASE_TAG=vX.Y.Z lua tests/test_release.lua` (ou, sans Lua local,
+     `ORVEX_RELEASE_TAG=vX.Y.Z sh scripts/lua-tests.sh tests/test_release.lua`, qui utilise l'image Lua épinglée) ;
    - `sh scripts/release-notes.sh X.Y.Z` : les notes que publiera la release ;
    - pour une préversion, la recette FXServer de `tests/fivem/CHECKLIST.md` (section 13) ;
    - `git status --short` vide.
@@ -188,7 +191,8 @@ Le numéro de version a une seule source : `version` dans `fxmanifest.lua`.
 7. Doc : l'étiquette « préversion » et le bandeau suivent `fxmanifest.lua` et disparaissent seuls
    avec une version stable. Avant de passer `main` à la préversion d'une version majeure suivante,
    fige la doc de la version stable en cours (`cd docs && bun run docusaurus docs:version X.Y.Z`,
-   plus la copie anglaise), comme la 1.3.0 : `bun run check:i18n` l'exige. Une préversion de la
+   qui crée aussi la copie française dans `docs/i18n/fr/docusaurus-plugin-content-docs/version-X.Y.Z` :
+   vérifier sa présence), comme la 1.3.0 : `bun run check:i18n` l'exige. Une préversion de la
    même version majeure (`2.0.1-rc.1`, `2.1.0-rc.1`) ne demande pas de copie figée (ADR 0012).
 
 Le workflow `release.yml` refuse un tag qui ne pointe pas sur un commit de `main`, une version

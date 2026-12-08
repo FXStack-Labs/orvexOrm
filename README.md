@@ -283,7 +283,7 @@ It holds a reserved connection until the commit (30 s at most by default): keep 
 ```lua
 OrvexORM.migrations({
     {
-        name = "maressource_001_create_users",  -- unique name across the whole database: prefix it
+        name = "myresource_001_create_users",  -- unique name across the whole database: prefix it
         up = function(schema)
             schema:create("users", function(t)
                 t:primaryString("identifier", 60)
@@ -525,7 +525,7 @@ or mysql-async).
 
 ## What's new in 2.0
 
-2.0 connects to the database by itself. The full list is in the [CHANGELOG](CHANGELOG.md) and
+2.0 connects to the database by itself. The full list is in the [CHANGELOG](https://github.com/FXStack-Labs/orvexOrm/blob/main/CHANGELOG.md) and
 the breaking changes in the [migration guide](https://fxstack-labs.github.io/orvexOrm/docs/migration-2.0).
 
 - **Built-in driver**: no more oxmysql or mysql-async, `ensure orvexorm` and one convar are enough.
@@ -542,7 +542,7 @@ the breaking changes in the [migration guide](https://fxstack-labs.github.io/orv
 ## What's new in v1.3.0
 
 A bug-fix and hardening release. The full list and the behavior changes
-are in the [CHANGELOG](CHANGELOG.md). Before upgrading, check these points:
+are in the [CHANGELOG](https://github.com/FXStack-Labs/orvexOrm/blob/main/CHANGELOG.md). Before upgrading, check these points:
 
 - **Import**: `server_script '@orvexorm/lib/import.lua'` loads the ORM into your resource. Instance
   and builder methods finally work from one resource to another.
@@ -594,7 +594,7 @@ are in the [CHANGELOG](CHANGELOG.md). Before upgrading, check these points:
 
 Contributions are welcome! Feel free to open an [issue](https://github.com/FXStack-Labs/orvexOrm/issues) or a [pull request](https://github.com/FXStack-Labs/orvexOrm/pulls).
 
-Before proposing a change, read the [contributing guide](CONTRIBUTING.md): prerequisites
+Before proposing a change, read the [contributing guide](https://github.com/FXStack-Labs/orvexOrm/blob/main/CONTRIBUTING.md): prerequisites
 (Lua 5.4, luacheck 1.2.0), test and lint commands, code conventions, documentation in FR
 then EN, and the release process.
 

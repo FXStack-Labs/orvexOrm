@@ -65,7 +65,9 @@ Creates a new model linked to a database table.
 
 Any other type (a typo such as `"int"` or `"text"`) raises an error as soon as the model is defined: `[OrvexORM] Field 'x': unknown type 'int' (supported: string, exact_string, number, float, boolean, json, auto, date, datetime, timestamp)`.
 
-`date`, `datetime` and `timestamp` fields are decoded on every read: if the driver returns a number (epoch in milliseconds, or in seconds for a custom driver), the model turns it into a `"YYYY-MM-DD"` or `"YYYY-MM-DD HH:MM:SS"` string, in the server's local time, identical to the stored value. A string is kept as is. `created_at`, `updated_at` and `deleted_at` are decoded too. A value you read can therefore be written back as is.
+`date`, `datetime` and `timestamp` fields are decoded whenever an instance is read (`pluck`, `min` and `max` return the driver's value as is): if the driver returns a number (epoch in milliseconds, or in seconds for a custom driver), the model turns it into a `"YYYY-MM-DD"` or `"YYYY-MM-DD HH:MM:SS"` string, in the server's local time, identical to the stored value. A string is kept as is. `created_at`, `updated_at` and `deleted_at` are decoded too. A value you read can therefore be written back as is.
+
+One limit remains: a number between -10¹¹ and 10¹¹ is read as seconds. With the bundled driver, which always returns milliseconds, a date between 31 October 1966 and 3 March 1973 is therefore decoded wrong by the models: they turn it into another date. The raw value of `OrvexORM.raw`, `pluck`, `min` and `max` stays right.
 
 ### Return
 
@@ -209,6 +211,8 @@ Enables the global cache with an optional TTL. The global cache holds at most **
 |---|---|---|---|
 | `ttl` | `number` | `60` | Time to live in seconds |
 
+A `ttl` that is not a number (a string read with `GetConvar`, for example) raises `[OrvexORM] ORM.enableCache: ttl must be a number of seconds`.
+
 The cache lives in the resource that enables it: with `lib/import.lua`, each resource has its own.
 
 ### Example
@@ -316,7 +320,7 @@ OrvexORM.setAdapter(OrvexAdapter.new(setmetatable({}, MyDriver), {
 
 In this mode, a failure returns `false`. If queries already ran before the failure (partial commit), the transaction still invalidates the cache of every table it touches (the whole cache for a raw statement whose tables cannot be told): no read can serve a stale row. The database keeps those partial changes. Driver methods may *yield* (`Citizen.Await`).
 
-The shipped driver is `OrvexDriver`: the default adapter is `OrvexAdapter.new(OrvexDriver.new())`, see [Connection and TLS](/docs/guides/connection). A custom driver whose statement may have been applied despite the error (timeout, unknown commit) must raise `OrvexDriver.newError("QUERY_TIMEOUT", message)` or `OrvexDriver.newError("COMMIT_UNKNOWN", message)`: with any other error, a failed migration releases its reservation. Without `dialectName`, the adapter takes the dialect of the connection string.
+The shipped driver is `OrvexDriver`: the default adapter is `OrvexAdapter.new(OrvexDriver.new())`, see [Connection and TLS](/docs/guides/connection). A custom driver whose statement may have been applied despite the error (timeout, unknown commit) must raise `OrvexDriver.newError("QUERY_TIMEOUT", message)` or `OrvexDriver.newError("COMMIT_UNKNOWN", message)`: with any other error, a failed migration releases its reservation. Without `dialectName`, and without `{ dialect = "postgres" }` passed to `OrvexAdapter.new`, the adapter speaks `mysql`: only `OrvexDriver` reads the connection string.
 
 ---
 

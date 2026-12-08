@@ -22,6 +22,7 @@ Résultats de la dernière recette : [RESULTS-2.0.0-rc.1.md](RESULTS-2.0.0-rc.1.
 | `j11-studio/` | `orvex-j11-studio` | API du Studio sur les trois bases, commande console `orvexj11` (42 contrôles, section 13) |
 | `j12-consumer/` | `orvex-j12-consumer` | Durcissement : requêtes lentes, `stats()`, journaux sans texte du serveur, commande console `orvexj12` (section 12) |
 | `big-bench/` | `orvex-big-bench` | Gros résultats et `maxRows`, commande console `orvexbig 1000 5000 10000 10001` (section 13) |
+| `rollback-1.3.0/` | `orvex-rollback-trial` | Essai du retour 2.0 → 1.3.0 (guide de migration, section 12), commandes console `rbt_setup`, `rbt_migrate`, `rbt_check`, `rbt_write13`, `rbt_rollback` ([RESULTS-2.0.0-rc.1.md](RESULTS-2.0.0-rc.1.md), 4.6) |
 | `spec/` | — | Tests des fonctions pures de la sonde et du pont (hors serveur) |
 
 ## 1. Prérequis
@@ -238,7 +239,7 @@ ensure orvex-j9-consumer
 
 Tapez `orvexj9` dans la console : les quinze lignes doivent finir en `OK`, puis `critère J9 : OK (15/15)`. Elles couvrent `ORM.ready()`, une migration, `create`, `find`, `update` qui compte les lignes trouvées (1 même sans changement de valeur), l'erreur `UNIQUE_VIOLATION`, `ORM.binary`, le SQL brut, l'id d'un `INSERT` brut (avec `RETURNING` sur PostgreSQL), `ORM.transaction` réussie puis en échec (`false, false, "query 2 failed: …"`, rien d'écrit), 10 threads × 100 opérations avec le pool au repos, et le rollback de la migration. À refaire sur MySQL 8.0 et 8.4 (ports 33080 et 33084, `orvex_sha2`), MariaDB 11.4 (port 33114), PostgreSQL 14 et 17 (ports 35414 et 35417, `orvex_scram`). Puis `restart orvexorm`, `ensure orvex-j9-consumer` et `orvexj9` : même résultat.
 
-Résultat du 2026-11-22 (FXServer 38435, sans oxmysql) : 14/14 sur MySQL 8.0.46 et 8.4.13, MariaDB 10.4.34 et 11.4.13, PostgreSQL 14.25 et 17.10, et de nouveau 14/14 après `restart orvexorm` sur MySQL 8.4.
+Résultat du 2026-11-22, avant la revue J9 qui a porté la consigne à 15 contrôles (FXServer 38435, sans oxmysql) : 14/14 sur MySQL 8.0.46 et 8.4.13, MariaDB 10.4.34 et 11.4.13, PostgreSQL 14.25 et 17.10, et de nouveau 14/14 après `restart orvexorm` sur MySQL 8.4.
 
 `orvex-j9-consumer` ne déclare pas `dependencies { 'orvexorm' }`, exprès (même raison qu'en section 8) : `server.cfg` doit lancer `orvexorm` avant lui. Les critères runtime de J4 se rejouent avec l'ORM complet et l'adapter par défaut :
 

@@ -54,6 +54,7 @@ User.create({
 | Type déclaré | Type Lua attendu | Exemples valides |
 |---|---|---|
 | `"string"` | `string` | `"hello"`, `"license:abc"` |
+| `"exact_string"` | `string` | `"aB3xZ9"`, `"license:abc"` |
 | `"number"` | `number` | `500`, `3.14`, `0` |
 | `"float"` | `number` | `19.99`, `0.5` |
 | `"boolean"` | `boolean` | `true`, `false` |

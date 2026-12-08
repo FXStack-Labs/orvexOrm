@@ -39,6 +39,8 @@ end
 
 Si la fonction **lève une erreur**, rien n'est envoyé : la transaction n'est pas commitée et l'erreur remonte à l'appelant.
 
+La fonction n'a pas besoin d'appeler `tx:commit()` : la transaction est commitée quand elle se termine. Si elle l'appelle quand même, les requêtes ne partent qu'une fois : un `commit()` réussi vide la liste, et le commit automatique n'envoie ensuite que les requêtes ajoutées depuis.
+
 ### Syntaxe builder (manuelle)
 
 ```lua
@@ -129,6 +131,8 @@ tx:addRaw("UPDATE users SET money = money + ? WHERE job = ?", { 100, "police" })
 
 Les paramètres sont contrôlés comme ceux d'`ORM.raw` : chaque valeur doit être une chaîne, un booléen ou un nombre fini, sinon l'appel lève `[OrvexORM] tx:addRaw() param <n>: the value must be a string, number or boolean, got table`. Un tableau avec un trou (`{ 1, nil, 3 }`) est refusé lui aussi. `OrvexORM.NULL` est refusé lui aussi (`ORM.NULL is only a write value`) : pour un `NULL`, écris-le directement dans le SQL.
 
+Le contrôle de transaction et les verrous de table (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `LOCK TABLES`...) sont refusés dans un lot : avec le pilote intégré, `commit()` renvoie `false` avec la cause `query N failed: STATEMENT_UNSUPPORTED: ...`, et aucune requête du lot ne part.
+
 ### `tx:commit()` → `boolean`
 
 Exécute toutes les requêtes d'un coup et retourne quatre valeurs :
@@ -138,7 +142,7 @@ Exécute toutes les requêtes d'un coup et retourne quatre valeurs :
 3. `cause` (`string?`) : la raison de l'échec quand l'adaptateur la connaît, par exemple `query 2 failed: UNIQUE_VIOLATION: duplicate value on constraint users_pkey` ;
 4. `err` (`OrvexDbError?`) : avec le pilote intégré, l'erreur typée de la requête qui a échoué, pour comparer `err.code` (et lire `err.index`) plutôt que le texte de `cause`.
 
-Une transaction vide retourne `true, false` sans rien envoyer. Un échec dont la cause est connue est aussi écrit dans les logs, en avertissement (`[OrvexORM] transaction commit failed`). La première valeur ne change pas : un code qui ne lit que `success` continue de fonctionner. `OrvexORM.transaction(fn)` renvoie les mêmes quatre valeurs.
+Un `commit()` réussi vide la liste : un second appel n'envoie rien et retourne `true, false`. Un commit en échec garde ses requêtes : rappeler `commit()` les retente (en mode non atomique, cela renvoie aussi les requêtes déjà appliquées). Une transaction vide retourne `true, false` sans rien envoyer. Un échec dont la cause est connue est aussi écrit dans les logs, en avertissement (`[OrvexORM] transaction commit failed`). La première valeur ne change pas : un code qui ne lit que `success` continue de fonctionner. `OrvexORM.transaction(fn)` renvoie les mêmes quatre valeurs.
 
 ```lua
 local success, partial, cause = OrvexORM.transaction(function(tx) ... end)
@@ -148,7 +152,7 @@ end
 ```
 
 :::caution[Un échec peut aussi lever une erreur]
-Une requête du lot qui échoue donne `false`, avec la cause `query N failed: CODE: message`. Un délai dépassé ou une connexion perdue pendant une requête du lot donne aussi `false`, avec `query N failed: QUERY_TIMEOUT: ...` ou `query N failed: CONNECTION_LOST: ...`. Seule une panne qui empêche la transaction elle-même lève une [erreur typée](/docs/guides/errors) : base injoignable ou disjoncteur ouvert (`CONNECT_FAILED`), pool saturé avant le début du lot (`POOL_TIMEOUT`, `POOL_BUSY`), connexion perdue pendant le `COMMIT` (`COMMIT_UNKNOWN` : on ne sait pas si les données sont écrites) ou pilote qui ne répond plus (`DRIVER_UNRESPONSIVE`). Si tu dois toujours obtenir un booléen, entoure l'appel d'un `pcall` :
+Une requête du lot qui échoue donne `false`, avec la cause `query N failed: CODE: message`. Un délai dépassé ou une connexion perdue pendant une requête du lot donne aussi `false`, avec `query N failed: QUERY_TIMEOUT: ...` ou `query N failed: CONNECTION_LOST: ...`. Seule une panne qui empêche la transaction elle-même lève une [erreur typée](/docs/guides/errors) : base injoignable ou disjoncteur ouvert (`CONNECT_FAILED`), pool saturé avant le début du lot (`POOL_TIMEOUT`, `POOL_BUSY`), pas de réponse au `COMMIT` (`COMMIT_UNKNOWN` : on ne sait pas si les données sont écrites) ou pilote qui ne répond plus (`DRIVER_UNRESPONSIVE`). Une requête du lot qui valide la transaction d'elle-même (un DDL comme `ALTER TABLE` sur MySQL et MariaDB) lève aussi `COMMIT_UNKNOWN`, même quand elle échoue, car MySQL et MariaDB valident avant d'exécuter un DDL : les requêtes d'avant sont écrites, les suivantes n'ont pas tourné. Si tu dois toujours obtenir un booléen, entoure l'appel d'un `pcall` :
 
 ```lua
 local ok, result = pcall(OrvexORM.transaction, function(tx) ... end)
@@ -199,7 +203,7 @@ Comme toute requête, `OrvexORM.interactive` doit tourner dans un thread (`Creat
 | Pas de place pour une session (quota) | `false`, puis l'erreur `POOL_TIMEOUT` |
 | La base refuse le `COMMIT` (`SERIALIZATION_FAILURE`...) | `false`, puis l'erreur ; rien n'est écrit |
 | Connexion perdue pendant le `COMMIT` | erreur **levée** `COMMIT_UNKNOWN` : on ne sait pas si les données sont écrites |
-| Une requête valide la transaction d'elle-même (DDL comme `ALTER TABLE` sur MySQL et MariaDB) | erreur **levée** `COMMIT_UNKNOWN` : ce qui précède est écrit, même si `fn` a intercepté l'erreur ; la suite de la session est refusée |
+| Une requête valide la transaction d'elle-même (DDL comme `ALTER TABLE` sur MySQL et MariaDB, même en échec) | erreur **levée** `COMMIT_UNKNOWN` : ce qui précède est écrit, même si `fn` a intercepté l'erreur ; la suite de la session est refusée |
 
 Dans les cas `false`, rien n'a été écrit par `tx`. `COMMIT_UNKNOWN` est levé exprès : avant de recommencer, vérifie en base si l'écriture a eu lieu.
 

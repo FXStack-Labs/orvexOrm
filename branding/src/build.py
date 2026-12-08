@@ -1,6 +1,9 @@
 """Build the whole OrvexORM logo kit (concept R1 « Hublot à lignes ») from geom.py and wordmark.frag.
 
 Run:  <python> -I src/build.py      (needs cairosvg + Pillow; Chrome/Chromium only for the slide PNGs)
+Also needs the external scripts of the logo-design skill (render_png, export_variants.py,
+presentation_board) in SKILL_SCRIPTS, outside this repository: without them the kit cannot be rebuilt.
+presentation/ is a local output, not versioned.
 
 Two drawings, chosen by the rendered size of the symbol:
   SMALL   <= 32 px   two thick slots, no keys, drawn on a 14-cell grid that lands on pixels on the 16/32 px tiles
@@ -646,8 +649,8 @@ Les lockups contiennent toujours le master. Leur largeur minimale (section 5) ga
 | `icons/logo.svg` | Logo de la barre de navigation Docusaurus, 64 × 64, même format que l'actuel `docs/static/img/logo.svg` (tuile `rx="14"`) |
 | `icons/logo-symbol.svg` | Symbole seul en `#0d9467`, lisible sur la barre claire et sur la barre sombre |
 | `icons/web/` | `favicon.ico` (16, 32, 48), `favicon.svg`, `favicon-16/32/48.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `maskable-512.png`, `site.webmanifest`, `head-snippet.html` |
-| `presentation/` | Planches de contrôle et présentation. Ce ne sont pas des fichiers de production |
-| `src/` | `build.py` régénère tout le kit à partir de `geom.py` et `wordmark.frag` |
+| `presentation/` | Planches de contrôle et présentation, produites en local par `build.py` et non versionnées. Ce ne sont pas des fichiers de production |
+| `src/` | `build.py` régénère le kit à partir de `geom.py` et `wordmark.frag`, mais il lui faut aussi les scripts externes du skill logo-design (`render_png`, `export_variants.py`, `presentation_board`), absents du dépôt : sans eux, le kit ne se régénère pas depuis ce seul dépôt |
 
 Les deux mots du logotype sont vectorisés : « Orvex » en Ubuntu Sans Bold, « ORM » en Ubuntu Sans Regular. Aucune police n'est nécessaire pour afficher les fichiers.
 

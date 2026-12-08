@@ -2,7 +2,7 @@
 sidebar_position: 1
 title: "Defining models — FiveM Lua ORM"
 sidebar_label: "Models"
-description: "Declare an OrvexORM model for a MySQL table in Lua on FiveM: column types, json fields, primary key, options, inline hooks, scopes and relations."
+description: "Declare an OrvexORM model for a MySQL, MariaDB or PostgreSQL table in Lua on FiveM: column types, json fields, primary key, options, hooks, scopes and relations."
 ---
 
 # Models
@@ -39,6 +39,7 @@ When defining your schema, you need to specify what **type** of data each column
 | `"float"` | A decimal number (`DOUBLE` column with `sync()`) | `19.99` |
 | `"boolean"` | True or false | `true`, `false` |
 | `"json"` | A Lua table (saved as JSON) | `{ x = 1, y = 2 }` |
+| `"auto"` | Any value: a table is saved as JSON, anything else as is (see [JSON columns](/docs/guides/json-columns)) | `{ x = 1 }`, `"text"` |
 | `"date"` | A date | `"2024-03-15"` |
 | `"datetime"` | Date and time | `"2024-03-15 14:30:00"` |
 | `"timestamp"` | Timestamp | `"2024-03-15 14:30:00"` |

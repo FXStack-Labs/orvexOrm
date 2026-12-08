@@ -171,7 +171,7 @@ OrvexORM Studio est un **outil de développement**. Tant qu'il tourne, quiconque
 
 ### Voir toutes les tables
 
-Le panneau de gauche liste les tables du schéma courant (la base de la chaîne de connexion sur MySQL, `current_schema()` sur PostgreSQL), avec leur nombre de lignes. Les vues n'y figurent pas. Clique sur une table pour afficher son contenu.
+Le panneau de gauche liste les tables du schéma courant (la base de la chaîne de connexion sur MySQL, `current_schema()` sur PostgreSQL), avec leur nombre de lignes. Chaque nombre est lu une fois, au chargement de la page, puis de nouveau seulement quand tu ouvres la table ou que tu y ajoutes ou supprimes une ligne depuis le Studio : les autres peuvent dater jusqu'au prochain rechargement de la page. Les vues n'y figurent pas. Clique sur une table pour afficher son contenu.
 
 ### Parcourir les données
 

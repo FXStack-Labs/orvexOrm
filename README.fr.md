@@ -525,7 +525,7 @@ ou mysql-async).
 
 ## Nouveautés 2.0
 
-La 2.0 se connecte elle-même à la base. La liste complète est dans le [CHANGELOG](CHANGELOG.md) et
+La 2.0 se connecte elle-même à la base. La liste complète est dans le [CHANGELOG](https://github.com/FXStack-Labs/orvexOrm/blob/main/CHANGELOG.md) et
 les ruptures dans le [guide de migration](https://fxstack-labs.github.io/orvexOrm/fr/docs/migration-2.0).
 
 - **Pilote intégré** : plus d'oxmysql ni de mysql-async, `ensure orvexorm` et une convar suffisent.
@@ -542,7 +542,7 @@ les ruptures dans le [guide de migration](https://fxstack-labs.github.io/orvexOr
 ## Nouveautés v1.3.0
 
 Une version de corrections et de durcissement. La liste complète et les changements de comportement
-sont dans le [CHANGELOG](CHANGELOG.md). Avant de mettre à jour, vérifie ces points :
+sont dans le [CHANGELOG](https://github.com/FXStack-Labs/orvexOrm/blob/main/CHANGELOG.md). Avant de mettre à jour, vérifie ces points :
 
 - **Import** : `server_script '@orvexorm/lib/import.lua'` charge l'ORM dans ta ressource. Les
   méthodes des instances et des builders fonctionnent enfin d'une ressource à l'autre.
@@ -594,7 +594,7 @@ sont dans le [CHANGELOG](CHANGELOG.md). Avant de mettre à jour, vérifie ces po
 
 Les contributions sont les bienvenues ! N'hésite pas à ouvrir une [issue](https://github.com/FXStack-Labs/orvexOrm/issues) ou une [pull request](https://github.com/FXStack-Labs/orvexOrm/pulls).
 
-Avant de proposer une modification, lis le [guide de contribution](CONTRIBUTING.md) : prérequis
+Avant de proposer une modification, lis le [guide de contribution](https://github.com/FXStack-Labs/orvexOrm/blob/main/CONTRIBUTING.md) : prérequis
 (Lua 5.4, luacheck 1.2.0), commandes des tests et du lint, conventions du code, documentation FR
 puis EN, et procédure de release.
 
