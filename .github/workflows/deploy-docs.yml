@@ -8,6 +8,8 @@ on:
       - 'fxmanifest.lua'
       # The latest stable section names the frozen docs version (orvex-version.ts).
       - 'CHANGELOG.md'
+      # packageManager: the Bun of setup-bun.
+      - 'driver/package.json'
       - '.github/workflows/deploy-docs.yml'
   workflow_dispatch:
 

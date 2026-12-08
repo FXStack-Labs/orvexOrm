@@ -101,11 +101,15 @@ jobs:
           cp fxmanifest.lua studio.html README.md README.fr.md LICENSE "$PACKAGE_DIR/"
 
           # Every path or glob quoted in fxmanifest.lua must resolve inside the package.
+          # With nullglob, a glob that matches nothing expands to nothing, but a literal
+          # path stays as written whether it exists or not: check that it exists too.
           missing=0
+          entries=0
           while IFS= read -r entry; do
+            entries=$((entries + 1))
             # shellcheck disable=SC2206 # $entry is expanded on purpose: it may be a glob
             matches=("$PACKAGE_DIR"/$entry)
-            if [ ${#matches[@]} -eq 0 ]; then
+            if [ ${#matches[@]} -eq 0 ] || [ ! -e "${matches[0]}" ]; then
               echo "::error::fxmanifest.lua references '$entry' but the package does not contain it"
               missing=1
             fi
@@ -114,6 +118,8 @@ jobs:
           test -f "$PACKAGE_DIR/studio.html"
           test -f "$PACKAGE_DIR/dist/orvex-driver.js"
           [ "$missing" -eq 0 ]
+          # An empty list would pass the loop above without checking anything.
+          [ "$entries" -gt 0 ]
 
           (cd release && zip -r "../orvexorm-${VERSION}.zip" orvexorm/)
 

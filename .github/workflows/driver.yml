@@ -41,9 +41,10 @@ permissions:
 jobs:
   driver:
     name: Typecheck, lint, tests and bundle
-    # Comme test.yml et docs-check.yml : sur une PR Dependabot, ce workflow
-    # tourne via workflow_call et non en direct.
-    if: inputs.called || github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
+    # Comme test.yml et docs-check.yml : pour Dependabot (son push sur sa branche
+    # dependabot/* comme sa PR), ce workflow tourne via workflow_call et non en direct.
+    # Son push ailleurs (main, après « @dependabot merge ») tourne toujours.
+    if: inputs.called || ((github.actor != 'dependabot[bot]' || !startsWith(github.ref, 'refs/heads/dependabot/')) && (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -140,7 +141,7 @@ jobs:
   # stop. Node only runs the check; Bun bundles it.
   node22-smoke:
     name: Node 22 smoke test of the bundle (${{ matrix.os }})
-    if: inputs.called || github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
+    if: inputs.called || ((github.actor != 'dependabot[bot]' || !startsWith(github.ref, 'refs/heads/dependabot/')) && (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'))
     strategy:
       fail-fast: false
       matrix:
@@ -179,7 +180,7 @@ jobs:
   # which GitHub service containers cannot take. Images are pinned by digest in compose.yml.
   integration-mysql:
     name: MySQL / MariaDB / PostgreSQL integration and conformance (Docker, TLS)
-    if: inputs.called || github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
+    if: inputs.called || ((github.actor != 'dependabot[bot]' || !startsWith(github.ref, 'refs/heads/dependabot/')) && (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:

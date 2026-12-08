@@ -1,15 +1,27 @@
 name: Test
 
+# Docs pages alone do not run the Lua suites, but the docs files that test_release.lua and
+# test_toolchain_versions.lua read do (order matters: a later pattern re-includes a path).
 on:
   push:
     branches: ['**']
-    paths-ignore:
-      - 'docs/**'
-      - '.github/workflows/deploy-docs.yml'
+    paths:
+      - '**'
+      - '!docs/**'
+      - 'docs/package.json'
+      - 'docs/scripts/orvex-version.ts'
+      - 'docs/versions.json'
+      - 'docs/versioned_docs/**'
+      - 'docs/i18n/fr/docusaurus-plugin-content-docs/version-*/**'
   pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '.github/workflows/deploy-docs.yml'
+    paths:
+      - '**'
+      - '!docs/**'
+      - 'docs/package.json'
+      - 'docs/scripts/orvex-version.ts'
+      - 'docs/versions.json'
+      - 'docs/versioned_docs/**'
+      - 'docs/i18n/fr/docusaurus-plugin-content-docs/version-*/**'
   workflow_call:
     inputs:
       called:
@@ -23,8 +35,10 @@ permissions:
 jobs:
   test:
     name: Lua 5.4 tests and lint
-    # dependabot-auto-merge.yml already calls this workflow on Dependabot PRs.
-    if: inputs.called || github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
+    # dependabot-auto-merge.yml already calls this workflow on Dependabot PRs: Dependabot's push
+    # to its own dependabot/* branch and its pull_request are skipped, so they do not run twice.
+    # Its push anywhere else (main, after "@dependabot merge") still runs.
+    if: inputs.called || ((github.actor != 'dependabot[bot]' || !startsWith(github.ref, 'refs/heads/dependabot/')) && (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
