@@ -39,7 +39,7 @@ Si les deux convars sont vides, chaque appel échoue avec `CONFIG_MISSING`. Une 
 schéma://utilisateur:motdepasse@hôte:port/base?option=valeur&option=valeur
 ```
 
-- Le mot de passe est décodé en encodage pourcent : un `%` s'écrit `%25`, un `@` `%40`, un `/` `%2F`. Un mot de passe qui contient à la fois `@` et `/` non encodés est refusé comme ambigu.
+- Le mot de passe est décodé en encodage pourcent : un `%` s'écrit `%25`, un `@` `%40`, un `/` `%2F`, un `?` `%3F` (les options commencent au premier `?` : un `?` non encodé coupe le mot de passe). Un mot de passe qui contient à la fois `@` et `/` non encodés est refusé comme ambigu.
 - Un utilisateur sans mot de passe s'écrit `mysql://root@localhost/fivem`.
 - Une adresse IPv6 se met entre crochets : `postgres://app:pw@[::1]/game`.
 - Un socket local passe par `socketPath` ou par `host` suivi d'un chemin absolu :
@@ -59,7 +59,7 @@ La forme clé=valeur habituelle des serveurs FiveM reste acceptée, avec ses ali
 set mysql_connection_string "user=fivem;password=motdepasse;host=127.0.0.1;port=3306;database=fivem"
 ```
 
-Dans cette forme, le mot de passe est pris tel quel, espaces compris, comme dans les chaînes FiveM existantes. Les autres valeurs perdent leurs espaces.
+Dans cette forme, le mot de passe est pris tel quel, espaces compris, comme dans les chaînes FiveM existantes, sauf les espaces finaux quand le mot de passe est la dernière clé : termine alors la chaîne par `;` pour les garder. Les autres valeurs perdent leurs espaces.
 
 ### Options
 
@@ -68,13 +68,13 @@ Les options se placent après `?` dans une URL, ou comme des clés de plus dans 
 | Option | Défaut | Rôle |
 |---|---|---|
 | `sslmode` (alias `ssl-mode`, `ssl_mode`, `ssl`) | selon l'hôte | Politique TLS, voir [TLS](#tls) |
-| `sslrootcert` | aucun | Certificat de l'autorité qui a signé celui du serveur, chemin relatif à la ressource `orvexorm`, ou `system` |
+| `sslrootcert` | aucun | Certificat de l'autorité qui a signé celui du serveur, chemin relatif à la ressource `orvexorm`, ou `system` (les autorités reconnues par défaut par Node, voir [Les modes](#les-modes)) |
 | `poolSize` (alias `connectionLimit`) | 10 | Connexions ouvertes au plus (1 à 100) |
 | `connectTimeout` (ms) ou `connect_timeout` (s) | 10 000 ms | Délai d'ouverture d'une connexion |
 | `acquireTimeout` (ms) | 10 000 | Attente d'une connexion libre du pool, au-delà `POOL_TIMEOUT` |
 | `maxWaiting` | 1 000 | Requêtes en attente d'une connexion, au-delà `POOL_BUSY` |
 | `maxRows` | 10 000 | Lignes d'un résultat, au-delà `RESULT_TOO_LARGE` (1 à 10 000 000) |
-| `maxResultBytes` | 128 Mio | Taille d'un résultat (1 Mio à 1 Gio) |
+| `maxResultBytes` | 128 Mio | Taille d'un résultat (1 Mio à 1 Gio). Une ligne seule est aussi limitée à 64 Mio : au-delà, la connexion est fermée en `PROTOCOL_ERROR` |
 | `timezone` | `local` | Fuseau des dates sans fuseau : `local`, `utc` ou un décalage comme `+02:00`. Avec `utc` ou un décalage, le pilote règle aussi le fuseau de la session (`SET time_zone` sur MySQL et MariaDB, `TimeZone` sur PostgreSQL). MariaDB accepte un décalage de `-12:59` à `+13:00`, MySQL de `-13:59` à `+14:00` ; au-delà, l'ouverture échoue en `CONFIG_INVALID`. Garde `local` avec les modèles, qui relisent les dates dans ce fuseau |
 | `allowCleartextPassword` | `false` | Mot de passe en clair, seulement sur un TLS vérifié |
 
@@ -120,7 +120,7 @@ TLS 1.2 au minimum. En local, TLS reste possible si tu le demandes avec un `sslm
 | `require` (alias `required`, `ssl={"rejectUnauthorized":false}`) | Oui | Non | Non |
 | `disable`, `allow`, `prefer` | Non | — | — |
 
-Comme avec libpq : `verify-ca` exige un fichier `sslrootcert`, et `sslrootcert=system` (le magasin de certificats du système) n'est accepté qu'avec `verify-full`. `require` avec un fichier `sslrootcert` vaut `verify-ca`.
+Comme avec libpq : `verify-ca` exige un fichier `sslrootcert`, et `sslrootcert=system` n'est accepté qu'avec `verify-full`. `system` désigne les autorités publiques que Node reconnaît par défaut (la liste Mozilla embarquée dans Node, plus le fichier `NODE_EXTRA_CA_CERTS`), et non le magasin de certificats du système d'exploitation : une autorité installée seulement dans ce magasin, comme celle d'une entreprise, est refusée ; indique alors son fichier dans `sslrootcert`. `require` avec un fichier `sslrootcert` vaut `verify-ca`.
 
 ### Certificat auto-signé : `verify-ca`
 

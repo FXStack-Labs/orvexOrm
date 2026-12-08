@@ -254,10 +254,12 @@ User.query()
 -- SQL: WHERE job = ? OR job = ? OR job = ?
 ```
 
+In a table passed to `orWhere`, **each key** is joined with OR: `:orWhere({ job = "medic", grade = 2 })` gives `OR grade = ? OR job = ?`, not a group `OR (grade = ? AND job = ?)`. In a permission filter, this widens the result: the builder has no OR group, so write such a condition as a whole with `whereRaw`.
+
 On a model with `softDelete`, your conditions are **grouped in parentheses** after the soft delete filter: an `orWhere` cannot bring deleted rows back.
 
 ```sql
-WHERE deleted_at IS NULL AND (job = ? OR job = ? OR job = ?)
+WHERE users.deleted_at IS NULL AND (job = ? OR job = ? OR job = ?)
 ```
 
 :::caution[AND binds before OR]

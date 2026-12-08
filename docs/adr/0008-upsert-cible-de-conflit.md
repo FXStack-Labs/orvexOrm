@@ -13,6 +13,7 @@ L'upsert 1.x émet `INSERT … ON DUPLICATE KEY UPDATE c = VALUES(c)`, qui réag
 - PostgreSQL : `ON CONFLICT ("pk") DO UPDATE SET … = EXCLUDED.…`, ou `DO NOTHING` si rien à mettre à jour.
 - `tx:upsert(table, data, opts)` sans modèle : `opts.conflict` obligatoire sur PG (erreur claire), ignoré sur MySQL.
 - `M.upsert` continue de renvoyer `true` : le compte brut (1 ou 2 sur MySQL, 1 sur PG) n'est jamais exposé.
+- État au 2026-12-08 : la forme `VALUES()` est vérifiée sur MySQL 8.4 (corpus SQL du cœur rejoué sur `mysql84` par `driver/tests/integration/corpus.test.ts`, en local et en CI ; plan, hypothèses levées en J7). Aucun serveur MySQL 9.x n'est testé.
 
 ## Conséquences
 

@@ -8,6 +8,97 @@ version mineure avec des changements cassants, fait exception.
 
 ## [Non publié]
 
+### Corrections
+
+- createMany, createWith (hasMany, belongsToMany), whereIn, whereNotIn, `ORM.op("IN")`, `findOpts.include` et `findOpts.select`, ainsi que la cible `conflict` d'upsert, refusent une liste trouée au lieu de perdre sans rien dire les éléments situés après le trou.
+- createWith refuse des données hasMany ou belongsToMany qui ne sont pas un tableau de lignes.
+- createWith écrit la table pivot belongsToMany dans le dialecte de la base, ce qui la rend utilisable sur PostgreSQL.
+- createWith n'écrit plus de lignes enfants sans clé étrangère quand la ligne parente ou liée a été créée sans clé.
+- Après un commit partiel en transaction non atomique, son message dit que des lignes imbriquées ont pu être validées.
+- `Instance:refresh()` efface les colonnes passées à NULL en base.
+- Le filtre de suppression logique porte le nom de sa table (`table.deleted_at`) et n'est plus ambigu avec une jointure.
+- `exists()` retire l'ORDER BY : avec `distinct()` ou un tri sur un alias, la base ne refuse plus la requête.
+- Sur PostgreSQL, une clé de where qualifiée par la table du modèle (`players.identifier`) ignore la casse comme dans le query builder.
+- find et findAll avec un include inconnu lèvent une erreur même quand aucune ligne n'est trouvée.
+- `update()`, `delete()` et `forceDelete()` d'une instance sans clé primaire sont refusés avant les hooks before*.
+- Des données, un where ou des options qui ne sont pas des tables lèvent une erreur `[OrvexORM]` au lieu d'une erreur Lua brute (create, update, upsert, createWith, createMany, `tx:insert/update/delete/upsert`, find, findAll, all, findOrFail, findOrCreate, updateOrCreate, relations).
+- L'alias de type des opérateurs de where accepte `<>` (autocomplétion).
+- Migrations : une liste qui contient un `nil` (fichier de migration non chargé) est refusée par `ORM.migrations`, `migrate()` et `rollback()` avant toute requête, au lieu de sauter sans erreur les migrations suivantes. `ORM.migrations` refuse aussi une migration seule passée à la place d'une liste.
+- Schéma : `t:enum`, `t:index` et `t:unique` refusent une liste avec un trou `nil`, au lieu de ne garder que son début ou de lever une erreur Lua brute.
+- `ORM.model` : `opts.invalidates` refuse une chaîne ou une liste trouée, qui n'enregistraient aucune dépendance.
+- `ORM.enableCache` refuse un `ttl` qui n'est pas un nombre (ou qui vaut `NaN`). Une chaîne lue par `GetConvar` faisait échouer chaque lecture en cache.
+- `ORM.ready(timeoutMs)` avec une valeur qui n'est ni un nombre ni une chaîne numérique lève une erreur `[OrvexORM]` claire au lieu d'une erreur Lua d'arithmétique.
+- Réservation d'une migration : une relecture qui échoue ne masque plus l'erreur de l'INSERT, et un `DRIVER_UNRESPONSIVE` est traité comme un délai dépassé (« may still be written »). Une vérification qui échoue après un `ALTER` raté sur `orvex_migrations` lève l'erreur de l'`ALTER`.
+- `rollback()` : un `down` en `QUERY_TIMEOUT`, `COMMIT_UNKNOWN` ou `DRIVER_UNRESPONSIVE` précise qu'il peut encore tourner et qu'il faut vérifier le schéma. Le lot est toujours rétabli.
+- `ORM.interactive` : un COMMIT refusé en `SESSION_BUSY` annule la session au lieu de la laisser ouverte jusqu'à son délai.
+- `ORM.raw`, `ORM.rawExec` et `tx:query` avec un SQL qui n'est pas une chaîne lèvent `PARAMS_INVALID` au lieu d'une erreur du lexer ; `tx:addRaw` le refuse dès l'appel.
+- PostgreSQL : une clé primaire renommée puis indexée dans le même `schema:table()` n'est plus indexée sur `LOWER()`.
+- Les erreurs suivantes portent désormais le préfixe `[OrvexORM]` et sont levées dès l'appel :
+  - `ORM.setAdapter` avec autre chose qu'une table ;
+  - un adaptateur qui n'est pas une table passé à `ORM.transaction`, `migrate`, `rollback`, `introspect`, `fromTable` ou `opts.adapter` ;
+  - un `opts` qui n'est pas une table dans `ORM.model` et `ORM.fromTable` ;
+  - `ORM.seed` sans fonction ;
+  - `schema:create` ou `schema:table` sans rappel ;
+  - les options mal typées de `t:string`, `t:integer`, `t:bigInteger`, `t:index`, `t:unique` et `t:foreignKey`, dont un `onDelete` ou `onUpdate` qui n'est pas une chaîne.
+
+  `nil` et `false` restent acceptés là où ils l'étaient.
+- Les dates en millisecondes antérieures au 31 octobre 1966 ne sont plus lues comme des secondes. La plage du 31 octobre 1966 au 3 mars 1973 reste ambiguë.
+- Cache : les écritures sur une table dont le nom finit par `_join` (`guild_join`) invalident bien ses lectures. Une requête avec un commentaire juste après `FROM` ou `JOIN` n'est plus servie périmée.
+- Le lexer SQL reconnaît un commentaire MySQL `--` suivi d'un caractère de contrôle.
+- `Cache.new` refuse dès la création une option `ttl`, `maxEntries`, `maxRows` ou `sweepInterval` qui n'est pas un nombre, au lieu d'échouer plus tard.
+- Le mode debug activé avec une valeur vraie autre que `true` se comporte comme `true` partout.
+- Pilote : un appel `info()` ou `stats()` avant le démarrage du pool ne raccourcit plus l'attente de démarrage. Après un redémarrage de la ressource orvexorm, les délais lus sur l'ancien pilote sont oubliés. Les deux évitent des `DRIVER_UNRESPONSIVE` à tort.
+- Dans `ORM.interactive`, un `createMany` ou `createWith` qui échoue lève l'erreur typée (`UNIQUE_VIOLATION`…) au lieu d'un message brut.
+- Les valeurs d'enum et les colonnes d'index qui contiennent un trou (`nil`) sont refusées par le dialecte.
+- Une clé non textuelle dans une table de colonnes (`where`, données d'écriture) lève `[OrvexORM] Invalid SQL identifier` au lieu d'une erreur Lua de tri.
+- Studio : une réponse arrivée après l'ouverture d'une autre table, ou d'une autre page, est ignorée. Elle pouvait faire modifier ou supprimer une ligne de la mauvaise table.
+- Studio : un double-clic sur « Insert row » ou « Save changes » n'envoie plus deux écritures.
+- Studio : une table qui ne s'ouvre pas (nom refusé, délai dépassé) laisse la table précédente ouverte et utilisable.
+- Studio : supprimer la dernière ligne de la dernière page affiche la nouvelle dernière page, au lieu d'une page vide sans pagination.
+- Studio : une colonne générée booléenne ou enum n'empêche plus l'ajout d'une ligne.
+- Studio (PostgreSQL) : un booléen `DEFAULT true` est coché dans la fenêtre d'ajout. La ligne était insérée à `false`.
+- Studio : un nombre flottant (DOUBLE) s'affiche avec tous ses chiffres, et non plus arrondi à 14 chiffres.
+- Studio : une colonne répétée dans `nulls`, ou un `null` dans cette liste, est refusée par un 422. On obtenait avant un 500 ou une écriture partielle.
+- Studio : un refus de droits SQL (`PERMISSION_DENIED`) répond 403 sans être relancé, au lieu d'un 500 relancé.
+- Studio : « Add row » depuis l'onglet Schema ne dessine plus la grille sous cet onglet.
+- Studio : le bouton « Clear » du filtre s'affiche aussi quand le filtre ne trouve rien.
+- Studio : relâcher une sélection de texte hors de la fenêtre d'édition ne la ferme plus.
+- Studio : les messages « Check the highlighted fields » et « Please sign in again » sont remplacés par des textes conformes à la page.
+- Studio : la liste des tables indique si elle n'a pas pu être chargée ou si la base est vide.
+- Studio (accessibilité) : le focus reste dans la zone principale après une modification ou une suppression, et chaque case NULL porte le nom de sa colonne.
+- MySQL : un KILL QUERY n'est plus perdu quand le serveur a fermé la connexion annexe inactive (ERR 4031). Elle est rouverte et le KILL relancé.
+- MySQL : l'ouverture d'une connexion du pool, réglage du niveau d'isolation compris, respecte `connectTimeout`. Un serveur muet après l'authentification donne `CONNECT_TIMEOUT`.
+- MySQL : une instruction préparée invalidée (erreur 1615) pendant une requête expirée est fermée sur le serveur au début de la requête suivante.
+- MySQL : une réponse malformée à un ping ferme la connexion (`PROTOCOL_ERROR`) au lieu de la laisser réutilisable.
+- MySQL : l'arrêt de la ressource interrompt aussi l'ouverture en cours de la connexion KILL et vide les KILL en attente.
+- PostgreSQL : un mot de passe que SASLprep laisse tel quel est maintenant accepté, comme par PostgreSQL.
+- PostgreSQL : une erreur FATAL reçue pendant une requête ou un ping donne aussitôt `CONNECTION_LOST` avec son SQLSTATE.
+- PostgreSQL : un booléen ou une description de colonnes malformés donnent `PROTOCOL_ERROR`.
+- PostgreSQL : l'annulation d'une requête expirée vise l'adresse de la connexion, sans résoudre le nom d'hôte une seconde fois.
+- Six erreurs de certificat ressortent en `TLS_CERT_INVALID` au lieu de `TLS_UNAVAILABLE`.
+- Configuration : l'avertissement pour port, database, pwd, uid ou socket placés après « ? » indique où les écrire. Un `host=/chemin` ignoré à côté de `socketPath` est signalé.
+- Le `PROTOCOL_ERROR` d'un paquet ou message trop grand indique la limite en octets.
+- Pool avec `maxWaiting = 0` : une requête refusée (POOL_BUSY) déclenche maintenant l'ouverture d'une connexion. Le pool grandit jusqu'à sa taille et remplace une connexion perdue, au lieu de rester bloqué sur la connexion de démarrage.
+- CONNECT_TIMEOUT avant la première connexion : le message cite le délai réellement accordé à la requête, et non plus le boot wait (qui pouvait afficher « 0 ms »).
+- `batch` : un contrôle de transaction ou un verrou de table dans un lot est refusé (STATEMENT_UNSUPPORTED) avec un message propre au lot, qui ne conseille plus de passer par `batch`.
+- `randomBytes` : un nombre d'octets hors de [1, 4096] renvoie PARAMS_INVALID au lieu de INTERNAL_ERROR, sans recopier la valeur reçue.
+- Erreurs inattendues du pilote (INTERNAL_ERROR) : la console FXServer reçoit le type et la pile de l'exception d'origine, jamais son message, au plus une fois par minute. Lua reçoit toujours le message générique.
+- Documentation : sur PostgreSQL, les paramètres partent en texte et le serveur en déduit le type ; en SQL brut sans contexte (`SELECT ?`), écrire `CAST(? AS integer)`.
+- Documentation : `sslrootcert=system` désigne les autorités que Node reconnaît par défaut (liste Mozilla et `NODE_EXTRA_CA_CERTS`), pas le magasin de certificats du système.
+- Documentation : dans une URL de connexion, un `?` du mot de passe s'écrit `%3F` ; en forme clé=valeur, un `;` final garde les espaces finaux d'un mot de passe placé en dernier.
+- Documentation : une ligne de résultat de plus de 64 Mio ferme la connexion en `PROTOCOL_ERROR` ; `t:binary` (`BLOB`) est limité à 64 Kio sur MySQL et MariaDB.
+- Documentation : `increment` et `decrement` posent `updated_at` avec `timestamps = true` ; `Model.upsert` accepte `opts.conflict` ; un pilote personnalisé sans `dialectName` parle `mysql` ; `tinyint(1)` et `bit(1)` sont lus en `boolean` ; `orWhere` en table relie chaque clé par OR.
+- Documentation : descriptions de `COMMIT_UNKNOWN`, `STATEMENT_UNSUPPORTED`, `OUT_OF_RANGE` et du champ `index` complétées ; le défaut des clés étrangères des migrations est `CASCADE`.
+- Site : les tableaux larges défilent au lieu de déborder sur mobile ; l'interface de recherche et les libellés d'accessibilité du site français sont traduits.
+
+- Transactions : un `commit()` réussi vide la liste des requêtes. Un `tx:commit()` appelé dans le rappel d'`ORM.transaction` n'est plus suivi d'un second envoi du même lot par le commit automatique, et un second `commit()` en mode builder n'écrit plus rien deux fois. Un commit en échec garde ses requêtes et peut toujours être relancé.
+- Hors thread, un appel à la base (requête, lot, `begin`, `commit`…) lève `THREAD_REQUIRED` avant d'atteindre le pilote : la requête ne s'exécute plus en arrière-plan et aucune session ne reste ouverte jusqu'à son délai.
+- Lot (`batch`) et transaction interactive sur MySQL/MariaDB : une commande DDL qui échoue (table déjà existante, colonne inconnue…) après des écritures lève désormais `COMMIT_UNKNOWN`, comme une commande DDL qui réussit. Le serveur valide la transaction avant d'exécuter une commande DDL : les écritures précédentes étaient déjà enregistrées, alors que l'erreur les présentait comme annulées.
+- `Model.scope()` et `opts.scopes` refusent un nom de méthode intégrée (`query`, `count`, `hook`…) au lieu de l'écraser ou de faire déborder la pile.
+- `instance:increment()` et `decrement()` refusent une valeur locale non numérique avant l'UPDATE, et ne changent ni la valeur locale ni `updated_at` si aucune ligne n'est touchée.
+- MySQL : un KILL interrompu par l'arrêt de la ressource n'écrit plus « KILL QUERY failed » dans la console.
+- Limite connue, documentée : les dates entre le 31 octobre 1966 et le 3 mars 1973 sont encore mal relues par les modèles.
+
 ### Performances
 
 - Lecture : la liste de colonnes d'un `SELECT` n'est plus relexée à chaque requête. Chaque dialecte
@@ -15,6 +106,14 @@ version mineure avec des changements cassants, fait exception.
   et la fermeture `quoteId` sort du chemin chaud. La génération SQL d'un `SELECT` simple passe sous
   la cible de 0,01 ms/op du benchmark, un `find` devient environ 17 % plus rapide, et une lecture
   avec liste de colonnes (`select` / `include`) économise l'essentiel des ~27 µs de lexage par appel.
+- Les libellés d'erreur ne sont plus formatés pour chaque valeur liée valide (insert, insertMany, IN).
+- Un createMany ou un createWith en plusieurs INSERT ne revalide plus ses params et ne relexe plus son SQL dans la transaction.
+- `tx:insert`, `tx:update`, `tx:delete` et `tx:upsert` ne relisent plus leur propre SQL pour trouver la table écrite, environ 4 fois plus rapide avec le cache. L'invalidation ne change pas.
+- La vérification des paramètres liés est plus rapide : les libellés d'erreur ne sont formatés qu'en cas d'échec.
+- Studio : la barre latérale ne recompte plus toutes les tables à chaque clic ni à chaque frappe du filtre. Chaque table est comptée au chargement, puis seulement la table ouverte et celle qu'on vient de modifier (insert, delete). Les autres comptes ne se mettent à jour qu'au rechargement de la page.
+- La table des noms de colonnes est construite une fois par résultat, et non plus à chaque ligne (MySQL et PostgreSQL).
+- Garde de session : les longues requêtes sans appel de fonction de session (gros INSERT multi-lignes) ne passent plus par l'analyse lexicale complète (environ 14 ms → 0,1 ms pour un INSERT de 1000 lignes).
+- Les messages d'erreur des contrôles d'arguments ne sont plus formatés à chaque appel (find, update, delete, upsert, increment).
 
 ### Sécurité
 
@@ -32,14 +131,23 @@ version mineure avec des changements cassants, fait exception.
   sélecteur de langue ; les anciennes adresses en `/en/` n'existent plus.
 - README : `README.md` est désormais en anglais, avec un sélecteur vers `README.fr.md`, qui garde
   le même contenu en français. Les deux fichiers sont livrés dans le zip de la release.
+- Vérification dès la déclaration :
+  - un hook à l'événement inconnu, ou dont la fonction n'est pas appelable, est refusé ;
+  - un scope doit avoir un nom en chaîne et une fonction appelable ;
+  - hasOne, hasMany et belongsTo exigent `opts.foreignKey` ;
+  - le modèle lié doit être un modèle de `ORM.model` ;
+  - `opts.relations` doit être une fonction.
+- chunk, chunkById et whereHas vérifient leur rappel. whereRaw, whereExists, select et groupBy exigent une chaîne SQL non vide. `groupBy(nil)` retire toujours le GROUP BY.
+- Les notes de release pointent vers la documentation française ; les README livrés dans le zip renvoient au CHANGELOG et au guide de contribution sur GitHub.
+- Site : l'image de partage (`social-card.jpg`) est refaite pour la 2.0 et ne cite plus oxmysql ni mysql-async.
 
-## [2.0.0-rc.1] - 2026-11-22
+## [2.0.0-rc.1] - 2026-12-01
 
 Première version candidate de la 2.0, publiée en préversion pour une période de test : à essayer
 sur un serveur de test avant la production, et à signaler en issue si quelque chose casse.
 
 OrvexORM 2.0 se connecte lui-même à MySQL, MariaDB et PostgreSQL, sans oxmysql ni mysql-async.
-Avant de mettre à jour, lis le guide [Migrer vers la 2.0](https://fxstack-labs.github.io/orvexOrm/docs/migration-2.0) :
+Avant de mettre à jour, lis le guide [Migrer vers la 2.0](https://fxstack-labs.github.io/orvexOrm/fr/docs/migration-2.0) :
 il reprend chacun des changements cassants ci-dessous.
 
 ### Ajouts
@@ -766,8 +874,8 @@ il reprend chacun des changements cassants ci-dessous.
 - **Cache et fonctions qui écrivent.** Le guide du cache signale qu'un `SELECT` qui appelle une
   fonction d'écriture (`SELECT add_money(?, ?)`) n'invalide rien, et conseille `flushCache()`.
 - **Cache et clés étrangères en cascade.** Écrire dans une table parente n'invalidait que cette
-  table : les lignes enfants supprimées ou modifiées par `ON DELETE CASCADE` ou `SET NULL` (le
-  défaut des migrations) restaient en cache jusqu'au TTL. Une relation `belongsTo`, `hasOne`,
+  table : les lignes enfants supprimées ou modifiées par `ON DELETE CASCADE` (le défaut des
+  migrations) ou `SET NULL` restaient en cache jusqu'au TTL. Une relation `belongsTo`, `hasOne`,
   `hasMany` ou `belongsToMany` déclare maintenant le lien : écrire dans le parent invalide aussi
   l'enfant ou la table pivot. La nouvelle option `opts.invalidates = { "table", ... }` de
   `ORM.model` couvre les liens sans modèle déclaré et les triggers. `Cache:addDependent(parent,
@@ -871,7 +979,7 @@ Aucun changement du code livré : ces entrées concernent les contributeurs.
 - **Une seule source par version d'outil.** Bun : `packageManager` de `driver/package.json`, lu par
   chaque étape `setup-bun` ; `bun run build` avertit quand le Bun local est différent. Node :
   `driver/.node-version`. Lua : 5.4.9 exact en CI (`'5.4'` donnait la dernière 5.4.x) et en
-  local. `engines.bun` de la doc passe à `>=1.4.4`. `tests/test_toolchain_versions.lua` vérifie
+  local. `engines.bun` de la doc passe à `>=1.4.5`. `tests/test_toolchain_versions.lua` vérifie
   que tout concorde.
 - **Images locales épinglées et suivies.** Les images Lua, Node 22 et Bun des scripts sont
   épinglées par digest dans `driver/tests/docker/compose.yml` (profil `tools`), à côté des bases.

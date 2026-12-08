@@ -2,7 +2,7 @@
 sidebar_position: 10
 title: "Migrations et création de tables — ORM Lua FiveM"
 sidebar_label: "Migrations & création de tables"
-description: "Crée tes tables MySQL avec sync() ou des migrations OrvexORM versionnées : Schema Builder, index, clés étrangères et rollback sur un serveur FiveM."
+description: "Crée tes tables MySQL, MariaDB ou PostgreSQL avec sync() ou des migrations OrvexORM versionnées : Schema Builder, index, clés étrangères et rollback sur un serveur FiveM."
 ---
 
 # Migrations & création de tables
@@ -210,7 +210,7 @@ CreateThread(function()
 end)
 ```
 
-`rollback()` annule le **dernier lot de la ressource qui l'appelle** (son dernier `migrate()`), de la plus récente à la plus ancienne. Seules les migrations que cette ressource enregistre avec `OrvexORM.migrations` sont annulées : les migrations d'une autre ressource ne sont jamais touchées. Si un `down` échoue, sa migration **reste enregistrée** avec son numéro de lot d'origine, les suivantes ne sont pas annulées, et une erreur est levée, comme pour `migrate()`. Si ce numéro ne peut pas être rétabli, l'erreur se termine par `the batch of migration '<nom>' could not be restored, set it back to N`. Une ligne qui ne peut pas être réclamée lève `[OrvexORM] migration '<nom>' could not be claimed for rollback: <cause>`.
+`rollback()` annule le **dernier lot de la ressource qui l'appelle** (son dernier `migrate()`), de la plus récente à la plus ancienne. Seules les migrations que cette ressource enregistre avec `OrvexORM.migrations` sont annulées : les migrations d'une autre ressource ne sont jamais touchées. Si un `down` échoue, sa migration **reste enregistrée** avec son numéro de lot d'origine, les suivantes ne sont pas annulées, et une erreur est levée, comme pour `migrate()`. Quand le `down` a dépassé son délai ou que son issue est inconnue (`QUERY_TIMEOUT`, `COMMIT_UNKNOWN`, `DRIVER_UNRESPONSIVE`), le numéro est rétabli quand même, mais la base peut encore exécuter le `down` : l'erreur dit `[OrvexORM] Rollback of migration '<nom>' failed (N migration(s) rolled back before it): its down may still be running on the database server, check the schema before retrying: <cause>`. Si ce numéro ne peut pas être rétabli, l'erreur se termine par `the batch of migration '<nom>' could not be restored, set it back to N`. Une ligne qui ne peut pas être réclamée lève `[OrvexORM] migration '<nom>' could not be claimed for rollback: <cause>`.
 
 ## Le Schema Builder
 
@@ -255,6 +255,8 @@ end)
 | `t:binary(name)` | `BLOB` | Données binaires, à écrire avec `ORM.binary()` |
 
 Les types indiqués sont ceux de MySQL ; la section [Selon la base de données](#selon-la-base-de-données) donne ceux de PostgreSQL.
+
+Sur MySQL et MariaDB, le `BLOB` de `t:binary` contient au plus 65 535 octets (64 Kio) : une valeur plus grande ne s'écrit pas (`DATA_TOO_LONG`). Pour des données binaires plus grandes, crée la colonne en [SQL brut](#sql-brut), par exemple `schema:raw({ mysql = "ALTER TABLE files ADD content LONGBLOB", postgres = 'ALTER TABLE "files" ADD "content" BYTEA' })`. Sur PostgreSQL, `t:binary` crée un `BYTEA`, sans cette limite de 64 Kio.
 
 `t:string(name, length?, { caseSensitive = true })` crée une colonne comparée avec sa casse (`utf8mb4_bin` sur MySQL et MariaDB), comme un champ `exact_string` : pour les jetons, licences et hachages.
 

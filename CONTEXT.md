@@ -84,13 +84,13 @@ Vocabulaire commun pour le code, les docs, les ADR et les discussions. Un terme 
 ## Transactions
 
 **Transaction en lot**
-: `ORM.transaction` : requêtes connues d'avance, envoyées ensemble, tout ou rien. Retour `(success, partiallyCommitted, cause)`, avec `partiallyCommitted` toujours faux en 2.0.
+: `ORM.transaction` : requêtes connues d'avance, envoyées ensemble, tout ou rien. Retour `(success, partiallyCommitted, cause)`, avec `partiallyCommitted` toujours faux avec le pilote intégré ; il ne peut être vrai qu'en mode non atomique (pilote personnalisé sans `transaction`, adaptateur créé avec `allowNonAtomicTransactions`).
 
 **Transaction interactive**
 : Transaction où le code Lua lit, décide puis écrit, sur une même connexion, jusqu'au commit ou au rollback.
 
 **Session**
-: Côté pilote, l'état d'une transaction interactive : identifiant aléatoire, propriétaire, connexion épinglée, échéance, état (`open`, `busy`, `failed`, `closing`, `closed`).
+: Côté pilote, l'état d'une transaction interactive : identifiant aléatoire, propriétaire, connexion épinglée, échéance, état (`open`, `busy`, `failed`, `closing`). Une fois finie, la session laisse une pierre tombale qui garde sa raison de fin (`closed`, `expired`, `ownerStopped`).
 
 **Connexion épinglée**
 : Connexion retirée du pool et réservée à une session jusqu'à sa fin.
@@ -102,7 +102,7 @@ Vocabulaire commun pour le code, les docs, les ADR et les discussions. Un terme 
 : Trace temporaire d'une session fermée, pour répondre `SESSION_EXPIRED` plutôt que `SESSION_NOT_FOUND`.
 
 **Session avortée**
-: Session qui a reçu une erreur SQL : toute requête suivante échoue en `TX_ABORTED`, seul `rollback` est accepté. Même règle sur les trois bases.
+: Session qui a reçu une erreur sur une requête acceptée (erreur SQL, paramètres invalides, instruction refusée, commit implicite) : toute requête suivante échoue en `TX_ABORTED`, seul `rollback` est accepté. Un refus à l'entrée (`SESSION_BUSY`, `TX_ABORTED`) ne l'avorte pas. Même règle sur les trois bases.
 
 **Modèle lié** (`tx:model(M)`)
 : Copie d'un modèle dont les requêtes passent par la session d'une transaction interactive, sans lecture du cache. Seul un modèle lié accepte `lockForUpdate()`.

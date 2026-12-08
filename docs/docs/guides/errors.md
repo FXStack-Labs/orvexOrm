@@ -21,7 +21,7 @@ The raised error is a Lua table (`OrvexDbError`):
 | `sqlState` | SQLSTATE code of the database, when there is one |
 | `dbCode` | MySQL or MariaDB error number |
 | `constraint` | Name of the constraint at fault, when the database gives it |
-| `index` | In a batch, number of the failing query (from 1) |
+| `index` | In a batch, number of the failing query (from 1). For a `PARAMS_INVALID` outside a batch, position of the faulty parameter (from 1) |
 | `dbMessage` | Raw text returned by the database |
 
 `tostring(err)` gives `[OrvexORM] CODE: message`, so a `print(err)` or an uncaught error stay readable.
@@ -78,15 +78,15 @@ Transactions do not always raise:
 | `POOL_CLOSED` | The `orvexorm` resource is stopping | — |
 | `CONNECTION_LOST` | Connection cut during the query | The query may have been applied: check before trying again |
 | `QUERY_TIMEOUT` | Query longer than `orvex_query_timeout`; it is cancelled on the server | A write may have been applied: check before trying again |
-| `RESULT_TOO_LARGE` | Result beyond `maxRows` or `maxResultBytes` | Paginate (`paginate`, `chunkById`) |
+| `RESULT_TOO_LARGE` | Result beyond `maxRows` or `maxResultBytes` (a single row over 64 MiB gives `PROTOCOL_ERROR` instead) | Paginate (`paginate`, `chunkById`) |
 
 ## Queries
 
 | Code | Cause |
 |---|---|
 | `PARAMS_INVALID` | Wrong parameters: number of `?` different from the number of values, nested table, `NaN`, more than 65,535 parameters, `?` and `$n` mixed |
-| `STATEMENT_UNSUPPORTED` | Statement forbidden outside a transaction (`BEGIN`, `COMMIT`, `LOCK TABLES`...) or that cannot be prepared |
-| `PROTOCOL_ERROR` | Unreadable answer from the server; the connection is closed |
+| `STATEMENT_UNSUPPORTED` | Transaction control or lock statement (`BEGIN`, `COMMIT`, `SAVEPOINT`, `LOCK TABLES`...), refused for a single query, in a batch and in an interactive transaction; or a statement that cannot be prepared |
+| `PROTOCOL_ERROR` | Unreadable answer from the server, or a single message over 64 MiB (a row of a result, for example); the connection is closed |
 | `SYNTAX_ERROR` | SQL syntax error |
 | `UNDEFINED_TABLE` | Unknown table |
 | `UNDEFINED_COLUMN` | Unknown column |
@@ -104,7 +104,7 @@ Transactions do not always raise:
 | `NOT_NULL_VIOLATION` | `NULL` in a `NOT NULL` column |
 | `CHECK_VIOLATION` | `CHECK` constraint not met (a value outside an `enum` on PostgreSQL, for example) |
 | `DATA_TOO_LONG` | Text too long for the column |
-| `OUT_OF_RANGE` | Number outside the column bounds |
+| `OUT_OF_RANGE` | Number outside the column bounds, or another value the server classes under SQLSTATE `22003` (an unreadable geometry, error 1416 on MySQL and MariaDB) |
 | `INVALID_VALUE` | Value the column refuses (malformed date or number) |
 
 ## Concurrency and transactions
@@ -115,7 +115,7 @@ Transactions do not always raise:
 | `SERIALIZATION_FAILURE` | Conflict under `SERIALIZABLE` or `REPEATABLE READ` isolation | Run the whole transaction again |
 | `LOCK_TIMEOUT` | A lock was awaited too long | Shorten the transactions that hold that lock |
 | `TX_ABORTED` | Statement sent after an error in an interactive transaction | Let the transaction roll back |
-| `COMMIT_UNKNOWN` | Connection lost during the `COMMIT`: nobody knows whether the data is written | Check in the database before trying again |
+| `COMMIT_UNKNOWN` | No answer from the server to the `COMMIT` (connection lost, timeout, driver that no longer answers), or a statement that committed the transaction by itself in a batch or an interactive transaction (DDL on MySQL and MariaDB, even one that fails): nobody knows what is written | Check in the database before trying again |
 | `SESSION_EXPIRED` | Interactive transaction longer than `orvex_transaction_timeout`; it was rolled back | Shorten the function |
 | `SESSION_BUSY` | Two statements at once on the same interactive transaction | One statement at a time |
 | `SESSION_FOREIGN` | A resource uses another one's transaction | — |
@@ -125,7 +125,7 @@ Transactions do not always raise:
 
 | Code | Cause | What to do |
 |---|---|---|
-| `THREAD_REQUIRED` | Database call outside a thread | Call from `CreateThread`, an event or command handler |
+| `THREAD_REQUIRED` | Database call outside a thread, raised before the call reaches the driver: nothing is sent to the database | Call from `CreateThread`, an event or command handler |
 | `DRIVER_NOT_LOADED` | The `orvexorm` exports are missing | Start `orvexorm` before your resource; check FXServer 12913 or later and Node 22 in the console |
 | `DRIVER_UNRESPONSIVE` | The driver did not answer in time, or `orvexorm` stopped during the call | Look at the `orvexorm` console; a write may have been applied |
 

@@ -140,7 +140,7 @@ DELETE FROM user_roles WHERE role_id = ? AND user_id = ?
 
 ### `instance:increment(column, amount?)` → `integer`
 
-Increments a numeric column on the MySQL side (`money = money + ?`). `amount` is optional (default: 1), whereas it is required on `Model.increment`. No hook fires; validation and `updated_at` do not apply.
+Increments a numeric column on the MySQL side (`money = money + ?`). `amount` is optional (default: 1), whereas it is required on `Model.increment`. No hook fires and validation does not apply. With `timestamps = true`, `updated_at` is set too, and the instance receives its new value. Before the `UPDATE`, the local value must be a number (a numeric string is accepted): otherwise `[OrvexORM] increment('money'): the local value is not a number (string), refresh() or select the column again`, and nothing is sent. If no row is touched (the row was deleted in the meantime), the method returns `0` and the instance keeps its value and its `updated_at`. A column that was not read (`nil`) is only changed in the database.
 
 ```lua
 player:increment("money", 100)
@@ -158,7 +158,7 @@ UPDATE `users` SET `money` = `money` + ? WHERE `identifier` = ?
 
 ### `instance:decrement(column, amount?)` → `integer`
 
-Decrements a numeric column.
+Decrements a numeric column, with the same rules as `increment` (`updated_at` set with `timestamps = true`).
 
 ```lua
 player:decrement("money", 50)

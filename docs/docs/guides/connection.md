@@ -39,7 +39,7 @@ Always write `set orvex_connection_string ...`. `setr` sends the value to **ever
 scheme://user:password@host:port/database?option=value&option=value
 ```
 
-- The password is percent-decoded: a `%` is written `%25`, an `@` `%40`, a `/` `%2F`. A password that holds both an unencoded `@` and `/` is refused as ambiguous.
+- The password is percent-decoded: a `%` is written `%25`, an `@` `%40`, a `/` `%2F`, a `?` `%3F` (the options start at the first `?`, so an unencoded `?` cuts the password). A password that holds both an unencoded `@` and `/` is refused as ambiguous.
 - A user without a password is written `mysql://root@localhost/fivem`.
 - An IPv6 address goes between brackets: `postgres://app:pw@[::1]/game`.
 - A local socket goes through `socketPath`, or through `host` followed by an absolute path:
@@ -59,7 +59,7 @@ The usual key=value form of FiveM servers is still accepted, with its aliases (`
 set mysql_connection_string "user=fivem;password=secret;host=127.0.0.1;port=3306;database=fivem"
 ```
 
-In this form the password is taken as written, spaces included, as in existing FiveM strings. The other values lose their spaces.
+In this form the password is taken as written, spaces included, as in existing FiveM strings, except for trailing spaces when the password is the last key: end the string with `;` to keep them. The other values lose their spaces.
 
 ### Options
 
@@ -68,13 +68,13 @@ Options go after `?` in a URL, or as extra keys in the key=value form.
 | Option | Default | Purpose |
 |---|---|---|
 | `sslmode` (aliases `ssl-mode`, `ssl_mode`, `ssl`) | depends on the host | TLS policy, see [TLS](#tls) |
-| `sslrootcert` | none | Certificate of the authority that signed the server's, as a path relative to the `orvexorm` resource, or `system` |
+| `sslrootcert` | none | Certificate of the authority that signed the server's, as a path relative to the `orvexorm` resource, or `system` (the authorities Node trusts by default, see [The modes](#the-modes)) |
 | `poolSize` (alias `connectionLimit`) | 10 | Open connections at most (1 to 100) |
 | `connectTimeout` (ms) or `connect_timeout` (s) | 10,000 ms | Time to open a connection |
 | `acquireTimeout` (ms) | 10,000 | Wait for a free pooled connection, then `POOL_TIMEOUT` |
 | `maxWaiting` | 1,000 | Requests waiting for a connection, then `POOL_BUSY` |
 | `maxRows` | 10,000 | Rows in a result, then `RESULT_TOO_LARGE` (1 to 10,000,000) |
-| `maxResultBytes` | 128 MiB | Size of a result (1 MiB to 1 GiB) |
+| `maxResultBytes` | 128 MiB | Size of a result (1 MiB to 1 GiB). A single row is also limited to 64 MiB: beyond that, the connection is closed with `PROTOCOL_ERROR` |
 | `timezone` | `local` | Time zone of dates without one: `local`, `utc` or an offset such as `+02:00`. With `utc` or an offset, the driver also sets the session time zone (`SET time_zone` on MySQL and MariaDB, `TimeZone` on PostgreSQL). MariaDB accepts an offset from `-12:59` to `+13:00`, MySQL from `-13:59` to `+14:00`; beyond that, opening fails with `CONFIG_INVALID`. Keep `local` with models, which read dates back in that time zone |
 | `allowCleartextPassword` | `false` | Cleartext password, only over verified TLS |
 
@@ -120,7 +120,7 @@ TLS 1.2 at least. On a local host, TLS stays possible when you ask for it with a
 | `require` (aliases `required`, `ssl={"rejectUnauthorized":false}`) | Yes | No | No |
 | `disable`, `allow`, `prefer` | No | — | — |
 
-As with libpq: `verify-ca` requires an `sslrootcert` file, and `sslrootcert=system` (the system certificate store) is only accepted with `verify-full`. `require` with an `sslrootcert` file means `verify-ca`.
+As with libpq: `verify-ca` requires an `sslrootcert` file, and `sslrootcert=system` is only accepted with `verify-full`. `system` means the public authorities Node trusts by default (the Mozilla list bundled with Node, plus the `NODE_EXTRA_CA_CERTS` file), not the operating system's certificate store: an authority installed only in that store, such as a company authority, is refused, so point `sslrootcert` at its file. `require` with an `sslrootcert` file means `verify-ca`.
 
 ### Self-signed certificate: `verify-ca`
 

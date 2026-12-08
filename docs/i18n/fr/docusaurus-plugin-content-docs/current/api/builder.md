@@ -19,7 +19,7 @@ local builder = User.query()
 - Les opérateurs sont limités à `=`, `!=`, `<>`, `>`, `<`, `>=`, `<=`, `LIKE`, `NOT LIKE`, `IN`, `NOT IN`, `BETWEEN`, `IS`, `IS NOT`.
 - `:whereRaw()`, `:having()`, `:whereExists()`, `:whereInSub()` et `:whereNotInSub()` sont insérés **tels quels** : n'y mets jamais de données du joueur, passe-les en paramètres. Leurs paramètres sont contrôlés : chaque valeur doit être une chaîne, un booléen ou un nombre fini (une table, une fonction ou `nil` lèvent `[OrvexORM] <méthode> param <n>: the value must be a string, number or boolean, got <type>` ; `OrvexORM.NULL` lève `... ORM.NULL is only a write value; use whereNull() in a where, or write NULL in raw SQL`), et un tableau avec un trou (`{ 1, nil, 3 }`) est refusé. `:groupBy()` et `:select()` gardent aussi telles quelles les entrées qui ne sont pas de simples noms de colonnes (expressions, fonctions) : ne leur passe jamais une valeur venue du client. `:whereIn()` / `:whereNotIn()` n'acceptent qu'un tableau, toujours lié en paramètres : une chaîne (par exemple un payload d'event client mal formé) lève une erreur au lieu d'être insérée comme sous-requête.
 
-Un modèle avec `softDelete` ajoute le filtre `deleted_at IS NULL` comme une **contrainte** : elle est toujours combinée en `AND` devant tes conditions, qu'un `orWhere` ne peut pas contourner.
+Un modèle avec `softDelete` ajoute le filtre `<table>.deleted_at IS NULL` (qualifié par sa table, pour qu'une table jointe qui a son propre `deleted_at` ne le rende pas ambigu) comme une **contrainte** : elle est toujours combinée en `AND` devant tes conditions, qu'un `orWhere` ne peut pas contourner.
 :::
 
 ---
@@ -72,7 +72,7 @@ Dans la forme table, seule une valeur créée par `OrvexORM.op` (alias `OrvexBui
 
 ### `:orWhere(conditions)`
 
-Ajoute une condition reliée par OR. Mêmes formes que `:where()`.
+Ajoute une condition reliée par OR. Mêmes formes que `:where()`. Dans la forme table, **chaque clé** est reliée par OR, dans l'ordre des clés : `:where("x", 1):orWhere({ a = 1, b = 2 })` donne `x = ? OR a = ? OR b = ?`, et non `x = ? OR (a = ? AND b = ?)`.
 
 ```lua
 :where({ job = "police" })
@@ -80,7 +80,7 @@ Ajoute une condition reliée par OR. Mêmes formes que `:where()`.
 -- SQL: WHERE `job` = ? OR `job` = ?
 
 -- Sur un modèle avec softDelete, tes conditions sont groupées après le filtre :
--- WHERE `deleted_at` IS NULL AND (`job` = ? OR `job` = ?)
+-- WHERE `users`.`deleted_at` IS NULL AND (`job` = ? OR `job` = ?)
 ```
 
 :::caution[Priorité de AND / OR]
@@ -295,7 +295,7 @@ Filtre les lignes où la colonne n'est pas NULL.
 
 ### `:whereIn(column, values)`
 
-Filtre avec une liste de valeurs, liées en paramètres. Une liste vide lève une erreur (`whereIn requires a non-empty array`) : teste `#values > 0` avant d'appeler. Tout autre type qu'un tableau lève une erreur : pour une sous-requête, utilise `:whereInSub()`. La liste est limitée à `OrvexBuilder.MAX_IN_VALUES` valeurs (10 000 par défaut) : au-delà, une erreur est levée avant tout envoi.
+Filtre avec une liste de valeurs, liées en paramètres. Une liste vide lève une erreur (`whereIn requires a non-empty array`) : teste `#values > 0` avant d'appeler. Une liste avec un trou (`{ "police", nil, "medic" }`) lève `[OrvexORM] IN('job'): the array has a nil hole`. Tout autre type qu'un tableau lève une erreur : pour une sous-requête, utilise `:whereInSub()`. La liste est limitée à `OrvexBuilder.MAX_IN_VALUES` valeurs (10 000 par défaut) : au-delà, une erreur est levée avant tout envoi.
 
 ```lua
 :whereIn("job", { "police", "medic", "fire" })
@@ -527,6 +527,8 @@ local min = User.query():min("money")
 
 `min` et `max` ne convertissent en nombre qu'une chaîne décimale canonique (`"42"`, `"-3.25"`, `"0.5"`, `"0"`). Toute autre valeur est retournée telle quelle : `"0612345678"`, `"0x1F"`, `" 12 "` ou `"1e5"` restent des chaînes, ce qui garde intacts les numéros de téléphone, plaques et codes. Un nombre de plus de 19 chiffres est converti en flottant. `sum` et `avg` retournent toujours un nombre (`0` si aucune ligne).
 
+`min`, `max` et `pluck` rendent la valeur du pilote, sans le décodage d'une instance : avec le pilote intégré, une colonne `date`, `datetime` ou `timestamp` donne un nombre de millisecondes (`1700000000000`), là où une instance lit une chaîne `"AAAA-MM-JJ HH:MM:SS"`, et une colonne `json` donne son texte.
+
 ---
 
 ### `:max(column)` → `any`
@@ -541,7 +543,7 @@ local max = User.query():max("money")
 
 ### `:pluck(column)` → `any[]`
 
-Retourne un tableau des valeurs d'une seule colonne. Une colonne qualifiée (`"users.job"`) fonctionne aussi. Le nom est toujours entouré de backticks : `pluck("CURRENT_USER")` lit une colonne nommée `CURRENT_USER`, jamais la fonction SQL.
+Retourne un tableau des valeurs d'une seule colonne. Une colonne qualifiée (`"users.job"`) fonctionne aussi. Le nom est toujours entouré de backticks : `pluck("CURRENT_USER")` lit une colonne nommée `CURRENT_USER`, jamais la fonction SQL. Les valeurs sont celles du pilote, comme pour `min` et `max` (une date en millisecondes).
 
 ```lua
 local jobs = User.query():pluck("job")

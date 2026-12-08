@@ -171,7 +171,7 @@ OrvexORM Studio is a **development tool**. While it runs, anyone with the token 
 
 ### View all tables
 
-The left panel lists the tables of the current schema (the database of the connection string on MySQL, `current_schema()` on PostgreSQL), with their row counts. Views are not listed. Click a table to display its content.
+The left panel lists the tables of the current schema (the database of the connection string on MySQL, `current_schema()` on PostgreSQL), with their row counts. Each count is read once, when the page loads, then again only when you open the table or add or delete a row in it from the Studio: the others may be out of date until you reload the page. Views are not listed. Click a table to display its content.
 
 ### Browse data
 

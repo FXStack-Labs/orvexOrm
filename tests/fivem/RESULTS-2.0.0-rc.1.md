@@ -346,3 +346,9 @@ Ce soak de 30 minutes ne remplace pas celui de 24 h prévu pour la bêta.
 ### 7.6 Arrêt des bases
 
 Après ce passage, `bash driver/tests/docker/down.sh` arrête seulement le projet compose `orvex-driver-it` (`docker compose -f driver/tests/docker/compose.yml down -v --remove-orphans`). Les conteneurs des autres projets ne sont pas touchés.
+
+### 7.7 Commit tagué et écart avec la recette §13 (note du 2026-12-08)
+
+Le tag `v2.0.0-rc.1` pointe sur `9d697e5` (2026-12-01), pas sur `9e25d03`. Entre les deux commits, `dist/`, `core/`, `database/`, `utils/`, `lib/`, `fxmanifest.lua` et `studio.html` sont identiques (`git diff 9e25d03 9d697e5` est vide sur ces chemins) : le code chargé par FXServer au tag est celui testé dans cette section.
+
+Ce passage n'a pas suivi à la lettre la recette §13 de `CHECKLIST.md`, écrite juste avant. Il a joué le scénario `orvexfinal` (ressource hors dépôt, section 7.2), et non les commandes `orvexj7` à `orvexj12`, `orvexj10spoof` et `orvexj10watch` de §13.3. Seul `orvexbig` figure ici (section 4.5), joué à la revue G2, avant ce passage. Les contrôles propres à §13 (session usurpée, verrou libéré à l'arrêt d'une ressource, 42 contrôles du Studio) n'ont donc pas été rejoués sous FXServer sur ce code. Pour la RC suivante : rejouer §13, ou décider que `orvexfinal` la remplace et versionner alors sa ressource.

@@ -355,7 +355,7 @@ Une instance contient des champs internes et une métatable : elle ne passe pas 
 `toTable()` copie **toutes** les colonnes lues, ainsi que les relations chargées avec `include`. Ne lis donc que les colonnes que le client doit voir, avec `select` :
 
 ```lua
-local player = User.find({ identifier = "license:abc" }, { select = { "id", "name", "money" } })
+local player = User.find({ identifier = "license:abc" }, { select = { "identifier", "money", "job" } })
 TriggerClientEvent("myresource:playerData", src, player:toTable())
 ```
 

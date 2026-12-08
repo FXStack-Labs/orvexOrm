@@ -113,7 +113,7 @@ Les modèles relisent toujours les dates en chaîne `"AAAA-MM-JJ HH:MM:SS"` (voi
 
 - **Pilote personnalisé** : `OrvexAdapter.new(driver)` attend toujours `execute` et `scalar`, plus `run(sql, params, opts)` pour `adapter:run()`. `transaction` reste nécessaire pour les transactions, sauf avec `{ allowNonAtomicTransactions = true }`. Un pilote dont la requête a pu s'appliquer malgré l'erreur (délai dépassé, commit incertain) doit lever `OrvexDriver.newError("QUERY_TIMEOUT", message)` ou `"COMMIT_UNKNOWN"`.
 - **Retirés** : la globale `OrvexMySQLDriver` (l'ancien AutoDriver), `Helpers.quoteId`, `Helpers.quoteColumnList`, `Helpers.quoteLiteral` et `Helpers.placeholders`. Les identifiants passent par le dialecte : `OrvexORM.getAdapter().dialect:quoteId(nom)`.
-- **`OrvexORM.introspect` et `OrvexORM.fromTable`** lisent `information_schema` et renvoient une forme normalisée, la même sur les trois bases. Une colonne `utf8mb4_bin` devient `exact_string`, un JSON de MariaDB devient `json`, seul `bit(1)` devient `boolean`. `fromTable` refuse une clé primaire composite sans `opts.primaryKey`.
+- **`OrvexORM.introspect` et `OrvexORM.fromTable`** lisent `information_schema` et renvoient une forme normalisée, la même sur les trois bases. Une colonne `utf8mb4_bin` devient `exact_string`, un JSON de MariaDB devient `json`, seuls `tinyint(1)` (signé ou non) et `bit(1)` deviennent `boolean` (un `bit(n)` plus large, non). `fromTable` refuse une clé primaire composite sans `opts.primaryKey`.
 - **Studio** : `GET /api/tables/:t/schema` renvoie cette forme normalisée au lieu des lignes de `DESCRIBE`. Un `studio.html` personnalisé doit être adapté.
 - **`orvex_query_timeout`** s'applique à toutes les requêtes (60 s par défaut), plus seulement sous mysql-async.
 - **Threads** : tout appel à la base doit tourner dans un thread, un handler d'événement ou de commande (`THREAD_REQUIRED` sinon), comme en 1.x.
@@ -178,7 +178,7 @@ Le code de tes ressources écrit pour la 2.0 ne tourne pas tel quel sur la 1.3.0
   - la détection des tables du cache, faite sur toute la clé (paramètres compris) avec un motif quadratique : une valeur choisie coûte des secondes de CPU à chaque recherche quand le cache est actif ;
   - le cache global partagé entre adaptateurs : deux modèles du même nom sur deux bases peuvent recevoir les lignes l'un de l'autre.
 
-  Le détail est dans la [section Sécurité de la 2.0.0-rc.1](https://github.com/FXStack-Labs/orvexOrm/blob/main/CHANGELOG.md#s%C3%A9curit%C3%A9) du CHANGELOG. Garde ce retour aussi court que possible.
+  Le détail est dans la [section Sécurité de la 2.0.0-rc.1](https://github.com/FXStack-Labs/orvexOrm/blob/v2.0.0-rc.1/CHANGELOG.md#s%C3%A9curit%C3%A9) du CHANGELOG. Garde ce retour aussi court que possible.
 
 ### Les données et `orvex_migrations`
 

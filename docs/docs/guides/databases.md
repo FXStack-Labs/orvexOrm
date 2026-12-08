@@ -48,7 +48,7 @@ What the driver returns, before the models decode it:
 | `BLOB`, `BINARY` | `bytea` | binary Lua string |
 | `NULL` | `NULL` | missing key (`nil`) |
 
-- **Dates**: a date without a time zone is read in the zone of the `timezone` option (`local` by default, as in 1.x). A model turns these milliseconds into a `"YYYY-MM-DD HH:MM:SS"` string; `OrvexORM.raw` leaves them as numbers. On PostgreSQL, `infinity` and dates beyond the year 275760 come back as strings.
+- **Dates**: a date without a time zone is read in the zone of the `timezone` option (`local` by default, as in 1.x). A model turns these milliseconds into a `"YYYY-MM-DD HH:MM:SS"` string; `OrvexORM.raw` leaves them as numbers. Between 31 October 1966 and 3 March 1973, a model reads them as seconds and returns another date: a known limit, described in the reference of `ORM.model`. On PostgreSQL, `infinity` and dates beyond the year 275760 come back as strings.
 - **Large integers**: a Lua integer outside ±2^53 (Discord, Steam64 identifier) is sent as a string so it is not rounded. Keep these identifiers as strings in your code. Compared with a `BIGINT` column (`WHERE id = ?`, in a read, update or delete), that string does point to the one row meant: a conformance test checks it on MySQL 8.0 and 8.4 and MariaDB 10.4 and 11.4, with and without an index.
 - **Binary**: raw bytes do not cross the FiveM bridge intact. To write binary, wrap the value: `OrvexORM.binary(bytes)`. On read, you get a binary Lua string.
 
@@ -84,7 +84,7 @@ The ORM translates its own SQL, not yours. In `OrvexORM.raw`, `whereRaw`, `tx:ad
 
 ### Typed parameters
 
-Values are sent with their type: a Lua integer as an integer, a decimal as a float, a boolean as a boolean. `LIMIT ?` with `10.5` is refused by the database, and `NaN` or infinity by the ORM. On PostgreSQL, a `0` or `1` compared with a `boolean` field is sent as a boolean.
+On MySQL and MariaDB, values are sent with their type: a Lua integer as an integer, a decimal as a float, a boolean as a boolean. On PostgreSQL, values are sent as text with no type, and the server infers the type from where the `?` stands (the column it is compared with or written to); only binary goes as `bytea`. In raw SQL where nothing gives the type (`SELECT ?`, an expression), a number therefore comes back as a string: write the type yourself, `CAST(? AS integer)`. `LIMIT ?` with `10.5` is refused by the database, and `NaN` or infinity by the ORM. On PostgreSQL, a `0` or `1` compared with a `boolean` field becomes a boolean.
 
 ### DDL
 

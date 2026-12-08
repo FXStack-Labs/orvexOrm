@@ -232,6 +232,15 @@ table {
   font-size: 0.875rem;
 }
 
+/* Below the desktop breakpoint, a wide table scrolls on its own (as in Infima) instead of
+   pushing the page wider than the screen. */
+@media screen and (max-width: 996px) {
+  table {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
 table, table tr, table th, table td {
   border: none;
 }

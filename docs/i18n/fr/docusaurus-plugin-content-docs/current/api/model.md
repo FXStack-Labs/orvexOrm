@@ -91,7 +91,7 @@ Retourne la première ligne correspondante, ou `nil`. La requête porte un `LIMI
 
 | Option | Type | Description |
 |---|---|---|
-| `include` | `string[]` | Relations à charger en même temps (eager loading) |
+| `include` | `string[]` | Relations à charger en même temps (eager loading). Un tableau de noms sans trou : une chaîne, une table à clés ou un trou lèvent `[OrvexORM] findOpts.include must be an array of relation names, like { "cars", "profile" }` |
 | `select` | `string[]` ou `string` | Colonnes à lire (noms simples, validés et échappés ; une chaîne est découpée sur les virgules) ; la clé primaire est toujours ajoutée, ainsi que les clés des relations de `include` |
 
 ```lua
@@ -122,7 +122,7 @@ Retourne toutes les lignes correspondantes (`{}` si aucune). Sans `where`, retou
 local cops = User.findAll({ job = "police" })
 ```
 
-Avec `opts.include`, les relations sont chargées en **eager loading batché** : une requête par relation et par lot de `OrvexBuilder.MAX_IN_VALUES` clés (10 000 par défaut), quel que soit le nombre de résultats (pas de problème N+1). `hasOne`, `hasMany` et `belongsTo` utilisent `WHERE fk IN (...)`, `belongsToMany` une jointure sur la table pivot pour tous les parents du lot. Les clés sont appariées sans tenir compte de leur type : `1`, `1.0` et `"1"` désignent la même ligne, comme en MySQL.
+Avec `opts.include`, les relations sont chargées en **eager loading batché** : une requête par relation et par lot de `OrvexBuilder.MAX_IN_VALUES` clés (10 000 par défaut), quel que soit le nombre de résultats (pas de problème N+1). `hasOne`, `hasMany` et `belongsTo` utilisent `WHERE fk IN (...)`, `belongsToMany` une jointure sur la table pivot pour tous les parents du lot. Les clés sont appariées sans tenir compte de leur type : `1`, `1.0` et `"1"` désignent la même ligne, comme en MySQL. Les clés texte, elles, sont comparées en respectant la casse : un enfant dont la clé ne diffère de celle du parent que par la casse (`"license:abc"` pour `"License:ABC"`) peut être renvoyé par la requête `IN` (collation insensible à la casse sur MySQL et MariaDB, `LOWER()` sur une colonne `string` sous PostgreSQL), mais `include` ne le rattache pas et `countByRelation` ne le compte pas, alors que `:get()` le renvoie. Garde une seule casse pour ces clés.
 
 ```lua
 local cops = User.findAll({ job = "police" }, {
@@ -150,14 +150,17 @@ local everyone = User.all({ include = { "vehicles" } })
 
 ---
 
-### `Model.upsert(data)` → `boolean`
+### `Model.upsert(data, opts?)` → `boolean`
 
 Insère ou met à jour si la clé primaire (ou une clé unique) existe déjà. Déclenche `beforeUpsert(data)` puis `afterUpsert(data)`. Avec `timestamps = true`, `created_at` n'est **pas** réécrasé sur les lignes existantes : seuls les autres champs sont mis à jour via `ON DUPLICATE KEY UPDATE`.
 
 Sur un modèle `softDelete`, `upsert` remet aussi `deleted_at` à `NULL`, dans l'`INSERT` comme dans le `ON DUPLICATE KEY UPDATE` : une ligne supprimée en douceur qui a la même clé est **restaurée**. `afterUpsert` reçoit alors une ligne avec `deleted_at = OrvexORM.NULL`.
 
+`opts.conflict` désigne la cible du conflit, la clé primaire par défaut, sous forme de tableau de colonnes ; ses colonnes ne sont jamais mises à jour. Sur MySQL et MariaDB, `ON DUPLICATE KEY UPDATE` réagit à toute clé unique, et `conflict` retire seulement ses colonnes de la mise à jour. Sur PostgreSQL (`ON CONFLICT ... DO UPDATE`), seule la cible compte, et ses colonnes doivent figurer dans `data`. Détails dans [CRUD](/docs/guides/crud#modelupsertdata).
+
 ```lua
 User.upsert({ identifier = "license:abc", money = 2000 })
+User.upsert({ steam_id = "steam:110000", money = 2000 }, { conflict = { "steam_id" } })
 ```
 
 ---
@@ -189,7 +192,7 @@ User.delete({ job = "unemployed" })
 
 ### `Model.createMany(rows)` → `boolean`
 
-Insère plusieurs lignes en une seule requête. Si les lignes n'ont pas toutes les mêmes clés, un `INSERT` est fait par jeu de clés, tous dans une même transaction (aucune colonne n'est perdue). Chaque ligne est validée ; `beforeCreate` est déclenché pour chaque ligne (sur une copie), puis `afterBulkCreate(rows)` une fois. Aucune instance n'est construite.
+Insère plusieurs lignes en une seule requête. Si les lignes n'ont pas toutes les mêmes clés, un `INSERT` est fait par jeu de clés, tous dans une même transaction (aucune colonne n'est perdue). Chaque ligne est validée ; `beforeCreate` est déclenché pour chaque ligne (sur une copie), puis `afterBulkCreate(rows)` une fois. Aucune instance n'est construite. Un tableau avec un trou (`{ row1, nil, row3 }`) lève `[OrvexORM] createMany: the rows array has a nil hole` avant toute écriture.
 
 ```lua
 User.createMany({
@@ -233,7 +236,7 @@ local player, created = User.updateOrCreate(
 
 ### `Model.increment(column, amount, where)` → `integer`
 
-Incrémente une colonne numérique, de façon atomique côté MySQL (`money = money + ?`). `amount` est obligatoire et doit être un nombre fini (une chaîne, `NaN` ou l'infini lèvent une erreur). Avec `softDelete`, les lignes supprimées en douceur ne sont pas touchées (comme `decrement`). Aucun hook n'est déclenché.
+Incrémente une colonne numérique, de façon atomique côté MySQL (`money = money + ?`). `amount` est obligatoire et doit être un nombre fini (une chaîne, `NaN` ou l'infini lèvent une erreur). Avec `softDelete`, les lignes supprimées en douceur ne sont pas touchées (comme `decrement`). Aucun hook n'est déclenché. Avec `timestamps = true`, `updated_at` est aussi posé.
 
 ```lua
 User.increment("money", 100, { identifier = "license:abc" })
@@ -244,7 +247,7 @@ User.increment("money", 100, { identifier = "license:abc" })
 
 ### `Model.decrement(column, amount, where)` → `integer`
 
-Décrémente une colonne numérique (`amount` obligatoire, aucun hook).
+Décrémente une colonne numérique (`amount` obligatoire, aucun hook, `updated_at` posé avec `timestamps = true`).
 
 ```lua
 User.decrement("money", 50, { identifier = "license:abc" })
@@ -295,6 +298,8 @@ local jobs = User.pluck("job")                        -- tous les jobs
 local moneys = User.pluck("money", { job = "police" }) -- argent des policiers
 ```
 
+`pluck` rend la valeur du pilote, sans le décodage d'une instance : avec le pilote intégré, une colonne `date`, `datetime` ou `timestamp` donne un nombre de millisecondes (`1700000000000`), là où une instance lit une chaîne `"AAAA-MM-JJ HH:MM:SS"`, et une colonne `json` donne son texte. Il en va de même pour `min` et `max`.
+
 ---
 
 ### `Model.updateWhere(where, data)` → `integer`
@@ -339,7 +344,7 @@ User.restore({ identifier = "license:abc" })
 
 ### `Model.createWith(data)` → `OrvexInstance`
 
-Crée un enregistrement avec des relations imbriquées (nested writes). Les clés de relation sont automatiquement détectées.
+Crée un enregistrement avec des relations imbriquées (nested writes). Les clés de relation sont automatiquement détectées. Les lignes d'une relation `hasMany` ou `belongsToMany` forment un tableau sans trou : sinon `[OrvexORM] createWith: '<relation>' nested rows have a nil hole`, levé avant toute écriture.
 
 :::danger[Jamais de données client brutes]
 **Toute** clé de `data` qui porte le nom d'une relation est traitée comme une écriture imbriquée : un client qui ajoute `roles = { { name = "admin" } }` à sa table crée des lignes liées. Ne passe jamais une table reçue d'un client à `createWith` sans la filtrer : copie seulement les champs attendus.
@@ -513,8 +518,10 @@ Définit une relation 1 → 1.
 
 | Option | Type | Description |
 |---|---|---|
-| `foreignKey` | `string` | Colonne sur la table **liée** |
+| `foreignKey` | `string` | Colonne sur la table **liée** **(obligatoire)** |
 | `localKey` | `string?` | Colonne sur cette table (défaut : primaryKey) |
+
+Sans `foreignKey`, la définition lève `[OrvexORM] hasOne('<nom>') requires opts.foreignKey` (de même pour `hasMany` et `belongsTo`).
 
 ```lua
 User.hasOne("profile", Profile, { foreignKey = "user_id" })
@@ -528,7 +535,7 @@ Définit une relation 1 → N.
 
 | Option | Type | Description |
 |---|---|---|
-| `foreignKey` | `string` | Colonne sur la table **liée** |
+| `foreignKey` | `string` | Colonne sur la table **liée** **(obligatoire)** |
 | `localKey` | `string?` | Colonne sur cette table (défaut : primaryKey) |
 
 ```lua
@@ -543,7 +550,7 @@ Définit une relation N → 1.
 
 | Option | Type | Description |
 |---|---|---|
-| `foreignKey` | `string` | Colonne sur **cette** table |
+| `foreignKey` | `string` | Colonne sur **cette** table **(obligatoire)** |
 | `ownerKey` | `string?` | Colonne sur la table liée (défaut : sa primaryKey) |
 
 ```lua
@@ -661,7 +668,7 @@ Les hooks exécutent ton code avant ou après les écritures. Les écritures **s
 
 Les hooks `before*` reçoivent une **copie** des données et peuvent la modifier (ajouter un champ, changer une valeur) : c'est elle qui est validée puis écrite. Une colonne ajoutée par un hook doit exister dans le schéma (ou être une colonne gérée, voir [Validation](/docs/guides/validation#colonnes-inconnues)). **Aucun hook** n'est déclenché par `increment` / `decrement`, `restore`, les méthodes `tx:*` des transactions, `OrvexORM.raw` / `rawExec`. Les lignes imbriquées insérées en lot par `createWith` déclenchent `beforeCreate` et `afterBulkCreate`, pas `afterCreate`. La liste des événements est exposée dans `OrvexModelFactory.HOOK_EVENTS`.
 
-Chaque événement a un raccourci (`User.beforeCreate(fn)`), et `User.hook(event, fn)` fonctionne pour tous. Plusieurs hooks par événement s'exécutent dans l'ordre d'enregistrement.
+Chaque événement a un raccourci (`User.beforeCreate(fn)`), et `User.hook(event, fn)` fonctionne pour tous. Un événement inconnu lève `[OrvexORM] hook('<event>'): unknown event (valid events: ...)`, et un `fn` qu'on ne peut pas appeler lève `[OrvexORM] hook('<event>'): fn must be a function, got <type>`, dans `opts.hooks` aussi. Plusieurs hooks par événement s'exécutent dans l'ordre d'enregistrement.
 
 ```lua
 User.beforeCreate(function(data)
@@ -702,7 +709,7 @@ end)
 
 ## Scopes
 
-Les scopes sont des filtres réutilisables pour le query builder. Quand tu définis un scope, il devient **directement accessible comme méthode** du modèle.
+Les scopes sont des filtres réutilisables pour le query builder. Quand tu définis un scope, il devient **directement accessible comme méthode** du modèle. Son nom ne peut donc pas être celui d'une méthode intégrée ou d'un champ du modèle (`find`, `query`, `all`...) : `User.scope` et `opts.scopes` lèvent `[OrvexORM] scope('find'): 'find' is a built-in method or field of the model, choose another scope name`. Un scope peut être redéclaré sous le même nom.
 
 ```lua
 -- Définir un scope

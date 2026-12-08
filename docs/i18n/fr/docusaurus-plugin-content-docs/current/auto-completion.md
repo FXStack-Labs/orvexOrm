@@ -157,7 +157,7 @@ OrvexORM définit les types suivants pour LuaLS :
 | `OrvexTableBuilder` | Le builder de colonnes dans les migrations |
 | `OrvexCache` | Le système de cache |
 | `OrvexAdapter` | L'adaptateur de base de données |
-| `OrvexFieldType` | `"string"` \| `"number"` \| `"boolean"` \| `"json"` \| `"auto"` \| `"date"` \| `"datetime"` \| `"timestamp"` |
+| `OrvexFieldType` | `"string"` \| `"exact_string"` \| `"number"` \| `"float"` \| `"boolean"` \| `"json"` \| `"auto"` \| `"date"` \| `"datetime"` \| `"timestamp"` |
 | `OrvexModelOpts` | Options du modèle (primaryKey, softDelete, timestamps, hooks, scopes, relations, adapter, cache) |
 | `OrvexHookMap` | Les hooks inline de `opts.hooks`, un champ typé par événement |
 | `OrvexFindOpts` | Options de `find` / `findAll` / `all` (`select`, `include`) |
@@ -165,7 +165,7 @@ OrvexORM définit les types suivants pour LuaLS :
 | `OrvexOpMarker` | Une condition avec opérateur, créée par `OrvexORM.op(operateur, valeur)` |
 | `OrvexPaginateResult` | Retour de `:paginate()` (`data`, `total`, `page`, `perPage`, `lastPage`) |
 | `OrvexRelationCount` | Une entrée de `countByRelation` (`instance`, `count`) |
-| `OrvexCacheOpts` | Options de `OrvexCache.new` (`ttl`, `enabled`, `maxEntries`, `maxRows`, `sweepInterval`) |
+| `OrvexCacheOpts` | Options de `OrvexCache.new` (`ttl`, `enabled`, `maxEntries`, `maxRows`, `maxBytes`, `sweepInterval`) |
 | `OrvexCacheStats` | Retour de `OrvexORM.cacheStats()` |
 | `OrvexDriver` | Le contrat d'un driver (`execute`, `scalar`, `transaction?`) pour `OrvexAdapter.new` |
 | `OrvexAdapterOptions` | Options de `OrvexAdapter.new(driver, opts?)` (`allowNonAtomicTransactions`) |

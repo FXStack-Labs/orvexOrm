@@ -351,7 +351,7 @@ An instance carries internal fields and a metatable: it does not go through `Tri
 `toTable()` copies **every** column read, as well as the relations loaded with `include`. Only read the columns the client should see, with `select`:
 
 ```lua
-local player = User.find({ identifier = "license:abc" }, { select = { "id", "name", "money" } })
+local player = User.find({ identifier = "license:abc" }, { select = { "identifier", "money", "job" } })
 TriggerClientEvent("myresource:playerData", src, player:toTable())
 ```
 

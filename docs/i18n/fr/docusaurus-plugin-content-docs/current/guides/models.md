@@ -2,7 +2,7 @@
 sidebar_position: 1
 title: "Définir les modèles — ORM Lua FiveM"
 sidebar_label: "Les Models"
-description: "Déclare un modèle OrvexORM pour une table MySQL en Lua sur FiveM : types de colonnes, champs json, clé primaire, options, hooks, scopes, relations."
+description: "Déclare un modèle OrvexORM pour une table MySQL, MariaDB ou PostgreSQL en Lua sur FiveM : types de colonnes, champs json, clé primaire, options, hooks, scopes, relations."
 ---
 
 # Les Models
@@ -39,6 +39,7 @@ Dans ton schéma, tu indiques le **type** de donnée de chaque colonne :
 | `"float"` | Un nombre décimal (colonne `DOUBLE` avec `sync()`) | `19.99` |
 | `"boolean"` | Vrai ou faux | `true`, `false` |
 | `"json"` | Une table Lua (sauvegardée en JSON) | `{ x = 1, y = 2 }` |
+| `"auto"` | N'importe quelle valeur : une table est sauvegardée en JSON, le reste tel quel (voir [Colonnes JSON](/docs/guides/json-columns)) | `{ x = 1 }`, `"texte"` |
 | `"date"` | Une date | `"2024-03-15"` |
 | `"datetime"` | Date et heure | `"2024-03-15 14:30:00"` |
 | `"timestamp"` | Horodatage | `"2024-03-15 14:30:00"` |

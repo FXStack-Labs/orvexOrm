@@ -140,7 +140,7 @@ DELETE FROM user_roles WHERE role_id = ? AND user_id = ?
 
 ### `instance:increment(column, amount?)` → `integer`
 
-Incrémente une colonne numérique côté MySQL (`money = money + ?`). `amount` est optionnel (défaut : 1), alors qu'il est obligatoire sur `Model.increment`. Aucun hook n'est déclenché, et ni la validation ni `updated_at` ne s'appliquent.
+Incrémente une colonne numérique côté MySQL (`money = money + ?`). `amount` est optionnel (défaut : 1), alors qu'il est obligatoire sur `Model.increment`. Aucun hook n'est déclenché et la validation ne s'applique pas. Avec `timestamps = true`, `updated_at` est aussi posé, et l'instance reçoit sa nouvelle valeur. Avant l'`UPDATE`, la valeur locale doit être un nombre (une chaîne numérique est acceptée) : sinon `[OrvexORM] increment('money'): the local value is not a number (string), refresh() or select the column again`, et rien n'est envoyé. Si aucune ligne n'est touchée (ligne supprimée entre-temps), la méthode renvoie `0` et l'instance garde sa valeur et son `updated_at`. Une colonne qui n'a pas été lue (`nil`) n'est modifiée qu'en base.
 
 ```lua
 player:increment("money", 100)
@@ -158,7 +158,7 @@ UPDATE `users` SET `money` = `money` + ? WHERE `identifier` = ?
 
 ### `instance:decrement(column, amount?)` → `integer`
 
-Décrémente une colonne numérique.
+Décrémente une colonne numérique, avec les mêmes règles qu'`increment` (`updated_at` posé avec `timestamps = true`).
 
 ```lua
 player:decrement("money", 50)

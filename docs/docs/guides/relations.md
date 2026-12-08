@@ -329,7 +329,7 @@ SELECT * FROM profiles WHERE user_id IN (?, ?, ?)
 SELECT * FROM vehicles WHERE owner_id IN (?, ?, ?)
 ```
 
-Keys are matched regardless of their type, as MySQL does: a `"1"` (string) foreign key finds the parent with id `1`. A non-canonical string such as `"01"` is not turned into the number.
+Keys are matched regardless of their type, as MySQL does: a `"1"` (string) foreign key finds the parent with id `1`. A non-canonical string such as `"01"` is not turned into the number. Text keys, however, are compared with their case: a child whose key differs from the parent's only by case (`"license:abc"` for `"License:ABC"`) can be returned by the `IN` query (case-insensitive collation on MySQL and MariaDB, `LOWER()` on a `string` column on PostgreSQL), yet `include` does not attach it and `countByRelation` does not count it, while `:get()` returns it. Keep a single case for these keys.
 
 With `select`, the columns needed to load the relations (foreign key of a `belongsTo`, local key of the other relations) are added automatically: `Vehicle.findAll({}, { select = { "plate" }, include = { "owner" } })` reads `plate`, `id` and `owner_id`, and `owner` is loaded.
 
@@ -389,7 +389,7 @@ end):get()
 ```sql
 SELECT * FROM `users` WHERE EXISTS (
     SELECT 1 FROM `users` AS `orvex_rel`
-    WHERE `orvex_rel`.`referrer_id` = `users`.`id` AND `job` = ?
+    WHERE `orvex_rel`.`referrer_id` = `users`.`identifier` AND `job` = ?
 )
 ```
 

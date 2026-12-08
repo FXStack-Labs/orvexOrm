@@ -329,7 +329,7 @@ SELECT * FROM profiles WHERE user_id IN (?, ?, ?)
 SELECT * FROM vehicles WHERE owner_id IN (?, ?, ?)
 ```
 
-Les clés sont appariées sans tenir compte de leur type, comme le fait MySQL : une clé étrangère `"1"` (chaîne) retrouve bien le parent d'id `1`. Une chaîne non canonique comme `"01"` n'est pas ramenée au nombre.
+Les clés sont appariées sans tenir compte de leur type, comme le fait MySQL : une clé étrangère `"1"` (chaîne) retrouve bien le parent d'id `1`. Une chaîne non canonique comme `"01"` n'est pas ramenée au nombre. Les clés texte, elles, sont comparées en respectant la casse : un enfant dont la clé ne diffère de celle du parent que par la casse (`"license:abc"` pour `"License:ABC"`) peut être renvoyé par la requête `IN` (collation insensible à la casse sur MySQL et MariaDB, `LOWER()` sur une colonne `string` sous PostgreSQL), mais `include` ne le rattache pas et `countByRelation` ne le compte pas, alors que `:get()` le renvoie. Garde une seule casse pour ces clés.
 
 Avec `select`, les colonnes nécessaires au chargement (clé étrangère d'un `belongsTo`, clé locale des autres relations) sont ajoutées d'office : `Vehicle.findAll({}, { select = { "plate" }, include = { "owner" } })` lit `plate`, `id` et `owner_id`, et `owner` est bien chargé.
 
@@ -389,7 +389,7 @@ end):get()
 ```sql
 SELECT * FROM `users` WHERE EXISTS (
     SELECT 1 FROM `users` AS `orvex_rel`
-    WHERE `orvex_rel`.`referrer_id` = `users`.`id` AND `job` = ?
+    WHERE `orvex_rel`.`referrer_id` = `users`.`identifier` AND `job` = ?
 )
 ```
 

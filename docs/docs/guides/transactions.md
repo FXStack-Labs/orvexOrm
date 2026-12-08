@@ -39,6 +39,8 @@ end
 
 If the function **raises an error**, nothing is sent: the transaction is not committed and the error propagates to the caller.
 
+The function does not need to call `tx:commit()`: the transaction is committed once it returns. If it calls it anyway, the queries are still sent only once: a successful `commit()` empties the list, and the automatic commit then sends only the queries added since.
+
 ### Builder syntax (manual)
 
 ```lua
@@ -129,6 +131,8 @@ tx:addRaw("UPDATE users SET money = money + ? WHERE job = ?", { 100, "police" })
 
 Params are checked like those of `ORM.raw`: each value must be a string, a boolean or a finite number, otherwise the call raises `[OrvexORM] tx:addRaw() param <n>: the value must be a string, number or boolean, got table`. An array with a hole (`{ 1, nil, 3 }`) is refused too. `OrvexORM.NULL` is refused too (`ORM.NULL is only a write value`): for a `NULL`, write it directly in the SQL.
 
+Transaction control and table locks (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `LOCK TABLES`...) are refused in a batch: with the bundled driver, `commit()` returns `false` with the cause `query N failed: STATEMENT_UNSUPPORTED: ...`, and no query of the batch runs.
+
 ### `tx:commit()` → `boolean`
 
 Executes all the queries at once and returns four values:
@@ -138,7 +142,7 @@ Executes all the queries at once and returns four values:
 3. `cause` (`string?`): why the commit failed, when the adapter knows it, for example `query 2 failed: UNIQUE_VIOLATION: duplicate value on constraint users_pkey`;
 4. `err` (`OrvexDbError?`): with the bundled driver, the typed error of the failing query, to compare `err.code` (and read `err.index`) rather than the text of `cause`.
 
-An empty transaction returns `true, false` without sending anything. A failure whose cause is known is also logged as a warning (`[OrvexORM] transaction commit failed`). The first value is unchanged: code that only reads `success` keeps working. `OrvexORM.transaction(fn)` returns the same four values.
+A successful `commit()` empties the list: a second call sends nothing and returns `true, false`. A failed one keeps its queries, so calling `commit()` again retries them (in non-atomic mode, that also sends again the queries already applied). An empty transaction returns `true, false` without sending anything. A failure whose cause is known is also logged as a warning (`[OrvexORM] transaction commit failed`). The first value is unchanged: code that only reads `success` keeps working. `OrvexORM.transaction(fn)` returns the same four values.
 
 ```lua
 local success, partial, cause = OrvexORM.transaction(function(tx) ... end)
@@ -148,7 +152,7 @@ end
 ```
 
 :::caution[A failure can also raise an error]
-A failing query of the batch gives `false`, with the cause `query N failed: CODE: message`. A timeout or a connection lost during a query of the batch gives `false` too, with `query N failed: QUERY_TIMEOUT: ...` or `query N failed: CONNECTION_LOST: ...`. Only an outage that prevents the transaction itself raises a [typed error](/docs/guides/errors): unreachable database or open breaker (`CONNECT_FAILED`), saturated pool before the batch starts (`POOL_TIMEOUT`, `POOL_BUSY`), connection lost during the `COMMIT` (`COMMIT_UNKNOWN`: nobody knows whether the data is written) or a driver that no longer answers (`DRIVER_UNRESPONSIVE`). If you always need a boolean, wrap the call in `pcall`:
+A failing query of the batch gives `false`, with the cause `query N failed: CODE: message`. A timeout or a connection lost during a query of the batch gives `false` too, with `query N failed: QUERY_TIMEOUT: ...` or `query N failed: CONNECTION_LOST: ...`. Only an outage that prevents the transaction itself raises a [typed error](/docs/guides/errors): unreachable database or open breaker (`CONNECT_FAILED`), saturated pool before the batch starts (`POOL_TIMEOUT`, `POOL_BUSY`), no answer to the `COMMIT` (`COMMIT_UNKNOWN`: nobody knows whether the data is written) or a driver that no longer answers (`DRIVER_UNRESPONSIVE`). A query of the batch that commits the transaction by itself (DDL such as `ALTER TABLE` on MySQL and MariaDB) also raises `COMMIT_UNKNOWN`, even when it fails, since MySQL and MariaDB commit before running a DDL statement: the queries before it are written, the next ones did not run. If you always need a boolean, wrap the call in `pcall`:
 
 ```lua
 local ok, result = pcall(OrvexORM.transaction, function(tx) ... end)
@@ -199,7 +203,7 @@ Like every query, `OrvexORM.interactive` must run in a thread (`CreateThread`, a
 | No room for a session (quota) | `false`, then the `POOL_TIMEOUT` error |
 | The database refuses the `COMMIT` (`SERIALIZATION_FAILURE`...) | `false`, then the error; nothing is written |
 | Connection lost during the `COMMIT` | **raised** `COMMIT_UNKNOWN` error: nobody knows whether the data was written |
-| A statement commits the transaction by itself (DDL such as `ALTER TABLE` on MySQL and MariaDB) | **raised** `COMMIT_UNKNOWN` error: what ran before is written, even if `fn` caught the error; the rest of the session is refused |
+| A statement commits the transaction by itself (DDL such as `ALTER TABLE` on MySQL and MariaDB, even one that fails) | **raised** `COMMIT_UNKNOWN` error: what ran before is written, even if `fn` caught the error; the rest of the session is refused |
 
 In the `false` cases, nothing was written through `tx`. `COMMIT_UNKNOWN` is raised on purpose: before retrying, check in the database whether the write happened.
 

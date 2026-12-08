@@ -48,7 +48,7 @@ Ce que le pilote renvoie, avant le décodage des modèles :
 | `BLOB`, `BINARY` | `bytea` | chaîne Lua binaire |
 | `NULL` | `NULL` | clé absente (`nil`) |
 
-- **Dates** : une date sans fuseau est lue dans le fuseau de l'option `timezone` (`local` par défaut, comme en 1.x). Un modèle convertit ces millisecondes en chaîne `"AAAA-MM-JJ HH:MM:SS"` ; `OrvexORM.raw` les laisse en nombre. Sur PostgreSQL, `infinity` et les dates au-delà de l'an 275760 reviennent en chaîne.
+- **Dates** : une date sans fuseau est lue dans le fuseau de l'option `timezone` (`local` par défaut, comme en 1.x). Un modèle convertit ces millisecondes en chaîne `"AAAA-MM-JJ HH:MM:SS"` ; `OrvexORM.raw` les laisse en nombre. Entre le 31 octobre 1966 et le 3 mars 1973, un modèle les lit comme des secondes et rend une autre date : c'est une limite connue, décrite dans la référence d'`ORM.model`. Sur PostgreSQL, `infinity` et les dates au-delà de l'an 275760 reviennent en chaîne.
 - **Grands entiers** : un entier Lua hors de ±2^53 (identifiant Discord, Steam64) part en chaîne, pour ne pas être arrondi. Garde ces identifiants en chaîne dans ton code. Comparée à une colonne `BIGINT` (`WHERE id = ?`, en lecture, mise à jour ou suppression), cette chaîne désigne bien la seule ligne voulue : un test de conformance le vérifie sur MySQL 8.0 et 8.4 et MariaDB 10.4 et 11.4, avec et sans index.
 - **Binaire** : les octets bruts ne traversent pas le pont FiveM intacts. Pour écrire du binaire, enveloppe la valeur : `OrvexORM.binary(octets)`. À la lecture, tu reçois une chaîne Lua binaire.
 
@@ -84,7 +84,7 @@ L'ORM traduit son propre SQL, pas le tien. Dans `OrvexORM.raw`, `whereRaw`, `tx:
 
 ### Paramètres typés
 
-Les valeurs sont envoyées avec leur type : un entier Lua part en entier, un décimal en flottant, un booléen en booléen. `LIMIT ?` avec `10.5` est refusé par la base, et `NaN` ou l'infini par l'ORM. Sur PostgreSQL, un `0` ou un `1` comparé à un champ `boolean` part en booléen.
+Sur MySQL et MariaDB, les valeurs sont envoyées avec leur type : un entier Lua part en entier, un décimal en flottant, un booléen en booléen. Sur PostgreSQL, elles partent en texte, sans type, et le serveur déduit le type de la place du `?` (la colonne comparée ou écrite) ; seuls les binaires partent en `bytea`. En SQL brut, quand rien ne donne le type (`SELECT ?`, une expression), un nombre revient donc en chaîne : écris le type toi-même, `CAST(? AS integer)`. `LIMIT ?` avec `10.5` est refusé par la base, et `NaN` ou l'infini par l'ORM. Sur PostgreSQL, un `0` ou un `1` comparé à un champ `boolean` devient un booléen.
 
 ### DDL
 
