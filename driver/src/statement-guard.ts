@@ -144,6 +144,19 @@ const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
 const LINE_COMMENT = /(?:--|#)[^\r\n]*/g;
 const IDENTIFIER_QUOTE = /["`]/g;
 
+/** Each function-call pattern needs one of these words; a U&"…" name may encode any of them. */
+const SESSION_CALL_HINT = /lock|set_config|temp|u&/;
+
+/**
+ * False only when no code reading can match: they blank literals and comments (never joining
+ * the text around them) and drop identifier quotes, so a name they read is in the lowercased
+ * text once its quotes are gone, unless a U&"…" escape spells it. Spares a long INSERT the
+ * lexing, most of the guard's time.
+ */
+export function mayCallSessionFunction(sql: string): boolean {
+  return SESSION_CALL_HINT.test(sql.toLowerCase().replace(IDENTIFIER_QUOTE, ""));
+}
+
 /**
  * The text the function-call patterns read (A-15 and its G2 review). The quick readings work
  * on the raw text: as written, then without block comments (GET_LOCK followed by an empty
@@ -151,13 +164,14 @@ const IDENTIFIER_QUOTE = /["`]/g;
  * miss a comment opener inside a string literal ('/*' swallows the name up to the next close),
  * PostgreSQL nested comments, executable comments (/*!GET_LOCK*\/) and U&"…" names: the
  * code readings (statement-code.ts) cover those by lexing literals and comments the way each
- * server does. Each reading only adds true answers; a false positive only drops the
- * connection after use.
+ * server does, when mayCallSessionFunction says they could match. Each reading only adds true
+ * answers; a false positive only drops the connection after use.
  */
 function lockReadings(sql: string): string[] {
   const withoutBlocks = sql.replace(BLOCK_COMMENT, " ");
   const unquoted = withoutBlocks.replace(IDENTIFIER_QUOTE, "");
-  return [sql, withoutBlocks, unquoted, unquoted.replace(LINE_COMMENT, " "), ...codeReadings(sql)];
+  const quick = [sql, withoutBlocks, unquoted, unquoted.replace(LINE_COMMENT, " ")];
+  return mayCallSessionFunction(sql) ? [...quick, ...codeReadings(sql)] : quick;
 }
 
 /** True when the statement leaves state on the session: the connection must not be reused. */

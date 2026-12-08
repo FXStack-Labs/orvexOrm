@@ -247,6 +247,27 @@ describe.each(FAMILIES)("$name", (family) => {
     idle(driver);
   });
 
+  test("a DDL that fails inside a session: MySQL/MariaDB committed before it (COMMIT_UNKNOWN), PostgreSQL rolls back", async () => {
+    await reset([1, 100]);
+    const driver = startDriver(family.url);
+    const { sessionId } = await driver.begin("shop", undefined);
+    await driver.sessionQuery("shop", sessionId, `UPDATE ${TABLE} SET balance = 1 WHERE id = ?`, [1], 1, undefined);
+    // The table exists: the statement fails, after the implicit commit on MySQL / MariaDB.
+    const ddl = `CREATE TABLE ${TABLE} (id INT)`;
+    const error = await failure(driver.sessionQuery("shop", sessionId, ddl, [], 0, undefined));
+    const next = `UPDATE ${TABLE} SET balance = 2 WHERE id = ?`;
+    expect((await failure(driver.sessionQuery("shop", sessionId, next, [1], 1, undefined))).code).toBe("TX_ABORTED");
+    await driver.rollback("shop", sessionId);
+    if (family.name.startsWith("postgres")) {
+      expect(error.code).toBe("DUPLICATE_OBJECT");
+      expect(await balance(1)).toBe(100);
+    } else {
+      expect(error.code).toBe("COMMIT_UNKNOWN");
+      expect(await balance(1)).toBe(1);
+    }
+    await settled(driver);
+  });
+
   test("rollback writes nothing and is idempotent", async () => {
     await reset([1, 100]);
     const driver = startDriver(family.url);

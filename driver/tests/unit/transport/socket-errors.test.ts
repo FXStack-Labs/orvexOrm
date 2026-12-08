@@ -13,6 +13,13 @@ describe("mapTlsError", () => {
     ["DEPTH_ZERO_SELF_SIGNED_CERT", "TLS_CERT_INVALID", false],
     ["ERR_TLS_CERT_ALTNAME_INVALID", "TLS_CERT_INVALID", false],
     ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "TLS_CERT_INVALID", false],
+    // Node's other X509 verification codes: a path length over the CA's limit, a key too weak...
+    ["PATH_LENGTH_EXCEEDED", "TLS_CERT_INVALID", false],
+    ["UNSPECIFIED", "TLS_CERT_INVALID", false],
+    ["UNABLE_TO_DECRYPT_CERT_SIGNATURE", "TLS_CERT_INVALID", false],
+    ["UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY", "TLS_CERT_INVALID", false],
+    ["ERROR_IN_CERT_NOT_BEFORE_FIELD", "TLS_CERT_INVALID", false],
+    ["ERROR_IN_CERT_NOT_AFTER_FIELD", "TLS_CERT_INVALID", false],
     ["ECONNRESET", "CONNECT_FAILED", true],
     ["EPIPE", "CONNECT_FAILED", true],
     ["ERR_SSL_WRONG_VERSION_NUMBER", "TLS_UNAVAILABLE", false],

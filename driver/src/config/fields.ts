@@ -32,6 +32,8 @@ export type ConnectionParts = {
   readonly password: string;
   readonly database: string | null;
   readonly options: ReadonlyMap<string, RawOption>;
+  /** Key=value only: host=/path was given next to socketPath, which wins. */
+  readonly socketHostIgnored?: boolean;
 };
 
 /** Keeps the option map immutable to callers while a parser fills it. */

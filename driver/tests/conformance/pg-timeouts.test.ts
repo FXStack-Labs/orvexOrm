@@ -13,6 +13,10 @@ import { assertPgServersUp, codeOf, openPgDriver, openPgOracle, PG_TARGETS, type
 const TIMEOUT_MS = 500;
 // Bun's timers can fire a few ms early on a loaded machine (491 ms seen for 500 ms).
 const EARLY_FIRE_MS = 20;
+// The QUERY_TIMEOUT contract the other way: it fires on time, at most this late on a loaded runner.
+const LATE_FIRE_MS = 400;
+// Canceled on the server, the query ends far before its pg_sleep(5): past this, it ran to its end.
+const CANCELED_WITHIN_MS = 3000;
 
 beforeAll(assertPgServersUp);
 
@@ -51,9 +55,9 @@ describe.each(PG_TARGETS)("$name", ({ server, mode }) => {
     const elapsed = performance.now() - started;
     expect(code).toBe("QUERY_TIMEOUT");
     expect(elapsed).toBeGreaterThanOrEqual(TIMEOUT_MS - EARLY_FIRE_MS);
-    expect(elapsed).toBeLessThan(TIMEOUT_MS + 400);
+    expect(elapsed).toBeLessThan(TIMEOUT_MS + LATE_FIRE_MS);
     expect(await driver.idle()).toBe(true);
-    expect(performance.now() - started).toBeLessThan(3000);
+    expect(performance.now() - started).toBeLessThan(CANCELED_WITHIN_MS);
     expect(await runningSleeps(oracle, driver.processId)).toBe(0);
     expect((await driver.query("SELECT ?::int AS v", [7])).rows).toEqual([{ v: 7 }]);
   });

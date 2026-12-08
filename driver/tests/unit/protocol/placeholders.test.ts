@@ -92,6 +92,10 @@ describe("rewritePlaceholders", () => {
 
   test("mixing ? and $n is PARAMS_INVALID", () => {
     expect(errorOf(() => rewritePlaceholders("SELECT ?, $2", 2)).code).toBe("PARAMS_INVALID");
+    // The count matches here: only the mixing guard refuses it (else "SELECT $1, $1").
+    const matching = errorOf(() => rewritePlaceholders("SELECT ?, $1", 1));
+    expect(matching.code).toBe("PARAMS_INVALID");
+    expect(matching.message).toContain("mixes");
   });
 
   test("numbered SQL must use exactly n params", () => {

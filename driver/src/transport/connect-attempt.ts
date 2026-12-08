@@ -29,7 +29,7 @@ function socketGroup(): SocketGroup {
 }
 
 function asConnectError(error: unknown): DriverError {
-  if (!(error instanceof DriverError)) return new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE);
+  if (!(error instanceof DriverError)) return new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE, {}, error);
   if (error.code !== "CONNECTION_LOST") return error;
   return new DriverError("CONNECT_FAILED", "the database server closed the connection while it was opening", {
     retryable: true,

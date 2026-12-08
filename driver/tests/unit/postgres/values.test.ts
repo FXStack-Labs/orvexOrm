@@ -35,6 +35,10 @@ describe("decodeValue", () => {
     expect(decode(OID.BOOL, "f")).toBe(false);
   });
 
+  test.each(["x", "", "tx", "true", "F"])("bool %p is a PROTOCOL_ERROR", (text) => {
+    expect(() => decode(OID.BOOL, text)).toThrow(expect.objectContaining({ code: "PROTOCOL_ERROR" }));
+  });
+
   test("float4 / float8 → numbers, special values included", () => {
     expect(decode(OID.FLOAT4, "1.1")).toBe(1.1);
     expect(decode(OID.FLOAT8, "0.1")).toBe(0.1);

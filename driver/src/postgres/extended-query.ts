@@ -10,14 +10,14 @@
 
 import type { BindValue } from "../fivem/params";
 import type { Outcome, ResultLimits } from "../mysql/result-set";
-import { failure, success } from "../mysql/result-set";
-import { type DecodeSettings, type Row, toRow, type WireValue } from "../mysql/values";
+import { failure, success, tooLarge } from "../mysql/result-set";
+import { type DecodeSettings, type Row, type RowBuilder, rowBuilder, type WireValue } from "../mysql/values";
 import { DriverError } from "../protocol/envelope";
 import { protocolError } from "../transport/packet-reader";
 import type { PgChannel } from "./channel";
 import { FORMAT, OID, readTxStatus, type TxStatus } from "./constants";
 import { decodeValue } from "./decode";
-import { parseNotice, serverError } from "./errors";
+import { endsSession, parseNotice, serverError, sessionEnded } from "./errors";
 import { bind, copyFail, describePortal, execute, parse, sync } from "./messages";
 import { MessageReader } from "./reader";
 
@@ -73,6 +73,7 @@ export function encodeParams(params: readonly BindValue[]): Encoded {
 export function readFields(payload: Buffer): Field[] {
   const reader = new MessageReader(payload);
   const count = reader.i16();
+  if (count < 0) throw protocolError("negative column count");
   const fields: Field[] = [];
   for (let index = 0; index < count; index += 1) {
     const name = reader.cstring();
@@ -81,6 +82,7 @@ export function readFields(payload: Buffer): Field[] {
     reader.bytes(8);
     fields.push({ name, typeOid });
   }
+  if (!reader.atEnd()) throw protocolError("unexpected bytes after the last column description");
   return fields;
 }
 
@@ -97,17 +99,11 @@ export function readRow(payload: Buffer, fields: readonly Field[], settings: Dec
   return values;
 }
 
-function tooLarge(limits: ResultLimits): DriverError {
-  return new DriverError(
-    "RESULT_TOO_LARGE",
-    `the result has more than ${limits.maxRows} rows or ${limits.maxResultBytes} bytes; paginate the query (LIMIT)`,
-  );
-}
-
 /** Reading state of one command; mutable, local to readResponse. */
 class Collector {
   fields: Field[] = [];
   names: string[] = [];
+  private buildRow: RowBuilder = rowBuilder([]);
   rows: Row[] = [];
   bytes = 0;
   tag = "";
@@ -123,6 +119,7 @@ class Collector {
     this.bytes += payload.length;
     this.fields = readFields(payload);
     this.names = this.fields.map((field) => field.name);
+    this.buildRow = rowBuilder(this.names);
   }
 
   row(payload: Buffer): void {
@@ -134,7 +131,7 @@ class Collector {
       this.rows = [];
       return;
     }
-    this.rows.push(toRow(this.names, readRow(payload, this.fields, this.settings)));
+    this.rows.push(this.buildRow(readRow(payload, this.fields, this.settings)));
   }
 
   fail(error: DriverError): void {
@@ -149,6 +146,16 @@ class Collector {
 }
 
 const IGNORED: ReadonlySet<string> = new Set(["1", "2", "n", "s", "d", "c"]);
+
+/**
+ * The error of an ErrorResponse within a command. A FATAL one ends the session: thrown at once
+ * (inCommand closes the channel) rather than waiting for a ReadyForQuery that never comes.
+ */
+function commandError(payload: Buffer): DriverError {
+  const notice = parseNotice(payload);
+  if (endsSession(notice)) throw sessionEnded(notice);
+  return serverError(notice);
+}
 
 async function readResponse(channel: PgChannel, collector: Collector): Promise<TxStatus> {
   for (;;) {
@@ -167,7 +174,7 @@ async function readResponse(channel: PgChannel, collector: Collector): Promise<T
         collector.tag = "";
         break;
       case "E":
-        collector.fail(serverError(parseNotice(message.payload)));
+        collector.fail(commandError(message.payload));
         break;
       case "G":
         // The Sync sent with the query is ignored in copy-in mode: one more ends the command.
@@ -194,7 +201,7 @@ async function inCommand<T>(channel: PgChannel, request: Buffer, read: () => Pro
     channel.endCommand();
     return result;
   } catch (error) {
-    const typed = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED);
+    const typed = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED, {}, error);
     channel.abort(typed);
     throw typed;
   }
@@ -230,7 +237,7 @@ async function readSyncAnswer(channel: PgChannel): Promise<Outcome<TxStatus>> {
       return error === null ? success(status) : failure(error);
     }
     if (message.type !== "E") throw protocolError("unexpected message in a ping answer");
-    error ??= serverError(parseNotice(message.payload));
+    error ??= commandError(message.payload);
   }
 }
 

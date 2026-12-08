@@ -3,6 +3,8 @@
 // big-endian reader.
 
 import { describe, expect, test } from "bun:test";
+import { OID } from "../../../src/postgres/constants";
+import { readFields } from "../../../src/postgres/extended-query";
 import { PgFramer } from "../../../src/postgres/framing";
 import {
   bind,
@@ -21,6 +23,7 @@ import {
 } from "../../../src/postgres/messages";
 import { MessageReader } from "../../../src/postgres/reader";
 import { DriverError } from "../../../src/protocol/envelope";
+import { pg } from "../../support/fake-pg-server";
 
 function backend(type: string, payload: Buffer): Buffer {
   const header = Buffer.alloc(5);
@@ -154,6 +157,8 @@ describe("PgFramer", () => {
   test("a message above the size limit is refused before it is received", () => {
     const header = Buffer.from([0x44, 0x7f, 0, 0, 0]);
     expect(() => new PgFramer(1024).push(header)).toThrow("larger");
+    // The limit is named: a row above it fails in PROTOCOL_ERROR, not RESULT_TOO_LARGE.
+    expect(() => new PgFramer(1024).push(header)).toThrow("(1024 bytes)");
   });
 });
 
@@ -164,5 +169,33 @@ describe("MessageReader", () => {
     expect(reader.i32()).toBe(256);
     expect(reader.cstring()).toBe("a");
     expect(() => reader.u8()).toThrow("truncated");
+  });
+});
+
+describe("readFields (RowDescription)", () => {
+  const payloadOf = (message: Buffer): Buffer => message.subarray(5);
+
+  test("reads the name and type of each column", () => {
+    const payload = payloadOf(
+      pg.rowDescription([
+        ["n", OID.INT4],
+        ["s", OID.TEXT],
+      ]),
+    );
+    expect(readFields(payload)).toEqual([
+      { name: "n", typeOid: OID.INT4 },
+      { name: "s", typeOid: OID.TEXT },
+    ]);
+  });
+
+  test("a negative column count is a PROTOCOL_ERROR", () => {
+    expect(() => readFields(Buffer.from([0xff, 0xff, 0x41, 0x42, 0x43]))).toThrow(
+      expect.objectContaining({ code: "PROTOCOL_ERROR" }),
+    );
+  });
+
+  test("bytes after the last column description are a PROTOCOL_ERROR", () => {
+    const payload = Buffer.concat([payloadOf(pg.rowDescription([["n", OID.INT4]])), Buffer.from([0x00])]);
+    expect(() => readFields(payload)).toThrow(expect.objectContaining({ code: "PROTOCOL_ERROR" }));
   });
 });

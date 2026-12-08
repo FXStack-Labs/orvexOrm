@@ -74,8 +74,8 @@ function fail(code, message, details = {}) {
 class DriverError extends Error {
   code;
   details;
-  constructor(code, message, details = {}) {
-    super(message);
+  constructor(code, message, details = {}, cause) {
+    super(message, cause === undefined ? undefined : { cause });
     this.name = "DriverError";
     this.code = code;
     this.details = details;
@@ -293,7 +293,8 @@ function toParts(fields, options) {
     user: requireUser(fields.get("user")?.value ?? "", USER_HINT),
     password: fields.get("password")?.rawValue ?? "",
     database: fields.get("database")?.value || null,
-    options
+    options,
+    socketHostIgnored: hostIsSocket && socket !== undefined
   };
 }
 function parseKeyValue(text, base) {
@@ -615,7 +616,7 @@ function toEndpoint(parts, dialect) {
 var IGNORED_HOST_WARNING = "the host is ignored because socketPath is also given; remove one of them to make the target explicit";
 function partsWarnings(parts) {
   const ignoresRemoteHost = parts.socketPath !== null && parts.host !== null && !isLocalHost(parts.host);
-  return ignoresRemoteHost ? [IGNORED_HOST_WARNING] : [];
+  return ignoresRemoteHost || parts.socketHostIgnored === true ? [IGNORED_HOST_WARNING] : [];
 }
 function checkCredentials(parts) {
   if (CONTROL_CHARACTER.test(parts.user))
@@ -677,6 +678,7 @@ var INTEGER_SPECS = {
   maxResultBytes: { min: MIB, max: 1024 * MIB }
 };
 var SECOND_KEYS = new Set(["connect_timeout"]);
+var URL_AUTHORITY = "scheme://user:password@host:port/database";
 function pick(raw, field) {
   const found = OPTION_ALIASES[field].map((alias) => raw.get(alias)).filter((option) => option !== undefined).sort((left, right) => left.position - right.position);
   const [first, second] = found;
@@ -695,12 +697,20 @@ function integer(raw, field) {
 function optional(option, parse, fallback) {
   return option === undefined ? fallback : parse(option);
 }
+function ignoredReason(lowerKey) {
+  const field = CONNECTION_FIELD_ALIASES.get(lowerKey);
+  if (field === "socketPath")
+    return "in a URL, give the socket path as socketPath=/path or host=/path";
+  if (field !== undefined)
+    return `in a URL, write it in the authority (${URL_AUTHORITY})`;
+  return "it has no effect in OrvexORM 2.0";
+}
 function warningsFor(raw) {
   const warnings = [];
   for (const [lowerKey, option] of raw) {
     if (isOptionKey(lowerKey))
       continue;
-    warnings.push(isKnownKey(lowerKey) ? `ignored option "${option.key}": it has no effect in OrvexORM 2.0` : `ignored unknown option at position ${option.position}`);
+    warnings.push(isKnownKey(lowerKey) ? `ignored option "${option.key}": ${ignoredReason(lowerKey)}` : `ignored unknown option at position ${option.position}`);
   }
   return warnings;
 }
@@ -950,7 +960,7 @@ function loadDriverConfig(readConvar) {
   try {
     return { ok: true, config: build(readConvar, warnings), warnings };
   } catch (error) {
-    const typed = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE);
+    const typed = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE, {}, error);
     return { ok: false, error: typed, warnings };
   }
 }
@@ -964,9 +974,11 @@ function reportConfig(result, logger) {
 // src/transaction-steps.ts
 var DEFAULT_START = { isolation: null, readOnly: false };
 var UNEXPECTED_MESSAGE2 = "unexpected driver error while running the transaction";
+var STATE_PROBE = "DO 0";
+var ROLLED_BACK_BY_SERVER = new Set(["DEADLOCK", "LOCK_TIMEOUT", "SERIALIZATION_FAILURE"]);
 var COMMIT_UNKNOWN_MESSAGE = "the connection was lost during COMMIT: the transaction may or may not have been written; check before retrying";
 function typed(error) {
-  return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE2);
+  return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE2, {}, error);
 }
 function isServerAnswer(error) {
   if (error.code === "CONNECTION_LOST")
@@ -983,6 +995,18 @@ function startStatements(dialect, options = DEFAULT_START) {
   }
   const level = options.isolation === null ? [] : [`SET TRANSACTION ISOLATION LEVEL ${options.isolation}`];
   return [...level, options.readOnly ? "START TRANSACTION READ ONLY" : "START TRANSACTION"];
+}
+async function endedByFailure(connection, error, dialect, options) {
+  if (dialect !== "mysql" || connection.state !== "idle")
+    return false;
+  if (!isServerAnswer(error) || ROLLED_BACK_BY_SERVER.has(error.code))
+    return false;
+  try {
+    await connection.query(STATE_PROBE, [], options);
+  } catch {
+    return false;
+  }
+  return !connection.holdsTransaction;
 }
 async function abort(connection, options) {
   if (connection.state !== "idle") {
@@ -1022,7 +1046,7 @@ async function commit(connection, options) {
 var BATCH_TIMEOUT_FACTOR = 2;
 function withIndex(error, index) {
   const failure = typed(error);
-  return new DriverError(failure.code, failure.message, { ...failure.details, index });
+  return new DriverError(failure.code, failure.message, { ...failure.details, index }, failure.cause);
 }
 function implicitCommit(index) {
   return new DriverError("COMMIT_UNKNOWN", `query ${index} of the batch ended its transaction (implicit commit, as DDL or LOCK TABLES do): ` + `the queries before it were written, the next ones did not run; keep such statements out of a batch`, { retryable: false });
@@ -1049,7 +1073,7 @@ function failureOf(error, options, index) {
     return batchTooLarge(options.limits, index);
   return failure;
 }
-async function runQueries(connection, queries, options) {
+async function runQueries(connection, queries, options, dialect) {
   const timeoutMs = options.timeoutMs ?? 0;
   const deadline = timeoutMs > 0 ? performance.now() + BATCH_TIMEOUT_FACTOR * timeoutMs : null;
   const results = [];
@@ -1063,6 +1087,8 @@ async function runQueries(connection, queries, options) {
       results.push({ ...result, durationMs: performance.now() - startedAt });
       used = { rows: used.rows + result.rows.length, bytes: used.bytes + connection.lastResultBytes };
     } catch (error) {
+      if (await endedByFailure(connection, typed(error), dialect, options))
+        throw implicitCommit(index);
       await abort(connection, options);
       throw failureOf(error, options, index);
     }
@@ -1071,10 +1097,10 @@ async function runQueries(connection, queries, options) {
   }
   return results;
 }
-async function runBatch(connection, queries, options) {
+async function runBatch(connection, queries, options, dialect) {
   const statementOptions = { ...options, limits: undefined };
   await begin(connection, statementOptions);
-  const results = await runQueries(connection, queries, options);
+  const results = await runQueries(connection, queries, options, dialect);
   await commit(connection, statementOptions);
   return results;
 }
@@ -1217,7 +1243,7 @@ function isUnknownThread(error) {
   return error instanceof DriverError && error.details.dbCode === UNKNOWN_THREAD;
 }
 function isServerError(error) {
-  return error instanceof DriverError && error.details.dbCode !== undefined;
+  return error instanceof DriverError && error.details.dbCode !== undefined && error.code !== "CONNECTION_LOST";
 }
 function describeFailure(error) {
   if (!(error instanceof DriverError))
@@ -1232,6 +1258,8 @@ class KillSwitch {
   target = null;
   pending = 0;
   queue = Promise.resolve();
+  closed = false;
+  closing = new AbortController;
   constructor(open, maxPending = DEFAULT_MAX_PENDING_KILLS, report = () => {
     return;
   }) {
@@ -1252,16 +1280,20 @@ class KillSwitch {
     return run;
   }
   async kill(connectionId) {
+    if (this.closed)
+      return;
     const reused = this.target !== null;
     const target = await this.connection();
     if (target === null)
       return;
     const failure = await this.tryKill(target, connectionId);
+    if (this.closed)
+      return;
     if (failure !== null && reused) {
       const fresh = await this.connection();
       if (fresh !== null) {
         const retried = await this.tryKill(fresh, connectionId);
-        if (retried !== null)
+        if (retried !== null && !this.closed)
           this.report(`KILL QUERY failed: ${retried}`);
       }
       return;
@@ -1285,13 +1317,21 @@ class KillSwitch {
     }
   }
   async connection() {
+    if (this.closed)
+      return null;
     if (this.target !== null)
       return this.target;
     try {
-      this.target = await this.open();
-      return this.target;
+      const target = await this.open(this.closing.signal);
+      if (this.closed) {
+        target.destroy();
+        return null;
+      }
+      this.target = target;
+      return target;
     } catch (error) {
-      this.report(`the KILL side connection could not open: ${describeFailure(error)}`);
+      if (!this.closed)
+        this.report(`the KILL side connection could not open: ${describeFailure(error)}`);
       return null;
     }
   }
@@ -1301,6 +1341,8 @@ class KillSwitch {
       this.target = null;
   }
   close() {
+    this.closed = true;
+    this.closing.abort();
     const target = this.target;
     this.target = null;
     target?.destroy();
@@ -1555,7 +1597,7 @@ function socketGroup() {
 }
 function asConnectError(error) {
   if (!(error instanceof DriverError))
-    return new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE3);
+    return new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE3, {}, error);
   if (error.code !== "CONNECTION_LOST")
     return error;
   return new DriverError("CONNECT_FAILED", "the database server closed the connection while it was opening", {
@@ -1626,7 +1668,7 @@ class PacketReader {
     return this.remaining === 0;
   }
   take(count) {
-    if (count > this.remaining)
+    if (!(count >= 0 && count <= this.remaining))
       throw protocolError("truncated packet");
     const start = this.offset;
     this.offset += count;
@@ -1909,20 +1951,22 @@ function float32Value(value) {
 function lastIndexByName(names) {
   return new Map(names.map((name, index) => [name, index]));
 }
-function toRow(names, values) {
+function rowBuilder(names) {
   const last = lastIndexByName(names);
-  const row = {};
-  values.forEach((value, index) => {
-    const name = names[index];
-    if (value === null || last.get(name) !== index)
-      return;
-    if (name !== "__proto__") {
-      row[name] = value;
-      return;
-    }
-    Object.defineProperty(row, name, { value, enumerable: true, writable: true, configurable: true });
-  });
-  return row;
+  return (values) => {
+    const row = {};
+    values.forEach((value, index) => {
+      const name = names[index];
+      if (value === null || last.get(name) !== index)
+        return;
+      if (name !== "__proto__") {
+        row[name] = value;
+        return;
+      }
+      Object.defineProperty(row, name, { value, enumerable: true, writable: true, configurable: true });
+    });
+    return row;
+  };
 }
 
 // src/mysql/text-row.ts
@@ -2822,10 +2866,15 @@ function startsSessionStatement(statement) {
 var BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
 var LINE_COMMENT = /(?:--|#)[^\r\n]*/g;
 var IDENTIFIER_QUOTE = /["`]/g;
+var SESSION_CALL_HINT = /lock|set_config|temp|u&/;
+function mayCallSessionFunction(sql) {
+  return SESSION_CALL_HINT.test(sql.toLowerCase().replace(IDENTIFIER_QUOTE, ""));
+}
 function lockReadings(sql) {
   const withoutBlocks = sql.replace(BLOCK_COMMENT, " ");
   const unquoted = withoutBlocks.replace(IDENTIFIER_QUOTE, "");
-  return [sql, withoutBlocks, unquoted, unquoted.replace(LINE_COMMENT, " "), ...codeReadings(sql)];
+  const quick = [sql, withoutBlocks, unquoted, unquoted.replace(LINE_COMMENT, " ")];
+  return mayCallSessionFunction(sql) ? [...quick, ...codeReadings(sql)] : quick;
 }
 function altersSession(sql) {
   if (statementStarts(sql).some(startsSessionStatement))
@@ -2910,7 +2959,7 @@ function tooLarge(limits) {
   return new DriverError("RESULT_TOO_LARGE", `the result has more than ${limits.maxRows} rows or ${limits.maxResultBytes} bytes; paginate the query (LIMIT)`);
 }
 async function readRows(channel, { columns, bytes: columnBytes }, decode, limits) {
-  const names = columns.map((column) => column.name);
+  const buildRow = rowBuilder(columns.map((column) => column.name));
   let rows = [];
   let bytes = columnBytes;
   let overflow = bytes > limits.maxResultBytes;
@@ -2930,7 +2979,7 @@ async function readRows(channel, { columns, bytes: columnBytes }, decode, limits
       rows = [];
       continue;
     }
-    rows.push(toRow(names, decode(payload, columns)));
+    rows.push(buildRow(decode(payload, columns)));
   }
 }
 async function readResponse(channel, decode, limits) {
@@ -2957,7 +3006,7 @@ async function inCommand(channel, run) {
   try {
     outcome = await run();
   } catch (error) {
-    const typed = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED);
+    const typed = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED, {}, error);
     channel.abort(typed);
     throw typed;
   }
@@ -3036,7 +3085,13 @@ var CERTIFICATE_ERRORS = new Set([
   "INVALID_CA",
   "INVALID_PURPOSE",
   "HOSTNAME_MISMATCH",
-  "ERR_TLS_CERT_ALTNAME_INVALID"
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+  "PATH_LENGTH_EXCEEDED",
+  "UNSPECIFIED",
+  "UNABLE_TO_DECRYPT_CERT_SIGNATURE",
+  "UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY",
+  "ERROR_IN_CERT_NOT_BEFORE_FIELD",
+  "ERROR_IN_CERT_NOT_AFTER_FIELD"
 ]);
 var NETWORK_LOSS = new Set(["ECONNRESET", "EPIPE", "ECONNABORTED"]);
 function errorCode(error) {
@@ -3427,8 +3482,9 @@ class MysqlFramer {
     while (this.queue.length >= HEADER_BYTES) {
       const header = this.queue.peek(HEADER_BYTES);
       const length = header.readUIntLE(0, 3);
-      if (this.partsLength + length > this.maxPacketBytes)
-        throw protocolError("packet larger than maxPacketBytes");
+      if (this.partsLength + length > this.maxPacketBytes) {
+        throw protocolError(`packet larger than the size limit (${this.maxPacketBytes} bytes)`);
+      }
       if (this.queue.length < HEADER_BYTES + length)
         return null;
       const seq = header[3];
@@ -3873,8 +3929,8 @@ class StatementCache {
       if (!needsReprepare(error))
         throw error;
       this.cache.delete(sql);
-      signal.throwIfAborted();
-      await closeStatement(context, statement.id);
+      this.toClose = [...this.toClose, statement.id];
+      await this.flushCloses(context, signal);
       const fresh = await this.statementFor(context, sql, signal);
       return this.executeChecked(context, fresh, params, signal);
     }
@@ -3969,16 +4025,27 @@ class MysqlConnection {
       this.channel.beginCommand();
       const reply = await this.withDeadline(this.exchange(Buffer.from([COMMAND.PING])));
       this.channel.endCommand();
-      if (reply[0] === PACKET.ERR) {
-        const error = parseErrPacket(reply);
-        throw new DriverError("DB_ERROR", `ping failed (server error ${error.errno})`, {
-          dbCode: error.errno,
-          dbMessage: error.message
-        });
-      }
-      this.status = parseOkPacket(reply).statusFlags;
+      const answer = this.readPingAnswer(reply);
+      if (answer instanceof DriverError)
+        throw answer;
+      this.status = answer;
     } finally {
       this.cycle.release();
+    }
+  }
+  readPingAnswer(reply) {
+    try {
+      if (reply[0] !== PACKET.ERR)
+        return parseOkPacket(reply).statusFlags;
+      const error = parseErrPacket(reply);
+      return new DriverError("DB_ERROR", `ping failed (server error ${error.errno})`, {
+        dbCode: error.errno,
+        dbMessage: error.message
+      });
+    } catch (error) {
+      const failure = error instanceof DriverError ? error : protocolError("malformed ping answer");
+      this.channel.abort(failure);
+      throw failure;
     }
   }
   async query(sql, params = [], options = {}) {
@@ -4054,6 +4121,8 @@ async function setupSessionOrClose(connection, params) {
     const zone = sessionTimeZone(params.results?.timezone ?? "local");
     if (zone !== null)
       await setSessionTimeZone(connection, zone);
+    if (params.setupSql !== undefined)
+      await connection.query(params.setupSql);
   } catch (error) {
     connection.destroy();
     throw error;
@@ -4101,20 +4170,11 @@ var ISOLATION_SQL = {
 function mysqlOpeners(config, resourceDir, counters) {
   const ca = lazyRootCert(resourceDir, config.tls);
   const plain = async (signal) => connectMysql(mysqlConnectParams(config, await ca()), signal);
-  const pooled = async (signal) => {
-    const connection = await connectMysql({ ...mysqlConnectParams(config, await ca()), statementCounters: counters }, signal);
-    const stop = () => connection.destroy();
-    signal?.addEventListener("abort", stop, { once: true });
-    try {
-      await connection.query(ISOLATION_SQL[config.settings.isolationLevel]);
-    } catch (error) {
-      connection.destroy();
-      throw error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", "unexpected error while preparing a connection");
-    } finally {
-      signal?.removeEventListener("abort", stop);
-    }
-    return connection;
-  };
+  const pooled = async (signal) => connectMysql({
+    ...mysqlConnectParams(config, await ca()),
+    statementCounters: counters,
+    setupSql: ISOLATION_SQL[config.settings.isolationLevel]
+  }, signal);
   return { pooled, plain };
 }
 
@@ -4410,7 +4470,7 @@ var POOL_TIMINGS = { idleCheckMs: 30000, idleTimeoutMs: 600000, sweepIntervalMs:
 var MS_PER_SECOND2 = 1000;
 var UNEXPECTED_OPEN = "unexpected error while opening a pooled connection";
 function toDriverError(error) {
-  return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_OPEN);
+  return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_OPEN, {}, error);
 }
 function unref(timer) {
   timer.unref?.();
@@ -4466,9 +4526,12 @@ class Pool {
       return { connection: ready, waitMs: this.now() - startedAt };
     this.assertUsable(this.now());
     if (this.waiters.length >= this.settings.maxWaiting) {
+      if (this.waiters.length === 0)
+        this.openNext(true);
       throw new DriverError("POOL_BUSY", `too many requests are waiting for a database connection (${this.waiters.length} queued)`, { retryable: true });
     }
-    const pending = this.waiters.add(this.waitTimeout(startedAt), () => this.timeoutError());
+    const timeoutMs = this.waitTimeout(startedAt);
+    const pending = this.waiters.add(timeoutMs, () => this.timeoutError(timeoutMs));
     this.openNext(false);
     const connection = await pending;
     return { connection, waitMs: this.now() - startedAt };
@@ -4550,9 +4613,9 @@ class Pool {
     const bootLeft = this.bootDeadline - startedAt;
     return !this.booted && bootLeft > 0 ? bootLeft : this.settings.acquireTimeoutMs;
   }
-  timeoutError() {
+  timeoutError(waitedMs) {
     if (!this.booted) {
-      return this.breaker.lastError ?? new DriverError("CONNECT_TIMEOUT", `the database did not answer within the boot wait (${this.settings.bootWaitMs} ms)`, { retryable: true });
+      return this.breaker.lastError ?? new DriverError("CONNECT_TIMEOUT", `the database did not answer within ${waitedMs} ms (no connection opened yet)`, { retryable: true });
     }
     return new DriverError("POOL_TIMEOUT", `no database connection became free within ${this.settings.acquireTimeoutMs} ms ` + `(pool size ${this.settings.size}, ${this.waiters.length} still waiting)`, { retryable: true });
   }
@@ -4856,6 +4919,15 @@ function serverError(notice) {
   const mapping = mappingFor2(notice);
   return build2(mapping.code, mapping.text, notice, RETRYABLE2.has(mapping.code));
 }
+function endsSession(notice) {
+  return FATAL_SEVERITIES.has(notice.severity);
+}
+function sessionEnded(notice) {
+  return new DriverError("CONNECTION_LOST", "the database server ended the session", {
+    ...serverError(notice).details,
+    retryable: true
+  });
+}
 var CONNECT_MAPPINGS = new Map([
   ["28P01", ["AUTH_FAILED", "the database server refused the user name or password", false]],
   [
@@ -4948,6 +5020,1682 @@ class OneAtATime {
   }
 }
 
+// src/postgres/auth/saslprep-tables.ts
+var PROHIBITED_OUTPUT = [
+  0,
+  31,
+  127,
+  160,
+  832,
+  833,
+  1757,
+  1757,
+  1807,
+  1807,
+  5760,
+  5760,
+  6158,
+  6158,
+  8192,
+  8207,
+  8232,
+  8239,
+  8287,
+  8291,
+  8298,
+  8303,
+  12272,
+  12283,
+  12288,
+  12288,
+  55296,
+  63743,
+  64976,
+  65007,
+  65279,
+  65279,
+  65529,
+  65535,
+  119155,
+  119162,
+  131070,
+  131071,
+  196606,
+  196607,
+  262142,
+  262143,
+  327678,
+  327679,
+  393214,
+  393215,
+  458750,
+  458751,
+  524286,
+  524287,
+  589822,
+  589823,
+  655358,
+  655359,
+  720894,
+  720895,
+  786430,
+  786431,
+  851966,
+  851967,
+  917502,
+  917503,
+  917505,
+  917505,
+  917536,
+  917631,
+  983038,
+  983039,
+  983040,
+  1048575,
+  1048576,
+  1114111
+];
+var UNASSIGNED = [
+  545,
+  545,
+  564,
+  591,
+  686,
+  687,
+  751,
+  767,
+  848,
+  863,
+  880,
+  883,
+  886,
+  889,
+  891,
+  893,
+  895,
+  899,
+  907,
+  907,
+  909,
+  909,
+  930,
+  930,
+  975,
+  975,
+  1015,
+  1023,
+  1159,
+  1159,
+  1231,
+  1231,
+  1270,
+  1271,
+  1274,
+  1279,
+  1296,
+  1328,
+  1367,
+  1368,
+  1376,
+  1376,
+  1416,
+  1416,
+  1419,
+  1424,
+  1442,
+  1442,
+  1466,
+  1466,
+  1477,
+  1487,
+  1515,
+  1519,
+  1525,
+  1547,
+  1549,
+  1562,
+  1564,
+  1566,
+  1568,
+  1568,
+  1595,
+  1599,
+  1622,
+  1631,
+  1774,
+  1775,
+  1791,
+  1791,
+  1806,
+  1806,
+  1837,
+  1839,
+  1867,
+  1919,
+  1970,
+  2304,
+  2308,
+  2308,
+  2362,
+  2363,
+  2382,
+  2383,
+  2389,
+  2391,
+  2417,
+  2432,
+  2436,
+  2436,
+  2445,
+  2446,
+  2449,
+  2450,
+  2473,
+  2473,
+  2481,
+  2481,
+  2483,
+  2485,
+  2490,
+  2491,
+  2493,
+  2493,
+  2501,
+  2502,
+  2505,
+  2506,
+  2510,
+  2518,
+  2520,
+  2523,
+  2526,
+  2526,
+  2532,
+  2533,
+  2555,
+  2561,
+  2563,
+  2564,
+  2571,
+  2574,
+  2577,
+  2578,
+  2601,
+  2601,
+  2609,
+  2609,
+  2612,
+  2612,
+  2615,
+  2615,
+  2618,
+  2619,
+  2621,
+  2621,
+  2627,
+  2630,
+  2633,
+  2634,
+  2638,
+  2648,
+  2653,
+  2653,
+  2655,
+  2661,
+  2677,
+  2688,
+  2692,
+  2692,
+  2700,
+  2700,
+  2702,
+  2702,
+  2706,
+  2706,
+  2729,
+  2729,
+  2737,
+  2737,
+  2740,
+  2740,
+  2746,
+  2747,
+  2758,
+  2758,
+  2762,
+  2762,
+  2766,
+  2767,
+  2769,
+  2783,
+  2785,
+  2789,
+  2800,
+  2816,
+  2820,
+  2820,
+  2829,
+  2830,
+  2833,
+  2834,
+  2857,
+  2857,
+  2865,
+  2865,
+  2868,
+  2869,
+  2874,
+  2875,
+  2884,
+  2886,
+  2889,
+  2890,
+  2894,
+  2901,
+  2904,
+  2907,
+  2910,
+  2910,
+  2914,
+  2917,
+  2929,
+  2945,
+  2948,
+  2948,
+  2955,
+  2957,
+  2961,
+  2961,
+  2966,
+  2968,
+  2971,
+  2971,
+  2973,
+  2973,
+  2976,
+  2978,
+  2981,
+  2983,
+  2987,
+  2989,
+  2998,
+  2998,
+  3002,
+  3005,
+  3011,
+  3013,
+  3017,
+  3017,
+  3022,
+  3030,
+  3032,
+  3046,
+  3059,
+  3072,
+  3076,
+  3076,
+  3085,
+  3085,
+  3089,
+  3089,
+  3113,
+  3113,
+  3124,
+  3124,
+  3130,
+  3133,
+  3141,
+  3141,
+  3145,
+  3145,
+  3150,
+  3156,
+  3159,
+  3167,
+  3170,
+  3173,
+  3184,
+  3201,
+  3204,
+  3204,
+  3213,
+  3213,
+  3217,
+  3217,
+  3241,
+  3241,
+  3252,
+  3252,
+  3258,
+  3261,
+  3269,
+  3269,
+  3273,
+  3273,
+  3278,
+  3284,
+  3287,
+  3293,
+  3295,
+  3295,
+  3298,
+  3301,
+  3312,
+  3329,
+  3332,
+  3332,
+  3341,
+  3341,
+  3345,
+  3345,
+  3369,
+  3369,
+  3386,
+  3389,
+  3396,
+  3397,
+  3401,
+  3401,
+  3406,
+  3414,
+  3416,
+  3423,
+  3426,
+  3429,
+  3440,
+  3457,
+  3460,
+  3460,
+  3479,
+  3481,
+  3506,
+  3506,
+  3516,
+  3516,
+  3518,
+  3519,
+  3527,
+  3529,
+  3531,
+  3534,
+  3541,
+  3541,
+  3543,
+  3543,
+  3552,
+  3569,
+  3573,
+  3584,
+  3643,
+  3646,
+  3676,
+  3712,
+  3715,
+  3715,
+  3717,
+  3718,
+  3721,
+  3721,
+  3723,
+  3724,
+  3726,
+  3731,
+  3736,
+  3736,
+  3744,
+  3744,
+  3748,
+  3748,
+  3750,
+  3750,
+  3752,
+  3753,
+  3756,
+  3756,
+  3770,
+  3770,
+  3774,
+  3775,
+  3781,
+  3781,
+  3783,
+  3783,
+  3790,
+  3791,
+  3802,
+  3803,
+  3806,
+  3839,
+  3912,
+  3912,
+  3947,
+  3952,
+  3980,
+  3983,
+  3992,
+  3992,
+  4029,
+  4029,
+  4045,
+  4046,
+  4048,
+  4095,
+  4130,
+  4130,
+  4136,
+  4136,
+  4139,
+  4139,
+  4147,
+  4149,
+  4154,
+  4159,
+  4186,
+  4255,
+  4294,
+  4303,
+  4345,
+  4346,
+  4348,
+  4351,
+  4442,
+  4446,
+  4515,
+  4519,
+  4602,
+  4607,
+  4615,
+  4615,
+  4679,
+  4679,
+  4681,
+  4681,
+  4686,
+  4687,
+  4695,
+  4695,
+  4697,
+  4697,
+  4702,
+  4703,
+  4743,
+  4743,
+  4745,
+  4745,
+  4750,
+  4751,
+  4783,
+  4783,
+  4785,
+  4785,
+  4790,
+  4791,
+  4799,
+  4799,
+  4801,
+  4801,
+  4806,
+  4807,
+  4815,
+  4815,
+  4823,
+  4823,
+  4847,
+  4847,
+  4879,
+  4879,
+  4881,
+  4881,
+  4886,
+  4887,
+  4895,
+  4895,
+  4935,
+  4935,
+  4955,
+  4960,
+  4989,
+  5023,
+  5109,
+  5120,
+  5751,
+  5759,
+  5789,
+  5791,
+  5873,
+  5887,
+  5901,
+  5901,
+  5909,
+  5919,
+  5943,
+  5951,
+  5972,
+  5983,
+  5997,
+  5997,
+  6001,
+  6001,
+  6004,
+  6015,
+  6109,
+  6111,
+  6122,
+  6143,
+  6159,
+  6159,
+  6170,
+  6175,
+  6264,
+  6271,
+  6314,
+  7679,
+  7836,
+  7839,
+  7930,
+  7935,
+  7958,
+  7959,
+  7966,
+  7967,
+  8006,
+  8007,
+  8014,
+  8015,
+  8024,
+  8024,
+  8026,
+  8026,
+  8028,
+  8028,
+  8030,
+  8030,
+  8062,
+  8063,
+  8117,
+  8117,
+  8133,
+  8133,
+  8148,
+  8149,
+  8156,
+  8156,
+  8176,
+  8177,
+  8181,
+  8181,
+  8191,
+  8191,
+  8275,
+  8278,
+  8280,
+  8286,
+  8292,
+  8297,
+  8306,
+  8307,
+  8335,
+  8351,
+  8370,
+  8399,
+  8427,
+  8447,
+  8507,
+  8508,
+  8524,
+  8530,
+  8580,
+  8591,
+  9167,
+  9215,
+  9255,
+  9279,
+  9291,
+  9311,
+  9471,
+  9471,
+  9748,
+  9749,
+  9752,
+  9752,
+  9854,
+  9855,
+  9866,
+  9984,
+  9989,
+  9989,
+  9994,
+  9995,
+  10024,
+  10024,
+  10060,
+  10060,
+  10062,
+  10062,
+  10067,
+  10069,
+  10071,
+  10071,
+  10079,
+  10080,
+  10133,
+  10135,
+  10160,
+  10160,
+  10175,
+  10191,
+  10220,
+  10223,
+  11008,
+  11903,
+  11930,
+  11930,
+  12020,
+  12031,
+  12246,
+  12271,
+  12284,
+  12287,
+  12352,
+  12352,
+  12439,
+  12440,
+  12544,
+  12548,
+  12589,
+  12592,
+  12687,
+  12687,
+  12728,
+  12783,
+  12829,
+  12831,
+  12868,
+  12880,
+  12924,
+  12926,
+  13004,
+  13007,
+  13055,
+  13055,
+  13175,
+  13178,
+  13278,
+  13279,
+  13311,
+  13311,
+  19894,
+  19967,
+  40870,
+  40959,
+  42125,
+  42127,
+  42183,
+  44031,
+  55204,
+  55295,
+  64046,
+  64047,
+  64107,
+  64255,
+  64263,
+  64274,
+  64280,
+  64284,
+  64311,
+  64311,
+  64317,
+  64317,
+  64319,
+  64319,
+  64322,
+  64322,
+  64325,
+  64325,
+  64434,
+  64466,
+  64832,
+  64847,
+  64912,
+  64913,
+  64968,
+  64975,
+  65021,
+  65023,
+  65040,
+  65055,
+  65060,
+  65071,
+  65095,
+  65096,
+  65107,
+  65107,
+  65127,
+  65127,
+  65132,
+  65135,
+  65141,
+  65141,
+  65277,
+  65278,
+  65280,
+  65280,
+  65471,
+  65473,
+  65480,
+  65481,
+  65488,
+  65489,
+  65496,
+  65497,
+  65501,
+  65503,
+  65511,
+  65511,
+  65519,
+  65528,
+  65536,
+  66303,
+  66335,
+  66335,
+  66340,
+  66351,
+  66379,
+  66559,
+  66598,
+  66599,
+  66638,
+  118783,
+  119030,
+  119039,
+  119079,
+  119081,
+  119262,
+  119807,
+  119893,
+  119893,
+  119965,
+  119965,
+  119968,
+  119969,
+  119971,
+  119972,
+  119975,
+  119976,
+  119981,
+  119981,
+  119994,
+  119994,
+  119996,
+  119996,
+  120001,
+  120001,
+  120004,
+  120004,
+  120070,
+  120070,
+  120075,
+  120076,
+  120085,
+  120085,
+  120093,
+  120093,
+  120122,
+  120122,
+  120127,
+  120127,
+  120133,
+  120133,
+  120135,
+  120137,
+  120145,
+  120145,
+  120484,
+  120487,
+  120778,
+  120781,
+  120832,
+  131069,
+  173783,
+  194559,
+  195102,
+  196605,
+  196608,
+  262141,
+  262144,
+  327677,
+  327680,
+  393213,
+  393216,
+  458749,
+  458752,
+  524285,
+  524288,
+  589821,
+  589824,
+  655357,
+  655360,
+  720893,
+  720896,
+  786429,
+  786432,
+  851965,
+  851968,
+  917501,
+  917504,
+  917504,
+  917506,
+  917535,
+  917632,
+  983037
+];
+var RAND_AL_CAT = [
+  1470,
+  1470,
+  1472,
+  1472,
+  1475,
+  1475,
+  1488,
+  1514,
+  1520,
+  1524,
+  1563,
+  1563,
+  1567,
+  1567,
+  1569,
+  1594,
+  1600,
+  1610,
+  1645,
+  1647,
+  1649,
+  1749,
+  1757,
+  1757,
+  1765,
+  1766,
+  1786,
+  1790,
+  1792,
+  1805,
+  1808,
+  1808,
+  1810,
+  1836,
+  1920,
+  1957,
+  1969,
+  1969,
+  8207,
+  8207,
+  64285,
+  64285,
+  64287,
+  64296,
+  64298,
+  64310,
+  64312,
+  64316,
+  64318,
+  64318,
+  64320,
+  64321,
+  64323,
+  64324,
+  64326,
+  64433,
+  64467,
+  64829,
+  64848,
+  64911,
+  64914,
+  64967,
+  65008,
+  65020,
+  65136,
+  65140,
+  65142,
+  65276
+];
+var L_CAT = [
+  65,
+  90,
+  97,
+  122,
+  170,
+  170,
+  181,
+  181,
+  186,
+  186,
+  192,
+  214,
+  216,
+  246,
+  248,
+  544,
+  546,
+  563,
+  592,
+  685,
+  688,
+  696,
+  699,
+  705,
+  720,
+  721,
+  736,
+  740,
+  750,
+  750,
+  890,
+  890,
+  902,
+  902,
+  904,
+  906,
+  908,
+  908,
+  910,
+  929,
+  931,
+  974,
+  976,
+  1013,
+  1024,
+  1154,
+  1162,
+  1230,
+  1232,
+  1269,
+  1272,
+  1273,
+  1280,
+  1295,
+  1329,
+  1366,
+  1369,
+  1375,
+  1377,
+  1415,
+  1417,
+  1417,
+  2307,
+  2307,
+  2309,
+  2361,
+  2365,
+  2368,
+  2377,
+  2380,
+  2384,
+  2384,
+  2392,
+  2401,
+  2404,
+  2416,
+  2434,
+  2435,
+  2437,
+  2444,
+  2447,
+  2448,
+  2451,
+  2472,
+  2474,
+  2480,
+  2482,
+  2482,
+  2486,
+  2489,
+  2494,
+  2496,
+  2503,
+  2504,
+  2507,
+  2508,
+  2519,
+  2519,
+  2524,
+  2525,
+  2527,
+  2529,
+  2534,
+  2545,
+  2548,
+  2554,
+  2565,
+  2570,
+  2575,
+  2576,
+  2579,
+  2600,
+  2602,
+  2608,
+  2610,
+  2611,
+  2613,
+  2614,
+  2616,
+  2617,
+  2622,
+  2624,
+  2649,
+  2652,
+  2654,
+  2654,
+  2662,
+  2671,
+  2674,
+  2676,
+  2691,
+  2691,
+  2693,
+  2699,
+  2701,
+  2701,
+  2703,
+  2705,
+  2707,
+  2728,
+  2730,
+  2736,
+  2738,
+  2739,
+  2741,
+  2745,
+  2749,
+  2752,
+  2761,
+  2761,
+  2763,
+  2764,
+  2768,
+  2768,
+  2784,
+  2784,
+  2790,
+  2799,
+  2818,
+  2819,
+  2821,
+  2828,
+  2831,
+  2832,
+  2835,
+  2856,
+  2858,
+  2864,
+  2866,
+  2867,
+  2870,
+  2873,
+  2877,
+  2878,
+  2880,
+  2880,
+  2887,
+  2888,
+  2891,
+  2892,
+  2903,
+  2903,
+  2908,
+  2909,
+  2911,
+  2913,
+  2918,
+  2928,
+  2947,
+  2947,
+  2949,
+  2954,
+  2958,
+  2960,
+  2962,
+  2965,
+  2969,
+  2970,
+  2972,
+  2972,
+  2974,
+  2975,
+  2979,
+  2980,
+  2984,
+  2986,
+  2990,
+  2997,
+  2999,
+  3001,
+  3006,
+  3007,
+  3009,
+  3010,
+  3014,
+  3016,
+  3018,
+  3020,
+  3031,
+  3031,
+  3047,
+  3058,
+  3073,
+  3075,
+  3077,
+  3084,
+  3086,
+  3088,
+  3090,
+  3112,
+  3114,
+  3123,
+  3125,
+  3129,
+  3137,
+  3140,
+  3168,
+  3169,
+  3174,
+  3183,
+  3202,
+  3203,
+  3205,
+  3212,
+  3214,
+  3216,
+  3218,
+  3240,
+  3242,
+  3251,
+  3253,
+  3257,
+  3262,
+  3262,
+  3264,
+  3268,
+  3271,
+  3272,
+  3274,
+  3275,
+  3285,
+  3286,
+  3294,
+  3294,
+  3296,
+  3297,
+  3302,
+  3311,
+  3330,
+  3331,
+  3333,
+  3340,
+  3342,
+  3344,
+  3346,
+  3368,
+  3370,
+  3385,
+  3390,
+  3392,
+  3398,
+  3400,
+  3402,
+  3404,
+  3415,
+  3415,
+  3424,
+  3425,
+  3430,
+  3439,
+  3458,
+  3459,
+  3461,
+  3478,
+  3482,
+  3505,
+  3507,
+  3515,
+  3517,
+  3517,
+  3520,
+  3526,
+  3535,
+  3537,
+  3544,
+  3551,
+  3570,
+  3572,
+  3585,
+  3632,
+  3634,
+  3635,
+  3648,
+  3654,
+  3663,
+  3675,
+  3713,
+  3714,
+  3716,
+  3716,
+  3719,
+  3720,
+  3722,
+  3722,
+  3725,
+  3725,
+  3732,
+  3735,
+  3737,
+  3743,
+  3745,
+  3747,
+  3749,
+  3749,
+  3751,
+  3751,
+  3754,
+  3755,
+  3757,
+  3760,
+  3762,
+  3763,
+  3773,
+  3773,
+  3776,
+  3780,
+  3782,
+  3782,
+  3792,
+  3801,
+  3804,
+  3805,
+  3840,
+  3863,
+  3866,
+  3892,
+  3894,
+  3894,
+  3896,
+  3896,
+  3902,
+  3911,
+  3913,
+  3946,
+  3967,
+  3967,
+  3973,
+  3973,
+  3976,
+  3979,
+  4030,
+  4037,
+  4039,
+  4044,
+  4047,
+  4047,
+  4096,
+  4129,
+  4131,
+  4135,
+  4137,
+  4138,
+  4140,
+  4140,
+  4145,
+  4145,
+  4152,
+  4152,
+  4160,
+  4183,
+  4256,
+  4293,
+  4304,
+  4344,
+  4347,
+  4347,
+  4352,
+  4441,
+  4447,
+  4514,
+  4520,
+  4601,
+  4608,
+  4614,
+  4616,
+  4678,
+  4680,
+  4680,
+  4682,
+  4685,
+  4688,
+  4694,
+  4696,
+  4696,
+  4698,
+  4701,
+  4704,
+  4742,
+  4744,
+  4744,
+  4746,
+  4749,
+  4752,
+  4782,
+  4784,
+  4784,
+  4786,
+  4789,
+  4792,
+  4798,
+  4800,
+  4800,
+  4802,
+  4805,
+  4808,
+  4814,
+  4816,
+  4822,
+  4824,
+  4846,
+  4848,
+  4878,
+  4880,
+  4880,
+  4882,
+  4885,
+  4888,
+  4894,
+  4896,
+  4934,
+  4936,
+  4954,
+  4961,
+  4988,
+  5024,
+  5108,
+  5121,
+  5750,
+  5761,
+  5786,
+  5792,
+  5872,
+  5888,
+  5900,
+  5902,
+  5905,
+  5920,
+  5937,
+  5941,
+  5942,
+  5952,
+  5969,
+  5984,
+  5996,
+  5998,
+  6000,
+  6016,
+  6070,
+  6078,
+  6085,
+  6087,
+  6088,
+  6100,
+  6106,
+  6108,
+  6108,
+  6112,
+  6121,
+  6160,
+  6169,
+  6176,
+  6263,
+  6272,
+  6312,
+  7680,
+  7835,
+  7840,
+  7929,
+  7936,
+  7957,
+  7960,
+  7965,
+  7968,
+  8005,
+  8008,
+  8013,
+  8016,
+  8023,
+  8025,
+  8025,
+  8027,
+  8027,
+  8029,
+  8029,
+  8031,
+  8061,
+  8064,
+  8116,
+  8118,
+  8124,
+  8126,
+  8126,
+  8130,
+  8132,
+  8134,
+  8140,
+  8144,
+  8147,
+  8150,
+  8155,
+  8160,
+  8172,
+  8178,
+  8180,
+  8182,
+  8188,
+  8206,
+  8206,
+  8305,
+  8305,
+  8319,
+  8319,
+  8450,
+  8450,
+  8455,
+  8455,
+  8458,
+  8467,
+  8469,
+  8469,
+  8473,
+  8477,
+  8484,
+  8484,
+  8486,
+  8486,
+  8488,
+  8488,
+  8490,
+  8493,
+  8495,
+  8497,
+  8499,
+  8505,
+  8509,
+  8511,
+  8517,
+  8521,
+  8544,
+  8579,
+  9014,
+  9082,
+  9109,
+  9109,
+  9372,
+  9449,
+  12293,
+  12295,
+  12321,
+  12329,
+  12337,
+  12341,
+  12344,
+  12348,
+  12353,
+  12438,
+  12445,
+  12447,
+  12449,
+  12538,
+  12540,
+  12543,
+  12549,
+  12588,
+  12593,
+  12686,
+  12688,
+  12727,
+  12784,
+  12828,
+  12832,
+  12867,
+  12896,
+  12923,
+  12927,
+  12976,
+  12992,
+  13003,
+  13008,
+  13054,
+  13056,
+  13174,
+  13179,
+  13277,
+  13280,
+  13310,
+  13312,
+  19893,
+  19968,
+  40869,
+  40960,
+  42124,
+  44032,
+  55203,
+  55296,
+  64045,
+  64048,
+  64106,
+  64256,
+  64262,
+  64275,
+  64279,
+  65313,
+  65338,
+  65345,
+  65370,
+  65382,
+  65470,
+  65474,
+  65479,
+  65482,
+  65487,
+  65490,
+  65495,
+  65498,
+  65500,
+  66304,
+  66334,
+  66336,
+  66339,
+  66352,
+  66378,
+  66560,
+  66597,
+  66600,
+  66637,
+  118784,
+  119029,
+  119040,
+  119078,
+  119082,
+  119142,
+  119146,
+  119154,
+  119171,
+  119172,
+  119180,
+  119209,
+  119214,
+  119261,
+  119808,
+  119892,
+  119894,
+  119964,
+  119966,
+  119967,
+  119970,
+  119970,
+  119973,
+  119974,
+  119977,
+  119980,
+  119982,
+  119993,
+  119995,
+  119995,
+  119997,
+  120000,
+  120002,
+  120003,
+  120005,
+  120069,
+  120071,
+  120074,
+  120077,
+  120084,
+  120086,
+  120092,
+  120094,
+  120121,
+  120123,
+  120126,
+  120128,
+  120132,
+  120134,
+  120134,
+  120138,
+  120144,
+  120146,
+  120483,
+  120488,
+  120777,
+  131072,
+  173782,
+  194560,
+  195101,
+  983040,
+  1048573,
+  1048576,
+  1114109
+];
+function inTable(table, code) {
+  let low = 0;
+  let high = table.length / 2 - 1;
+  while (low <= high) {
+    const middle = low + high >> 1;
+    if (code < table[2 * middle])
+      high = middle - 1;
+    else if (code > table[2 * middle + 1])
+      low = middle + 1;
+    else
+      return true;
+  }
+  return false;
+}
+
 // src/postgres/auth/scram-sha-256.ts
 var SCRAM_SHA_256 = "SCRAM-SHA-256";
 var MIN_ITERATIONS = 4096;
@@ -4960,8 +6708,26 @@ var CHANNEL_BINDING = "biws";
 var BASE642 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 var PRINTABLE_NONCE = /^[\x21-\x2b\x2d-\x7e]+$/;
 var ITERATIONS2 = /^[1-9][0-9]{0,9}$/;
-var PROHIBITED = /[\u0000-\u001f\u007f-\u009f\ufff9-\ufffd]/;
-var NON_ASCII_SPACE = /[\u00a0\u1680\u2000-\u200b\u202f\u205f\u3000]/g;
+var SPACE = 32;
+var NON_ASCII_SPACES = new Set([
+  160,
+  5760,
+  8192,
+  8193,
+  8194,
+  8195,
+  8196,
+  8197,
+  8198,
+  8199,
+  8200,
+  8201,
+  8202,
+  8203,
+  8239,
+  8287,
+  12288
+]);
 var MAPPED_TO_NOTHING = new Set([
   173,
   847,
@@ -4969,6 +6735,7 @@ var MAPPED_TO_NOTHING = new Set([
   6155,
   6156,
   6157,
+  8203,
   8204,
   8205,
   8288,
@@ -4993,10 +6760,21 @@ var MAPPED_TO_NOTHING = new Set([
 function authFailed(detail) {
   return new DriverError("AUTH_FAILED", `SCRAM-SHA-256 authentication failed: ${detail}`);
 }
+function breaksBidiRule(codes) {
+  if (!codes.some((code) => inTable(RAND_AL_CAT, code)))
+    return false;
+  const ends = [codes[0], codes[codes.length - 1]];
+  return codes.some((code) => inTable(L_CAT, code)) || !ends.every((code) => inTable(RAND_AL_CAT, code));
+}
 function saslPrep(password) {
-  const kept = [...password.replace(NON_ASCII_SPACE, " ")].filter((char) => !MAPPED_TO_NOTHING.has(char.codePointAt(0)));
-  const prepared = kept.join("").normalize("NFKC");
-  return PROHIBITED.test(prepared) ? password : prepared;
+  const mapped = [...password].map((char) => char.codePointAt(0)).map((code) => NON_ASCII_SPACES.has(code) ? SPACE : code).filter((code) => !MAPPED_TO_NOTHING.has(code));
+  if (mapped.length === 0)
+    return password;
+  if (mapped.some((code) => inTable(PROHIBITED_OUTPUT, code) || inTable(UNASSIGNED, code)))
+    return password;
+  if (breaksBidiRule(mapped))
+    return password;
+  return mapped.map((code) => String.fromCodePoint(code)).join("").normalize("NFKC");
 }
 function hmac(key, data) {
   return import_node_crypto5.createHmac("sha256", key).update(data).digest();
@@ -5199,8 +6977,9 @@ class PgFramer {
     const length = header.readUInt32BE(1);
     if (length < LENGTH_BYTES)
       throw protocolError("invalid message length");
-    if (length - LENGTH_BYTES > this.maxMessageBytes)
-      throw protocolError("message larger than the size limit");
+    if (length - LENGTH_BYTES > this.maxMessageBytes) {
+      throw protocolError(`message larger than the size limit (${this.maxMessageBytes} bytes)`);
+    }
     if (this.queue.length < 1 + length)
       return null;
     const type = String.fromCharCode(header[0]);
@@ -5218,11 +6997,7 @@ var ASYNC_TYPES = new Set(["S", "N", "A"]);
 function idleMessageError(message) {
   if (message.type !== "E")
     return protocolError("unsolicited message from an idle connection");
-  const error = serverError(parseNotice(message.payload));
-  return new DriverError("CONNECTION_LOST", "the database server ended the session", {
-    ...error.details,
-    retryable: true
-  });
+  return sessionEnded(parseNotice(message.payload));
 }
 
 class PgChannel {
@@ -5500,6 +7275,12 @@ function socketEndpoint(endpoint) {
     return endpoint;
   return { ...endpoint, path: import_node_path4.join(endpoint.path, `${SOCKET_FILE_PREFIX}${endpoint.port}`) };
 }
+function reachedPeer(endpoint, socket) {
+  const { remoteAddress, remotePort } = socket;
+  if (endpoint.kind !== "tcp" || remoteAddress === undefined || remotePort === undefined)
+    return null;
+  return { kind: "tcp", host: remoteAddress, port: remotePort };
+}
 async function openTransport(params, track) {
   const endpoint = socketEndpoint(params.endpoint);
   const socket = await openSocket({
@@ -5510,9 +7291,10 @@ async function openTransport(params, track) {
   });
   if (params.tls.peerCheck === "loopback")
     assertLoopbackPeer(socket.remoteAddress);
+  const peer = reachedPeer(endpoint, socket);
   if (params.tls.mode === "none")
-    return socket;
-  return negotiateTls(socket, endpoint, params.tls, params.ca, track);
+    return { socket, peer };
+  return { socket: await negotiateTls(socket, endpoint, params.tls, params.ca, track), peer };
 }
 async function readUntilReady(channel) {
   let key = null;
@@ -5530,7 +7312,7 @@ async function readUntilReady(channel) {
   }
 }
 async function establishPostgres(params, track) {
-  const socket = await openTransport(params, track);
+  const { socket, peer } = await openTransport(params, track);
   const state = newSessionState();
   const framer = new PgFramer(STARTUP_MAX_MESSAGE_BYTES);
   const channel = new PgChannel(framer, {
@@ -5555,7 +7337,7 @@ async function establishPostgres(params, track) {
   state.timeZone = state.parameters.get("TimeZone") ?? null;
   channel.setMaxMessageBytes(params.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES);
   channel.endCommand();
-  return { socket, channel, state, tls: params.tls.mode !== "none", authMethod, serverVersion, ...ready };
+  return { socket, channel, state, tls: params.tls.mode !== "none", authMethod, serverVersion, peer, ...ready };
 }
 
 // src/postgres/cancel.ts
@@ -5577,7 +7359,8 @@ async function send(params, target, sockets) {
   };
   const endpoint = socketEndpoint(params.endpoint);
   const loopback = params.tls.peerCheck === "loopback";
-  let socket = await openSocket({ endpoint, loopbackOnly: loopback, lookup: params.lookup, track });
+  const reach = target.peer ?? endpoint;
+  let socket = await openSocket({ endpoint: reach, loopbackOnly: loopback, lookup: params.lookup, track });
   if (loopback)
     assertLoopbackPeer(socket.remoteAddress);
   if (params.tls.mode !== "none")
@@ -5663,6 +7446,8 @@ var HEX_PREFIX = "\\x";
 var INTEGER2 = /^-?[0-9]+$/;
 var OCTAL_ESCAPE = /^[0-3][0-7]{2}$/;
 var BACKSLASH = 92;
+var TRUE_TEXT = 116;
+var FALSE_TEXT = 102;
 function integer2(text) {
   if (!INTEGER2.test(text))
     throw protocolError("malformed integer value");
@@ -5689,6 +7474,12 @@ function unescapeBytea(bytes) {
   }
   return Buffer.from(out);
 }
+function bool(bytes) {
+  const byte = bytes[0];
+  if (bytes.length !== 1 || byte !== TRUE_TEXT && byte !== FALSE_TEXT)
+    throw protocolError("malformed boolean value");
+  return byte === TRUE_TEXT;
+}
 function bytea(bytes) {
   if (bytes.toString("latin1", 0, 2) !== HEX_PREFIX)
     return binaryValue(unescapeBytea(bytes));
@@ -5705,7 +7496,7 @@ function decodeValue(oid, bytes, settings) {
     case OID.INT8:
       return integer2(bytes.toString("latin1"));
     case OID.BOOL:
-      return bytes[0] === 116;
+      return bool(bytes);
     case OID.FLOAT4:
     case OID.FLOAT8:
       return Number(bytes.toString("latin1"));
@@ -5755,6 +7546,8 @@ function encodeParams(params) {
 function readFields(payload) {
   const reader = new MessageReader(payload);
   const count = reader.i16();
+  if (count < 0)
+    throw protocolError("negative column count");
   const fields = [];
   for (let index = 0;index < count; index += 1) {
     const name = reader.cstring();
@@ -5763,6 +7556,8 @@ function readFields(payload) {
     reader.bytes(8);
     fields.push({ name, typeOid });
   }
+  if (!reader.atEnd())
+    throw protocolError("unexpected bytes after the last column description");
   return fields;
 }
 function readRow(payload, fields, settings) {
@@ -5778,15 +7573,13 @@ function readRow(payload, fields, settings) {
     throw protocolError("unexpected bytes after the last column");
   return values;
 }
-function tooLarge2(limits) {
-  return new DriverError("RESULT_TOO_LARGE", `the result has more than ${limits.maxRows} rows or ${limits.maxResultBytes} bytes; paginate the query (LIMIT)`);
-}
 
 class Collector {
   limits;
   settings;
   fields = [];
   names = [];
+  buildRow = rowBuilder([]);
   rows = [];
   bytes = 0;
   tag = "";
@@ -5800,6 +7593,7 @@ class Collector {
     this.bytes += payload.length;
     this.fields = readFields(payload);
     this.names = this.fields.map((field) => field.name);
+    this.buildRow = rowBuilder(this.names);
   }
   row(payload) {
     if (this.overflow)
@@ -5810,7 +7604,7 @@ class Collector {
       this.rows = [];
       return;
     }
-    this.rows.push(toRow(this.names, readRow(payload, this.fields, this.settings)));
+    this.rows.push(this.buildRow(readRow(payload, this.fields, this.settings)));
   }
   fail(error) {
     this.error ??= error;
@@ -5819,11 +7613,17 @@ class Collector {
     if (this.error !== null)
       return failure(this.error);
     if (this.overflow)
-      return failure(tooLarge2(this.limits));
+      return failure(tooLarge(this.limits));
     return success({ rows: this.rows, columns: this.names, tag: this.tag, bytes: this.bytes });
   }
 }
 var IGNORED = new Set(["1", "2", "n", "s", "d", "c"]);
+function commandError(payload) {
+  const notice = parseNotice(payload);
+  if (endsSession(notice))
+    throw sessionEnded(notice);
+  return serverError(notice);
+}
 async function readResponse2(channel, collector) {
   for (;; ) {
     const message = await channel.read();
@@ -5841,7 +7641,7 @@ async function readResponse2(channel, collector) {
         collector.tag = "";
         break;
       case "E":
-        collector.fail(serverError(parseNotice(message.payload)));
+        collector.fail(commandError(message.payload));
         break;
       case "G":
         collector.fail(new DriverError("STATEMENT_UNSUPPORTED", COPY_REFUSED));
@@ -5866,7 +7666,7 @@ async function inCommand2(channel, request, read) {
     channel.endCommand();
     return result;
   } catch (error) {
-    const typed = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED2);
+    const typed = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED2, {}, error);
     channel.abort(typed);
     throw typed;
   }
@@ -5894,7 +7694,7 @@ async function readSyncAnswer(channel) {
     }
     if (message.type !== "E")
       throw protocolError("unexpected message in a ping answer");
-    error ??= serverError(parseNotice(message.payload));
+    error ??= commandError(message.payload);
   }
 }
 async function runSync(channel) {
@@ -5962,7 +7762,7 @@ class PostgresConnection {
     this.tls = established.tls;
     this.authMethod = established.authMethod;
     this.status = established.txStatus;
-    this.target = { processId: established.processId, secretKey: established.secretKey };
+    this.target = { processId: established.processId, secretKey: established.secretKey, peer: established.peer };
     const { maxRows, maxResultBytes } = params.results ?? DEFAULT_OPTIONS;
     this.limits = { maxRows, maxResultBytes };
     this.cycle = new CommandCycle({
@@ -6149,12 +7949,23 @@ function readQueryOptions(raw, queryTimeoutMs) {
     timeoutMs: readTimeout(options.timeoutMs, queryTimeoutMs)
   };
 }
+var IN_BATCH = "transaction control and table locks (START TRANSACTION, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, LOCK TABLES...) " + "are not allowed inside a batch: the batch already runs its queries in one transaction";
+function assertBatchSafe(sql) {
+  try {
+    assertPoolSafe(sql);
+  } catch (error) {
+    if (error instanceof DriverError && error.code === "STATEMENT_UNSUPPORTED") {
+      throw new DriverError("STATEMENT_UNSUPPORTED", IN_BATCH);
+    }
+    throw error;
+  }
+}
 function readBatchQuery(raw, index) {
   try {
     const query = asRecord(raw, "batch query");
     const count = query.n ?? 0;
     const sql = readSql(query.sql);
-    assertPoolSafe(sql);
+    assertBatchSafe(sql);
     return {
       sql,
       params: readParams(query.params, typeof count === "number" ? count : Number.NaN),
@@ -6378,7 +8189,7 @@ function implicitCommit2() {
   return new DriverError("COMMIT_UNKNOWN", "the statement ended the transaction of the session (implicit commit, as DDL does on MySQL and MariaDB): " + "what ran before it is written and cannot be rolled back; only rollback is accepted now", { retryable: false });
 }
 function unexpected(error) {
-  return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", "unexpected session error");
+  return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", "unexpected session error", {}, error);
 }
 
 class SessionRegistry {
@@ -6576,12 +8387,22 @@ class SessionRegistry {
     const left = Math.floor(session.deadline - performance.now());
     if (left <= 0)
       throw sessionError("SESSION_EXPIRED", "expired");
-    return session.connection.query(sql, params, {
-      timeoutMs: options.timeoutMs > 0 ? Math.min(options.timeoutMs, left) : left,
-      columns: options.columns,
-      insertIdColumn: options.insertIdColumn,
-      canceller: this.host.canceller
-    });
+    try {
+      return await session.connection.query(sql, params, {
+        timeoutMs: options.timeoutMs > 0 ? Math.min(options.timeoutMs, left) : left,
+        columns: options.columns,
+        insertIdColumn: options.insertIdColumn,
+        canceller: this.host.canceller
+      });
+    } catch (error) {
+      throw await this.failureOf(session, error);
+    }
+  }
+  async failureOf(session, error) {
+    if (!(error instanceof DriverError) || session.status !== "busy")
+      return error;
+    const ended = await endedByFailure(session.connection, error, this.host.dialect, this.statementOptions(session));
+    return ended ? implicitCommit2() : error;
   }
   terminate(session, reason) {
     if (this.active.get(session.id) !== session || session.status === "closing")
@@ -6751,7 +8572,7 @@ class Driver {
         return { results: [] };
       const discard = queries.some((query) => altersSession(query.sql));
       return this.withConnection(pool, async (connection, waitMs) => {
-        const results = await runBatch(connection, queries, batchOptions(options, this.canceller, this.resultLimits()));
+        const results = await runBatch(connection, queries, batchOptions(options, this.canceller, this.resultLimits()), this.dialect());
         this.warnLargeResult(owner, results.reduce((total, result) => total + result.rows.length, 0));
         return { results: results.map((result) => queryResult(result, result.durationMs, waitMs)) };
       }, discard);
@@ -6837,6 +8658,11 @@ class Driver {
       throw new DriverError("INTERNAL_ERROR", "the driver has no connection pool");
     return this.pool;
   }
+  dialect() {
+    if (!this.config.ok)
+      throw new DriverError("INTERNAL_ERROR", "the driver has no configuration");
+    return this.config.config.connection.dialect;
+  }
   requireSessions() {
     this.requirePool();
     if (this.sessions === null)
@@ -6878,12 +8704,51 @@ class Driver {
   }
 }
 
+// src/fivem/log.ts
+var PREFIX = "[OrvexORM]";
+var consoleLogger = {
+  warn(message) {
+    console.warn(`${PREFIX} ${message}`);
+  },
+  error(message) {
+    console.error(`${PREFIX} ${message}`);
+  }
+};
+
 // src/fivem/bridge.ts
 var UNEXPECTED_MESSAGE4 = "unexpected driver error";
+var UNEXPECTED_LOG_INTERVAL_MS = 60000;
+var STACK_FRAME = /^\s+at /;
+function describeUnexpected(error) {
+  const original = error instanceof DriverError && error.cause !== undefined ? error.cause : error;
+  if (!(original instanceof Error))
+    return `${UNEXPECTED_MESSAGE4} (a thrown ${typeof original})`;
+  const headerLines = 1 + (original.message.match(/\n/g)?.length ?? 0);
+  const frames = (original.stack ?? "").split(`
+`).slice(headerLines).filter((line) => STACK_FRAME.test(line));
+  return [`${UNEXPECTED_MESSAGE4} (${original.name})`, ...frames].join(`
+`);
+}
+function unexpectedReporter(logger, now = () => performance.now()) {
+  let loggedAt = null;
+  return (error) => {
+    const at = now();
+    if (loggedAt !== null && at - loggedAt < UNEXPECTED_LOG_INTERVAL_MS)
+      return;
+    loggedAt = at;
+    logger.error(describeUnexpected(error));
+  };
+}
+var reportToConsole = unexpectedReporter(consoleLogger);
+function isUnexpected(error) {
+  return !(error instanceof DriverError) || error.code === "INTERNAL_ERROR";
+}
 function currentOwner() {
   return GetInvokingResource() || GetCurrentResourceName();
 }
-function toFailure(error) {
+function toFailure(error, report) {
+  if (isUnexpected(error))
+    report(error);
   if (error instanceof DriverError)
     return error.toEnvelope();
   return fail("INTERNAL_ERROR", UNEXPECTED_MESSAGE4);
@@ -6913,12 +8778,12 @@ function dropped() {
     return;
   });
 }
-async function settle(pending, resource, owner) {
+async function settle(pending, resource, owner, report) {
   let envelope;
   try {
     envelope = ok(await pending);
   } catch (error) {
-    envelope = toFailure(error);
+    envelope = toFailure(error, report);
   }
   scheduleTick(resource);
   if (callerGone(owner)) {
@@ -6927,14 +8792,14 @@ async function settle(pending, resource, owner) {
   }
   return envelope;
 }
-function wrap(handler) {
+function wrap(handler, report = reportToConsole) {
   return (...args) => {
     try {
       const context = { owner: currentOwner() };
       const result = handler(context, ...args);
-      return isPromiseLike(result) ? settle(result, GetCurrentResourceName(), context.owner) : ok(result);
+      return isPromiseLike(result) ? settle(result, GetCurrentResourceName(), context.owner, report) : ok(result);
     } catch (error) {
-      return toFailure(error);
+      return toFailure(error, report);
     }
   };
 }
@@ -6944,7 +8809,7 @@ var import_node_crypto7 = require("node:crypto");
 var MAX_RANDOM_BYTES = 4096;
 function secureRandomHex(count) {
   if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > MAX_RANDOM_BYTES) {
-    throw new Error(`randomBytes count must be an integer in [1, ${MAX_RANDOM_BYTES}], got ${String(count)}`);
+    throw new DriverError("PARAMS_INVALID", `randomBytes count must be an integer in [1, ${MAX_RANDOM_BYTES}]`);
   }
   return import_node_crypto7.randomBytes(count).toString("hex");
 }
@@ -6987,17 +8852,6 @@ function registerExports(register, driver) {
 function readConvar(name) {
   return GetConvar(name, "");
 }
-
-// src/fivem/log.ts
-var PREFIX = "[OrvexORM]";
-var consoleLogger = {
-  warn(message) {
-    console.warn(`${PREFIX} ${message}`);
-  },
-  error(message) {
-    console.error(`${PREFIX} ${message}`);
-  }
-};
 
 // src/fivem/resource-stop.ts
 function invokerOf(readInvoking) {

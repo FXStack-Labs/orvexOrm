@@ -32,6 +32,7 @@ describe("partsToMs", () => {
 
   test("years below 100 are not shifted to the 1900s", () => {
     expect(new Date(partsToMs({ ...NOON, year: 1 }, "utc") ?? 0).getUTCFullYear()).toBe(1);
+    expect(new Date(partsToMs({ ...NOON, year: 1 }, "local") ?? 0).getFullYear()).toBe(1);
   });
 
   test("a zero date or zero month/day is null", () => {

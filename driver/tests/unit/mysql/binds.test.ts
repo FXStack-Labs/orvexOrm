@@ -62,10 +62,13 @@ describe("encodeExecute", () => {
   });
 
   test("the error message never contains the value", () => {
+    let caught: unknown;
     try {
       encodeExecute(1, [2n ** 70n]);
     } catch (error) {
-      expect(String((error as Error).message)).not.toContain(String(2n ** 70n));
+      caught = error;
     }
+    expect(caught).toMatchObject({ code: "PARAMS_INVALID" });
+    expect(String((caught as Error).message)).not.toContain(String(2n ** 70n));
   });
 });

@@ -34,6 +34,27 @@ describe("SlotQueue: isolation between resources", () => {
     expect(slots.waiting).toBe(0);
   });
 
+  test("a freed slot skips a head of the queue blocked by its own quota and serves the next resource", async () => {
+    const slots = queue({ total: 3, perResource: 2 });
+    await slots.reserve("a");
+    await slots.reserve("a");
+    await slots.reserve("b");
+    let aGranted = false;
+    const aWaits = slots.reserve("a").then(() => {
+      aGranted = true;
+    });
+    const bWaits = slots.reserve("b");
+    expect(slots.waiting).toBe(2);
+
+    slots.free("b");
+    await bWaits;
+    expect(aGranted).toBe(false);
+    expect(slots.waiting).toBe(1);
+    slots.free("a");
+    await aWaits;
+    expect(slots.waiting).toBe(0);
+  });
+
   test("FIFO between resources blocked by the total: the first waiter gets the freed slot", async () => {
     const slots = queue({ total: 2 });
     await slots.reserve("a");

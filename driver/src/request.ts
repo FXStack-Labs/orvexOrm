@@ -85,12 +85,28 @@ export function readQueryOptions(raw: unknown, queryTimeoutMs: number): QueryOpt
 
 // ─── Batch ───
 
+const IN_BATCH =
+  "transaction control and table locks (START TRANSACTION, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, LOCK TABLES...) " +
+  "are not allowed inside a batch: the batch already runs its queries in one transaction";
+
+/** assertPoolSafe, with advice of its own: "send them through batch" would contradict itself here. */
+function assertBatchSafe(sql: string): void {
+  try {
+    assertPoolSafe(sql);
+  } catch (error) {
+    if (error instanceof DriverError && error.code === "STATEMENT_UNSUPPORTED") {
+      throw new DriverError("STATEMENT_UNSUPPORTED", IN_BATCH);
+    }
+    throw error;
+  }
+}
+
 function readBatchQuery(raw: unknown, index: number): BatchQuery {
   try {
     const query = asRecord(raw, "batch query");
     const count = query.n ?? 0;
     const sql = readSql(query.sql);
-    assertPoolSafe(sql);
+    assertBatchSafe(sql);
     return {
       sql,
       params: readParams(query.params, typeof count === "number" ? count : Number.NaN),

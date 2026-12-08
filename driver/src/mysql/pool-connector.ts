@@ -1,11 +1,10 @@
 // driver/src/mysql/pool-connector.ts
 // Opens the pooled MySQL / MariaDB connections from the loaded configuration: CA file read
-// once, then each connection gets the configured isolation level (plan §3.2) and adds its
-// statement cache lookups to the driver's counters.
+// once, then each connection gets the configured isolation level (plan §3.2), within the
+// opening deadline, and adds its statement cache lookups to the driver's counters.
 
 import type { DriverConfig } from "../config/load";
 import type { IsolationLevel } from "../config/settings";
-import { DriverError } from "../protocol/envelope";
 import { lazyRootCert } from "../transport/root-cert";
 import { connectMysql, type MysqlConnection } from "./connection";
 import { mysqlConnectParams } from "./params";
@@ -32,25 +31,17 @@ export function mysqlOpeners(config: DriverConfig, resourceDir: string, counters
   const plain = async (signal?: AbortSignal): Promise<MysqlConnection> =>
     connectMysql(mysqlConnectParams(config, await ca()), signal);
 
-  const pooled = async (signal?: AbortSignal): Promise<MysqlConnection> => {
-    const connection = await connectMysql(
-      { ...mysqlConnectParams(config, await ca()), statementCounters: counters },
+  // The SET runs inside connectMysql: a server that stops answering after authentication
+  // ends in CONNECT_TIMEOUT, the connection destroyed, instead of holding the pool's opening.
+  const pooled = async (signal?: AbortSignal): Promise<MysqlConnection> =>
+    connectMysql(
+      {
+        ...mysqlConnectParams(config, await ca()),
+        statementCounters: counters,
+        setupSql: ISOLATION_SQL[config.settings.isolationLevel],
+      },
       signal,
     );
-    const stop = () => connection.destroy();
-    signal?.addEventListener("abort", stop, { once: true });
-    try {
-      await connection.query(ISOLATION_SQL[config.settings.isolationLevel]);
-    } catch (error) {
-      connection.destroy();
-      throw error instanceof DriverError
-        ? error
-        : new DriverError("INTERNAL_ERROR", "unexpected error while preparing a connection");
-    } finally {
-      signal?.removeEventListener("abort", stop);
-    }
-    return connection;
-  };
 
   return { pooled, plain };
 }

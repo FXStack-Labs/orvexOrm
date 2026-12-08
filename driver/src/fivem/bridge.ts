@@ -4,8 +4,11 @@
 // function reference, which is gone, and log "Error in nested ref call" (seen in J10, a
 // consumer stopped during an interactive session query). The dropped promise never settles,
 // so FXServer keeps that call's state: stats().bridge.droppedAnswers counts them.
+// An unexpected exception (a driver bug) reaches Lua as a generic INTERNAL_ERROR; the console
+// gets its type and stack frames, never its message (Node puts values there), once a minute.
 
 import { DriverError, type Envelope, type Failure, fail, ok } from "../protocol/envelope";
+import { consoleLogger, type Logger } from "./log";
 
 export type BridgeContext = {
   /** Resource that called the export, read synchronously at entry. */
@@ -17,15 +20,54 @@ export type BridgeHandler<A extends unknown[], T> = (context: BridgeContext, ...
 export type BridgeExport<A extends unknown[], T> = (...args: A) => Envelope<T> | Promise<Envelope<T>>;
 
 const UNEXPECTED_MESSAGE = "unexpected driver error";
+/** At most one console line per period: a bug hit in a loop must not flood the console. */
+const UNEXPECTED_LOG_INTERVAL_MS = 60_000;
+const STACK_FRAME = /^\s+at /;
+
+export type UnexpectedReporter = (error: unknown) => void;
 
 // ─── Helpers ───
+
+/**
+ * The type and the "at …" lines of the original exception: no line of its message. The stack
+ * opens with "Name: message", one line per message line, skipped first: a message line may
+ * itself look like a frame.
+ */
+function describeUnexpected(error: unknown): string {
+  const original = error instanceof DriverError && error.cause !== undefined ? error.cause : error;
+  if (!(original instanceof Error)) return `${UNEXPECTED_MESSAGE} (a thrown ${typeof original})`;
+  const headerLines = 1 + (original.message.match(/\n/g)?.length ?? 0);
+  const frames = (original.stack ?? "")
+    .split("\n")
+    .slice(headerLines)
+    .filter((line) => STACK_FRAME.test(line));
+  return [`${UNEXPECTED_MESSAGE} (${original.name})`, ...frames].join("\n");
+}
+
+/** Logs an unexpected error, at most once per UNEXPECTED_LOG_INTERVAL_MS. */
+export function unexpectedReporter(logger: Logger, now: () => number = () => performance.now()): UnexpectedReporter {
+  let loggedAt: number | null = null;
+  return (error) => {
+    const at = now();
+    if (loggedAt !== null && at - loggedAt < UNEXPECTED_LOG_INTERVAL_MS) return;
+    loggedAt = at;
+    logger.error(describeUnexpected(error));
+  };
+}
+
+const reportToConsole = unexpectedReporter(consoleLogger);
+
+function isUnexpected(error: unknown): boolean {
+  return !(error instanceof DriverError) || error.code === "INTERNAL_ERROR";
+}
 
 function currentOwner(): string {
   return GetInvokingResource() || GetCurrentResourceName();
 }
 
 /** Typed errors keep their code; anything else is hidden so no value leaks through the message. */
-function toFailure(error: unknown): Failure {
+function toFailure(error: unknown, report: UnexpectedReporter): Failure {
+  if (isUnexpected(error)) report(error);
   if (error instanceof DriverError) return error.toEnvelope();
   return fail("INTERNAL_ERROR", UNEXPECTED_MESSAGE);
 }
@@ -68,12 +110,17 @@ function dropped<T>(): Promise<T> {
   return new Promise<T>(() => undefined);
 }
 
-async function settle<T>(pending: PromiseLike<T>, resource: string, owner: string): Promise<Envelope<T>> {
+async function settle<T>(
+  pending: PromiseLike<T>,
+  resource: string,
+  owner: string,
+  report: UnexpectedReporter,
+): Promise<Envelope<T>> {
   let envelope: Envelope<T>;
   try {
     envelope = ok(await pending);
   } catch (error) {
-    envelope = toFailure(error);
+    envelope = toFailure(error, report);
   }
   scheduleTick(resource);
   if (callerGone(owner)) {
@@ -85,14 +132,18 @@ async function settle<T>(pending: PromiseLike<T>, resource: string, owner: strin
 
 // ─── Public API ───
 
-export function wrap<A extends unknown[], T>(handler: BridgeHandler<A, T>): BridgeExport<A, T> {
+/** `report`: where an unexpected error goes (the console by default; tests pass their own). */
+export function wrap<A extends unknown[], T>(
+  handler: BridgeHandler<A, T>,
+  report: UnexpectedReporter = reportToConsole,
+): BridgeExport<A, T> {
   return (...args: A) => {
     try {
       const context: BridgeContext = { owner: currentOwner() };
       const result = handler(context, ...args);
-      return isPromiseLike(result) ? settle(result, GetCurrentResourceName(), context.owner) : ok(result);
+      return isPromiseLike(result) ? settle(result, GetCurrentResourceName(), context.owner, report) : ok(result);
     } catch (error) {
-      return toFailure(error);
+      return toFailure(error, report);
     }
   };
 }

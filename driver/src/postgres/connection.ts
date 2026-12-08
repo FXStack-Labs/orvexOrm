@@ -52,7 +52,7 @@ export class PostgresConnection {
     this.tls = established.tls;
     this.authMethod = established.authMethod;
     this.status = established.txStatus;
-    this.target = { processId: established.processId, secretKey: established.secretKey };
+    this.target = { processId: established.processId, secretKey: established.secretKey, peer: established.peer };
     const { maxRows, maxResultBytes } = params.results ?? DEFAULT_OPTIONS;
     this.limits = { maxRows, maxResultBytes };
     this.cycle = new CommandCycle(

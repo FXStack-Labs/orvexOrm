@@ -4,6 +4,8 @@
 // session parameters changed under the driver, asynchronous messages.
 
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import type { LookupAddress } from "node:dns";
+import { createServer } from "node:net";
 import { connectPostgres, type PostgresConnection } from "../../../src/postgres/connection";
 import { OID } from "../../../src/postgres/constants";
 import { MessageReader } from "../../../src/postgres/reader";
@@ -325,6 +327,44 @@ describe("query timeout", () => {
     release();
     expect(await subject.idle()).toBe(true);
     expect((await subject.query("SELECT 1")).rows).toEqual([{ v: 5 }]);
+  });
+
+  test("the CancelRequest goes to the address of the connection, not to a new resolution of the name", async () => {
+    server = await startFakePgServer(async (client) => {
+      await acceptStartup(client);
+      await client.readUntil("S");
+    });
+    const port = server.port;
+    // Another server behind the same name: a second resolution of "localhost" now lists it first.
+    let decoyConnections = 0;
+    const decoy = createServer((socket) => {
+      decoyConnections += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => decoy.listen(port, "127.0.0.2", resolve));
+    let lookups = 0;
+    const lookup = (
+      _host: string,
+      _options: unknown,
+      callback: (error: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void,
+    ) => {
+      lookups += 1;
+      const first = { address: "127.0.0.1", family: 4 };
+      callback(null, lookups === 1 ? [first] : [{ address: "127.0.0.2", family: 4 }, first]);
+    };
+    try {
+      connection = await connectPostgres(
+        pgParams(port, { endpoint: { kind: "tcp", host: "localhost", port }, lookup }),
+      );
+      expect((await failure(connection.query("SELECT pg_sleep(60)", [], { timeoutMs: 50 }))).code).toBe(
+        "QUERY_TIMEOUT",
+      );
+      expect(await waitUntil(() => (server?.cancels.length ?? 0) + decoyConnections > 0)).toBe(true);
+      expect(decoyConnections).toBe(0);
+      expect(server.cancels).toEqual([{ processId: PROCESS_ID, secretKey: SECRET_KEY }]);
+    } finally {
+      await new Promise<void>((resolve) => decoy.close(() => resolve()));
+    }
   });
 
   test("a query that never ends after the cancel: the socket is destroyed after the grace period", async () => {

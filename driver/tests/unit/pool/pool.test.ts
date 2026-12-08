@@ -1,6 +1,6 @@
 // driver/tests/unit/pool/pool.test.ts
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Breaker } from "../../../src/pool/breaker";
 import { Pool, type PoolSettings } from "../../../src/pool/pool";
 import { DriverError } from "../../../src/protocol/envelope";
@@ -11,6 +11,10 @@ import {
   silentLogger,
   sleep,
 } from "../../support/fake-pool-connection";
+import { TEST_TIMEOUT_MS, waitUntil } from "../../support/wait";
+
+// Polling file: the deadline of waitUntil must end before the test does (support/wait.ts).
+setDefaultTimeout(TEST_TIMEOUT_MS);
 
 const REFUSED = new DriverError("CONNECT_FAILED", "the database server refused the connection", { retryable: true });
 const AUTH = new DriverError("AUTH_FAILED", "access denied for the configured user");
@@ -155,6 +159,54 @@ describe("Pool: acquire and release", () => {
     const next = await subject.acquire();
     expect(next.connection).not.toBe(held.connection);
     expect(held.connection.destroyed).toBe(true);
+  });
+});
+
+describe("Pool: maxWaiting 0 (no queue)", () => {
+  // Nothing ever waits, so the pool grows and recovers on the refused requests (POOL_BUSY).
+  test("a request refused with POOL_BUSY makes the pool open one more connection, up to size", async () => {
+    const connector = fakeConnector();
+    const subject = makePool(connector, { size: 2, maxWaiting: 0 });
+    subject.start();
+    expect(await waitUntil(() => subject.stats().idle === 1)).toBe(true);
+    const held = await subject.acquire();
+
+    expect(await codeOf(subject.acquire())).toBe("POOL_BUSY");
+    expect(await waitUntil(() => subject.stats().idle === 1)).toBe(true);
+    const second = await subject.acquire();
+    expect(second.connection).not.toBe(held.connection);
+
+    expect(await codeOf(subject.acquire())).toBe("POOL_BUSY");
+    await Promise.resolve();
+    expect(connector.attempts).toBe(2);
+    expect(subject.stats()).toMatchObject({ open: 2, opening: 0 });
+  });
+
+  test("once its only connection is lost, a refused request makes the pool open a new one", async () => {
+    const connector = fakeConnector();
+    const subject = makePool(connector, { size: 1, maxWaiting: 0 });
+    subject.start();
+    expect(await waitUntil(() => subject.stats().idle === 1)).toBe(true);
+    const held = await subject.acquire();
+    held.connection.current = "closed";
+    subject.release(held.connection);
+    expect(subject.stats().open).toBe(0);
+
+    expect(await codeOf(subject.acquire())).toBe("POOL_BUSY");
+    expect(await waitUntil(() => subject.stats().idle === 1)).toBe(true);
+    const fresh = await subject.acquire();
+    expect(fresh.connection).not.toBe(held.connection);
+  });
+
+  test("once the idle sweep closed its only connection, a refused request makes the pool open a new one", async () => {
+    const connector = fakeConnector();
+    const subject = makePool(connector, { size: 1, maxWaiting: 0, idleTimeoutMs: 10, sweepIntervalMs: 15 });
+    subject.start();
+    expect(await waitUntil(() => connector.created[0]?.closed === true)).toBe(true);
+    expect(subject.stats().open).toBe(0);
+
+    expect(await codeOf(subject.acquire())).toBe("POOL_BUSY");
+    expect(await waitUntil(() => connector.created.length === 2)).toBe(true);
   });
 });
 
@@ -378,6 +430,17 @@ describe("Pool: close", () => {
   });
 });
 
+describe("Pool: unexpected opening failure", () => {
+  test("is INTERNAL_ERROR with a generic message, the original kept as its cause", async () => {
+    const thrown = new TypeError("secret-value");
+    const subject = makePool({ ...fakeConnector(), open: () => Promise.reject(thrown) }, { bootWaitMs: 0 });
+    const error = await subject.acquire().catch((failure: DriverError) => failure);
+    expect(error).toMatchObject({ code: "INTERNAL_ERROR" });
+    expect((error as DriverError).message).not.toContain("secret-value");
+    expect((error as DriverError).cause).toBe(thrown);
+  });
+});
+
 describe("Pool: boot wait bounds", () => {
   test("a request ends at the boot deadline even while the first attempt hangs (CONNECT_TIMEOUT)", async () => {
     const connector = fakeConnector();
@@ -387,5 +450,16 @@ describe("Pool: boot wait bounds", () => {
     const startedAt = Date.now();
     expect(await codeOf(subject.acquire())).toBe("CONNECT_TIMEOUT");
     expect(Date.now() - startedAt).toBeLessThan(1000);
+  });
+
+  test("past the boot wait, CONNECT_TIMEOUT names the time the request waited (acquireTimeoutMs)", async () => {
+    const connector = fakeConnector();
+    connector.hold = true;
+    const subject = makePool(connector, { bootWaitMs: 0, acquireTimeoutMs: 80 });
+    subject.start();
+    const error = await subject.acquire().catch((failure: DriverError) => failure);
+    expect(error).toMatchObject({ code: "CONNECT_TIMEOUT", details: { retryable: true } });
+    expect((error as DriverError).message).toContain("within 80 ms");
+    expect((error as DriverError).message).not.toContain("(0 ms)");
   });
 });

@@ -111,7 +111,8 @@ export function loadDriverConfig(readConvar: ReadConvar): ConfigResult {
   try {
     return { ok: true, config: build(readConvar, warnings), warnings };
   } catch (error) {
-    const typed = error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE);
+    const typed =
+      error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE, {}, error);
     return { ok: false, error: typed, warnings };
   }
 }

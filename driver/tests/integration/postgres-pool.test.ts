@@ -115,6 +115,24 @@ describe.each(PG_SERVERS)("$service", (server) => {
     expect(driver.stats().pool).toMatchObject({ busy: 0 });
   });
 
+  test("batch: a DDL that fails rolls everything back (no implicit commit on PostgreSQL)", async () => {
+    const driver = startDriver(pgLocalUrl(server));
+    const error = await failure(
+      driver.batch(
+        "res",
+        [
+          { sql: "INSERT INTO pool_pg (name) VALUES (?)", params: ["ddl1"], n: 1 },
+          { sql: "CREATE TABLE pool_pg (id int)", params: [], n: 0 },
+        ],
+        undefined,
+      ),
+    );
+    expect(error).toMatchObject({ code: "DUPLICATE_OBJECT", details: { index: 2 } });
+    const { rows } = await oracle.query("SELECT count(*)::int AS n FROM pool_pg WHERE name = 'ddl1'");
+    expect(rows).toEqual([{ n: 0 }]);
+    expect(driver.stats().pool).toMatchObject({ busy: 0 });
+  });
+
   test("transaction control on the pool is refused; the connection after a SET is dropped", async () => {
     const driver = startDriver(pgLocalUrl(server));
     expect((await failure(driver.query("res", "BEGIN", [], 0, undefined))).code).toBe("STATEMENT_UNSUPPORTED");

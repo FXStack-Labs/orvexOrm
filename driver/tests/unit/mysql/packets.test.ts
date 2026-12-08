@@ -5,6 +5,10 @@ import { connectError, parseErrPacket } from "../../../src/mysql/err-packet";
 import { changedRows, parseEofPacket, parseOkPacket } from "../../../src/mysql/ok-packet";
 import { errPacket } from "../../support/mysql-packets";
 import { eof, ok } from "../../support/mysql-results";
+import { checkScaling } from "../../support/scaling";
+
+/** Small enough that a quadratic regression fails on its ratio well before Bun's 5 s timeout. */
+const LINEAR_CHECK_SIZE = 4096;
 
 describe("parseErrPacket", () => {
   test("reads errno, SQL state and message", () => {
@@ -97,16 +101,17 @@ describe("changedRows", () => {
     expect(changedRows(sql, packet)).toBe(expected);
   });
 
-  // The statement text comes from the caller: reading its first keyword must stay linear.
+  // The statement text comes from the caller: reading its first keyword must stay linear. The
+  // cost at 2n over the cost at n tells it whatever the speed of the runner (A-13).
   test.each([
-    ["spaces before an INSERT", `\n${" ".repeat(10_000)}INSERT INTO t VALUES (?)`],
-    ["an unterminated comment", `/*${" ".repeat(10_000)}`],
-    ["many empty comments", `${"/**/ ".repeat(10_000)}INSERT INTO t VALUES (1)`],
-    ["many line comments", `${"--\n".repeat(10_000)}INSERT INTO t VALUES (1)`],
-  ])("linear time on %s", (_name, sql) => {
+    ["spaces before an INSERT", (n: number) => `\n${" ".repeat(n)}INSERT INTO t VALUES (?)`],
+    ["an unterminated comment", (n: number) => `/*${" ".repeat(n)}`],
+    ["many empty comments", (n: number) => `${"/**/ ".repeat(n)}INSERT INTO t VALUES (1)`],
+    ["many line comments", (n: number) => `${"--\n".repeat(n)}INSERT INTO t VALUES (1)`],
+  ])("linear time on %s", (_name, build) => {
     const packet = parseOkPacket(ok({ affectedRows: 1 }));
-    const started = performance.now();
-    expect(changedRows(sql, packet)).toBe(1);
-    expect(performance.now() - started).toBeLessThan(20);
+    expect(changedRows(build(10_000), packet)).toBe(1);
+    const result = checkScaling(build, (sql) => changedRows(sql, packet), LINEAR_CHECK_SIZE);
+    expect(result.ok ? "linear" : result.detail).toBe("linear");
   });
 });

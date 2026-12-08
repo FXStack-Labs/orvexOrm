@@ -27,6 +27,8 @@ describe.each(SERVERS)("$service", (server) => {
       "CREATE TABLE conf_stmt (id BIGINT AUTO_INCREMENT PRIMARY KEY, v INT) AUTO_INCREMENT = 1152921504606846976",
       "DROP TABLE IF EXISTS conf_plain",
       "CREATE TABLE conf_plain (id INT PRIMARY KEY, v INT)",
+      // Shared by the UPDATE, WITH, ALTER and result limit tests: each one runs alone (-t).
+      "INSERT INTO conf_plain VALUES (1, 1), (2, 1), (3, 2)",
     );
     driver = await openDriver(server);
   });
@@ -41,8 +43,9 @@ describe.each(SERVERS)("$service", (server) => {
     expect(inserted).toMatchObject({ affectedRows: 1, changedRows: 1, insertId: "1152921504606846976" });
     const text = await driver.query("INSERT INTO conf_stmt (v) VALUES (2)");
     expect(text.insertId).toBe("1152921504606846977");
-    expect((await driver.query("INSERT INTO conf_plain VALUES (?, ?)", [1, 1])).insertId).toBeNull();
-    await driver.query("INSERT INTO conf_plain VALUES (2, 1), (3, 2)");
+    // A row of its own, removed after: the other tests expect the three rows of beforeAll.
+    expect((await driver.query("INSERT INTO conf_plain VALUES (?, ?)", [4, 1])).insertId).toBeNull();
+    await driver.query("DELETE FROM conf_plain WHERE id = 4");
   });
 
   test.each([

@@ -65,18 +65,31 @@ function lastIndexByName(names: readonly string[]): ReadonlyMap<string, number> 
   return new Map(names.map((name, index) => [name, index] as const));
 }
 
-/** An object row; a column named __proto__ stays an own property. */
-export function toRow(names: readonly string[], values: ReadonlyArray<WireValue | null>): Row {
+export type RowBuilder = (values: ReadonlyArray<WireValue | null>) => Row;
+
+/**
+ * Builds the object rows of one result: the column names are fixed for the result, so the
+ * last index of each name is computed once instead of once per row. A column named
+ * __proto__ stays an own property.
+ */
+export function rowBuilder(names: readonly string[]): RowBuilder {
   const last = lastIndexByName(names);
-  const row: Row = {};
-  values.forEach((value, index) => {
-    const name = names[index] as string;
-    if (value === null || last.get(name) !== index) return;
-    if (name !== "__proto__") {
-      row[name] = value;
-      return;
-    }
-    Object.defineProperty(row, name, { value, enumerable: true, writable: true, configurable: true });
-  });
-  return row;
+  return (values) => {
+    const row: Row = {};
+    values.forEach((value, index) => {
+      const name = names[index] as string;
+      if (value === null || last.get(name) !== index) return;
+      if (name !== "__proto__") {
+        row[name] = value;
+        return;
+      }
+      Object.defineProperty(row, name, { value, enumerable: true, writable: true, configurable: true });
+    });
+    return row;
+  };
+}
+
+/** One object row (see rowBuilder, which reading a whole result uses). */
+export function toRow(names: readonly string[], values: ReadonlyArray<WireValue | null>): Row {
+  return rowBuilder(names)(values);
 }

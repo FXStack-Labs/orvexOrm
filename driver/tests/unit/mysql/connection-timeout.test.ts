@@ -13,6 +13,8 @@ import { columnDef, prepareOk } from "../../support/mysql-results";
 
 const COM_PING = 0x0e;
 const COM_STMT_PREPARE = 0x16;
+const COM_STMT_EXECUTE = 0x17;
+const COM_STMT_CLOSE = 0x19;
 
 let server: FakeServer | undefined;
 let connection: MysqlConnection | undefined;
@@ -123,6 +125,52 @@ describe("query timeout", () => {
     expect(await conn.idle()).toBe(true);
     await conn.ping();
     expect(commands).toEqual([COM_STMT_PREPARE, COM_PING]);
+  });
+
+  test("error 1615 after the timeout: the statement is closed at the start of the next query", async () => {
+    const killed = gate();
+    const commands: string[] = [];
+    const record = (payload: Buffer): void => {
+      const kind = payload[0];
+      commands.push(kind === COM_STMT_CLOSE ? `close ${payload.readUInt32LE(1)}` : `command ${kind}`);
+    };
+    const conn = await open(async (client) => {
+      record((await client.read()).payload);
+      await client.reply(prepareOk(1, 0, 1));
+      await client.reply(columnDef({ name: "?", type: T.VAR_STRING }));
+      record((await client.read()).payload);
+      await killed.promise;
+      await client.reply(errPacket(1615, "HY000", "Prepared statement needs to be re-prepared"));
+      // The next query, whatever the order of its commands: COM_STMT_CLOSE has no answer.
+      for (;;) {
+        const { payload } = await client.read();
+        record(payload);
+        if (payload[0] === COM_STMT_PREPARE) {
+          await client.reply(prepareOk(2, 0, 1));
+          await client.reply(columnDef({ name: "?", type: T.VAR_STRING }));
+        }
+        if (payload[0] === COM_STMT_EXECUTE) break;
+      }
+      await client.reply(okPacket());
+    });
+    const canceller: QueryCanceller = {
+      cancel: () => {
+        killed.open();
+        return Promise.resolve();
+      },
+    };
+    await expect(conn.query("UPDATE t SET a = ?", [1], { timeoutMs: 50, canceller })).rejects.toMatchObject({
+      code: "QUERY_TIMEOUT",
+    });
+    expect(await conn.idle()).toBe(true);
+    await conn.query("DO ?", [2]);
+    expect(commands).toEqual([
+      `command ${COM_STMT_PREPARE}`,
+      `command ${COM_STMT_EXECUTE}`,
+      "close 1",
+      `command ${COM_STMT_PREPARE}`,
+      `command ${COM_STMT_EXECUTE}`,
+    ]);
   });
 
   test("no canceller: the connection is destroyed", async () => {

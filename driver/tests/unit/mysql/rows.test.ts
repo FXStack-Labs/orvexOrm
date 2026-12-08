@@ -6,7 +6,7 @@ import { decodeBinaryRow } from "../../../src/mysql/binary-row";
 import { parseColumn } from "../../../src/mysql/column";
 import { COLUMN_FLAG, COLUMN_TYPE as T } from "../../../src/mysql/constants";
 import { decodeTextRow } from "../../../src/mysql/text-row";
-import { type DecodeSettings, float32Value, toRow } from "../../../src/mysql/values";
+import { type DecodeSettings, float32Value, rowBuilder, toRow } from "../../../src/mysql/values";
 import { BINARY, binaryRow, type ColumnSpec, columnDef, lenenc, textRow } from "../../support/mysql-results";
 
 const UTC: DecodeSettings = { timezone: "utc" };
@@ -253,5 +253,14 @@ describe("toRow", () => {
     const row = toRow(["__proto__", "__proto__"], ["x", null]);
     expect(Object.keys(row)).toEqual([]);
     expect(Object.getPrototypeOf(row)).toBe(Object.prototype);
+  });
+
+  test("rowBuilder: one builder per result applies the same rule to every row", () => {
+    const build = rowBuilder(["id", "name", "id", "__proto__"]);
+    expect(build([1, "a", 3, null])).toEqual({ id: 3, name: "a" });
+    expect(build([1, "b", null, "x"])).toEqual({ name: "b", ["__proto__"]: "x" });
+    const third = build([null, null, 5, "y"]);
+    expect(third).toEqual({ id: 5, ["__proto__"]: "y" });
+    expect(Object.getPrototypeOf(third)).toBe(Object.prototype);
   });
 });

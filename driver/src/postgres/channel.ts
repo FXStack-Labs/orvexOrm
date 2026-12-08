@@ -12,7 +12,7 @@ import type { Socket } from "node:net";
 import { DriverError } from "../protocol/envelope";
 import { protocolError } from "../transport/packet-reader";
 import { mapConnectionLoss } from "../transport/socket";
-import { type PgNotice, parseNotice, serverError } from "./errors";
+import { type PgNotice, parseNotice, sessionEnded } from "./errors";
 import { type BackendMessage, DEFAULT_MAX_MESSAGE_BYTES, type PgFramer } from "./framing";
 import { MessageReader } from "./reader";
 
@@ -37,11 +37,7 @@ const ASYNC_TYPES: ReadonlySet<string> = new Set(["S", "N", "A"]);
 
 function idleMessageError(message: BackendMessage): DriverError {
   if (message.type !== "E") return protocolError("unsolicited message from an idle connection");
-  const error = serverError(parseNotice(message.payload));
-  return new DriverError("CONNECTION_LOST", "the database server ended the session", {
-    ...error.details,
-    retryable: true,
-  });
+  return sessionEnded(parseNotice(message.payload));
 }
 
 export class PgChannel {

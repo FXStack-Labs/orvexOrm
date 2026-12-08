@@ -17,7 +17,15 @@ import { DriverError } from "../protocol/envelope";
 import type { DbQueryResult } from "../protocol/query-result";
 import { readQueryOptions, readSql } from "../request";
 import { altersSession, assertPoolSafe } from "../statement-guard";
-import { abort, begin, commit, startStatements, type TxConnection, type TxDialect } from "../transaction-steps";
+import {
+  abort,
+  begin,
+  commit,
+  endedByFailure,
+  startStatements,
+  type TxConnection,
+  type TxDialect,
+} from "../transaction-steps";
 import { readBeginOptions } from "./begin-options";
 import { SlotQueue } from "./slots";
 import { type EndReason, Tombstones } from "./tombstones";
@@ -115,7 +123,9 @@ function implicitCommit(): DriverError {
 }
 
 function unexpected(error: unknown): DriverError {
-  return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", "unexpected session error");
+  return error instanceof DriverError
+    ? error
+    : new DriverError("INTERNAL_ERROR", "unexpected session error", {}, error);
 }
 
 export class SessionRegistry<C extends SessionConnection> {
@@ -184,7 +194,8 @@ export class SessionRegistry<C extends SessionConnection> {
     try {
       const result = await work;
       // DDL, LOCK TABLES… commit implicitly on MySQL / MariaDB: the statements before it
-      // are written and the next ones would run in autocommit, out of any rollback.
+      // are written and the next ones would run in autocommit, out of any rollback. A DDL
+      // that fails has committed too: run() checks that case (endedByFailure).
       if (session.status === "busy" && !session.connection.holdsTransaction) {
         session.status = "failed";
         throw implicitCommit();
@@ -330,12 +341,27 @@ export class SessionRegistry<C extends SessionConnection> {
     if (altersSession(sql)) session.discard = true;
     const left = Math.floor(session.deadline - performance.now());
     if (left <= 0) throw sessionError("SESSION_EXPIRED", "expired");
-    return session.connection.query(sql, params, {
-      timeoutMs: options.timeoutMs > 0 ? Math.min(options.timeoutMs, left) : left,
-      columns: options.columns,
-      insertIdColumn: options.insertIdColumn,
-      canceller: this.host.canceller,
-    });
+    try {
+      return await session.connection.query(sql, params, {
+        timeoutMs: options.timeoutMs > 0 ? Math.min(options.timeoutMs, left) : left,
+        columns: options.columns,
+        insertIdColumn: options.insertIdColumn,
+        canceller: this.host.canceller,
+      });
+    } catch (error) {
+      throw await this.failureOf(session, error);
+    }
+  }
+
+  /**
+   * The error of a failed session query; COMMIT_UNKNOWN when it had ended the transaction
+   * (MySQL / MariaDB DDL). Probed inside the query's work, so a rollback or the time limit
+   * waits for the probe. A session no longer "busy" is being rolled back: never probed.
+   */
+  private async failureOf(session: Session<C>, error: unknown): Promise<unknown> {
+    if (!(error instanceof DriverError) || session.status !== "busy") return error;
+    const ended = await endedByFailure(session.connection, error, this.host.dialect, this.statementOptions(session));
+    return ended ? implicitCommit() : error;
   }
 
   /** Time limit or owner stopped: tombstone now, interrupt the running query, then roll back. */

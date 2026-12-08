@@ -92,6 +92,28 @@ describe("an error in the middle of an answer", () => {
     expect(subject.isOpen).toBe(false);
   });
 
+  test("a FATAL in the middle of an answer is CONNECTION_LOST with its SQLSTATE, without waiting for the close", async () => {
+    const subject = await open(async (client) => {
+      await client.readUntil("S");
+      client.sendRaw(Buffer.concat([pg.parseComplete(), pg.error("57P01", "terminating connection", "FATAL")]));
+    });
+    const error = await failure(subject.query("SELECT 1"));
+    expect(error.code).toBe("CONNECTION_LOST");
+    expect(error.details).toMatchObject({ sqlState: "57P01", retryable: true });
+    expect(subject.isOpen).toBe(false);
+  });
+
+  test("a FATAL answering a ping is CONNECTION_LOST with its SQLSTATE", async () => {
+    const subject = await open(async (client) => {
+      await client.read();
+      client.sendRaw(pg.error("57P01", "terminating connection", "FATAL"));
+    });
+    const error = await failure(subject.ping());
+    expect(error.code).toBe("CONNECTION_LOST");
+    expect(error.details).toMatchObject({ sqlState: "57P01", retryable: true });
+    expect(subject.isOpen).toBe(false);
+  });
+
   test("a server error is not a desync: the answer is read to ReadyForQuery and the connection is reused", async () => {
     const subject = await open(async (client) => {
       await client.readUntil("S");

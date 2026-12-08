@@ -42,6 +42,8 @@ describe("orvexorm status", () => {
     expect(text).toContain("p95");
     expect(text).toContain("res_sentinel");
     expect(text).toContain("largeResults");
+    expect(text).toContain("counters: queries=1,");
+    expect(text).toContain("errors: none");
   });
 
   test("never prints the host, the user, the password, the database or a param", async () => {
@@ -53,9 +55,12 @@ describe("orvexorm status", () => {
   });
 
   test("status reset clears the peaks", async () => {
-    const { printed, run } = subject();
+    const { driver: current, printed, run } = subject();
+    await current.query("res", "SELECT 1", [], 0, undefined);
+    expect(current.stats().latency.queries.recent.count).toBe(1);
     run(CONSOLE, ["reset"]);
     expect(printed.join("\n")).toContain("reset");
+    expect(current.stats().latency.queries.recent.count).toBe(0);
   });
 
   test("reset names the resource that ran it (ExecuteCommand also runs with source 0)", () => {

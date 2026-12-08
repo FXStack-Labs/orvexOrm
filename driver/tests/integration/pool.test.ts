@@ -2,13 +2,14 @@
 // J4 against real servers: the driver (pool, breaker, batch, shutdown) through its public
 // methods, as the exports call it. Local URLs in clear text, remote over TLS for one server.
 
-import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { createServer, type Server as NetServer, connect as netConnect } from "node:net";
 import mysql from "mysql2/promise";
 import { loadDriverConfig } from "../../src/config/load";
 import { Driver } from "../../src/driver";
 import type { DriverError } from "../../src/protocol/envelope";
 import { silentLogger } from "../support/fake-pool-connection";
+import { TEST_TIMEOUT_MS, waitUntil } from "../support/wait";
 import {
   assertServersUp,
   CA,
@@ -21,6 +22,9 @@ import {
   type Server,
   TLS_SERVERS,
 } from "./servers";
+
+// Polling file: the deadline of waitUntil must end before the test does (support/wait.ts).
+setDefaultTimeout(TEST_TIMEOUT_MS);
 
 beforeAll(assertServersUp);
 
@@ -203,6 +207,35 @@ describe.each(TLS_SERVERS)("$service", (server) => {
       await check.end();
     }
   });
+
+  test("a batch DDL that fails has committed the writes before it: COMMIT_UNKNOWN, not rolled back", async () => {
+    const check = await oracle(server);
+    try {
+      await check.query("DROP TABLE IF EXISTS pool_failed_ddl");
+      await check.query("CREATE TABLE pool_failed_ddl (id INT PRIMARY KEY)");
+      const driver = startDriver(url);
+      const error = await errorOf(
+        driver.batch(
+          "res",
+          [
+            { sql: "INSERT INTO pool_failed_ddl (id) VALUES (?)", params: [1], n: 1 },
+            // The table exists (1050), but the server committed the INSERT before trying.
+            { sql: "CREATE TABLE pool_failed_ddl (id INT)", params: [], n: 0 },
+            { sql: "INSERT INTO pool_failed_ddl (id) VALUES (?)", params: [2], n: 1 },
+          ],
+          undefined,
+        ),
+      );
+      expect(error.code).toBe("COMMIT_UNKNOWN");
+      expect(error.message).toContain("query 2");
+      const [rows] = await check.query("SELECT id FROM pool_failed_ddl ORDER BY id");
+      expect((rows as Array<{ id: number }>).map((row) => row.id)).toEqual([1]);
+      expect(driver.stats().pool).toMatchObject({ busy: 0 });
+    } finally {
+      await check.query("DROP TABLE IF EXISTS pool_failed_ddl");
+      await check.end();
+    }
+  });
 });
 
 describe("restarts and shutdown", () => {
@@ -216,7 +249,8 @@ describe("restarts and shutdown", () => {
         await Promise.all([1, 2, 3].map((v) => driver.query("res", "SELECT ? AS v", [v], 1, undefined)));
         driver.shutdown();
       }
-      await Bun.sleep(500);
+      // The server ends the closed sessions on its own time: poll it (A-13).
+      await waitUntil(async () => (await sessionsOf(check, user)) === before);
       expect(await sessionsOf(check, user)).toBe(before);
     } finally {
       await check.end();
@@ -270,11 +304,14 @@ describe("boot wait", () => {
 
   test("past the boot wait, a database that never comes fails with its connection error", async () => {
     // Some loopback ports drop SYNs (WSL forwarding), others refuse: both end the wait in time.
-    const driver = startDriver("mysql://nobody:pw@127.0.0.1:33191/none", { orvex_boot_wait_ms: "1500" });
+    const BOOT_WAIT_MS = 1500;
+    // The request ends at the boot deadline; the margin is for a loaded runner, not the contract.
+    const CI_MARGIN_MS = 1500;
+    const driver = startDriver("mysql://nobody:pw@127.0.0.1:33191/none", { orvex_boot_wait_ms: `${BOOT_WAIT_MS}` });
     const startedAt = performance.now();
     const error = await errorOf(driver.query("res", "SELECT 1", [], 0, undefined));
     expect(["CONNECT_FAILED", "CONNECT_TIMEOUT"]).toContain(error.code);
-    expect(performance.now() - startedAt).toBeLessThan(3000);
+    expect(performance.now() - startedAt).toBeLessThan(BOOT_WAIT_MS + CI_MARGIN_MS);
   }, 10_000);
 });
 

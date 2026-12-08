@@ -15,6 +15,10 @@ function recordingLogger(): Logger & { lines: string[] } {
 }
 
 const REFUSED = new DriverError("CONNECT_FAILED", "the database server refused the connection", { retryable: true });
+const REFUSED_WITH_TEXT = new DriverError("CONNECT_FAILED", "the database server refused the connection", {
+  retryable: true,
+  dbMessage: "Host '10.0.0.5' is blocked because of many connection errors",
+});
 const AUTH = new DriverError("AUTH_FAILED", "access denied for the configured user", {
   dbMessage: "Access denied for user 'app'@'10.0.0.5'",
 });
@@ -65,13 +69,14 @@ describe("Breaker: transient failures", () => {
 
   test("fails fast with CONNECT_FAILED naming the last code and the next attempt, never a value", () => {
     const subject = breaker();
-    for (let i = 0; i < 3; i += 1) subject.recordFailure(REFUSED, 0);
+    for (let i = 0; i < 3; i += 1) subject.recordFailure(REFUSED_WITH_TEXT, 0);
     const error = subject.error(1000);
     expect(error.code).toBe("CONNECT_FAILED");
     expect(error.message).toContain("(last: CONNECT_FAILED)");
     expect(error.message).toContain("next attempt in");
     expect(error.details.retryable).toBe(true);
-    expect(JSON.stringify(error)).not.toContain("10.0.0.5");
+    // toEnvelope, not the error itself: JSON.stringify skips the non-enumerable message.
+    expect(JSON.stringify(error.toEnvelope())).not.toContain("10.0.0.5");
   });
 
   test("after a permanent failure, fails fast with that failure's code and message, not retryable", () => {
@@ -82,7 +87,7 @@ describe("Breaker: transient failures", () => {
     expect(error.message).toContain("access denied for the configured user");
     expect(error.message).toContain("290 s");
     expect(error.details.retryable).toBe(false);
-    expect(JSON.stringify(error)).not.toContain("10.0.0.5");
+    expect(JSON.stringify(error.toEnvelope())).not.toContain("10.0.0.5");
   });
 });
 

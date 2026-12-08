@@ -91,8 +91,12 @@ export class DriverError extends Error {
   readonly code: ErrorCode;
   readonly details: ErrorDetails;
 
-  constructor(code: ErrorCode, message: string, details: ErrorDetails = {}) {
-    super(message);
+  /**
+   * `cause`: the exception an INTERNAL_ERROR replaces, for the console line of the bridge only
+   * (fivem/bridge.ts); never in the envelope (Error.cause is not enumerable).
+   */
+  constructor(code: ErrorCode, message: string, details: ErrorDetails = {}, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
     this.name = "DriverError";
     this.code = code;
     this.details = details;

@@ -52,6 +52,11 @@ export type MysqlConnectParams = {
   readonly statementCounters?: StatementCounters | undefined;
   /** How long a timed-out query may take to stop after KILL QUERY before the socket is destroyed. */
   readonly cancelGraceMs?: number | undefined;
+  /**
+   * Internal: a fixed statement run once the session is set up, within connectTimeoutMs (the
+   * isolation level of a pooled connection, from a closed list; never free text).
+   */
+  readonly setupSql?: string | undefined;
 };
 
 export type ResultSettings = DecodeSettings & ResultLimits;
