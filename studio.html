@@ -526,7 +526,7 @@ table.grid { width: 100%; border-collapse: collapse; }
         <div class="page-head">
             <div class="page-head-row">
                 <div>
-                    <h2 class="page-title"></h2>
+                    <h2 class="page-title" tabindex="-1"></h2>
                     <div class="tabs" role="tablist">
                         <button class="tab active" id="tabData" role="tab" aria-selected="true" aria-controls="gridWrapper" tabindex="0" data-action="show-tab" data-tab="data">Data</button>
                         <button class="tab" id="tabSchema" role="tab" aria-selected="false" aria-controls="gridWrapper" tabindex="-1" data-action="show-tab" data-tab="schema">Schema</button>
@@ -567,6 +567,9 @@ let currentTable = null, currentSchema = null, currentPK = [];
 let currentPage = 1, currentPerPage = 25, currentSort = null, currentDir = 'asc';
 let currentLastPage = 1;
 let allTables = [], currentRows = [];
+// Bumped by every table opening and row load: a response that comes back after a newer
+// one started is dropped, or the old rows would be edited under the new table's name.
+let viewSeq = 0;
 
 // The server sends a stable driver code (reason), never the database's own text.
 const REASON_MESSAGES = {
@@ -583,10 +586,17 @@ const REASON_MESSAGES = {
     SESSION_EXPIRED: 'The write took too long and was rolled back. Try again.',
 };
 
+// The server's generic texts for these codes speak of highlighted fields and of
+// signing in: this page has neither.
+const CODE_MESSAGES = {
+    VALIDATION_ERROR: 'Some information is invalid.',
+    AUTHENTICATION_REQUIRED: 'The Studio session has expired: run orvexstudio again and open the new URL.',
+};
+
 class ApiError extends Error {
     constructor(error, status) {
         const reference = error.errorId ? ` Reference: ${error.errorId}.` : '';
-        super((REASON_MESSAGES[error.reason] || error.message || 'The request could not be completed.') + reference);
+        super((REASON_MESSAGES[error.reason] || CODE_MESSAGES[error.code] || error.message || 'The request could not be completed.') + reference);
         this.code = error.code || 'NETWORK_ERROR';
         this.reason = error.reason;
         this.errorId = error.errorId;
@@ -706,9 +716,21 @@ function toggleSidebar() {
 }
 function closeSidebarMobile() { setSidebarOpen(false); }
 
+// The table list keeps saying it could not be loaded once the error toast is gone
+// (the connection status is hidden on narrow screens).
+let tablesFailed = false;
+function emptyTablesMessage() {
+    if (tablesFailed) return 'Tables could not be loaded.';
+    return allTables.length ? 'No matching table.' : 'This database has no tables.';
+}
+
 async function loadTables() {
     try {
-        const d = await api('/api/tables');
+        const d = await api('/api/tables').catch(error => {
+            tablesFailed = true;
+            renderTables([]);
+            throw error;
+        });
         allTables = d.tables || [];
         renderTables(allTables);
         const connection = await api('/api/connection');
@@ -721,23 +743,37 @@ async function loadTables() {
     }
 }
 
+// Each count is a COUNT(*) on the server: a table is counted once (failures included),
+// then again only when it is opened or written to. Other counts may age until a reload.
+const tableCounts = new Map();
+let countNodes = new Map();
+
+function requestCount(table) {
+    if (!tableCounts.has(table)) tableCounts.set(table, '·');
+    api('/api/tables/' + encodeURIComponent(table) + '/count').then(d => {
+        tableCounts.set(table, d.count ?? '·');
+        const node = countNodes.get(table);
+        if (node) node.textContent = String(tableCounts.get(table));
+    }).catch(() => {});
+}
+
 function renderTables(tables) {
     const list = document.getElementById('tableList');
     list.replaceChildren();
+    countNodes = new Map();
     if (!tables.length) {
-        list.append(h('div', { className: 'sidebar-empty' }, 'No matching table.'));
+        list.append(h('div', { className: 'sidebar-empty', role: 'listitem' }, emptyTablesMessage()));
         return;
     }
     tables.forEach(t => {
-        const count = h('span', { className: 't-count' }, '·');
+        const count = h('span', { className: 't-count' }, tableCounts.has(t) ? String(tableCounts.get(t)) : '·');
+        countNodes.set(t, count);
         const isCurrent = t === currentTable;
         const el = h('button', { className: 'table-item' + (isCurrent ? ' active' : ''), 'aria-current': isCurrent ? 'true' : null },
             h('span', { className: 't-name' }, String(t)), count);
         el.addEventListener('click', () => { selectTable(t); closeSidebarMobile(); });
         list.appendChild(h('div', { role: 'listitem' }, el));
-        api('/api/tables/' + encodeURIComponent(t) + '/count').then(d => {
-            count.textContent = d.count ?? '·';
-        }).catch(() => {});
+        if (!tableCounts.has(t)) requestCount(t);
     });
 }
 
@@ -748,18 +784,21 @@ function filterTables() {
 
 /* ─── Table selection / layout ──────────────────────────────────── */
 
+// The table on screen stays current until the new schema arrives: its grid, key and
+// name always go together, and a table that fails to open leaves it as it was.
 async function selectTable(name) {
+    const seq = ++viewSeq;
+    requestCount(name);
     try {
+        const sd = await api('/api/tables/' + encodeURIComponent(name) + '/schema');
+        if (seq !== viewSeq) return;
         currentTable = name; currentPage = 1; currentSort = null;
         filterTables();
-        const sd = await api('/api/tables/' + encodeURIComponent(name) + '/schema');
         currentSchema = sd.schema || [];
         currentPK = sd.primaryKey || currentSchema.filter(c => c.primary).map(c => c.name);
         renderMainArea();
         await loadRows();
-    } catch (error) {
-        currentTable = null;
-    }
+    } catch (error) { /* api() already reported it: the open table stays selected. */ }
 }
 
 function renderMainArea() {
@@ -788,7 +827,27 @@ function renderSkeleton() {
     document.getElementById('gridWrapper').replaceChildren(h('table', { className: 'grid', 'aria-hidden': 'true' }, body));
 }
 
+// Under the Schema tab nothing is drawn: going back to Data reloads the rows.
+function isSchemaTabShown() {
+    const tab = document.getElementById('tabSchema');
+    return Boolean(tab) && tab.getAttribute('aria-selected') === 'true';
+}
+
+// The page title (tabindex -1: focusable by script only) takes the focus that a
+// re-render removed with its row, sort or page button.
+function keepFocusInMain() {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const title = document.querySelector('#mainArea .page-title');
+    if (title) title.focus();
+}
+
 async function loadRows() {
+    if (isSchemaTabShown()) return;
+    const seq = ++viewSeq;
+    const hadGridFocus = ['gridWrapper', 'pagination'].some(id => {
+        const area = document.getElementById(id);
+        return Boolean(area) && area.contains(document.activeElement);
+    });
     try {
         renderSkeleton();
         const p = new URLSearchParams({ page: currentPage, perPage: currentPerPage });
@@ -796,9 +855,13 @@ async function loadRows() {
         const fc = document.getElementById('filterCol'), fo = document.getElementById('filterOp'), fv = document.getElementById('filterVal');
         if (fc && fc.value) { p.set('filter_col', fc.value); p.set('filter_op', fo.value); p.set('filter_val', fv.value); }
         const d = await api('/api/tables/' + encodeURIComponent(currentTable) + '/rows?' + p.toString());
+        if (seq !== viewSeq || isSchemaTabShown()) return;
         renderGrid(d.rows || [], d.total || 0);
+        if (hadGridFocus) keepFocusInMain();
     } catch (error) {
+        if (seq !== viewSeq || isSchemaTabShown()) return;
         document.getElementById('gridWrapper').replaceChildren(emptyState('Unable to load rows', 'Check the connection, then try again.'));
+        if (hadGridFocus) keepFocusInMain();
     }
 }
 
@@ -850,8 +913,16 @@ function rowActions(rowIndex) {
 function renderGrid(rows, total) {
     currentRows = rows;
     const w = document.getElementById('gridWrapper');
+    // Before the empty branch: a filter that matches nothing still shows Clear.
+    const fa = document.getElementById('filterActive');
+    const fc = document.getElementById('filterCol');
+    if (fa && fc) fa.classList.toggle('show', !!fc.value);
     if (!rows.length) {
-        const filtered = document.getElementById('filterCol') && document.getElementById('filterCol').value;
+        // This page is past the end (its last row was deleted): load the new last page. Only
+        // a lower page is loaded, so a COUNT that disagrees with the SELECT cannot loop.
+        const lastPage = Math.max(1, Math.ceil(total / currentPerPage));
+        if (total > 0 && lastPage < currentPage) { currentPage = lastPage; loadRows(); return; }
+        const filtered = fc && fc.value;
         w.replaceChildren(emptyState(
             'No rows' + (filtered ? ' match this filter' : ''),
             filtered ? 'Adjust or clear the filter to see more.' : 'Use “Add row” to insert the first one.',
@@ -864,9 +935,6 @@ function renderGrid(rows, total) {
         rows.map((row, idx) => h('tr', {}, cols.map(c => gridCell(row[c])), rowActions(idx))));
     w.replaceChildren(h('table', { className: 'grid' }, gridHeader(cols), body));
     renderPagination(total);
-    const fa = document.getElementById('filterActive');
-    const fc = document.getElementById('filterCol');
-    if (fa && fc) fa.classList.toggle('show', !!fc.value);
 }
 
 function pageRange(lastPage) {
@@ -1002,7 +1070,12 @@ function dateTimeStep(value) {
 // Binary values and generated columns cannot be written from the Studio.
 function isReadOnly(column) { return column.type === 'binary' || Boolean(column.generated); }
 
+// PostgreSQL reports a boolean DEFAULT TRUE as the expression 'true': the new row's
+// checkbox must still start ticked, or the insert would write false.
+const BOOLEAN_DEFAULTS = new Map([['true', 1], ['false', 0]]);
+
 function fieldValue(column, row) {
+    if (!row && column.type === 'boolean' && BOOLEAN_DEFAULTS.has(column.default)) return BOOLEAN_DEFAULTS.get(column.default);
     if (!row) return column.default != null && !column.defaultIsExpression ? column.default : '';
     return row[column.name] != null ? row[column.name] : '';
 }
@@ -1040,7 +1113,7 @@ function nullToggle(column, row, inputId) {
     const checked = Boolean(row) && row[column.name] == null;
     return h('label', { className: 'null-toggle' },
         h('input', { type: 'checkbox', checked, disabled: isReadOnly(column) || undefined,
-            dataset: { nullCol: column.name, nullFor: inputId } }), 'NULL');
+            'aria-label': 'NULL: ' + String(column.name), dataset: { nullCol: column.name, nullFor: inputId } }), 'NULL');
 }
 
 function fieldCaption(column) {
@@ -1078,6 +1151,8 @@ function collectFormData() {
         const c = el.dataset.col;
         if (isNull.has(c)) return;
         const column = currentSchema.find(s => s.name === c);
+        // A disabled read-only field still has a value (0, the first option): never send it.
+        if (column && isReadOnly(column)) return;
         const isText = column && TEXT_INPUT_TYPES.has(getInputType(column));
         if (el.type === 'checkbox') data[c] = el.checked ? 1 : 0;
         else if (el.value !== '' || (editingRow && isText)) data[c] = el.value;
@@ -1180,6 +1255,7 @@ async function executeDelete() {
     try {
         await api('/api/tables/' + encodeURIComponent(currentTable) + '/rows', { method: 'DELETE', body: JSON.stringify({ pk: primaryKeyOf(row) }) });
         toast('Row deleted');
+        requestCount(currentTable);
         loadRows();
     } catch (e) { if (isRowGone(e)) loadRows(); }
 }
@@ -1188,17 +1264,31 @@ async function executeDelete() {
 // deleted or its key changed since the grid loaded: show the current rows.
 function isRowGone(error) { return error.code === 'NOT_FOUND'; }
 
-async function submitAdd() {
+// A submit button stays disabled until the server answers: a double click would send
+// the write twice. While the modal is open it comes back, with the focus it lost.
+function releaseButton(button) {
+    if (!document.contains(button)) return;
+    button.disabled = false;
+    if (document.activeElement === document.body) button.focus();
+}
+
+async function submitAdd(button) {
     const { data, nulls } = collectFormData();
+    button.disabled = true;
     try {
         await api('/api/tables/' + encodeURIComponent(currentTable) + '/rows', { method: 'POST', body: JSON.stringify({ data, nulls }) });
         toast('Row inserted');
         closeModal();
+        requestCount(currentTable);
         loadRows();
-    } catch (e) { /* api() already reports a safe, deduplicated error. */ }
+    } catch (e) {
+        /* api() already reports a safe, deduplicated error. */
+    } finally {
+        releaseButton(button);
+    }
 }
 
-async function submitEditCurrent() {
+async function submitEditCurrent(button) {
     if (!editingRow || !editingSnapshot || !currentPK.length) return;
     const { data, nulls } = changedFormData(collectFormData(), editingSnapshot);
     if (!Object.keys(data).length && !nulls.length) {
@@ -1206,6 +1296,7 @@ async function submitEditCurrent() {
         closeModal();
         return;
     }
+    button.disabled = true;
     try {
         await api('/api/tables/' + encodeURIComponent(currentTable) + '/rows', { method: 'PUT', body: JSON.stringify({ pk: primaryKeyOf(editingRow), data, nulls }) });
         toast('Row updated');
@@ -1215,6 +1306,8 @@ async function submitEditCurrent() {
         if (!isRowGone(e)) return;
         closeModal();
         loadRows();
+    } finally {
+        releaseButton(button);
     }
 }
 
@@ -1233,13 +1326,19 @@ const CLICK_ACTIONS = {
     'delete-row': el => confirmDelete(rowAt(el)),
     'go-page': el => goPage(Number(el.dataset.page)),
     'close-modal': () => closeModal(),
-    'submit-add': () => submitAdd(),
-    'submit-edit': () => submitEditCurrent(),
+    'submit-add': el => submitAdd(el),
+    'submit-edit': el => submitEditCurrent(el),
     'execute-delete': () => executeDelete(),
 };
 
+// The backdrop closes the modal only when the press started on it too: a text selection
+// dragged out of a field ends with a click on the backdrop, their common ancestor.
+let overlayPressed = false;
+const isOverlay = target => Boolean(target.classList && target.classList.contains('modal-overlay'));
+document.addEventListener('mousedown', e => { overlayPressed = isOverlay(e.target); });
+
 document.addEventListener('click', e => {
-    if (e.target.classList && e.target.classList.contains('modal-overlay')) { closeModal(); return; }
+    if (isOverlay(e.target)) { if (overlayPressed) closeModal(); return; }
     const el = e.target.closest('[data-action]');
     const handler = el && CLICK_ACTIONS[el.dataset.action];
     if (handler && !el.disabled) handler(el, e);

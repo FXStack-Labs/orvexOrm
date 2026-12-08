@@ -18,9 +18,13 @@ local function encodeString(value)
 end
 
 -- JSON has no NaN/Infinity: emit null so the browser can still parse the page.
+-- A float gets the shortest exact text: tostring keeps only 14 significant digits.
 local function encodeNumber(value)
     if value ~= value or value == math.huge or value == -math.huge then return "null" end
-    return tostring(value)
+    if math.type(value) ~= "float" then return tostring(value) end
+    local text = ("%.14g"):format(value)
+    if tonumber(text) ~= value then text = ("%.17g"):format(value) end
+    return text
 end
 
 ---@param value table

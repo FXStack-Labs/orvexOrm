@@ -151,7 +151,8 @@ end
 ---@return StudioColumnWrite
 function Statements.columnWrites(d, tableInfo, data, nulls)
     requireObject(data, "Row data must be an object of columns")
-    if nulls ~= nil and (type(nulls) ~= "table" or not isArray(nulls)) then
+    -- JSON null decodes to nil: a hole would end ipairs early, whatever border # picks.
+    if nulls ~= nil and (type(nulls) ~= "table" or not isArray(nulls) or Helpers.hasArrayHole(nulls)) then
         validationError("nulls must be a list of column names")
     end
     local write = { columns = {}, values = {}, isNull = {} }
@@ -162,8 +163,12 @@ function Statements.columnWrites(d, tableInfo, data, nulls)
         write.isNull[#write.columns] = false
         write.values[#write.values + 1] = Schema.bindValue(d, info, data[name])
     end
+    local listed = {}
     for _, name in ipairs(nulls or {}) do
         if data[name] ~= nil then validationError("A column cannot be both set and NULL") end
+        -- A repeated column would reach the database as invalid SQL (a 500).
+        if listed[name] then validationError("A column cannot be listed twice in nulls") end
+        listed[name] = true
         write.columns[#write.columns + 1] = quoteColumn(d, Schema.writableColumn(tableInfo, name))
         write.isNull[#write.columns] = true
     end

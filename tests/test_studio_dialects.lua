@@ -240,6 +240,15 @@ for _, name in ipairs({ "mysql", "postgres" }) do
     S.answer = function(sql) if sql:find("^SELECT %*") then return DriverMock.failure("QUERY_TIMEOUT", "query timed out after 60000 ms") end end
     T.eq(S.errorCode(S.call("GET", "/api/tables/users/rows", {})), "TIMEOUT", "a query timeout is a TIMEOUT")
 
+    -- An SQL user without the rights on a table: a stable answer, not a 500 the page retries.
+    S.use(name)
+    S.answer = function(sql) if sql:find("^SELECT %*") then return DriverMock.failure("PERMISSION_DENIED", "permission denied") end end
+    ok, payload = S.call("GET", "/api/tables/users/rows", {})
+    T.eq(S.errorCode(ok, payload), "FORBIDDEN", "a permission denied is FORBIDDEN")
+    T.check(type(payload) == "table" and payload.status == 403 and payload.retryable == false,
+        "a permission denied answers 403 and is not retried")
+    T.eq(type(payload) == "table" and payload.reason, "PERMISSION_DENIED", "the stable driver code is the reason")
+
     for _, code in ipairs({ "AUTH_UNSUPPORTED", "AUTH_FAILED", "TLS_REQUIRED", "CONFIG_INVALID" }) do
         S.use(name)
         S.answer = function(sql) if sql:find("^SELECT COUNT") then return DriverMock.failure(code, "connection refused") end end
