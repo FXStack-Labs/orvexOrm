@@ -5,7 +5,15 @@ import { PacketReader, protocolError } from "../transport/packet-reader";
 import type { Column } from "./column";
 import { COLUMN_TYPE as T } from "./constants";
 import { parseDateText, partsToMs } from "./temporal";
-import { bitValue, type DecodeSettings, integerValue, isBooleanColumn, stringValue, type WireValue } from "./values";
+import {
+  bitValue,
+  type DecodeSettings,
+  integerValue,
+  isBooleanColumn,
+  MAX_INTEGER_TEXT_LENGTH,
+  stringValue,
+  type WireValue,
+} from "./values";
 
 const NULL_MARKER = 0xfb;
 
@@ -16,6 +24,7 @@ function numberText(bytes: Buffer): number {
 }
 
 function integerText(bytes: Buffer): bigint {
+  if (bytes.length > MAX_INTEGER_TEXT_LENGTH) throw protocolError("integer value too long");
   try {
     return BigInt(bytes.toString("latin1"));
   } catch {

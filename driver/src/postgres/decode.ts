@@ -4,7 +4,7 @@
 // numeric are strings, dates milliseconds, bytea a tagged base64 string.
 
 import type { DecodeSettings } from "../mysql/values";
-import { binaryValue, integerValue, type WireValue } from "../mysql/values";
+import { binaryValue, integerValue, MAX_INTEGER_TEXT_LENGTH, type WireValue } from "../mysql/values";
 import { protocolError } from "../transport/packet-reader";
 import { OID } from "./constants";
 import { dateToMs, timestampToMs, timestamptzToMs } from "./temporal";
@@ -17,6 +17,7 @@ const TRUE_TEXT = 0x74;
 const FALSE_TEXT = 0x66;
 
 function integer(text: string): number | string {
+  if (text.length > MAX_INTEGER_TEXT_LENGTH) throw protocolError("integer value too long");
   if (!INTEGER.test(text)) throw protocolError("malformed integer value");
   return integerValue(BigInt(text));
 }

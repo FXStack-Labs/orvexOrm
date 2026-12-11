@@ -30,6 +30,11 @@ describe("decodeValue", () => {
     expect(decode(OID.INT8, "-9223372036854775808")).toBe("-9223372036854775808");
   });
 
+  test("an integer text longer than any int8 is a PROTOCOL_ERROR, not a BigInt parse", () => {
+    expect(decode(OID.INT8, "-0009223372036854775808")).toBe("-9223372036854775808");
+    expect(() => decode(OID.INT8, "1".repeat(1_000_000))).toThrow(expect.objectContaining({ code: "PROTOCOL_ERROR" }));
+  });
+
   test("bool → boolean", () => {
     expect(decode(OID.BOOL, "t")).toBe(true);
     expect(decode(OID.BOOL, "f")).toBe(false);

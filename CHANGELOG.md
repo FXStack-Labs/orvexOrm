@@ -127,6 +127,12 @@ version mineure avec des changements cassants, fait exception.
   suite de schémas sans lettre (`1://1://…`). La recherche de la première lettre du schéma
   parcourait jusqu'à la fin du texte, si bien qu'une erreur de 64 Ko contenant ce motif, par exemple
   une valeur envoyée par un joueur, bloquait le thread du serveur une quinzaine de secondes.
+- Pilote : une valeur BIT de plus de 8 octets, ou un entier en texte de plus de 255 caractères,
+  est refusé en `PROTOCOL_ERROR` avant la conversion en BigInt. Le coût de cette conversion
+  croît avec le carré de la longueur : un serveur de base de données hostile, ou un intermédiaire
+  sur une connexion non vérifiée, pouvait figer la boucle d'événements de FXServer pendant
+  plusieurs minutes avec une seule valeur de quelques centaines de Ko. La limite de 255 couvre
+  l'affichage `ZEROFILL` de MySQL.
 
 ### Changements
 

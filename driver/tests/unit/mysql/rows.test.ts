@@ -108,6 +108,23 @@ describe("decodeTextRow", () => {
     expect(decodeTextRow(textRow([Buffer.from([1]), Buffer.from([1, 2])]), cols, UTC)).toEqual([true, 258]);
   });
 
+  test("a BIT value wider than 8 bytes is a protocol error, not a BigInt fold", () => {
+    const cols = columns({ name: "b", type: T.BIT, length: 64 });
+    expect(decodeTextRow(textRow([Buffer.alloc(8, 0xff)]), cols, UTC)).toEqual(["18446744073709551615"]);
+    expect(() => decodeTextRow(textRow([Buffer.alloc(9)]), cols, UTC)).toThrow(
+      expect.objectContaining({ code: "PROTOCOL_ERROR" }),
+    );
+  });
+
+  test("a LONGLONG text longer than any display width is a protocol error", () => {
+    const cols = columns({ name: "l", type: T.LONGLONG });
+    const zerofill = `${"0".repeat(254)}7`;
+    expect(decodeTextRow(textRow([zerofill]), cols, UTC)).toEqual([7]);
+    expect(() => decodeTextRow(textRow([`${"0".repeat(255)}7`]), cols, UTC)).toThrow(
+      expect.objectContaining({ code: "PROTOCOL_ERROR" }),
+    );
+  });
+
   test("a row with fewer values than columns is a protocol error", () => {
     const cols = columns({ name: "a", type: T.LONG }, { name: "b", type: T.LONG });
     expect(() => decodeTextRow(textRow(["1"]), cols, UTC)).toThrow(expect.objectContaining({ code: "PROTOCOL_ERROR" }));
@@ -230,6 +247,13 @@ describe("decodeBinaryRow", () => {
   test("a value cut short is a protocol error", () => {
     const cols = columns({ name: "l", type: T.LONGLONG });
     expect(() => decodeBinaryRow(binaryRow([Buffer.from([1, 2])]), cols, UTC)).toThrow(
+      expect.objectContaining({ code: "PROTOCOL_ERROR" }),
+    );
+  });
+
+  test("a BIT value wider than 8 bytes is a protocol error", () => {
+    const cols = columns({ name: "b", type: T.BIT, length: 64 });
+    expect(() => decodeBinaryRow(binaryRow([lenenc(Buffer.alloc(9))]), cols, UTC)).toThrow(
       expect.objectContaining({ code: "PROTOCOL_ERROR" }),
     );
   });

@@ -4,6 +4,7 @@
 // a tagged base64 string that database/driver.lua turns back into a Lua string.
 
 import type { Timezone } from "../config/option-values";
+import { protocolError } from "../transport/packet-reader";
 import type { Column } from "./column";
 import { BINARY_CHARSET, COLUMN_TYPE as T } from "./constants";
 
@@ -16,6 +17,15 @@ export type DecodeSettings = { readonly timezone: Timezone };
 
 const MIN_SAFE = BigInt(Number.MIN_SAFE_INTEGER);
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+/** BIT(n) holds at most 64 bits. */
+const MAX_BIT_BYTES = 8;
+/**
+ * Longest integer text a server may send: MySQL ZEROFILL pads to the display width, at most
+ * 255. Checked before BigInt, whose cost grows with the square of the length: a hostile
+ * server must not stall the event loop FXServer shares.
+ */
+export const MAX_INTEGER_TEXT_LENGTH = 255;
+
 /** 9 significant digits always read back as the same float32. */
 const FLOAT32_MAX_DIGITS = 9;
 
@@ -45,6 +55,7 @@ export function stringValue(bytes: Buffer, column: Column): string | BinaryValue
 
 /** BIT(n): big-endian bytes; BIT(1) a boolean. */
 export function bitValue(bytes: Buffer, column: Column): boolean | number | string {
+  if (bytes.length > MAX_BIT_BYTES) throw protocolError("BIT value wider than 64 bits");
   let value = 0n;
   for (const byte of bytes) value = (value << 8n) | BigInt(byte);
   return isBooleanColumn(column) ? value !== 0n : integerValue(value);

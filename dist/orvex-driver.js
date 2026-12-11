@@ -1916,6 +1916,8 @@ function formatTime(parts, decimals) {
 // src/mysql/values.ts
 var MIN_SAFE = BigInt(Number.MIN_SAFE_INTEGER);
 var MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+var MAX_BIT_BYTES = 8;
+var MAX_INTEGER_TEXT_LENGTH = 255;
 var FLOAT32_MAX_DIGITS = 9;
 function binaryValue(bytes) {
   return { __orvex_b64: bytes.toString("base64") };
@@ -1933,6 +1935,8 @@ function stringValue(bytes, column) {
   return isBinaryColumn(column) ? binaryValue(bytes) : bytes.toString("utf8");
 }
 function bitValue(bytes, column) {
+  if (bytes.length > MAX_BIT_BYTES)
+    throw protocolError("BIT value wider than 64 bits");
   let value = 0n;
   for (const byte of bytes)
     value = value << 8n | BigInt(byte);
@@ -1978,6 +1982,8 @@ function numberText(bytes) {
   return value;
 }
 function integerText(bytes) {
+  if (bytes.length > MAX_INTEGER_TEXT_LENGTH)
+    throw protocolError("integer value too long");
   try {
     return BigInt(bytes.toString("latin1"));
   } catch {
@@ -7449,6 +7455,8 @@ var BACKSLASH = 92;
 var TRUE_TEXT = 116;
 var FALSE_TEXT = 102;
 function integer2(text) {
+  if (text.length > MAX_INTEGER_TEXT_LENGTH)
+    throw protocolError("integer value too long");
   if (!INTEGER2.test(text))
     throw protocolError("malformed integer value");
   return integerValue(BigInt(text));
