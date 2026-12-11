@@ -196,6 +196,9 @@ end
 local sanitize = function(text) Logger.sanitize(text) end
 linearCost("sanitizing 32 to 64 KB of letters", function(n, call) return ("A"):rep(n) .. call end, sanitize, 32768)
 linearCost("sanitizing 32 to 64 KB of 'a://b:'", function(n, call) return ("a://b:"):rep(n) .. call end, sanitize, 5462)
+linearCost("schemes without a letter ('1://')", function(n, call) return ("1://"):rep(n) .. call end, sanitize, 8192)
+linearCost("letter-free schemes then a letter at the end", function(n, call) return ("1://"):rep(n) .. "a" .. call end,
+    sanitize, 8192)
 linearCost("a single '@' at the end", function(n, call) return ("a://b:"):rep(n) .. call .. "@" end, sanitize, 5000)
 linearCost("logging a long cause", function(n, call) return ("A"):rep(n) .. call end,
     function(cause) logLine("boom", { cause = cause }) end, 32768)

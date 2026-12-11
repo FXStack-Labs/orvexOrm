@@ -123,6 +123,10 @@ version mineure avec des changements cassants, fait exception.
   plateformes. Le nonce ne protège que contre l'injection de script et la page n'a aucun point
   d'injection HTML : il s'agit de défense en profondeur, et le token n'a jamais dépendu de cette
   source.
+- Journal : le masquage des mots de passe dans les URL de connexion reste linéaire face à une
+  suite de schémas sans lettre (`1://1://…`). La recherche de la première lettre du schéma
+  parcourait jusqu'à la fin du texte, si bien qu'une erreur de 64 Ko contenant ce motif, par exemple
+  une valeur envoyée par un joueur, bloquait le thread du serveur une quinzaine de secondes.
 
 ### Changements
 

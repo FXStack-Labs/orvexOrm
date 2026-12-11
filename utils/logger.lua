@@ -90,9 +90,10 @@ end
 local function schemeStart(text, separator, floor)
     local start = separator
     while start > floor and text:sub(start - 1, start - 1):match(SCHEME_CHAR) do start = start - 1 end
-    local letter = text:find("%a", start)
-    if letter and letter < separator then return letter end
-    return nil
+    -- Searched inside the run only: a search to the end of `text` would make every
+    -- letter-free scheme ("1://1://...") rescan the rest, quadratic in the length.
+    local letter = text:sub(start, separator - 1):find("%a")
+    return letter and start + letter - 1 or nil
 end
 
 --- Masks the password of every scheme://user:password@ (mysql, mariadb, postgres...), the
