@@ -26,6 +26,11 @@ function golden(name: string, dialect: Dialect): string[] {
   return Array.isArray(value) ? value : [value];
 }
 
+/** Names given by the CREATE [UNIQUE] INDEX statements of a golden case. */
+function indexNames(sqls: readonly string[]): string[] {
+  return sqls.flatMap((sql) => /^CREATE (?:UNIQUE )?INDEX IF NOT EXISTS "([^"]+)"/.exec(sql)?.[1] ?? []);
+}
+
 async function runAll(runner: Runner, sqls: readonly string[]): Promise<void> {
   for (const sql of sqls) await runner.query(sql);
 }
@@ -62,18 +67,20 @@ describe.each(PG_SERVERS)("$service", (server) => {
     }
   });
 
-  test("createTable.longName: shortened index names (pkey, 2 LOWER uniques, foreign key index) are all created and enforce LOWER uniqueness", async () => {
+  test("createTable.longName: every index of the golden is created under its shortened name and LOWER uniqueness holds", async () => {
     const driver = await openPgDriver(server);
     try {
       await driver.query(`DROP TABLE IF EXISTS "${LONG_TABLE}"`);
       await driver.query('DROP TABLE IF EXISTS "things"');
       await driver.query('CREATE TABLE "things" ("id" INTEGER PRIMARY KEY)');
       await driver.query('INSERT INTO "things" ("id") VALUES (1)');
-      await runAll(driver, golden("createTable.longName", "postgres"));
-      const { rows } = await driver.query("SELECT count(*)::int AS n FROM pg_indexes WHERE tablename = ?", [
-        LONG_TABLE,
-      ]);
-      expect(rows[0]?.n).toBe(4);
+      const statements = golden("createTable.longName", "postgres");
+      await runAll(driver, statements);
+      // Derived from the golden, so a dialect change that adds an index needs no edit here.
+      const { rows } = await driver.query("SELECT indexname FROM pg_indexes WHERE tablename = ?", [LONG_TABLE]);
+      expect(rows.map((row) => String(row.indexname)).sort()).toEqual(
+        [`${LONG_TABLE}_pkey`, ...indexNames(statements)].sort(),
+      );
       await driver.query(`INSERT INTO "${LONG_TABLE}" ("email_address_primary", "x") VALUES (?, ?)`, ["A@x.com", 1]);
       const duplicate = driver.query(`INSERT INTO "${LONG_TABLE}" ("email_address_primary", "x") VALUES (?, ?)`, [
         "a@X.com",
