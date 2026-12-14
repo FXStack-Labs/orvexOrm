@@ -307,6 +307,8 @@ They work in `schema:create()` as well as in `schema:table()`.
 
 On MySQL, `t:unique("email")` creates an index named `uq_email`, while `Model.sync()` declares a field's uniqueness in the column (`UNIQUE`), and MySQL then names the index after the column (`email`). Keep it in mind if you drop the index by hand.
 
+On PostgreSQL, `t:foreignKey` also creates a plain index on the foreign key column, named `<table>_<column>_fk_idx` (`CREATE INDEX IF NOT EXISTS`). MySQL and MariaDB (InnoDB) do this on their own; PostgreSQL does not, and without it every `ON DELETE CASCADE` and every `hasMany` or `belongsTo` lookup reads the whole child table. The index is skipped when the column already leads an index declared in the same `schema:create()` or `schema:table()` call: the primary key, a `unique` column or a `t:index`/`t:unique` that starts with it. `schema:table()` cannot see the indexes that already exist in the database, so it may add an index that duplicates one created by an earlier migration.
+
 ### Execution order
 
 Each schema builder call (`create`, `table`, `drop`, `dropIfExists`, `raw`) adds its statements **in the order you call it**, and several `table()` calls in the same migration add up:
@@ -360,6 +362,7 @@ Migrations and `sync()` write the DDL of the database of the connection string. 
 
 - **Indexes and letter case**: a `string` field is compared without case on PostgreSQL (`LOWER(col) = LOWER(?)`). An index or a unique constraint on a `string` column (outside the primary key) is therefore built on `LOWER(col)`: `License:A` and `license:a` are a duplicate, as on MySQL. To index an existing column, the migration reads its type from the database; for a column created or added earlier in the same step (`schema:create()` then `schema:table()`, or two `schema:table()` calls), it takes the declared type. `{ caseSensitive = true }` on `t:string()`, `t:index()` or `t:unique()` keeps the index on the column itself.
 - **Index names**: they are global to a PostgreSQL schema, hence the default names `<table>_<columns>_idx` and `<table>_<columns>_key`. A name that is too long (over 63 bytes) is shortened with a hash; a name you give that is too long is refused.
+- **Foreign key indexes**: `t:foreignKey` adds a plain index `<table>_<column>_fk_idx` on the column, unless an index from the same call already starts with it (see [Indexes and foreign keys](#indexes-and-foreign-keys)).
 - **Tracking table**: `orvex_migrations` is created with each database's DDL; its contract does not change (unique name, resource, batch). On PostgreSQL, `CREATE TABLE IF NOT EXISTS` can fail when two resources create the table at the same moment: the statement is then sent once more, and finds the table. The same goes for the tables and indexes of `Model.sync()`.
 - **Reading back**: `ORM.introspect()` and `ORM.fromTable()` read as `exact_string` a text column covered by a plain unique index (without `LOWER`), such as the one of `{ caseSensitive = true }`: the index respects the letter case, so does the model. On MySQL, the `utf8mb4_bin` collation gives that type.
 - **Atomicity**: see [When a migration fails](#when-a-migration-fails).

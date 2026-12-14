@@ -8,6 +8,10 @@
 -- caseSensitive one keeps a plain index and an inline UNIQUE.
 -- CREATE INDEX keeps IF NOT EXISTS: createTable is CREATE TABLE IF NOT EXISTS, so
 -- running it again (Model.sync at each start) must not fail on the existing indexes.
+-- PostgreSQL does not index a foreign key column (InnoDB does): createTable and alterTable
+-- add <table>_<col>_fk_idx on the plain column, unless an index of the same call (or the
+-- primary key, or an inline UNIQUE) is led by it. Without it, an ON DELETE CASCADE or a
+-- hasMany lookup scans the child table.
 -- Differences with the MySQL dialect: ENUM is VARCHAR + CHECK (col IN (...)), which
 -- compares case-sensitively where MySQL ENUM accepts any letter case.
 
@@ -50,6 +54,13 @@ local function isLowered(spec)
     return spec.type == "string" and not spec.caseSensitive and not spec.primary
 end
 
+--- Whether a column carries an inline UNIQUE (its LOWER() index otherwise, or the primary key).
+---@param spec OrvexColumnSpec normalized
+---@return boolean
+local function hasInlineUnique(spec)
+    return spec.unique and not spec.primary and not isLowered(spec) or false
+end
+
 ---@param d OrvexDialect
 ---@param spec OrvexColumnSpec normalized
 ---@return string
@@ -65,7 +76,7 @@ local function columnSQL(d, spec)
     elseif spec.nullable and not NO_DEFAULT_NULL_TYPES[spec.type] then
         parts[#parts + 1] = "DEFAULT NULL"
     end
-    if spec.unique and not spec.primary and not isLowered(spec) then parts[#parts + 1] = "UNIQUE" end
+    if hasInlineUnique(spec) then parts[#parts + 1] = "UNIQUE" end
     -- Shared.normalizeSpec only lets unsigned through on integer types.
     if spec.unsigned then parts[#parts + 1] = ("CHECK (%s >= 0)"):format(name) end
     if spec.type == "enum" then
@@ -108,10 +119,41 @@ end
 
 local foreignKeyClause = Shared.foreignKeyClause
 
+--- Plain index on each foreign key column that no index of `covered` leads.
+---@param d OrvexDialect
+---@param tableName string
+---@param foreignKeys? OrvexForeignKeySpec[]
+---@param covered table<string, boolean> columns that lead an index on the plain column
+---@return string[]
+local function foreignKeyIndexes(d, tableName, foreignKeys, covered)
+    local statements, seen = {}, {}
+    for _, fk in ipairs(foreignKeys or {}) do
+        local column = Shared.checkForeignKey(fk).column
+        if not covered[column] and not seen[column] then
+            seen[column] = true
+            local name = Shared.fitName(("%s_%s_fk_idx"):format(tableName, column), d.limits.maxIdentifierLength)
+            statements[#statements + 1] = ("CREATE INDEX IF NOT EXISTS %s ON %s (%s)"):format(
+                d:quoteId(name), d:quoteId(tableName), d:quoteId(column))
+        end
+    end
+    return statements
+end
+
+--- Marks in `covered` the first column of each index built on the plain column (not LOWER()).
+---@param covered table<string, boolean>
+---@param indexes? OrvexIndexSpec[]
+---@param stringColumns table<string, boolean>
+local function coverIndexes(covered, indexes, stringColumns)
+    for _, index in ipairs(indexes or {}) do
+        local first = type(index.columns) == "table" and index.columns[1] or nil
+        if first ~= nil and (index.caseSensitive or not stringColumns[first]) then covered[first] = true end
+    end
+end
+
 -- ─── Tables ───────────────────────────────────────────────────────
 
 --- CREATE TABLE (primary key and foreign keys inline), then one CREATE INDEX per
---- unique `string` column and per declared index.
+--- unique `string` column, per declared index and per foreign key column no index leads.
 ---@param tableName string
 ---@param specs OrvexColumnSpec[]
 ---@param indexes? OrvexIndexSpec[]
@@ -134,6 +176,13 @@ function Schema:createTable(tableName, specs, indexes, foreignKeys)
     local statements = { ("CREATE TABLE IF NOT EXISTS %s (\n%s\n)"):format(self:quoteId(tableName), table.concat(lines, ",\n")) }
     for _, index in ipairs(uniqueIndexes) do statements[#statements + 1] = createIndexSQL(self, tableName, index, stringColumns) end
     for _, index in ipairs(indexes or {}) do statements[#statements + 1] = createIndexSQL(self, tableName, index, stringColumns) end
+    local covered = {}
+    if #primary > 0 then covered[primary[1]] = true end
+    for _, column in ipairs(normalized) do
+        if hasInlineUnique(column) then covered[column.name] = true end
+    end
+    coverIndexes(covered, indexes, stringColumns)
+    for _, sql in ipairs(foreignKeyIndexes(self, tableName, foreignKeys, covered)) do statements[#statements + 1] = sql end
     return statements
 end
 
@@ -155,9 +204,11 @@ function Schema:alterTable(tableName, ops)
     local statements = {}
     local function push(sql) statements[#statements + 1] = sql end
     local stringColumns = Shared.loweredColumns(ops.columnTypes, ops.primaryKey)
+    local covered = {}
     for _, spec in ipairs(ops.addColumns or {}) do
         local column = Shared.normalizeSpec(spec, self.limits.maxVarchar)
         if isLowered(column) then stringColumns[column.name] = true end
+        if column.primary or hasInlineUnique(column) then covered[column.name] = true end
         push(alter .. "ADD COLUMN " .. columnSQL(self, column) .. (column.primary and " PRIMARY KEY" or ""))
         if column.unique and isLowered(column) then
             push(createIndexSQL(self, tableName, { columns = { column.name }, unique = true }, stringColumns))
@@ -169,6 +220,8 @@ function Schema:alterTable(tableName, ops)
     end
     for _, index in ipairs(ops.indexes or {}) do push(createIndexSQL(self, tableName, index, stringColumns)) end
     for _, fk in ipairs(ops.foreignKeys or {}) do push(alter .. "ADD " .. foreignKeyClause(self, tableName, fk)) end
+    coverIndexes(covered, ops.indexes, stringColumns)
+    for _, sql in ipairs(foreignKeyIndexes(self, tableName, ops.foreignKeys, covered)) do push(sql) end
     return statements
 end
 

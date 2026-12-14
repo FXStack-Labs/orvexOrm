@@ -182,6 +182,10 @@
           {
             "params": [],
             "sql": "CREATE INDEX IF NOT EXISTS \"j8_posts_title_idx\" ON \"j8_posts\" (LOWER(\"title\"))"
+          },
+          {
+            "params": [],
+            "sql": "CREATE INDEX IF NOT EXISTS \"j8_posts_player_id_fk_idx\" ON \"j8_posts\" (\"player_id\")"
           }
         ]
       },

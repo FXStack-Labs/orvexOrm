@@ -37,6 +37,42 @@ Dialects.each(function(d)
         d.name .. ": a non-string action is refused", "ON DELETE")
 end)
 
+-- ─── Foreign key indexes ───
+
+T.section("foreign key indexes")
+
+-- InnoDB indexes a foreign key column by itself; PostgreSQL does not, so an ON DELETE
+-- CASCADE or a hasMany lookup would scan the child table: the dialect adds the index.
+local FK_INDEX = 'CREATE INDEX IF NOT EXISTS "t_user_id_fk_idx" ON "t" ("user_id")'
+local function hasStatement(statements, wanted)
+    for _, statement in ipairs(statements) do
+        if statement == wanted then return true end
+    end
+    return false
+end
+local USER_ID = { name = "user_id", type = "integer" }
+
+T.check(hasStatement(PG:createTable("t", { USER_ID }, nil, { fk({}) }), FK_INDEX),
+    "postgres: createTable indexes a foreign key column")
+T.check(hasStatement(PG:alterTable("t", { foreignKeys = { fk({}) } }), FK_INDEX),
+    "postgres: alterTable indexes a foreign key column")
+T.eq(#PG:createTable("t", { USER_ID }, nil, { fk({}), fk({ refTable = "other" }) }), 2,
+    "postgres: two foreign keys on one column get one index")
+T.eq(#PG:createTable("t", { USER_ID }, { { columns = { "user_id", "x" } } }, { fk({}) }), 2,
+    "postgres: an index led by the column covers the foreign key")
+T.eq(#PG:createTable("t", { { name = "user_id", type = "integer", unique = true } }, nil, { fk({}) }), 1,
+    "postgres: a UNIQUE column covers the foreign key")
+T.eq(#PG:createTable("t", { { name = "user_id", type = "integer", primary = true } }, nil, { fk({}) }), 1,
+    "postgres: a primary key led by the column covers the foreign key")
+T.check(hasStatement(PG:createTable("t", { USER_ID }, { { columns = { "x", "user_id" } } }, { fk({}) }), FK_INDEX),
+    "postgres: an index where the column is not first does not cover the foreign key")
+T.check(hasStatement(PG:createTable("t", { { name = "user_id", type = "string" } }, { { columns = { "user_id" } } }, { fk({}) }),
+    FK_INDEX), "postgres: a LOWER() index does not cover a `string` foreign key, which compares with =")
+T.eq(#PG:alterTable("t", { indexes = { { columns = { "user_id" } } }, foreignKeys = { fk({}) } }), 2,
+    "postgres: an index added by the same alterTable covers the foreign key")
+T.eq(#MySQL:createTable("t", { USER_ID }, nil, { fk({}) }), 1, "mysql: InnoDB indexes the foreign key itself")
+T.eq(#MySQL:alterTable("t", { foreignKeys = { fk({}) } }), 1, "mysql: no extra index statement in alterTable")
+
 -- ─── unsigned ───
 
 T.section("unsigned")

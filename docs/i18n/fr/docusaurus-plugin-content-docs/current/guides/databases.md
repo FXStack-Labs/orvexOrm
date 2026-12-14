@@ -90,6 +90,8 @@ Sur MySQL et MariaDB, les valeurs sont envoyées avec leur type : un entier Lua 
 
 Sur PostgreSQL, le DDL est transactionnel : toutes les requêtes d'une migration réussissent ou aucune. Sur MySQL et MariaDB, chaque `CREATE` ou `ALTER` est validé tout de suite. Voir [Migrations](/docs/guides/migrations#selon-la-base-de-données).
 
+Sur PostgreSQL, `t:foreignKey` indexe aussi la colonne de clé étrangère (`<table>_<colonne>_fk_idx`), comme InnoDB le fait de lui-même sur MySQL et MariaDB. Voir [Index et clés étrangères](/docs/guides/migrations#index-et-clés-étrangères).
+
 ## Passer de MySQL à PostgreSQL
 
 Ce que l'ORM couvre sans changement de ton code :

@@ -307,6 +307,8 @@ Toutes ces méthodes fonctionnent dans `schema:create()` comme dans `schema:tabl
 
 Sur MySQL, `t:unique("email")` crée un index nommé `uq_email`, alors que `Model.sync()` déclare l'unicité d'un champ dans la colonne (`UNIQUE`), et MySQL nomme alors l'index d'après la colonne (`email`). Pense-y si tu supprimes l'index à la main.
 
+Sur PostgreSQL, `t:foreignKey` crée aussi un index simple sur la colonne de clé étrangère, nommé `<table>_<colonne>_fk_idx` (`CREATE INDEX IF NOT EXISTS`). MySQL et MariaDB (InnoDB) le font d'eux-mêmes ; PostgreSQL non, et sans cet index chaque `ON DELETE CASCADE` et chaque lecture `hasMany` ou `belongsTo` parcourt toute la table enfant. L'index n'est pas créé quand la colonne commence déjà un index déclaré dans le même appel à `schema:create()` ou `schema:table()` : la clé primaire, une colonne `unique` ou un `t:index`/`t:unique` qui commence par elle. `schema:table()` ne voit pas les index déjà présents en base : il peut donc ajouter un index qui fait doublon avec celui d'une migration précédente.
+
 ### Ordre d'exécution
 
 Chaque appel au schema builder (`create`, `table`, `drop`, `dropIfExists`, `raw`) ajoute ses requêtes **dans l'ordre où tu l'appelles**, et plusieurs appels à `table()` dans la même migration s'additionnent :
@@ -359,6 +361,7 @@ Les migrations et `sync()` écrivent le DDL de la base de la chaîne de connexio
 | `t:binary(name)` | `BYTEA` |
 
 - **Index et casse** : un champ `string` se compare sans casse sur PostgreSQL (`LOWER(col) = LOWER(?)`). Un index ou une unicité sur une colonne `string` (hors clé primaire) est donc créé sur `LOWER(col)` : `License:A` et `license:a` sont un doublon, comme sur MySQL. Pour indexer une colonne existante, la migration lit son type dans la base ; pour une colonne créée ou ajoutée plus tôt dans la même étape (`schema:create()` puis `schema:table()`, ou deux `schema:table()`), elle reprend le type déclaré. `{ caseSensitive = true }` sur `t:string()`, `t:index()` ou `t:unique()` garde l'index sur la colonne elle-même.
+- **Index des clés étrangères** : `t:foreignKey` ajoute un index simple `<table>_<colonne>_fk_idx` sur la colonne, sauf si un index du même appel commence déjà par elle (voir [Index et clés étrangères](#index-et-clés-étrangères)).
 - **Noms d'index** : ils sont globaux à un schéma PostgreSQL, d'où les noms par défaut `<table>_<colonnes>_idx` et `<table>_<colonnes>_key`. Un nom trop long (plus de 63 octets) est raccourci avec un hachage ; un nom que tu donnes et qui dépasse est refusé.
 - **Table de suivi** : `orvex_migrations` est créée avec le DDL de chaque base ; son contrat ne change pas (nom unique, ressource, lot). Sur PostgreSQL, `CREATE TABLE IF NOT EXISTS` peut échouer quand deux ressources créent la table au même instant : la requête est alors renvoyée une fois, et trouve la table. Il en va de même pour les tables et index de `Model.sync()`.
 - **Relecture** : `ORM.introspect()` et `ORM.fromTable()` lisent en `exact_string` une colonne texte couverte par un index unique simple (sans `LOWER`), celui de `{ caseSensitive = true }` par exemple : l'index respecte la casse, le modèle aussi. Sur MySQL, c'est la collation `utf8mb4_bin` qui donne ce type.

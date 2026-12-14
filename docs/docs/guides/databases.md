@@ -90,6 +90,8 @@ On MySQL and MariaDB, values are sent with their type: a Lua integer as an integ
 
 On PostgreSQL, DDL is transactional: all the statements of a migration succeed or none does. On MySQL and MariaDB, each `CREATE` or `ALTER` is committed at once. See [Migrations](/docs/guides/migrations#depending-on-the-database).
 
+On PostgreSQL, `t:foreignKey` also indexes the foreign key column (`<table>_<column>_fk_idx`), as InnoDB does on its own on MySQL and MariaDB. See [Indexes and foreign keys](/docs/guides/migrations#indexes-and-foreign-keys).
+
 ## Moving from MySQL to PostgreSQL
 
 What the ORM covers with no change to your code:

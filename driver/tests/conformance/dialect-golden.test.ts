@@ -62,7 +62,7 @@ describe.each(PG_SERVERS)("$service", (server) => {
     }
   });
 
-  test("createTable.longName: shortened index names are all created and enforce LOWER uniqueness", async () => {
+  test("createTable.longName: shortened index names (pkey, 2 LOWER uniques, foreign key index) are all created and enforce LOWER uniqueness", async () => {
     const driver = await openPgDriver(server);
     try {
       await driver.query(`DROP TABLE IF EXISTS "${LONG_TABLE}"`);
@@ -73,7 +73,7 @@ describe.each(PG_SERVERS)("$service", (server) => {
       const { rows } = await driver.query("SELECT count(*)::int AS n FROM pg_indexes WHERE tablename = ?", [
         LONG_TABLE,
       ]);
-      expect(rows[0]?.n).toBe(3);
+      expect(rows[0]?.n).toBe(4);
       await driver.query(`INSERT INTO "${LONG_TABLE}" ("email_address_primary", "x") VALUES (?, ?)`, ["A@x.com", 1]);
       const duplicate = driver.query(`INSERT INTO "${LONG_TABLE}" ("email_address_primary", "x") VALUES (?, ?)`, [
         "a@X.com",
