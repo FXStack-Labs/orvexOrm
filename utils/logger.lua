@@ -31,6 +31,9 @@ end
 -- keys without regard to case). pwd and pass only as whole words.
 local PASSWORD_KEYS = {
     caseless("password") .. "%s*[=:]%s*",
+    -- JSON or Lua-table form, "password": "..." : the quote after the colon is required,
+    -- so a quoted column of generated SQL ("password" = ?, "password"::text) is kept.
+    caseless("password") .. "[\"']%s*:%s*%f[\"']",
     "%f[%w]" .. caseless("pwd") .. "%s*=%s*",
     "%f[%w]" .. caseless("pass") .. "%s*=%s*",
 }
@@ -139,11 +142,17 @@ local function bounded(text)
     return text:sub(1, cut) .. "..."
 end
 
+-- Query params whose name ends in token (token, access_token, Refresh_Token...), any case.
+local QUERY_TOKEN = "([?&][%w_]*" .. caseless("token") .. "=)[^&%s]+"
+-- Bearer credentials in any case (HTTP auth schemes are caseless), the whole RFC 6750
+-- b64token: letters, digits, - . _ ~ + / and the = padding.
+local BEARER_TOKEN = "(" .. caseless("bearer") .. "%s+)[%w%-%._~%+/]+=*"
+
 ---@param value string
 ---@return string
 local function sanitizeString(value)
-    local clean = value:gsub("([?&][Tt][Oo][Kk][Ee][Nn]=)[^&%s]+", "%1" .. REDACTED)
-    clean = clean:gsub("([Bb]earer%s+)[%w%._%-]+", "%1" .. REDACTED)
+    local clean = value:gsub(QUERY_TOKEN, "%1" .. REDACTED)
+    clean = clean:gsub(BEARER_TOKEN, "%1" .. REDACTED)
     clean = maskUrlPasswords(clean)
     for _, keyPattern in ipairs(PASSWORD_KEYS) do clean = maskValues(clean, keyPattern) end
     for _, literalPattern in ipairs(CREDENTIAL_LITERALS) do clean = maskValues(clean, literalPattern, true) end

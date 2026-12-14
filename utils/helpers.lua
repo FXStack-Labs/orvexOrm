@@ -335,7 +335,12 @@ end
 ---@param s string
 ---@return string `s` without leading and trailing whitespace
 function Helpers.trim(s)
-    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+    -- Not gsub("%s+$", ""): unanchored, it rescans each inner whitespace run to its end
+    -- from every position of the run, quadratic in the run's length. ".*%S" backtracks
+    -- once from the end to the last non-space.
+    local first = s:find("%S")
+    if not first then return "" end
+    return (s:match(".*%S", first))
 end
 
 -- ─── Statement verbs ───────────────────────────────────────────────

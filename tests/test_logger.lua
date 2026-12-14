@@ -144,6 +144,46 @@ T.check(contains(sanitized("user=root;pwd=x;host=h"), ";host=h"), "the key after
 T.check(contains(sanitized("user=root;PASSWORD=x;host=h"), ";host=h"), "the key after an upper-case password is kept")
 T.check(contains(sanitized("mysql://root:x@h/db?ssl=true&pwd=y&a=b"), "&a=b"), "the query after pwd= is kept")
 
+T.section("logger: bearer tokens, token query params and JSON passwords")
+
+local TOKEN_SECRET = "Tk9pZQ"
+for _, text in ipairs({
+    "Authorization: Bearer " .. TOKEN_SECRET .. "+ab/cd==",
+    "Authorization: Bearer ab+" .. TOKEN_SECRET .. "/cd==",
+    "Authorization: BEARER " .. TOKEN_SECRET,
+    "authorization: bearer " .. TOKEN_SECRET,
+    "Bearer a.b-c_d~e+f/" .. TOKEN_SECRET .. "==",
+}) do
+    local clean = sanitized(text)
+    T.check(not contains(clean, TOKEN_SECRET), "masks the whole bearer token (RFC 6750 b64token) in " .. clean)
+    T.check(not contains(clean, "=="), "masks the padding of the token in " .. clean)
+end
+T.eq(sanitized("Bearer abc def"), "Bearer [REDACTED] def", "the bearer mask stops at the token's end")
+for _, text in ipairs({
+    "GET /cb?access_token=" .. TOKEN_SECRET .. "&b=1",
+    "GET /cb?a=1&Refresh_Token=" .. TOKEN_SECRET,
+    "GET /cb?TOKEN=" .. TOKEN_SECRET,
+}) do
+    local clean = sanitized(text)
+    T.check(not contains(clean, TOKEN_SECRET), "masks the token query param in " .. clean)
+end
+T.check(contains(sanitized("GET /cb?access_token=x&b=1"), "&b=1"), "the params after a token are kept")
+for _, text in ipairs({
+    '{"password":"' .. TOKEN_SECRET .. '","user":"a"}',
+    '{"Password" : "' .. TOKEN_SECRET .. '"}',
+    "{'password': '" .. TOKEN_SECRET .. " 7'}",
+}) do
+    local clean = sanitized(text)
+    T.check(not contains(clean, TOKEN_SECRET), "masks the quoted password value of " .. clean)
+end
+T.eq(sanitized('{"password":"x","user":"a"}'), '{"password":[REDACTED],"user":"a"}',
+    "the keys after a JSON password are kept")
+T.eq(sanitized('UPDATE "users" SET "password" = ?, "name" = ? WHERE "id" = ?'),
+    'UPDATE "users" SET "password" = ?, "name" = ? WHERE "id" = ?',
+    "a quoted password column in generated SQL is not taken for a JSON key")
+T.eq(sanitized('SELECT "password"::text FROM t'), 'SELECT "password"::text FROM t',
+    "a PostgreSQL cast of a password column is kept")
+
 T.section("logger: credential literals of raw SQL and DDL (2.0 J12 review)")
 
 local DDL_SECRET = "TopSecret1"

@@ -262,4 +262,16 @@ do
     T.eq(Helpers.isCallable(nil), false, "nil is not callable")
 end
 
+T.section("Helpers.trim: same result, linear on long whitespace runs")
+do
+    T.eq(Helpers.trim("  a b \t\n"), "a b", "leading and trailing whitespace are removed, inner kept")
+    T.eq(Helpers.trim("   "), "", "a blank string trims to empty")
+    T.eq(Helpers.trim(""), "", "an empty string stays empty")
+    T.eq(Helpers.trim("x"), "x", "a single character is kept")
+    local Scaling = require("tests.support.scaling")
+    local okTrim, detail = Scaling.check(function(n, call) return "a" .. (" "):rep(n) .. "b" .. call end,
+        function(text) Helpers.trim(text) end, 4096)
+    T.check(okTrim, "a long inner whitespace run trims in linear time: " .. detail)
+end
+
 T.finish()
