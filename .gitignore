@@ -29,7 +29,8 @@ credentials.json
 server.cfg
 
 # AI tools
-.claude/
+.claude/*
+!.claude/settings.json
 .cursor/
 .aider*
 .copilot/

@@ -1,0 +1,3 @@
+#!/bin/sh
+# .githooks/commit-msg: enable once with `git config core.hooksPath .githooks`.
+exec sh "$(git rev-parse --show-toplevel)/scripts/check-commit-msg.sh" "$1"
