@@ -98,6 +98,12 @@ version mineure avec des changements cassants, fait exception.
 - `instance:increment()` et `decrement()` refusent une valeur locale non numérique avant l'UPDATE, et ne changent ni la valeur locale ni `updated_at` si aucune ligne n'est touchée.
 - MySQL : un KILL interrompu par l'arrêt de la ressource n'écrit plus « KILL QUERY failed » dans la console.
 - Limite connue, documentée : les dates entre le 31 octobre 1966 et le 3 mars 1973 sont encore mal relues par les modèles.
+- Pilote : un `poolSize` de 1 ou 2 déclenche un avertissement au démarrage. Les transactions interactives (`ORM.interactive`) reçoivent au plus `poolSize - 2` connexions et n'en avaient alors aucune : chaque appel échouait en `POOL_BUSY`, sans explication. La valeur reste acceptée.
+- Migrations PostgreSQL : chaque colonne de clé étrangère reçoit un index `<table>_<colonne>_fk_idx` (`CREATE INDEX IF NOT EXISTS`), sauf si la clé primaire, un `UNIQUE` ou un index de la même déclaration commence déjà par elle. InnoDB le fait seul sur MySQL et MariaDB. Sans cet index, chaque `ON DELETE CASCADE` et chaque relation `hasMany` parcourait toute la table enfant. `schema:table()` ne voit pas les index déjà en base et peut donc créer un doublon d'un index posé par une migration précédente.
+- Studio : chaque `429` (verrouillage, limite de 120 requêtes par minute, limite des tokens d'URL) porte un en-tête `Retry-After` avec les secondes restantes.
+- Studio : une requête illisible ne répond plus `422`, mais `400` pour un JSON malformé, `413` pour un corps de plus de 1 Mio et `414` pour un chemin de plus de 2048 caractères. Le code reste `VALIDATION_ERROR`, avec une `reason` stable (`MALFORMED_JSON`, `BODY_TOO_LARGE`, `URI_TOO_LONG`). Un champ invalide reçoit toujours `422`.
+- Studio (accessibilité) : un lien d'évitement mène directement à la zone des tables ; la grille annonce son chargement (`aria-busy`) ; la grille et la table du schéma ont un nom accessible et des en-têtes `scope="col"` ; la colonne des actions porte un libellé « Actions » ; les points de suspension de la pagination sont plus lisibles (contraste 5,26:1) ; le bouton « Clear » mesure au moins 24 px de haut.
+- Site : sur le thème clair, le trait qui marque l'onglet ouvert des fonctionnalités de l'accueil atteint un contraste de 3:1.
 
 ### Performances
 
@@ -114,6 +120,7 @@ version mineure avec des changements cassants, fait exception.
 - La table des noms de colonnes est construite une fois par résultat, et non plus à chaque ligne (MySQL et PostgreSQL).
 - Garde de session : les longues requêtes sans appel de fonction de session (gros INSERT multi-lignes) ne passent plus par l'analyse lexicale complète (environ 14 ms → 0,1 ms pour un INSERT de 1000 lignes).
 - Les messages d'erreur des contrôles d'arguments ne sont plus formatés à chaque appel (find, update, delete, upsert, increment).
+- `Helpers.trim` (utilisé pour la chaîne `findOpts.select`) reste linéaire sur une longue suite d'espaces : son coût croissait avec le carré de la longueur.
 
 ### Sécurité
 
@@ -133,6 +140,9 @@ version mineure avec des changements cassants, fait exception.
   sur une connexion non vérifiée, pouvait figer la boucle d'événements de FXServer pendant
   plusieurs minutes avec une seule valeur de quelques centaines de Ko. La limite de 255 couvre
   l'affichage `ZEROFILL` de MySQL.
+- Pilote : la garde de session (`altersSession`) reste linéaire sur un SQL qui contient beaucoup de `/*` jamais fermés. Le retrait des commentaires reparcourait le texte depuis chaque ouverture : 80 000 répétitions de `x/*` bloquaient le pool environ 8 s.
+- Journal : le masquage couvre désormais tout le token `Bearer` (y compris `+`, `/` et `=` du base64, et le schéma écrit en majuscules), tout paramètre d'URL dont le nom finit par `token` (`access_token`, `Refresh_Token`…) et la forme JSON ou table Lua d'un mot de passe entre guillemets (`"password": "…"`).
+- Studio : toutes les réponses, et plus seulement la page, portent `Permissions-Policy: camera=(), microphone=(), geolocation=()`.
 
 ### Changements
 
@@ -151,6 +161,7 @@ version mineure avec des changements cassants, fait exception.
 - Les notes de release pointent vers la documentation française ; les README livrés dans le zip renvoient au CHANGELOG et au guide de contribution sur GitHub.
 - Site : l'image de partage (`social-card.jpg`) est refaite pour la 2.0 et ne cite plus oxmysql ni mysql-async.
 - Tests : `up.sh` recrée les bases de test quand `gen-certs.sh` renouvelle les certificats (moins de 2 jours de validité), pour qu'elles les chargent. Recette FXServer : ressource `tests/fivem/audit-consumer` (`orvexaudit`), `orvex_slow_query_ms` et jeton du Studio ajoutés à la section 13 de la checklist, résultats du 8 décembre dans `RESULTS-2.0.0-rc.1.md`.
+- Tests : l'image luacheck locale (`scripts/luacheck/Dockerfile`) tourne par défaut sous un utilisateur non privilégié (65534) ; `scripts/luacheck.sh` la reconstruit seule.
 
 ## [2.0.0-rc.1] - 2026-12-01
 
