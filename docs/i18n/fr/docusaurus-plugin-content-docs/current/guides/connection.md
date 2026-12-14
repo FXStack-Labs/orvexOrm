@@ -69,7 +69,7 @@ Les options se placent après `?` dans une URL, ou comme des clés de plus dans 
 |---|---|---|
 | `sslmode` (alias `ssl-mode`, `ssl_mode`, `ssl`) | selon l'hôte | Politique TLS, voir [TLS](#tls) |
 | `sslrootcert` | aucun | Certificat de l'autorité qui a signé celui du serveur, chemin relatif à la ressource `orvexorm`, ou `system` (les autorités reconnues par défaut par Node, voir [Les modes](#les-modes)) |
-| `poolSize` (alias `connectionLimit`) | 10 | Connexions ouvertes au plus (1 à 100) |
+| `poolSize` (alias `connectionLimit`) | 10 | Connexions ouvertes au plus (1 à 100). Les transactions interactives en reçoivent `poolSize - 2` au plus : en dessous de 3, `ORM.interactive` n'a plus aucune connexion et le pilote le signale par un avertissement au démarrage |
 | `connectTimeout` (ms) ou `connect_timeout` (s) | 10 000 ms | Délai d'ouverture d'une connexion |
 | `acquireTimeout` (ms) | 10 000 | Attente d'une connexion libre du pool, au-delà `POOL_TIMEOUT` |
 | `maxWaiting` | 1 000 | Requêtes en attente d'une connexion, au-delà `POOL_BUSY` |
@@ -183,6 +183,18 @@ end)
 ```
 
 Si une autre ressource de base de données reste démarrée pour un framework (ESX, QBCore, Qbox), les deux pools coexistent : vérifie que `max_connections` de la base couvre les deux.
+
+### Dimensionner le pool
+
+Un FXServer ouvre au plus `poolSize` connexions, plus une connexion annexe sur MySQL et MariaDB, qui sert au `KILL QUERY` et ne s'ouvre qu'après le dépassement de délai d'une requête. Sur PostgreSQL, une demande d'annulation n'occupe pas de place côté serveur.
+
+Pour dimensionner la base, additionne :
+
+- `poolSize + 1` pour chaque FXServer (ou instance) qui fait tourner OrvexORM ;
+- tous les autres pools branchés sur la même base : une autre ressource de base de données gardée pour un framework, Studio, outils d'administration ;
+- une marge : MySQL garde une place de plus pour les utilisateurs `SUPER`, et PostgreSQL réserve `superuser_reserved_connections` (3 par défaut).
+
+Le total doit rester sous le `max_connections` de la base. N'augmente `poolSize` que si `orvexorm status` montre un `waiting` durablement supérieur à 0, ou si des erreurs `POOL_TIMEOUT` apparaissent, pas avant.
 
 ## Les convars
 

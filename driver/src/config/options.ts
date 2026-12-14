@@ -35,6 +35,11 @@ export type OptionsResult = { readonly options: DriverOptions; readonly warnings
 
 const MIB = 1024 * 1024;
 const SECOND_MS = 1000;
+/** ADR 0006: interactive sessions get poolSize - 2 connections, so they need at least 3. */
+const MIN_POOL_FOR_SESSIONS = 3;
+const SMALL_POOL_WARNING =
+  `poolSize below ${MIN_POOL_FOR_SESSIONS}: interactive transactions (ORM.interactive) are refused with POOL_BUSY, ` +
+  "since they may use poolSize - 2 connections at most";
 
 export const DEFAULT_OPTIONS: DriverOptions = {
   poolSize: 10,
@@ -129,5 +134,6 @@ export function resolveOptions(raw: ReadonlyMap<string, RawOption>): OptionsResu
     sslmode: optional<SslMode | undefined>(pick(raw, "sslmode"), parseSslMode, undefined),
     rootCert: optional<RootCert | null>(pick(raw, "rootCert"), parseRootCert, null),
   };
-  return { options, warnings: warningsFor(raw) };
+  const sizeWarnings = options.poolSize < MIN_POOL_FOR_SESSIONS ? [SMALL_POOL_WARNING] : [];
+  return { options, warnings: [...warningsFor(raw), ...sizeWarnings] };
 }

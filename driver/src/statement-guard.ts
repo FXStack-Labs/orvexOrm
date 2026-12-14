@@ -140,7 +140,26 @@ function startsSessionStatement(statement: string): boolean {
   return SESSION_STATEMENTS.has(keyword) || (keyword === "create" && TEMPORARY_TABLE.test(statement));
 }
 
-const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
+/**
+ * `sql` with each closed block comment replaced by a space, as /\/\*[\s\S]*?\*\//g would,
+ * but linear: the regex rescans to the end from every unclosed opener ("x/*" repeated),
+ * while here a missing close stops the search, since no later opener can close either.
+ */
+function withoutBlockComments(sql: string): string {
+  const pieces: string[] = [];
+  let from = 0;
+  for (;;) {
+    const open = sql.indexOf("/*", from);
+    if (open === -1) break;
+    const close = sql.indexOf("*/", open + 2);
+    if (close === -1) break;
+    pieces.push(sql.slice(from, open), " ");
+    from = close + 2;
+  }
+  pieces.push(sql.slice(from));
+  return pieces.join("");
+}
+
 const LINE_COMMENT = /(?:--|#)[^\r\n]*/g;
 const IDENTIFIER_QUOTE = /["`]/g;
 
@@ -168,7 +187,7 @@ export function mayCallSessionFunction(sql: string): boolean {
  * answers; a false positive only drops the connection after use.
  */
 function lockReadings(sql: string): string[] {
-  const withoutBlocks = sql.replace(BLOCK_COMMENT, " ");
+  const withoutBlocks = withoutBlockComments(sql);
   const unquoted = withoutBlocks.replace(IDENTIFIER_QUOTE, "");
   const quick = [sql, withoutBlocks, unquoted, unquoted.replace(LINE_COMMENT, " ")];
   return mayCallSessionFunction(sql) ? [...quick, ...codeReadings(sql)] : quick;

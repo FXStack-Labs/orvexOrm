@@ -69,7 +69,7 @@ Options go after `?` in a URL, or as extra keys in the key=value form.
 |---|---|---|
 | `sslmode` (aliases `ssl-mode`, `ssl_mode`, `ssl`) | depends on the host | TLS policy, see [TLS](#tls) |
 | `sslrootcert` | none | Certificate of the authority that signed the server's, as a path relative to the `orvexorm` resource, or `system` (the authorities Node trusts by default, see [The modes](#the-modes)) |
-| `poolSize` (alias `connectionLimit`) | 10 | Open connections at most (1 to 100) |
+| `poolSize` (alias `connectionLimit`) | 10 | Open connections at most (1 to 100). Interactive transactions get `poolSize - 2` of them at most: below 3, `ORM.interactive` has no connection left and the driver logs a warning at startup |
 | `connectTimeout` (ms) or `connect_timeout` (s) | 10,000 ms | Time to open a connection |
 | `acquireTimeout` (ms) | 10,000 | Wait for a free pooled connection, then `POOL_TIMEOUT` |
 | `maxWaiting` | 1,000 | Requests waiting for a connection, then `POOL_BUSY` |
@@ -183,6 +183,18 @@ end)
 ```
 
 If another database resource stays started for a framework (ESX, QBCore, Qbox), the two pools live side by side: check that the database's `max_connections` covers both.
+
+### Sizing the pool
+
+One FXServer opens at most `poolSize` connections, plus one side connection on MySQL and MariaDB, used for `KILL QUERY` and opened only after a query has timed out. On PostgreSQL, a cancel request does not hold a backend slot.
+
+To size the database, add up:
+
+- `poolSize + 1` for every FXServer (or instance) that runs OrvexORM;
+- every other pool on the same database: another database resource kept for a framework, Studio, admin tools;
+- some headroom: MySQL keeps one extra slot for `SUPER` users, and PostgreSQL reserves `superuser_reserved_connections` (3 by default).
+
+The total must stay below the database's `max_connections`. Raise `poolSize` only when `orvexorm status` shows `waiting` above 0 for a sustained period, or when `POOL_TIMEOUT` errors appear, not before.
 
 ## The convars
 

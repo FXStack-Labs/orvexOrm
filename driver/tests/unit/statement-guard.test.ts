@@ -7,6 +7,10 @@ import { describe, expect, test } from "bun:test";
 import { DriverError } from "../../src/protocol/envelope";
 import { codeReadings } from "../../src/statement-code";
 import { altersSession, assertPoolSafe, leadingKeyword, mayCallSessionFunction } from "../../src/statement-guard";
+import { checkScaling } from "../support/scaling";
+
+/** Small enough that a quadratic regression fails on its ratio well before Bun's 5 s timeout. */
+const LINEAR_CHECK_SIZE = 4096;
 
 function codeOf(run: () => unknown): string {
   try {
@@ -306,5 +310,23 @@ describe("the code readings are skipped only when none of them could match (long
     expect(mayCallSessionFunction(`INSERT INTO players (id, name, note) VALUES ${rows}`)).toBe(false);
     expect(mayCallSessionFunction('SELECT "get_lo""ck"(1)')).toBe(true);
     expect(mayCallSessionFunction('SELECT U&"x"')).toBe(true);
+  });
+});
+
+describe("the quick readings stay linear on hostile comment openers", () => {
+  test.each([
+    ["block-comment openers never closed", (n: number) => `SELECT 1 ${"x/*".repeat(n)}`],
+    ["an opener closed once at the end", (n: number) => `SELECT 1 ${"x/*".repeat(n)}*/`],
+  ])("%s", (_label, build) => {
+    const result = checkScaling(build, (sql) => altersSession(sql), LINEAR_CHECK_SIZE);
+    expect(result.ok ? "linear" : result.detail).toBe("linear");
+  });
+
+  test.each([
+    ["SELECT GET_LOCK/* a */('x', 1) /* never closed", true],
+    ["SELECT GET_/* a */LOCK('x', 1)", false],
+    ["SELECT 1 /* a */ /* b", false],
+  ])("%p changes the session: %p", (sql, alters) => {
+    expect(altersSession(sql)).toBe(alters);
   });
 });

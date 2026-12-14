@@ -82,6 +82,18 @@ describe("resolveOptions: numbers", () => {
   test("refuses two aliases of the same option", () => {
     expect(errorOf({ poolSize: "4", connectionLimit: "5" }).message).toContain("connectionLimit");
   });
+
+  test.each(["1", "2"])("poolSize %s is accepted with a warning: no room for interactive transactions", (size) => {
+    const { options, warnings } = resolveOptions(raw({ poolSize: size }));
+    expect(options.poolSize).toBe(Number(size));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("poolSize");
+    expect(warnings[0]).toContain("interactive transactions");
+  });
+
+  test("poolSize 3 leaves one interactive transaction and warns about nothing", () => {
+    expect(resolveOptions(raw({ poolSize: "3" })).warnings).toEqual([]);
+  });
 });
 
 describe("resolveOptions: timezone and booleans", () => {

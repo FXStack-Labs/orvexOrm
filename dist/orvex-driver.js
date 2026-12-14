@@ -657,6 +657,8 @@ function parseConnectionString(raw) {
 // src/config/options.ts
 var MIB = 1024 * 1024;
 var SECOND_MS = 1000;
+var MIN_POOL_FOR_SESSIONS = 3;
+var SMALL_POOL_WARNING = `poolSize below ${MIN_POOL_FOR_SESSIONS}: interactive transactions (ORM.interactive) are refused with POOL_BUSY, ` + "since they may use poolSize - 2 connections at most";
 var DEFAULT_OPTIONS = {
   poolSize: 10,
   connectTimeoutMs: 1e4,
@@ -727,7 +729,8 @@ function resolveOptions(raw) {
     sslmode: optional(pick(raw, "sslmode"), parseSslMode, undefined),
     rootCert: optional(pick(raw, "rootCert"), parseRootCert, null)
   };
-  return { options, warnings: warningsFor(raw) };
+  const sizeWarnings = options.poolSize < MIN_POOL_FOR_SESSIONS ? [SMALL_POOL_WARNING] : [];
+  return { options, warnings: [...warningsFor(raw), ...sizeWarnings] };
 }
 
 // src/config/settings.ts
@@ -2869,7 +2872,22 @@ function startsSessionStatement(statement) {
   const keyword = keywordAt(statement, 0);
   return SESSION_STATEMENTS.has(keyword) || keyword === "create" && TEMPORARY_TABLE.test(statement);
 }
-var BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
+function withoutBlockComments(sql) {
+  const pieces = [];
+  let from = 0;
+  for (;; ) {
+    const open = sql.indexOf("/*", from);
+    if (open === -1)
+      break;
+    const close = sql.indexOf("*/", open + 2);
+    if (close === -1)
+      break;
+    pieces.push(sql.slice(from, open), " ");
+    from = close + 2;
+  }
+  pieces.push(sql.slice(from));
+  return pieces.join("");
+}
 var LINE_COMMENT = /(?:--|#)[^\r\n]*/g;
 var IDENTIFIER_QUOTE = /["`]/g;
 var SESSION_CALL_HINT = /lock|set_config|temp|u&/;
@@ -2877,7 +2895,7 @@ function mayCallSessionFunction(sql) {
   return SESSION_CALL_HINT.test(sql.toLowerCase().replace(IDENTIFIER_QUOTE, ""));
 }
 function lockReadings(sql) {
-  const withoutBlocks = sql.replace(BLOCK_COMMENT, " ");
+  const withoutBlocks = withoutBlockComments(sql);
   const unquoted = withoutBlocks.replace(IDENTIFIER_QUOTE, "");
   const quick = [sql, withoutBlocks, unquoted, unquoted.replace(LINE_COMMENT, " ")];
   return mayCallSessionFunction(sql) ? [...quick, ...codeReadings(sql)] : quick;
