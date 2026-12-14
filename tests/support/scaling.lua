@@ -21,6 +21,10 @@ local MAX_SAMPLE_CALLS = 200
 local NEGLIGIBLE_SECONDS = 1e-4
 --- Samples per size, alternating n and 2n; the cheapest one is kept (noise only adds time).
 local SAMPLES = 5
+--- A ratio over MAX_RATIO after SAMPLES may be a busy stretch of the runner (a saturated CPU
+--- preempts the 2n samples): sampling goes on up to this count before failing. Noise only adds
+--- time, so more samples can only lower the ratio of linear work; quadratic work stays near 4.
+local MAX_SAMPLES = 20
 --- Once one call at size n costs this much, two samples are enough: the noise is small next to
 --- it, and a quadratic regression would otherwise spend minutes in the remaining samples.
 local SLOW_CALL_SECONDS = 0.05
@@ -55,16 +59,20 @@ function Scaling.check(prepare, run, n)
         error(("[OrvexORM] Scaling.check: size must be at least 1, got %s"):format(tostring(n)), 2)
     end
     local small, large = math.huge, math.huge
-    for sample = 1, SAMPLES do
+    local function linearSoFar()
+        return large / math.max(small, 1e-9) < Scaling.MAX_RATIO or large < NEGLIGIBLE_SECONDS
+    end
+    for sample = 1, MAX_SAMPLES do
         collectgarbage()
         small = math.min(small, sampleSeconds(prepare, run, n))
         collectgarbage()
         large = math.min(large, sampleSeconds(prepare, run, 2 * n))
         if sample >= MIN_SAMPLES and small >= SLOW_CALL_SECONDS then break end
+        if sample >= SAMPLES and linearSoFar() then break end
     end
     local ratio = large / math.max(small, 1e-9)
     local detail = ("%d -> %d: x%.2f (%.3f ms, %.3f ms)"):format(n, 2 * n, ratio, small * 1000, large * 1000)
-    return ratio < Scaling.MAX_RATIO or large < NEGLIGIBLE_SECONDS, detail
+    return linearSoFar(), detail
 end
 
 return Scaling

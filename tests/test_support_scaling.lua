@@ -62,6 +62,30 @@ end
 ok, detail = Scaling.check(letters, slowLinear, 20000)
 T.check(ok, "ten times slower linear work still passes: " .. detail)
 
+-- ─── A busy stretch of the runner does not fail linear work ───
+
+T.section("preemption bursts")
+
+--- Linear work whose first calls at the larger size are slowed down five times, like a runner
+--- preempted while the 2n samples ran (what failed test_cache.lua on a saturated CPU).
+local function burstyLinear(size, preemptedCalls)
+    local largeCalls = 0
+    return function(text)
+        local repeats = 1
+        if #text == size * 2 then
+            largeCalls = largeCalls + 1
+            if largeCalls <= preemptedCalls then repeats = 5 end
+        end
+        for _ = 1, repeats do linear(text) end
+    end
+end
+
+ok, detail = Scaling.check(letters, burstyLinear(20000, 8), 20000)
+T.check(ok, "linear work preempted during the first 2n samples still passes: " .. detail)
+
+ok, detail = Scaling.check(letters, quadratic, 2000)
+T.check(not ok, "quadratic work still fails after the extra samples: " .. detail)
+
 -- ─── Inputs are prepared outside the measure, once per call ───
 
 T.section("prepare")
