@@ -132,3 +132,25 @@ describe("SampleRing (G2 review)", () => {
     expect(ring.values()).toHaveLength(1);
   });
 });
+
+describe("Observer failure hook", () => {
+  test("hands the code of every failed call to onFailure, and nothing for successes", async () => {
+    const codes: string[] = [];
+    const observer = new Observer(
+      () => 0,
+      (code) => codes.push(code),
+    );
+    await observer.track("queries", "res", async () => 1);
+    await expect(
+      observer.track("queries", "res", async () => {
+        throw new DriverError("POOL_TIMEOUT", "no connection");
+      }),
+    ).rejects.toThrow("no connection");
+    await expect(
+      observer.track(null, "res", async () => {
+        throw new Error("boom");
+      }),
+    ).rejects.toThrow("boom");
+    expect(codes).toEqual(["POOL_TIMEOUT", "INTERNAL_ERROR"]);
+  });
+});

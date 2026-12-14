@@ -7,6 +7,7 @@
 import { type BatchConnection, runBatch } from "./batch";
 import { CancelFailures } from "./cancel-failures";
 import type { ConfigResult, DriverConfig } from "./config/load";
+import { POOL_RESERVE } from "./config/options";
 import { batchOptions, type QueryResult, queryResult } from "./driver-results";
 import type { Logger } from "./fivem/log";
 import { readParams } from "./fivem/params";
@@ -19,6 +20,7 @@ import { type Counters, type LatencyByKind, Observer } from "./observe";
 import { Breaker, DEFAULT_BREAKER_SETTINGS } from "./pool/breaker";
 import { POOL_TIMINGS, Pool } from "./pool/pool";
 import type { Connector, Lease, PoolConnection, PoolStats } from "./pool/types";
+import { PoolPressure } from "./pool-pressure";
 import { postgresOpener } from "./postgres/pool-connector";
 import { DriverError } from "./protocol/envelope";
 import { readBatch, readQueryOptions, readSql } from "./request";
@@ -83,9 +85,6 @@ export type DriverStats = {
 
 type ServerFacts = Pick<DriverConnection, "flavor" | "serverVersion" | "tls">;
 
-/** Connections kept out of interactive sessions (ADR 0006: sessions <= poolSize - 2). */
-const POOL_RESERVE = 2;
-
 /** Plan §3.7: a warning above this many rows in one result (or in one batch, all results together). */
 const LARGE_RESULT_ROWS = 10_000;
 /** At most one large-result warning per resource in this period; the others are counted (A-18). */
@@ -136,7 +135,8 @@ export class Driver {
     private readonly deps: DriverDeps,
   ) {
     this.now = deps.now ?? (() => performance.now());
-    this.observer = new Observer(this.now);
+    const pressure = new PoolPressure(deps.logger, config.ok ? config.config.options.poolSize : 0, this.now);
+    this.observer = new Observer(this.now, (code) => pressure.report(code));
     this.cancelFailures = new CancelFailures(deps.logger);
     if (!config.ok) {
       this.failure = config.error;

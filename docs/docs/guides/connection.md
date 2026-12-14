@@ -196,6 +196,8 @@ To size the database, add up:
 
 The total must stay below the database's `max_connections`. Raise `poolSize` only when `orvexorm status` shows `waiting` above 0 for a sustained period, or when `POOL_TIMEOUT` errors appear, not before.
 
+When calls find no free connection (`POOL_TIMEOUT`, `POOL_BUSY`), the console says so at most once a minute, with the number of refused calls since the last line and the current `poolSize`. Look for slow queries or long transactions first: a bigger pool only hides them.
+
 ## The convars
 
 | Convar | Default | Purpose |

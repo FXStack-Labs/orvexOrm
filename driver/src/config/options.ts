@@ -35,8 +35,10 @@ export type OptionsResult = { readonly options: DriverOptions; readonly warnings
 
 const MIB = 1024 * 1024;
 const SECOND_MS = 1000;
-/** ADR 0006: interactive sessions get poolSize - 2 connections, so they need at least 3. */
-const MIN_POOL_FOR_SESSIONS = 3;
+/** Connections kept out of interactive sessions (ADR 0006: sessions <= poolSize - 2). */
+export const POOL_RESERVE = 2;
+/** The smallest pool that leaves one connection to interactive sessions. */
+const MIN_POOL_FOR_SESSIONS = POOL_RESERVE + 1;
 const SMALL_POOL_WARNING =
   `poolSize below ${MIN_POOL_FOR_SESSIONS}: interactive transactions (ORM.interactive) are refused with POOL_BUSY, ` +
   "since they may use poolSize - 2 connections at most";

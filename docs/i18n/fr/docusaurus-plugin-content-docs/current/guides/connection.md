@@ -196,6 +196,8 @@ Pour dimensionner la base, additionne :
 
 Le total doit rester sous le `max_connections` de la base. N'augmente `poolSize` que si `orvexorm status` montre un `waiting` durablement supérieur à 0, ou si des erreurs `POOL_TIMEOUT` apparaissent, pas avant.
 
+Quand des appels ne trouvent pas de connexion libre (`POOL_TIMEOUT`, `POOL_BUSY`), la console le signale au plus une fois par minute, avec le nombre d'appels refusés depuis le dernier message et le `poolSize` en cours. Cherche d'abord les requêtes lentes ou les transactions longues : un pool plus grand ne fait que les masquer.
+
 ## Les convars
 
 | Convar | Défaut | Rôle |

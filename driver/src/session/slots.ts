@@ -5,6 +5,7 @@
 // sessions. A waiter blocked by its own resource's quota never holds back another resource,
 // and a resource has at most `maxWaiting` begins waiting (beyond, POOL_BUSY).
 
+import { POOL_RESERVE } from "../config/options";
 import { DriverError } from "../protocol/envelope";
 
 export type SlotLimits = {
@@ -43,7 +44,8 @@ export class SlotQueue {
       return Promise.reject(
         new DriverError(
           "POOL_BUSY",
-          "interactive transactions need a pool of at least 3 connections (poolSize - 2 sessions at most): raise poolSize",
+          `interactive transactions need a pool of at least ${POOL_RESERVE + 1} connections ` +
+            `(poolSize - ${POOL_RESERVE} sessions at most): raise poolSize`,
         ),
       );
     }

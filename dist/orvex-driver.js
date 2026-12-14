@@ -657,7 +657,8 @@ function parseConnectionString(raw) {
 // src/config/options.ts
 var MIB = 1024 * 1024;
 var SECOND_MS = 1000;
-var MIN_POOL_FOR_SESSIONS = 3;
+var POOL_RESERVE = 2;
+var MIN_POOL_FOR_SESSIONS = POOL_RESERVE + 1;
 var SMALL_POOL_WARNING = `poolSize below ${MIN_POOL_FOR_SESSIONS}: interactive transactions (ORM.interactive) are refused with POOL_BUSY, ` + "since they may use poolSize - 2 connections at most";
 var DEFAULT_OPTIONS = {
   poolSize: 10,
@@ -4243,6 +4244,7 @@ function emptySamples() {
 
 class Observer {
   now;
+  onFailure;
   counts = { queries: 0, batches: 0, pings: 0, sessions: 0, failures: 0, largeResults: 0 };
   errors = new Map;
   resources = new Map;
@@ -4254,8 +4256,11 @@ class Observer {
     sessions: NO_CALL
   };
   samples = emptySamples();
-  constructor(now = () => performance.now()) {
+  constructor(now = () => performance.now(), onFailure = () => {
+    return;
+  }) {
     this.now = now;
+    this.onFailure = onFailure;
   }
   async track(kind, owner, run) {
     if (kind !== null)
@@ -4269,6 +4274,7 @@ class Observer {
       const code = error instanceof DriverError ? error.code : "INTERNAL_ERROR";
       this.counts = { ...this.counts, failures: this.counts.failures + 1 };
       this.errors.set(code, (this.errors.get(code) ?? 0) + 1);
+      this.onFailure(code);
       throw error;
     } finally {
       if (kind !== null)
@@ -4724,6 +4730,41 @@ class Pool {
       entry.connection.close();
       entry.connection.destroy();
     }
+  }
+}
+
+// src/pool-pressure.ts
+var DEFAULT_WARN_INTERVAL_MS2 = 60000;
+var PRESSURE_CODES = ["POOL_TIMEOUT", "POOL_BUSY"];
+function isPressureCode(code) {
+  return PRESSURE_CODES.includes(code);
+}
+var NO_REFUSAL = { POOL_TIMEOUT: 0, POOL_BUSY: 0 };
+
+class PoolPressure {
+  logger;
+  poolSize;
+  now;
+  warnIntervalMs;
+  unreported = NO_REFUSAL;
+  lastWarnAt = null;
+  constructor(logger, poolSize, now = () => performance.now(), warnIntervalMs = DEFAULT_WARN_INTERVAL_MS2) {
+    this.logger = logger;
+    this.poolSize = poolSize;
+    this.now = now;
+    this.warnIntervalMs = warnIntervalMs;
+  }
+  report(code) {
+    if (!isPressureCode(code))
+      return;
+    this.unreported = { ...this.unreported, [code]: this.unreported[code] + 1 };
+    const at = this.now();
+    if (this.lastWarnAt !== null && at - this.lastWarnAt < this.warnIntervalMs)
+      return;
+    this.lastWarnAt = at;
+    const counts = PRESSURE_CODES.filter((name) => this.unreported[name] > 0).map((name) => `${name} ${this.unreported[name]}`).join(", ");
+    this.unreported = NO_REFUSAL;
+    this.logger.warn(`calls found no free database connection (${counts} since the last warning): ` + `look for slow queries or long transactions, then raise poolSize ${this.poolSize} ` + "if the database allows it (at most one warning a minute, all counted in stats().errors)");
   }
 }
 
@@ -8082,7 +8123,7 @@ class SlotQueue {
     if (this.closedWith !== null)
       return Promise.reject(this.closedWith);
     if (this.limits.total <= 0) {
-      return Promise.reject(new DriverError("POOL_BUSY", "interactive transactions need a pool of at least 3 connections (poolSize - 2 sessions at most): raise poolSize"));
+      return Promise.reject(new DriverError("POOL_BUSY", `interactive transactions need a pool of at least ${POOL_RESERVE + 1} connections ` + `(poolSize - ${POOL_RESERVE} sessions at most): raise poolSize`));
     }
     if (this.fits(owner)) {
       this.take(owner);
@@ -8488,7 +8529,6 @@ function closedError() {
 var DRIVER_VERSION = "2.0.0-rc.1";
 
 // src/driver.ts
-var POOL_RESERVE = 2;
 var LARGE_RESULT_ROWS = 1e4;
 var LARGE_RESULT_WARN_INTERVAL_MS = 60000;
 function openersFor(config, resourceDir, counters, cancelFailures) {
@@ -8521,7 +8561,8 @@ class Driver {
     this.config = config;
     this.deps = deps;
     this.now = deps.now ?? (() => performance.now());
-    this.observer = new Observer(this.now);
+    const pressure = new PoolPressure(deps.logger, config.ok ? config.config.options.poolSize : 0, this.now);
+    this.observer = new Observer(this.now, (code) => pressure.report(code));
     this.cancelFailures = new CancelFailures(deps.logger);
     if (!config.ok) {
       this.failure = config.error;

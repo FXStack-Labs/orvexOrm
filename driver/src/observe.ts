@@ -109,7 +109,11 @@ export class Observer {
   /** Ring buffers of the latest durations. */
   private samples = emptySamples();
 
-  constructor(private readonly now: () => number = () => performance.now()) {}
+  constructor(
+    private readonly now: () => number = () => performance.now(),
+    /** Told the code of every failed call (pool pressure warnings). */
+    private readonly onFailure: (code: ErrorCode) => void = () => undefined,
+  ) {}
 
   /** Counts one call (kind null: commit, rollback) and, when it fails, its error code. */
   async track<T>(kind: CallKind | null, owner: string | null, run: () => Promise<T>): Promise<T> {
@@ -122,6 +126,7 @@ export class Observer {
       const code: ErrorCode = error instanceof DriverError ? error.code : "INTERNAL_ERROR";
       this.counts = { ...this.counts, failures: this.counts.failures + 1 };
       this.errors.set(code, (this.errors.get(code) ?? 0) + 1);
+      this.onFailure(code);
       throw error;
     } finally {
       if (kind !== null) this.recordTiming(kind, this.now() - startedAt);
