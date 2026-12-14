@@ -287,6 +287,21 @@ check(not html:find("innerHTML = html", 1, true), "data grid and schema view are
 check(not html:find("innerHTML = `", 1, true), "no template literal is parsed as markup")
 check(not html:find([[value="' + esc]], 1, true), "edit form no longer builds value attributes from strings")
 check(not html:find("insertAdjacentHTML", 1, true), "modals are no longer assembled with insertAdjacentHTML")
+-- Accessibility markup (WCAG 2.1 AA review): a skip link to a focusable main, live regions,
+-- a busy grid while rows load, named action columns, and messages for every request reason.
+check(html:find('<a class="skip-link" href="#mainArea">', 1, true) ~= nil, "studio.html has a skip link to the main area")
+check(html:find('<main class="main" id="mainArea" tabindex="-1">', 1, true) ~= nil,
+    "the skip link target is a focusable <main>")
+check(html:find('role="status"', 1, true) ~= nil and html:find('role="alert"', 1, true) ~= nil,
+    "studio.html announces status and errors through live regions")
+check(html:find("setAttribute('aria-busy', 'true')", 1, true) ~= nil, "the grid is marked busy while rows load")
+local _, busyClears = html:gsub("removeAttribute%('aria%-busy'%)", "")
+check(busyClears >= 2, "aria-busy is cleared once rows render and when loading fails")
+check(html:find("scope: 'col'", 1, true) ~= nil, "data table headers carry scope=col")
+check(html:find("'sr-only' }, 'Actions'", 1, true) ~= nil, "the actions column has a screen-reader name")
+for _, reason in ipairs({ "MALFORMED_JSON", "BODY_TOO_LARGE", "URI_TOO_LONG" }) do
+    check(html:find(reason .. ":", 1, true) ~= nil, ("studio.html has a message for reason %s"):format(reason))
+end
 
 -- ─── Network allowlist ──────────────────────────────────────────────
 
