@@ -103,6 +103,9 @@ version mineure avec des changements cassants, fait exception.
 - Studio : chaque `429` (verrouillage, limite de 120 requêtes par minute, limite des tokens d'URL) porte un en-tête `Retry-After` avec les secondes restantes.
 - Studio : une requête illisible ne répond plus `422`, mais `400` pour un JSON malformé, `413` pour un corps de plus de 1 Mio et `414` pour un chemin de plus de 2048 caractères. Le code reste `VALIDATION_ERROR`, avec une `reason` stable (`MALFORMED_JSON`, `BODY_TOO_LARGE`, `URI_TOO_LONG`). Un champ invalide reçoit toujours `422`.
 - Studio (accessibilité) : un lien d'évitement mène directement à la zone des tables ; la grille annonce son chargement (`aria-busy`) ; la grille et la table du schéma ont un nom accessible et des en-têtes `scope="col"` ; la colonne des actions porte un libellé « Actions » ; les points de suspension de la pagination sont plus lisibles (contraste 5,26:1) ; le bouton « Clear » mesure au moins 24 px de haut.
+- Pilote : quand des appels ne trouvent pas de connexion libre (`POOL_TIMEOUT`, `POOL_BUSY`), la console l'indique au plus une fois par minute, avec le nombre d'appels refusés depuis le dernier message et le `poolSize` en cours. Ces refus n'apparaissaient jusqu'ici que dans `stats()`.
+- Migrations PostgreSQL : deux index du même appel sur les mêmes colonnes, l'un sur `LOWER()` et l'autre `caseSensitive`, recevaient le même nom par défaut, et `IF NOT EXISTS` sautait le second sans prévenir. Le second s'appelle désormais `<table>_<colonnes>_cs_idx` (ou `_cs_key`). Les noms sans collision ne changent pas.
+- Site : la page de recherche porte un `<meta name="robots" content="noindex, follow">` lisible par les moteurs. Le plugin de recherche l'écrivait en `property`, une forme qu'ils ignorent.
 - Site : sur le thème clair, le trait qui marque l'onglet ouvert des fonctionnalités de l'accueil atteint un contraste de 3:1.
 
 ### Performances
