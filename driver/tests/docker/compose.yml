@@ -8,6 +8,8 @@
 # MySQL 8.4 also has an address on a second bridge (10.213.85.0/24) that the certificate does
 # not name: verify-full must refuse it, verify-ca must accept it.
 # Images are pinned by digest (plan 2.0 §6.4): a moved tag never changes the servers under test.
+# Every password here (orvex-root, init/*.sql) is a throwaway test credential of these local
+# containers only: never reuse it for a real server.
 name: orvex-driver-it
 
 x-mariadb-env: &mariadb-env

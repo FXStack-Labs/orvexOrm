@@ -26,5 +26,8 @@ RUN set -eu \
     && luacheck --version
 
 WORKDIR /app
+# luacheck only reads the tree: never root, even when run without scripts/luacheck.sh
+# (which maps the caller's uid:gid with --user anyway).
+USER 65534:65534
 ENTRYPOINT ["luacheck"]
 CMD ["."]
