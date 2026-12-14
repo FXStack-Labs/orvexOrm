@@ -132,7 +132,7 @@ services:
     healthcheck: *healthcheck-mariadb
 
   mariadb114:
-    image: mariadb:11.4@sha256:a8992b5e5404d11e03c54a31d0c1bdea3fd116d283aa6d1a627551f29045309b
+    image: mariadb:11.4@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476
     environment: *mariadb-env
     ports:
       - "127.0.0.1:33114:3306"
@@ -148,7 +148,7 @@ services:
 
   # Without TLS: a remote host must get TLS_UNAVAILABLE, a local one connects in clear text.
   mariadb114-notls:
-    image: mariadb:11.4@sha256:a8992b5e5404d11e03c54a31d0c1bdea3fd116d283aa6d1a627551f29045309b
+    image: mariadb:11.4@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476
     command: ["--skip-ssl"]
     environment: *mariadb-env
     ports:
