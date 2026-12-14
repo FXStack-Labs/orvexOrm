@@ -101,6 +101,31 @@ Dialects.each(function(d)
     end
 end)
 
+-- A caseSensitive index on a `string` column that also gets its LOWER() index must not share
+-- that index's generated name: IF NOT EXISTS would skip it without a word.
+local function indexNames(statements)
+    local names = {}
+    for _, sql in ipairs(statements) do
+        local name = sql:match('^CREATE [%w ]-INDEX IF NOT EXISTS "([^"]+)"')
+        if name then names[#names + 1] = name end
+    end
+    return names
+end
+local CODE = { name = "code", type = "string", unique = true }
+local caseNames = indexNames(PG:createTable("t", { CODE }, { { columns = { "code" }, unique = true, caseSensitive = true } }))
+T.eq(#caseNames, 2, "postgres: a LOWER() unique and a caseSensitive index on one column are both created")
+T.check(caseNames[1] ~= caseNames[2], "postgres: the caseSensitive index has its own name")
+caseNames = indexNames(PG:createTable("t", { { name = "code", type = "string" } },
+    { { columns = { "code" } }, { columns = { "code" }, caseSensitive = true } }))
+T.check(#caseNames == 2 and caseNames[1] ~= caseNames[2], "postgres: the same holds for two plain (non-unique) indexes")
+T.eq(caseNames[1], "t_code_idx", "postgres: the first index keeps the usual name")
+caseNames = indexNames(PG:alterTable("t", { columnTypes = { code = "string" },
+    indexes = { { columns = { "code" } }, { columns = { "code" }, caseSensitive = true } } }))
+T.check(#caseNames == 2 and caseNames[1] ~= caseNames[2], "postgres: alterTable separates them too")
+T.eq(indexNames(PG:createTable("t", { { name = "code", type = "string", caseSensitive = true } },
+    { { columns = { "code" }, unique = true } }))[1], "t_code_key",
+    "postgres: a caseSensitive column keeps the usual index name")
+
 -- ─── Lists with a nil hole ───
 
 T.section("lists with a nil hole")
