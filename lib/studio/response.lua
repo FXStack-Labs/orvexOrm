@@ -20,6 +20,7 @@ local function securityHeaders(extra)
         ["Referrer-Policy"] = "no-referrer",
         ["Cross-Origin-Resource-Policy"] = "same-origin",
         ["Cross-Origin-Opener-Policy"] = "same-origin",
+        ["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()",
     }
     for name, value in pairs(extra) do headers[name] = value end
     return headers
@@ -79,11 +80,28 @@ local function logError(appError, errorId, context)
     elseif appError.level == "warn" then Logger.warn("Studio request rejected", logContext) end
 end
 
+-- A request the Studio cannot read (malformed JSON, oversized body or path):
+-- the catalogue's VALIDATION_ERROR with the HTTP status that names the
+-- problem (400, 413, 414) and a stable `reason` for the page.
+---@param status integer
+---@param reason string
+---@param technicalMessage string
+local function requestRejection(status, reason, technicalMessage)
+    local appError = Errors.new("VALIDATION_ERROR", technicalMessage)
+    local rejection = { status = status, reason = reason }
+    for field, value in pairs(appError) do
+        if rejection[field] == nil then rejection[field] = value end
+    end
+    return rejection
+end
+
+---@param context { correlationId: string, route: string, method: string, quiet: boolean|nil, stack: string|nil, retryAfter: integer|nil }
 local function sendError(res, thrown, context)
     local appError = Errors.normalize(thrown)
     local errorId = appError.status >= 500 and Errors.generateId("ERR") or nil
     if not context.quiet then logError(appError, errorId, context) end
-    sendJson(res, appError.status, Errors.toResponse(appError, errorId), context.correlationId)
+    local extraHeaders = context.retryAfter and { ["Retry-After"] = tostring(context.retryAfter) } or nil
+    sendJson(res, appError.status, Errors.toResponse(appError, errorId), context.correlationId, extraHeaders)
 end
 
 -- Inactive Studio and refused addresses: reveal nothing and log nothing,
@@ -114,7 +132,6 @@ local function sendStudioPage(res)
     res.writeHead(200, securityHeaders({
         ["Content-Type"] = "text/html; charset=utf-8",
         ["Content-Security-Policy"] = contentSecurityPolicy(nonce),
-        ["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()",
     }))
     res.send((getStudioHTML():gsub("{{NONCE}}", nonce)))
 end
@@ -124,6 +141,7 @@ local StudioResponse = {
     sendJson             = sendJson,
     sendMethodNotAllowed = sendMethodNotAllowed,
     sendError            = sendError,
+    requestRejection     = requestRejection,
     sendSilentNotFound   = sendSilentNotFound,
     sendStudioPage       = sendStudioPage,
 }

@@ -17,6 +17,7 @@ local Session        = OrvexStudioSession or require("lib.studio.session")
 local Command        = OrvexStudioCommand or require("lib.studio.command")
 
 local sendError = StudioResponse.sendError
+local requestRejection = StudioResponse.requestRejection
 local isSuppliedToken = StudioRequest.isSuppliedToken
 
 local PAGE_METHODS = { "GET", "HEAD" }
@@ -47,18 +48,20 @@ local function serveApi(req, res, path, params, context)
     StudioRequest.readRequestBody(req, function(rawBody)
         local body = StudioJson.decode(rawBody)
         if rawBody ~= "" and body == nil then
-            return sendError(res, Errors.new("VALIDATION_ERROR", "Malformed JSON body"), context)
+            return sendError(res, requestRejection(400, "MALFORMED_JSON", "Malformed JSON body"), context)
         end
         respondToApi(res, handler, { tableName = tableName, params = params, body = body }, context)
     end, function()
-        sendError(res, Errors.new("VALIDATION_ERROR", "Studio request body exceeds the size limit"), context)
+        sendError(res, requestRejection(413, "BODY_TOO_LARGE", "Studio request body exceeds the size limit"), context)
     end)
 end
 
 -- ─── Rejections ────────────────────────────────────────────────────
 
-local function withQuiet(context, quiet)
-    return { correlationId = context.correlationId, route = context.route, method = context.method, quiet = quiet }
+-- A 429 context: logged once (`quiet` for the repeats), with the Retry-After seconds.
+local function rateLimitedContext(context, quiet, retryAfter)
+    return { correlationId = context.correlationId, route = context.route, method = context.method,
+        quiet = quiet, retryAfter = retryAfter }
 end
 
 -- The lockout refuses every request, the valid token included: answering a
@@ -66,7 +69,8 @@ end
 ---@return boolean rejected true when a 429 was sent
 local function rejectLockedOut(res, address, context)
     if not Limits.isLockedOut(address) then return false end
-    sendError(res, Errors.new("RATE_LIMITED", "Studio token lockout"), withQuiet(context, not Limits.claimLockoutReport(address)))
+    sendError(res, Errors.new("RATE_LIMITED", "Studio token lockout"), rateLimitedContext(context,
+        not Limits.claimLockoutReport(address), Limits.lockoutSecondsLeft(address)))
     return true
 end
 
@@ -76,11 +80,13 @@ end
 local function rejectThrottled(res, address, context, queryTokenSupplied)
     local exceeded, firstRateRejection = Limits.exceedsRequestLimit(address)
     if exceeded then
-        sendError(res, Errors.new("RATE_LIMITED", "Studio request rate exceeded"), withQuiet(context, not firstRateRejection))
+        sendError(res, Errors.new("RATE_LIMITED", "Studio request rate exceeded"), rateLimitedContext(context,
+            not firstRateRejection, Limits.requestWindowSecondsLeft(address)))
         return true
     end
     if queryTokenSupplied and Limits.isQueryTokenThrottled(address) then
-        sendError(res, Errors.new("RATE_LIMITED", "Studio query-string token throttled"), withQuiet(context, true))
+        sendError(res, Errors.new("RATE_LIMITED", "Studio query-string token throttled"), rateLimitedContext(context,
+            true, Limits.queryTokenWindowSecondsLeft(address)))
         return true
     end
     return false
@@ -121,7 +127,7 @@ local function handleRequest(req, res)
     end
 
     if not path then
-        return sendError(res, Errors.new("VALIDATION_ERROR", "Request path exceeds the size limit"), context)
+        return sendError(res, requestRejection(414, "URI_TOO_LONG", "Request path exceeds the size limit"), context)
     end
     if Session.hasExpired() then
         Session.expire()

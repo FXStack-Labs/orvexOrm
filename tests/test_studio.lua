@@ -188,6 +188,8 @@ local function startStudio(overrides)
     clearLogs()
 end
 
+local function decodeBody(response) return json.decode(response.body) end
+
 local function readFile(path)
     local file = assert(io.open(path, "r"))
     local content = file:read("*a")
@@ -206,6 +208,7 @@ check(inactive.body:find('"errorId"', 1, true) == nil, "inactive Studio does not
 check(#loggedEvents == 0, "inactive Studio requests are not logged")
 check(inactive.headers["X-Frame-Options"] == "DENY", "silent 404 denies framing like every other response")
 check(inactive.headers["Referrer-Policy"] == "no-referrer", "silent 404 disables referrer leakage like every other response")
+check(inactive.headers["Permissions-Policy"] ~= nil, "silent 404 carries the Permissions-Policy like every other response")
 for _ = 1, 50 do request("/orvexorm/", "GET", {}, nil, "203.0.113.9:4000") end
 check(#loggedEvents == 0, "flooding an inactive Studio produces no log line")
 
@@ -217,12 +220,15 @@ startStudio()
 
 local denied = request("/api/connection", "GET", {}, nil, "127.0.0.1:30121")
 check(denied.status == 403, "missing token is rejected")
+check(denied.headers["Retry-After"] == nil, "a 403 carries no Retry-After")
+check(denied.headers["Permissions-Policy"] ~= nil, "an error response carries the Permissions-Policy")
 
 local authorized = request("/api/connection", "GET", AUTH)
 check(authorized.status == 200, "configured token is accepted in the header")
 check(authorized.headers["X-Content-Type-Options"] == "nosniff", "API sets nosniff")
 check(authorized.headers["X-Frame-Options"] == "DENY", "API denies framing")
 check(authorized.headers["X-Correlation-Id"] ~= nil, "API returns a correlation ID")
+check(authorized.headers["Permissions-Policy"] ~= nil, "API responses carry the Permissions-Policy")
 
 local capitalised = request("/api/connection", "GET", { ["X-Studio-Token"] = configuredToken })
 check(capitalised.status == 200, "header name is accepted regardless of case")
@@ -313,10 +319,16 @@ print("\n== Studio request validation ==")
 startStudio()
 
 local malformed = request("/api/tables/users/rows", "POST", AUTH, "not-json")
-check(malformed.status == 422, "malformed JSON is rejected")
+check(malformed.status == 400, "malformed JSON is a 400 Bad Request")
+check(decodeBody(malformed).error.reason == "MALFORMED_JSON", "malformed JSON names its reason")
 
 local oversized = request("/api/tables/users/rows", "POST", AUTH, string.rep("x", 1024 * 1024 + 1))
-check(oversized.status == 422, "oversized body is rejected before decoding")
+check(oversized.status == 413, "oversized body is a 413 before decoding")
+check(decodeBody(oversized).error.reason == "BODY_TOO_LARGE", "oversized body names its reason")
+
+local longPath = request("/api/" .. string.rep("a", 2100), "GET", AUTH)
+check(longPath.status == 414, "an oversized request path is a 414")
+check(decodeBody(longPath).error.reason == "URI_TOO_LONG", "an oversized path names its reason")
 
 local invalidPage = request("/api/tables/users/rows?page=-1", "GET", AUTH)
 check(invalidPage.status == 422, "invalid pagination is rejected")
@@ -335,11 +347,11 @@ check(forbiddenWrite.status == 403 and not forbiddenWrite.bodyRead, "a bad token
 
 local declaredTooLarge = request("/api/tables/users/rows", "POST",
     { ["x-studio-token"] = configuredToken, ["Content-Length"] = tostring(1024 * 1024 + 1) }, "{}")
-check(declaredTooLarge.status == 422 and not declaredTooLarge.bodyRead, "a declared Content-Length over 1 MiB is rejected without reading the body")
+check(declaredTooLarge.status == 413 and not declaredTooLarge.bodyRead, "a declared Content-Length over 1 MiB is rejected without reading the body")
 
 local chunkedTooLarge = request("/api/tables/users/rows", "POST",
     { ["x-studio-token"] = configuredToken, ["Transfer-Encoding"] = "chunked" }, string.rep("x", 1024 * 1024 + 1))
-check(chunkedTooLarge.status == 422, "a delivered body over 1 MiB is rejected before decoding")
+check(chunkedTooLarge.status == 413, "a delivered body over 1 MiB is rejected before decoding")
 
 sentQueries = {}
 local chunkedInsert = request("/api/tables/users/rows", "POST",
@@ -383,6 +395,11 @@ for _ = 1, 121 do
     limited = request("/api/connection", "GET", {}, nil, "127.0.0.3:30120")
 end
 check(limited.status == 429, "per-address request limit is enforced")
+local limitedRetry = tonumber(limited.headers["Retry-After"])
+check(limitedRetry ~= nil and limitedRetry >= 1 and limitedRetry <= 60,
+    "a rate-limited 429 says when the window reopens (Retry-After " .. tostring(limited.headers["Retry-After"]) .. ")")
+check(limited.headers["Cache-Control"] == "no-store" and limited.headers["Content-Security-Policy"] ~= nil,
+    "a 429 carries the security headers")
 for _ = 1, 20 do request("/api/connection", "GET", {}, nil, "127.0.0.3:30120") end
 local rateLogs = countLogs(function(event) return event.errorCode == "RATE_LIMITED" end)
 check(rateLogs == 1, "rate-limited rejections are logged once per window (got " .. rateLogs .. ")")
@@ -411,6 +428,9 @@ clearLogs()
 for _ = 1, 5 do request("/api/connection", "GET", BAD_TOKEN, nil, "127.0.0.5:30120") end
 local lockedOut = request("/api/connection", "GET", {}, nil, "127.0.0.5:30120")
 check(lockedOut.status == 429, "address is locked out after 5 bad tokens")
+local lockoutRetry = tonumber(lockedOut.headers["Retry-After"])
+check(lockoutRetry ~= nil and lockoutRetry > 60 and lockoutRetry <= 300,
+    "a lockout 429 says when the lockout ends (Retry-After " .. tostring(lockedOut.headers["Retry-After"]) .. ")")
 for _ = 1, 10 do request("/api/connection", "GET", {}, nil, "127.0.0.5:30120") end
 local lockoutLogs = countLogs(function(event) return event.technicalMessage == "Studio token lockout" end)
 check(lockoutLogs == 1, "lockout rejections are logged once (got " .. lockoutLogs .. ")")
@@ -440,9 +460,6 @@ check(request("/api/connection", "GET", {}, nil, "127.0.0.7:30120").status == 40
 print("\n== Studio writes ==")
 
 startStudio()
-
-local function decodeBody(response) return json.decode(response.body) end
-
 
 sentQueries = {}
 local inserted = request("/api/tables/users/rows", "POST", AUTH, json.encode({ name = "bob", money = 5 }))
@@ -626,8 +643,13 @@ check(request("/api/connection", "GET", AUTH).status == 404, "an expired Studio 
 startStudio()
 for _ = 1, 5 do request("/api/connection", "GET", BAD_TOKEN, nil, "127.0.0.1:1") end
 check(request("/api/connection", "GET", {}).status == 429, "the address is locked out after 5 bad tokens")
+local lockoutStart = request("/api/connection", "GET", {})
+check(lockoutStart.headers["Retry-After"] == "300", "Retry-After counts the whole lockout (got "
+    .. tostring(lockoutStart.headers["Retry-After"]) .. ")")
 now = now + 299
-check(request("/api/connection", "GET", {}).status == 429, "the lockout lasts 5 minutes")
+local lockoutEnd = request("/api/connection", "GET", {})
+check(lockoutEnd.status == 429, "the lockout lasts 5 minutes")
+check(lockoutEnd.headers["Retry-After"] == "1", "Retry-After counts down to the end of the lockout")
 now = now + 1
 check(request("/api/connection", "GET", {}).status == 403, "the lockout lifts after 5 minutes")
 for _ = 1, 4 do request("/api/connection", "GET", BAD_TOKEN, nil, "127.0.0.1:1") end
@@ -966,6 +988,11 @@ for _ = 1, 20 do queryAttempt = request(wrongQuery, "GET", {}, nil, "127.0.0.1:4
 check(queryAttempt.status == 403, "the first 20 wrong query-string tokens answer 403")
 for _ = 1, 5 do queryAttempt = request(wrongQuery, "GET", {}, nil, "127.0.0.1:4") end
 check(queryAttempt.status == 429, "query-string token attempts are throttled after 20 failures")
+queryNow = queryNow + 15
+local throttled = request(wrongQuery, "GET", {}, nil, "127.0.0.1:4")
+check(throttled.headers["Retry-After"] == "45", "a throttled query-string token says when the window reopens (got "
+    .. tostring(throttled.headers["Retry-After"]) .. ")")
+queryNow = queryNow - 15
 check(request("/?token=" .. configuredToken, "GET", {}, nil, "127.0.0.1:4").status == 429,
     "a throttled address cannot tell a valid query-string token from a wrong one")
 check(request("/api/connection", "GET", AUTH, nil, "127.0.0.1:4").status == 200,

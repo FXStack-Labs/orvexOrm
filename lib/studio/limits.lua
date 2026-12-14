@@ -171,6 +171,34 @@ local function registerQueryTokenFailure(address)
     end
 end
 
+-- ─── Retry-After ───────────────────────────────────────────────────
+
+-- Seconds until `until_` passes, at least 1: a 429 never says "retry now".
+local function secondsUntil(until_)
+    return math.max(1, until_ - os.time())
+end
+
+---@param address string
+---@return integer seconds until the lockout of `address` ends
+local function lockoutSecondsLeft(address)
+    local entry = failedAttempts[address]
+    return secondsUntil(entry and entry.lockedUntil or 0)
+end
+
+---@return integer seconds until the window of `address` in `store` reopens
+local function windowSecondsLeft(store, address)
+    local window = store[address]
+    return secondsUntil(window and window.startedAt + REQUEST_WINDOW_SECONDS or 0)
+end
+
+---@param address string
+---@return integer
+local function requestWindowSecondsLeft(address) return windowSecondsLeft(requestWindows, address) end
+
+---@param address string
+---@return integer
+local function queryTokenWindowSecondsLeft(address) return windowSecondsLeft(queryTokenFailures, address) end
+
 -- Forgets every address: a new Studio session starts with clean limits.
 local function reset()
     failedAttempts = {}
@@ -180,14 +208,17 @@ end
 
 ---@class OrvexStudioLimitsModule
 local Limits = {
-    isLockedOut               = isLockedOut,
-    registerFailure           = registerFailure,
-    clearFailures             = clearFailures,
-    claimLockoutReport        = claimLockoutReport,
-    exceedsRequestLimit       = exceedsRequestLimit,
-    isQueryTokenThrottled     = isQueryTokenThrottled,
-    registerQueryTokenFailure = registerQueryTokenFailure,
-    reset                     = reset,
+    isLockedOut                 = isLockedOut,
+    registerFailure             = registerFailure,
+    clearFailures               = clearFailures,
+    claimLockoutReport          = claimLockoutReport,
+    exceedsRequestLimit         = exceedsRequestLimit,
+    isQueryTokenThrottled       = isQueryTokenThrottled,
+    registerQueryTokenFailure   = registerQueryTokenFailure,
+    lockoutSecondsLeft          = lockoutSecondsLeft,
+    requestWindowSecondsLeft    = requestWindowSecondsLeft,
+    queryTokenWindowSecondsLeft = queryTokenWindowSecondsLeft,
+    reset                       = reset,
 }
 
 OrvexStudioLimits = Limits
