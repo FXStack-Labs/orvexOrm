@@ -1,6 +1,6 @@
 {
   "homepage.layout.description": {
-    "message": "OrvexORM est un ORM Lua 5.4 open source pour FiveM, avec son propre pilote MySQL, MariaDB et PostgreSQL : modèles, CRUD, query builder, relations, migrations, transactions et cache."
+    "message": "ORM Lua 5.4 open source pour FiveM, avec son propre pilote MySQL, MariaDB et PostgreSQL : modèles, query builder, relations, migrations, transactions et cache."
   },
   "homepage.facts.preRelease": {
     "message": "(préversion)"

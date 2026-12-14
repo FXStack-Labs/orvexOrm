@@ -27,7 +27,8 @@ const REPOSITORY_URL = 'https://github.com/FXStack-Labs/orvexOrm';
 function homepageDescription(): string {
   return translate({
     id: 'homepage.layout.description',
-    message: 'OrvexORM is an open-source Lua 5.4 ORM for FiveM with its own MySQL, MariaDB and PostgreSQL driver: models, CRUD, query builder, relations, migrations, transactions and caching.',
+    // Kept under 160 characters: search results cut longer descriptions.
+    message: 'Open-source Lua 5.4 ORM for FiveM with its own MySQL, MariaDB and PostgreSQL driver: models, query builder, relations, migrations, transactions and caching.',
   });
 }
 

@@ -36,6 +36,12 @@ const PRE_RELEASE_ANNOUNCEMENT = isFrenchBuild
   ? `OrvexORM ${ORVEX_VERSION} est une préversion. Dernière version stable : ${STABLE_VERSION} (<a href="${STABLE_DOCS_URL}">documentation</a>).`
   : `OrvexORM ${ORVEX_VERSION} is a pre-release. Latest stable version: ${STABLE_VERSION} (<a href="${STABLE_DOCS_URL}">documentation</a>).`;
 
+// Social card shared by every page (static/img/social-card.jpg, 1200x630 JPEG).
+const SOCIAL_CARD = {path: 'img/social-card.jpg', width: 1200, height: 630} as const;
+const SOCIAL_CARD_ALT = isFrenchBuild
+  ? 'OrvexORM, ORM Lua pour FiveM : modèles, relations, migrations et query builder, avec son propre pilote MySQL, MariaDB et PostgreSQL.'
+  : 'OrvexORM, Lua ORM for FiveM: models, relations, migrations and query builder, with its own MySQL, MariaDB and PostgreSQL driver.';
+
 const LLMS_TXT_OPTIONS = isFrenchBuild
   ? {
       docsDir: 'i18n/fr/docusaurus-plugin-content-docs/current',
@@ -162,7 +168,18 @@ const config: Config = {
   ],
 
   themeConfig: {
-    image: 'img/social-card.jpg',
+    image: SOCIAL_CARD.path,
+    // Docusaurus emits og:image, og:url, og:locale and twitter:card itself, but neither og:type
+    // nor og:site_name, which link previews read, nor the card size and alt text.
+    metadata: [
+      {property: 'og:type', content: 'website'},
+      {property: 'og:site_name', content: 'OrvexORM'},
+      {property: 'og:image:type', content: 'image/jpeg'},
+      {property: 'og:image:width', content: String(SOCIAL_CARD.width)},
+      {property: 'og:image:height', content: String(SOCIAL_CARD.height)},
+      {property: 'og:image:alt', content: SOCIAL_CARD_ALT},
+      {name: 'twitter:image:alt', content: SOCIAL_CARD_ALT},
+    ],
     ...(IS_PRE_RELEASE
       ? {
           announcementBar: {
