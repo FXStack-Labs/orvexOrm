@@ -1,0 +1,34 @@
+name: Commits
+
+# scripts/check-commit-msg.sh on every pushed commit: Conventional Commits, no AI attribution.
+# Its own workflow, without the paths filter of test.yml, so docs-only commits are checked too;
+# release.yml does not call it, so tagging an old commit never depends on its subject.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  commits:
+    name: Commit messages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # A new branch (before = zeros) checks its last commit only; a force-push too (in the script).
+      - name: Conventional subjects, no AI attribution
+        env:
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          AFTER: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          case "$BEFORE" in
+            ''|0000000000000000000000000000000000000000) range="$AFTER~1..$AFTER" ;;
+            *) range="$BEFORE..$AFTER" ;;
+          esac
+          sh scripts/check-commit-msg.sh --range "$range"

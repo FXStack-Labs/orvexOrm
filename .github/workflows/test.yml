@@ -33,28 +33,6 @@ permissions:
   contents: read
 
 jobs:
-  commits:
-    name: Commit messages
-    # scripts/check-commit-msg.sh on every pushed commit: Conventional Commits, no AI
-    # attribution. A new branch (before = zeros) checks its last commit only.
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Conventional subjects, no AI attribution
-        env:
-          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-          AFTER: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-        run: |
-          case "$BEFORE" in
-            ''|0000000000000000000000000000000000000000) range="$AFTER~1..$AFTER" ;;
-            *) range="$BEFORE..$AFTER" ;;
-          esac
-          sh scripts/check-commit-msg.sh --range "$range"
-
   test:
     name: Lua 5.4 tests and lint
     # dependabot-auto-merge.yml already calls this workflow on Dependabot PRs: Dependabot's push

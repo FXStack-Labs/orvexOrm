@@ -15,7 +15,7 @@ local JSON = require("tests.support.json")
 local RUN_FROM_ROOT = "run the suite from the repository root"
 local WORKFLOWS = {
     "test.yml", "driver.yml", "driver-nightly.yml", "docs-check.yml", "deploy-docs.yml", "release.yml",
-    "dependabot-auto-merge.yml",
+    "dependabot-auto-merge.yml", "commits.yml",
 }
 local COMPOSE = "driver/tests/docker/compose.yml"
 local DIGEST = "@sha256:%x+$"

@@ -10,7 +10,9 @@ package.path = "./?/init.lua;./?.lua;" .. package.path
 local T = require("tests.support.harness")
 
 local RUN_FROM_ROOT = "run the suite from the repository root"
+-- Same exclusions as .luacheckrc: the CI Lua setup actions create .lua, .lua-build and .luarocks.
 local PRUNED = "-path ./.git -o -path '*/node_modules' -o -path ./docs/build -o -path ./docs/.docusaurus"
+    .. " -o -path ./.lua -o -path ./.lua-build -o -path ./.luarocks -o -path ./release -o -path ./.claude"
 
 local function readFile(path)
     local file = io.open(path, "rb")
@@ -22,7 +24,7 @@ end
 
 --- Paths (without the leading ./) that `find . <expression>` returns, sorted.
 local function find(expression)
-    local pipe = assert(io.popen(("find . \\( %s \\) -prune -o %s -print 2>/dev/null"):format(PRUNED, expression)))
+    local pipe = assert(io.popen(("find . \\( %s \\) -prune -o -type f %s -print 2>/dev/null"):format(PRUNED, expression)))
     local paths = {}
     for line in pipe:lines() do paths[#paths + 1] = line:gsub("^%./", "") end
     pipe:close()
