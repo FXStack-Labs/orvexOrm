@@ -20,12 +20,14 @@ local fivemGlobals = {
     "SetHttpHandler", "RegisterCommand",
     "AddEventHandler", "TriggerEvent", "GetGameTimer",
     "GetNumResourceMetadata", "GetResourceState", "GetInvokingResource", "IsDuplicityVersion",
+    "ProfilerEnterScope", "ProfilerExitScope", "ProfilerIsRecording",
 }
 
 -- Module globals OrvexORM itself publishes, because FiveM loads every
 -- server_script into one shared environment without require().
 local orvexGlobals = {
-    "OrvexORM", "OrvexSqlLexer", "OrvexSqlWrittenTables", "OrvexHelpers", "OrvexBoundValues", "OrvexSerializer",
+    "OrvexORM", "OrvexSqlLexer", "OrvexSqlWrittenTables", "OrvexHelpers", "OrvexProfiler", "OrvexBoundValues",
+    "OrvexSerializer",
     "OrvexValidator",
     "OrvexCache", "OrvexErrors", "OrvexLogger",
     "OrvexResult", "OrvexDriverAwait", "OrvexDriver",

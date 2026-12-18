@@ -8,6 +8,7 @@
 
 local Helpers = OrvexHelpers or require("utils.helpers")
 local WrittenTables = OrvexSqlWrittenTables or require("utils.sql_written_tables")
+local Profiler = OrvexProfiler or require("utils.profiler")
 
 ---@class OrvexCacheEntry
 ---@field key string
@@ -626,6 +627,13 @@ function Cache:size()
 end
 
 Cache.DEFAULT_MAX_BYTES = DEFAULT_MAX_BYTES
+
+-- The costly parts (key building, table detection and size of a stored result,
+-- invalidation) never yield: they show as orvexorm:cache in a profile.
+Cache.makeKey = Profiler.wrap(Profiler.CACHE, Cache.makeKey)
+Cache.set = Profiler.wrap(Profiler.CACHE, Cache.set)
+Cache.snapshot = Profiler.wrap(Profiler.CACHE, Cache.snapshot)
+Cache.invalidateTable = Profiler.wrap(Profiler.CACHE, Cache.invalidateTable)
 
 OrvexCache = Cache
 return Cache

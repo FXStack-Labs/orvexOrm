@@ -135,11 +135,7 @@ function Relations.fetchBelongsToMany(instance, rel)
     ensureKey(key, rel, rel.localKey)
 
     local rows = Relations.relatedQuery(rel):where(Relations.lookupColumn(rel), key):get()
-    local results = {}
-    for i, row in ipairs(rows) do
-        results[i] = rel.model._wrapRow(row)
-    end
-    return results
+    return Builder.wrapRows(rows, false, rel.model._wrapRow)
 end
 
 -- ─── Pivot helpers ─────────────────────────────────────────────────

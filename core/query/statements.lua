@@ -8,6 +8,7 @@
 local Helpers = OrvexHelpers or require("utils.helpers")
 local BoundValues = OrvexBoundValues or require("utils.bound_values")
 local Typed = OrvexQueryTyped or require("core.query.typed")
+local Profiler = OrvexProfiler or require("utils.profiler")
 
 local assertId = Helpers.assertSafeIdentifier
 local sortedKeys = Helpers.sortedKeys
@@ -411,7 +412,8 @@ function Statements.build(d, columns)
         }
     end
 
-    return S
+    -- Pure string building: every statement shows as orvexorm:sql in a profile.
+    return Profiler.wrapAll(Profiler.SQL, S)
 end
 
 OrvexQueryStatements = Statements

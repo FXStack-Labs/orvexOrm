@@ -15,7 +15,8 @@
             "GetCurrentResourceName", "LoadResourceFile",
             "SetHttpHandler", "RegisterCommand",
             "AddEventHandler", "TriggerEvent", "GetGameTimer",
-            "GetNumResourceMetadata", "GetResourceState", "GetInvokingResource", "IsDuplicityVersion"
+            "GetNumResourceMetadata", "GetResourceState", "GetInvokingResource", "IsDuplicityVersion",
+            "ProfilerEnterScope", "ProfilerExitScope", "ProfilerIsRecording"
         ],
         "disable": ["lowercase-global"]
     },

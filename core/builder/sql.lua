@@ -3,6 +3,7 @@
 -- joins, GROUP BY / HAVING, paging, FOR UPDATE, and the count / aggregate wrappers.
 
 local Helpers = OrvexHelpers or require("utils.helpers")
+local Profiler = OrvexProfiler or require("utils.profiler")
 
 ---@class OrvexBuilderSQL
 ---@field methods table<string, function> installed on the Builder class
@@ -195,6 +196,10 @@ end
 function Methods:toSQL()
     return self:_buildSQL()
 end
+
+-- Compilation runs no user code and never yields: it shows as orvexorm:sql in a profile.
+Methods._buildSQL = Profiler.wrap(Profiler.SQL, Methods._buildSQL)
+Methods._buildAggregateSQL = Profiler.wrap(Profiler.SQL, Methods._buildAggregateSQL)
 
 OrvexBuilderSQL = SQL
 return SQL

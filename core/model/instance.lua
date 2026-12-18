@@ -16,6 +16,7 @@ local Relations  = OrvexRelations or require("core.relations")
 local Hooks      = OrvexModelHooks or require("core.model.hooks")
 local Write      = OrvexModelWrite or require("core.model.write")
 local Columns    = OrvexModelInstanceColumns or require("core.model.instance_columns")
+local Profiler   = OrvexProfiler or require("utils.profiler")
 
 local ensure = Helpers.ensure
 local raise  = Helpers.raise
@@ -270,7 +271,7 @@ function Instance:refresh()
     local row = rows and rows[1]
     if not row then return false end
 
-    Columns.decodeRow(row, self._schema)
+    Profiler.run(Profiler.HYDRATE, Columns.decodeRow, row, self._schema)
     for column in pairs(self._schema.allFields) do
         if row[column] == nil then self[column] = nil end
     end

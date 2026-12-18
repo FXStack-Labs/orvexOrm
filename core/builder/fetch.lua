@@ -5,6 +5,7 @@
 local Helpers    = OrvexHelpers or require("utils.helpers")
 local CacheLib   = OrvexCache or require("utils.cache")
 local Conditions = OrvexBuilderConditions or require("core.builder.conditions")
+local Profiler   = OrvexProfiler or require("utils.profiler")
 
 local assertId = Helpers.assertSafeIdentifier
 local unqualified = Conditions.unqualified
@@ -86,14 +87,16 @@ end
 ---@param rows table[]
 ---@param shared boolean
 ---@param wrapFn fun(row: table): OrvexInstance
+--- `wrapFn` is the model's own (decoding, no user hook): the loop never
+--- yields and shows as orvexorm:hydrate in a profile.
 ---@return OrvexInstance[]
-function Methods.wrapRows(rows, shared, wrapFn)
+Methods.wrapRows = Profiler.wrap(Profiler.HYDRATE, function(rows, shared, wrapFn)
     local results = {}
     for i, row in ipairs(rows) do
         results[i] = wrapFn(shared and Helpers.deepCopy(row) or row)
     end
     return results
-end
+end)
 
 ---@private
 function Methods:_cachedExecute(sql, params)

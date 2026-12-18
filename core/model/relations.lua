@@ -6,6 +6,7 @@
 local Relations = OrvexRelations or require("core.relations")
 local Builder   = OrvexBuilder or require("core.builder")
 local Helpers   = OrvexHelpers or require("utils.helpers")
+local Profiler  = OrvexProfiler or require("utils.profiler")
 
 local ensure = Helpers.ensure
 
@@ -89,6 +90,18 @@ local function appendTo(byKey, key, value)
     bucket[#bucket + 1] = value
 end
 
+--- Strips the pivot key of each row, wraps the row and files it under that key.
+---@param rel OrvexRelationDef
+---@param rows table[]
+---@param byKey table indexed by matchKey, filled in place
+local function groupPivotRows(rel, rows, byKey)
+    for _, row in ipairs(rows) do
+        local fk = row[PIVOT_KEY_ALIAS]
+        row[PIVOT_KEY_ALIAS] = nil
+        appendTo(byKey, matchKey(fk), rel.model._wrapRow(row))
+    end
+end
+
 --- belongsToMany: one JOIN query per key batch. The pivot key is selected
 --- to group the rows, then stripped before wrapping them.
 ---@param rel OrvexRelationDef
@@ -102,11 +115,8 @@ local function loadThroughPivot(rel, keys)
     local byKey = {}
     forEachKeyBatch(keys, function(batch)
         local sql, params = Relations.relatedQuery(rel):whereIn(lookupColumn, batch):_buildSQL(selectExpr)
-        for _, row in ipairs(rel.model._adapter:execute(sql, params) or {}) do
-            local fk = row[PIVOT_KEY_ALIAS]
-            row[PIVOT_KEY_ALIAS] = nil
-            appendTo(byKey, matchKey(fk), rel.model._wrapRow(row))
-        end
+        local rows = rel.model._adapter:execute(sql, params) or {}
+        Profiler.run(Profiler.HYDRATE, groupPivotRows, rel, rows, byKey)
     end)
     return byKey
 end
