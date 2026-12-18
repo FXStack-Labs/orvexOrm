@@ -161,7 +161,7 @@ Une base dans un autre conteneur, sur le réseau local ou derrière une IP priv�
 
 Une autre méthode (`client_ed25519`, `sha256_password`, Kerberos, GSS, SSPI, SCRAM-PLUS...) donne `AUTH_UNSUPPORTED`, avec l'instruction `ALTER USER` qui convient à ton serveur. Un mot de passe refusé donne `AUTH_FAILED`.
 
-Les serveurs plus anciens que MySQL 8.0, MariaDB 10.4 ou PostgreSQL 14 sont refusés à la connexion, avant tout envoi d'identifiant.
+Les serveurs plus anciens que MySQL 8.0, MariaDB 10.4 ou PostgreSQL 14 sont refusés à la connexion avec `CONNECT_FAILED`. MySQL et MariaDB sont vérifiés avant tout envoi d'identifiant. PostgreSQL ne donne sa version qu'après la connexion : il est vérifié juste après.
 
 ## Pool et démarrage
 

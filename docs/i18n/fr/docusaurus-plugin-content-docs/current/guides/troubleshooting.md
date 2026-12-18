@@ -19,7 +19,7 @@ Ces lignes ne montrent jamais la chaîne de connexion, le mot de passe ni l'hôt
 |---|---|---|
 | `ENOTFOUND` | Le nom d'hôte ne se résout pas | Vérifie l'orthographe de l'hôte ; un nom de service Docker ne se résout que dans le même réseau Docker |
 | `EAI_AGAIN` | La résolution DNS a échoué ou expiré | Vérifie l'hôte, puis le DNS de la machine qui fait tourner FXServer |
-| `ECONNREFUSED` | Rien n'écoute sur ce port | Démarre la base, vérifie le port (3306 pour MySQL et MariaDB, 5432 pour PostgreSQL) et qu'elle écoute sur l'adresse visée, pas seulement sur `127.0.0.1` |
+| `ECONNREFUSED` | Rien n'écoute sur ce port ou ce socket | Démarre la base, vérifie le port (3306 pour MySQL et MariaDB, 5432 pour PostgreSQL) et qu'elle écoute sur l'adresse visée, pas seulement sur `127.0.0.1` ; avec un socket, vérifie `socketPath` |
 | `ETIMEDOUT` | L'hôte ne répond pas | Vérifie l'hôte, puis le pare-feu des deux machines et celui de l'hébergeur |
 | `EHOSTUNREACH`, `ENETUNREACH` | Aucune route vers cette adresse | Vérifie l'adresse et le réseau de la machine FXServer |
 | `ENOENT` | Pas de fichier socket à ce chemin | Vérifie `socketPath` et que la base tourne |
@@ -51,7 +51,7 @@ Tout est détaillé dans [TLS](./connection.md#tls).
 
 ## La version du serveur est refusée
 
-MySQL avant la 8.0, MariaDB avant la 10.4 et PostgreSQL avant la 14 sont refusés à la connexion, avant l'envoi du moindre identifiant. Mets la base à jour.
+MySQL avant la 8.0, MariaDB avant la 10.4 et PostgreSQL avant la 14 sont refusés à la connexion avec `CONNECT_FAILED`, dont le message donne la version minimale (« ... or later is required » ou « ... is not supported »). MySQL et MariaDB sont vérifiés avant l'envoi du moindre identifiant. PostgreSQL ne donne sa version qu'après la connexion : il est vérifié juste après. Mets la base à jour.
 
 ## Toujours bloqué
 

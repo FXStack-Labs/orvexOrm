@@ -3157,7 +3157,7 @@ function errorCode(error) {
 var SOCKET_HINTS = {
   ENOTFOUND: "the host name does not resolve; check the host in the connection string",
   EAI_AGAIN: "the DNS lookup of the host failed; check the host and the DNS of this machine",
-  ECONNREFUSED: "nothing listens on that port; check that the database runs and that the port is right",
+  ECONNREFUSED: "nothing listens there; check that the database runs and the port (or socketPath)",
   ETIMEDOUT: "the host does not answer; check the host and that no firewall blocks the port",
   EHOSTUNREACH: "the host cannot be reached from this network; check the host and the network",
   ENETUNREACH: "the host cannot be reached from this network; check the host and the network",
@@ -4297,6 +4297,7 @@ class Observer {
   resources = new Map;
   large = new Map;
   timedResources = new Map;
+  stopped = new Set;
   timing = {
     queries: NO_CALL,
     batches: NO_CALL,
@@ -4313,8 +4314,10 @@ class Observer {
   async track(kind, owner, run) {
     if (kind !== null)
       this.counts = { ...this.counts, [kind]: this.counts[kind] + 1 };
-    if (owner !== null)
+    if (owner !== null) {
       this.resources.set(owner, (this.resources.get(owner) ?? 0) + 1);
+      this.stopped.delete(owner);
+    }
     const startedAt = this.now();
     try {
       return await run();
@@ -4334,6 +4337,8 @@ class Observer {
     }
   }
   recordResourceTiming(owner, elapsedMs) {
+    if (this.stopped.has(owner))
+      return;
     let timing = this.timedResources.get(owner);
     if (timing === undefined) {
       if (this.timedResources.size >= MAX_TIMED_RESOURCES)
@@ -4397,6 +4402,7 @@ class Observer {
   }
   forgetResource(owner) {
     this.timedResources.delete(owner);
+    this.stopped.add(owner);
   }
   resetPeaks() {
     const reset = (kind) => ({ ...this.timing[kind], peakMs: 0 });

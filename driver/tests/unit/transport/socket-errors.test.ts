@@ -60,7 +60,7 @@ describe("mapSocketError", () => {
   test.each([
     ["ENOTFOUND", "host name"],
     ["EAI_AGAIN", "DNS"],
-    ["ECONNREFUSED", "port"],
+    ["ECONNREFUSED", "port (or socketPath)"],
     ["ETIMEDOUT", "firewall"],
     ["EHOSTUNREACH", "network"],
     ["ENETUNREACH", "network"],

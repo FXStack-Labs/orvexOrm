@@ -161,7 +161,7 @@ A database in another container, on the local network or behind a private IP is 
 
 Any other method (`client_ed25519`, `sha256_password`, Kerberos, GSS, SSPI, SCRAM-PLUS...) gives `AUTH_UNSUPPORTED`, with the `ALTER USER` statement that fits your server. A refused password gives `AUTH_FAILED`.
 
-Servers older than MySQL 8.0, MariaDB 10.4 or PostgreSQL 14 are refused at connection time, before any credential is sent.
+Servers older than MySQL 8.0, MariaDB 10.4 or PostgreSQL 14 are refused at connection time with `CONNECT_FAILED`. MySQL and MariaDB are checked before any credential is sent; PostgreSQL only reports its version after login, so it is checked right after.
 
 ## Pool and startup
 

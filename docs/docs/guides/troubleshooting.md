@@ -19,7 +19,7 @@ These lines never show the connection string, the password or the host: compare 
 |---|---|---|
 | `ENOTFOUND` | The host name does not resolve | Check the spelling of the host; a Docker service name only resolves inside the same Docker network |
 | `EAI_AGAIN` | The DNS lookup failed or timed out | Check the host, then the DNS of the machine that runs FXServer |
-| `ECONNREFUSED` | Nothing listens on that port | Start the database, check the port (3306 for MySQL and MariaDB, 5432 for PostgreSQL) and that it listens on the address you target, not only on `127.0.0.1` |
+| `ECONNREFUSED` | Nothing listens on that port or socket | Start the database, check the port (3306 for MySQL and MariaDB, 5432 for PostgreSQL) and that it listens on the address you target, not only on `127.0.0.1`; with a socket, check `socketPath` |
 | `ETIMEDOUT` | The host does not answer | Check the host, then the firewall of both machines and of the host provider |
 | `EHOSTUNREACH`, `ENETUNREACH` | No route to that address | Check the address and the network of the FXServer machine |
 | `ENOENT` | No socket file at that path | Check `socketPath` and that the database runs |
@@ -51,7 +51,7 @@ Everything is in [TLS](./connection.md#tls).
 
 ## The server version is refused
 
-MySQL older than 8.0, MariaDB older than 10.4 and PostgreSQL older than 14 are refused at connection time, before any credential is sent. Upgrade the database.
+MySQL older than 8.0, MariaDB older than 10.4 and PostgreSQL older than 14 are refused at connection time with `CONNECT_FAILED`, whose message names the minimum version ("... or later is required" or "... is not supported"). MySQL and MariaDB are checked before any credential is sent; PostgreSQL only reports its version after login, so it is checked right after. Upgrade the database.
 
 ## Still stuck
 
