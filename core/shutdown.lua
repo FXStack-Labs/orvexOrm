@@ -68,7 +68,8 @@ local function runEntry(entry, delayMs)
             Logger.error("[OrvexORM] ORM.onShutdown callback failed", { cause = tostring(err), resource = currentResource() })
         end
     end)
-    if not info.budgetMs or type(SetTimeout) ~= "function" then return end
+    -- A budget of 0 (txAdmin announced no delay) leaves no time to warn in.
+    if not info.budgetMs or info.budgetMs <= 0 or type(SetTimeout) ~= "function" then return end
     SetTimeout(info.budgetMs, function()
         if done then return end
         Logger.warn("[OrvexORM] ORM.onShutdown callback still running after its budget", {

@@ -167,6 +167,15 @@ T.eq(logged[1] and logged[1].budgetMs, 2000, "with its budget")
 T.eq(logged[1] and logged[1].delayMs, 5000, "and the delay")
 T.check(blocked ~= nil, "the slow callback ran in its own thread")
 
+reset()
+registry = Shutdown.new()
+registry:add(function() coroutine.yield() end)
+registry:add(function() coroutine.yield() end, { budgetMs = 2000 })
+fire({ delay = 0 })
+T.eq(#timers, 0, "a delay of 0: no budget timer")
+runTimers()
+T.eq(#logged, 0, "and no warning for callbacks that are still saving")
+
 -- ─── Wired to the ORM ─────────────────────────────────────────────
 
 T.section("ORM.onShutdown")
