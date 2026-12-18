@@ -57,6 +57,25 @@ describe("mapSocketError", () => {
     },
   );
 
+  test.each([
+    ["ENOTFOUND", "host name"],
+    ["EAI_AGAIN", "DNS"],
+    ["ECONNREFUSED", "port"],
+    ["ETIMEDOUT", "firewall"],
+    ["EHOSTUNREACH", "network"],
+    ["ENETUNREACH", "network"],
+    ["ENOENT", "socket"],
+  ])("%s adds a plain hint (%s) after the code", (code, hint) => {
+    const mapped = mapSocketError(withCode(code));
+    expect(mapped.message).toStartWith(`could not reach the database server (${code}): `);
+    expect(mapped.message).toContain(hint);
+    expect(mapped.message).not.toContain("10.0.0.5");
+  });
+
+  test("a code without a known cause gets no hint", () => {
+    expect(mapSocketError(withCode("ECONNRESET")).message).toBe("could not reach the database server (ECONNRESET)");
+  });
+
   test("an unknown or malformed code is reported as unknown", () => {
     expect(mapSocketError(withCode(42)).message).toContain("(unknown)");
     expect(mapSocketError(withCode("x".repeat(80))).message).toContain("(unknown)");

@@ -7,6 +7,7 @@
 // A password holding both '@' and '/' is refused as ambiguous: "u:p@db.lan/game@x" could
 // otherwise send the password to host "x".
 
+import { DriverError } from "../protocol/envelope";
 import {
   addOption,
   type ConnectionParts,
@@ -19,12 +20,14 @@ import {
   requireUser,
   type Scheme,
 } from "./fields";
-import { describeKey } from "./option-keys";
+import { describeKey, isKnownKey } from "./option-keys";
 
 const SCHEME_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//;
 const URL_SCHEMES: ReadonlySet<string> = new Set(["mysql", "mariadb", "postgres", "postgresql"]);
 const AUTHORITY_ONLY_KEYS: ReadonlySet<string> = new Set(["user", "password"]);
 const USER_HINT = "scheme://user:password@host/database";
+/** Shown when an '@' follows the first '?': the usual sign of a '?' left unencoded in the password. */
+export const QUESTION_MARK_HINT = "if the password holds a '?', write it %3F (the options start at the first '?')";
 
 type Located = { readonly text: string; readonly position: number };
 
@@ -144,8 +147,30 @@ function readQuery(query: Located): { options: OptionMap; socketPath: string | n
 
 // ─── Entry ───
 
-/** `base` is the 0-based offset of `text` in the original convar value. */
+/** An unknown option holding an '@' is most likely the end of a password cut at a '?'. */
+function cutPasswordSuspected(options: OptionMap): boolean {
+  for (const [lowerKey, option] of options) {
+    if (!isKnownKey(lowerKey) && `${option.key}=${option.value}`.includes("@")) return true;
+  }
+  return false;
+}
+
+/**
+ * `base` is the 0-based offset of `text` in the original convar value. A refusal of a URL whose
+ * options hold an '@' gets the %3F hint: the password was probably cut at a '?'.
+ */
 export function parseUrl(text: string, base: number): ConnectionParts {
+  try {
+    return parseUrlParts(text, base);
+  } catch (error) {
+    const queryIndex = text.indexOf("?");
+    if (!(error instanceof DriverError) || error.code !== "CONFIG_INVALID") throw error;
+    if (queryIndex < 0 || !text.includes("@", queryIndex)) throw error;
+    throw new DriverError(error.code, `${error.message}; ${QUESTION_MARK_HINT}`, error.details);
+  }
+}
+
+function parseUrlParts(text: string, base: number): ConnectionParts {
   const { scheme, restIndex } = readScheme(text);
   const rest = text.slice(restIndex);
   const queryIndex = rest.indexOf("?");
@@ -172,5 +197,6 @@ export function parseUrl(text: string, base: number): ConnectionParts {
     password: authority.password,
     database,
     options: query.options,
+    passwordCutSuspected: cutPasswordSuspected(query.options),
   };
 }

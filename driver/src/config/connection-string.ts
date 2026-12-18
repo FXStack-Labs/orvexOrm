@@ -10,7 +10,7 @@ import { invalid } from "./fields";
 import { parseKeyValue } from "./keyvalue-format";
 import { isLocalHost, normalizeHost } from "./local-host";
 import { CONTROL_CHARACTER } from "./option-values";
-import { looksLikeUrl, parseUrl } from "./url-format";
+import { looksLikeUrl, parseUrl, QUESTION_MARK_HINT } from "./url-format";
 
 export type { Dialect, Endpoint, RawOption, Scheme } from "./fields";
 
@@ -47,10 +47,18 @@ function toEndpoint(parts: ConnectionParts, dialect: Dialect): Endpoint {
 const IGNORED_HOST_WARNING =
   "the host is ignored because socketPath is also given; remove one of them to make the target explicit";
 
-/** A remote host, or a host socket path, next to socketPath: socketPath wins, which the admin may not expect. */
+const CUT_PASSWORD_WARNING = `an unknown option holds an '@': ${QUESTION_MARK_HINT}`;
+
+/**
+ * A remote host, or a host socket path, next to socketPath: socketPath wins, which the admin may
+ * not expect. An unknown URL option holding an '@': the password was probably cut at a '?'.
+ */
 function partsWarnings(parts: ConnectionParts): string[] {
+  const warnings: string[] = [];
   const ignoresRemoteHost = parts.socketPath !== null && parts.host !== null && !isLocalHost(parts.host);
-  return ignoresRemoteHost || parts.socketHostIgnored === true ? [IGNORED_HOST_WARNING] : [];
+  if (ignoresRemoteHost || parts.socketHostIgnored === true) warnings.push(IGNORED_HOST_WARNING);
+  if (parts.passwordCutSuspected === true) warnings.push(CUT_PASSWORD_WARNING);
+  return warnings;
 }
 
 /**

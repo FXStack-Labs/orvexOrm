@@ -39,7 +39,7 @@ Always write `set orvex_connection_string ...`. `setr` sends the value to **ever
 scheme://user:password@host:port/database?option=value&option=value
 ```
 
-- The password is percent-decoded: a `%` is written `%25`, an `@` `%40`, a `/` `%2F`, a `?` `%3F` (the options start at the first `?`, so an unencoded `?` cuts the password). A password that holds both an unencoded `@` and `/` is refused as ambiguous.
+- The password is percent-decoded: a `%` is written `%25`, an `@` `%40`, a `/` `%2F`, a `?` `%3F` (the options start at the first `?`, so an unencoded `?` cuts the password). When an `@` follows the first `?`, a refusal of the string ends with that hint, and an unknown option that holds an `@` gets a warning; see [Troubleshooting](./troubleshooting.md#the-connection-string-is-refused). A password that holds both an unencoded `@` and `/` is refused as ambiguous.
 - A user without a password is written `mysql://root@localhost/fivem`.
 - An IPv6 address goes between brackets: `postgres://app:pw@[::1]/game`.
 - A local socket goes through `socketPath`, or through `host` followed by an absolute path:

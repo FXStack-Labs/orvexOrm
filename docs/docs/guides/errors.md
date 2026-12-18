@@ -60,7 +60,7 @@ Transactions do not always raise:
 |---|---|---|
 | `CONFIG_MISSING` | Neither `orvex_connection_string` nor `mysql_connection_string` | Add the convar with `set` |
 | `CONFIG_INVALID` | Malformed string or convar (the message gives the position and the key) | Fix the value, then `restart orvexorm` |
-| `CONNECT_FAILED` | Database unreachable, or circuit breaker open after several failures | Check the host, the port and that the database runs |
+| `CONNECT_FAILED` | Database unreachable, or circuit breaker open after several failures | Check the host, the port and that the database runs; the message names the system error (`ECONNREFUSED`...) with a hint, see [Troubleshooting](./troubleshooting.md) |
 | `CONNECT_TIMEOUT` | No answer within `connectTimeout`, or `OrvexORM.ready()` timed out | Check the firewall and the address |
 | `TLS_REQUIRED` | Remote host with an `sslmode` that accepts clear text | Enable TLS, see [Connection](/docs/guides/connection#tls) |
 | `TLS_UNAVAILABLE` | Remote host, but the server cannot encrypt | Enable TLS on the server |

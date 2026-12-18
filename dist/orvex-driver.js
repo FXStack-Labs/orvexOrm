@@ -476,6 +476,7 @@ var SCHEME_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//;
 var URL_SCHEMES = new Set(["mysql", "mariadb", "postgres", "postgresql"]);
 var AUTHORITY_ONLY_KEYS = new Set(["user", "password"]);
 var USER_HINT2 = "scheme://user:password@host/database";
+var QUESTION_MARK_HINT = "if the password holds a '?', write it %3F (the options start at the first '?')";
 function looksLikeUrl(text) {
   return SCHEME_PATTERN.test(text);
 }
@@ -573,7 +574,26 @@ function readQuery(query) {
   }
   return { options, socketPath };
 }
+function cutPasswordSuspected(options) {
+  for (const [lowerKey, option] of options) {
+    if (!isKnownKey(lowerKey) && `${option.key}=${option.value}`.includes("@"))
+      return true;
+  }
+  return false;
+}
 function parseUrl(text, base) {
+  try {
+    return parseUrlParts(text, base);
+  } catch (error) {
+    const queryIndex = text.indexOf("?");
+    if (!(error instanceof DriverError) || error.code !== "CONFIG_INVALID")
+      throw error;
+    if (queryIndex < 0 || !text.includes("@", queryIndex))
+      throw error;
+    throw new DriverError(error.code, `${error.message}; ${QUESTION_MARK_HINT}`, error.details);
+  }
+}
+function parseUrlParts(text, base) {
   const { scheme, restIndex } = readScheme(text);
   const rest = text.slice(restIndex);
   const queryIndex = rest.indexOf("?");
@@ -593,7 +613,8 @@ function parseUrl(text, base) {
     user: requireUser(authority.user, USER_HINT2),
     password: authority.password,
     database,
-    options: query.options
+    options: query.options,
+    passwordCutSuspected: cutPasswordSuspected(query.options)
   };
 }
 
@@ -614,9 +635,15 @@ function toEndpoint(parts, dialect) {
   return { kind: "tcp", host: normalizeHost(parts.host ?? DEFAULT_HOST), port };
 }
 var IGNORED_HOST_WARNING = "the host is ignored because socketPath is also given; remove one of them to make the target explicit";
+var CUT_PASSWORD_WARNING = `an unknown option holds an '@': ${QUESTION_MARK_HINT}`;
 function partsWarnings(parts) {
+  const warnings = [];
   const ignoresRemoteHost = parts.socketPath !== null && parts.host !== null && !isLocalHost(parts.host);
-  return ignoresRemoteHost || parts.socketHostIgnored === true ? [IGNORED_HOST_WARNING] : [];
+  if (ignoresRemoteHost || parts.socketHostIgnored === true)
+    warnings.push(IGNORED_HOST_WARNING);
+  if (parts.passwordCutSuspected === true)
+    warnings.push(CUT_PASSWORD_WARNING);
+  return warnings;
 }
 function checkCredentials(parts) {
   if (CONTROL_CHARACTER.test(parts.user))
@@ -3127,10 +3154,21 @@ function errorCode(error) {
   const code = error?.code;
   return typeof code === "string" && /^[A-Z0-9_]{1,64}$/.test(code) ? code : "unknown";
 }
+var SOCKET_HINTS = {
+  ENOTFOUND: "the host name does not resolve; check the host in the connection string",
+  EAI_AGAIN: "the DNS lookup of the host failed; check the host and the DNS of this machine",
+  ECONNREFUSED: "nothing listens on that port; check that the database runs and that the port is right",
+  ETIMEDOUT: "the host does not answer; check the host and that no firewall blocks the port",
+  EHOSTUNREACH: "the host cannot be reached from this network; check the host and the network",
+  ENETUNREACH: "the host cannot be reached from this network; check the host and the network",
+  ENOENT: "no socket file at that path; check socketPath and that the database runs"
+};
 function mapSocketError(error) {
   if (error instanceof DriverError)
     return error;
-  return new DriverError("CONNECT_FAILED", `could not reach the database server (${errorCode(error)})`, {
+  const code = errorCode(error);
+  const hint = Object.hasOwn(SOCKET_HINTS, code) ? `: ${SOCKET_HINTS[code]}` : "";
+  return new DriverError("CONNECT_FAILED", `could not reach the database server (${code})${hint}`, {
     retryable: true
   });
 }

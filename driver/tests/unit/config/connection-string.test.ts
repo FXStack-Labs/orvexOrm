@@ -496,6 +496,43 @@ describe("parseConnectionString: warnings", () => {
   });
 });
 
+describe("parseConnectionString: a '?' left unencoded in a URL password", () => {
+  const HINT = "%3F";
+
+  test.each([
+    `mysql://root:${SENTINEL}?x${SENTINEL}@db.lan/es`,
+    `mysql://root:${SENTINEL}@x?${SENTINEL}@db.lan/es`,
+    `postgres://app:1234?${SENTINEL}@db.lan/game`,
+  ])("the refusal of %p tells to write it %%3F, never the value", (raw) => {
+    const error = catchError(raw);
+    expect(error.code).toBe("CONFIG_INVALID");
+    expect(error.message.startsWith("invalid connection string")).toBe(true);
+    expect(error.message).toContain(HINT);
+    expect(error.message).not.toContain(SENTINEL);
+    expect(error.message).not.toContain("db.lan");
+  });
+
+  test("a refusal with no '@' after the '?' gets no such hint", () => {
+    expect(catchError("mysql://root:pw@db.lan:x/es").message).not.toContain(HINT);
+    expect(catchError("mysql://root:pw@db.lan/es?a").message).not.toContain(HINT);
+  });
+
+  test("warns, without any value, when an unknown option holds an '@'", () => {
+    const parsed = parseConnectionString(`mysql://root:p@x?w=${SENTINEL}@db.lan/es`);
+    expect(parsed.warnings).toEqual([expect.stringContaining(HINT)]);
+    expect(parsed.warnings.join()).not.toContain(SENTINEL);
+    expect(parsed.warnings.join()).not.toContain("db.lan");
+  });
+
+  test("does not warn for a known option whose value holds an '@'", () => {
+    expect(parseConnectionString("mysql://root:pw@db.lan/es?sslrootcert=certs/a@b.pem").warnings).toEqual([]);
+  });
+
+  test("the key=value form is not concerned", () => {
+    expect(parseConnectionString("user=root;password=a?b@c;host=db.lan").warnings).toEqual([]);
+  });
+});
+
 describe("parseConnectionString: the password stays out of reach", () => {
   test("is not an enumerable value of the parsed connection", () => {
     const parsed = parseConnectionString(`mysql://root:${SENTINEL}@localhost/es`);

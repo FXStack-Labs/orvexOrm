@@ -39,7 +39,7 @@ Si les deux convars sont vides, chaque appel échoue avec `CONFIG_MISSING`. Une 
 schéma://utilisateur:motdepasse@hôte:port/base?option=valeur&option=valeur
 ```
 
-- Le mot de passe est décodé en encodage pourcent : un `%` s'écrit `%25`, un `@` `%40`, un `/` `%2F`, un `?` `%3F` (les options commencent au premier `?` : un `?` non encodé coupe le mot de passe). Un mot de passe qui contient à la fois `@` et `/` non encodés est refusé comme ambigu.
+- Le mot de passe est décodé en encodage pourcent : un `%` s'écrit `%25`, un `@` `%40`, un `/` `%2F`, un `?` `%3F` (les options commencent au premier `?` : un `?` non encodé coupe le mot de passe). Quand un `@` suit le premier `?`, le refus de la chaîne se termine par cette piste, et une option inconnue qui contient un `@` déclenche un avertissement ; voir [Dépannage](./troubleshooting.md#la-chaîne-de-connexion-est-refusée). Un mot de passe qui contient à la fois `@` et `/` non encodés est refusé comme ambigu.
 - Un utilisateur sans mot de passe s'écrit `mysql://root@localhost/fivem`.
 - Une adresse IPv6 se met entre crochets : `postgres://app:pw@[::1]/game`.
 - Un socket local passe par `socketPath` ou par `host` suivi d'un chemin absolu :

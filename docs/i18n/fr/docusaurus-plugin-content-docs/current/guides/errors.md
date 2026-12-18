@@ -60,7 +60,7 @@ Les transactions ne lèvent pas toujours :
 |---|---|---|
 | `CONFIG_MISSING` | Ni `orvex_connection_string` ni `mysql_connection_string` | Ajoute la convar avec `set` |
 | `CONFIG_INVALID` | Chaîne ou convar mal écrite (le message donne la position et la clé) | Corrige la valeur, puis `restart orvexorm` |
-| `CONNECT_FAILED` | Base injoignable, ou disjoncteur ouvert après plusieurs échecs | Vérifie l'hôte, le port et que la base tourne |
+| `CONNECT_FAILED` | Base injoignable, ou disjoncteur ouvert après plusieurs échecs | Vérifie l'hôte, le port et que la base tourne ; le message nomme l'erreur système (`ECONNREFUSED`...) avec une piste, voir [Dépannage](./troubleshooting.md) |
 | `CONNECT_TIMEOUT` | Pas de réponse dans `connectTimeout`, ou `OrvexORM.ready()` a expiré | Vérifie le pare-feu et l'adresse |
 | `TLS_REQUIRED` | Hôte distant avec un `sslmode` qui accepte le clair | Active TLS, voir [Connexion](/docs/guides/connection#tls) |
 | `TLS_UNAVAILABLE` | Hôte distant, mais le serveur ne sait pas chiffrer | Active TLS sur le serveur |

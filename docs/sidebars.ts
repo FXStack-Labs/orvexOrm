@@ -33,6 +33,7 @@ const sidebars: SidebarsConfig = {
         'guides/json-columns',
         'guides/migrations',
         'guides/studio',
+        'guides/troubleshooting',
       ],
     },
     {

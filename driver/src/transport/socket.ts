@@ -60,9 +60,22 @@ function errorCode(error: unknown): string {
   return typeof code === "string" && /^[A-Z0-9_]{1,64}$/.test(code) ? code : "unknown";
 }
 
+/** Plain cause of the common connection errors, naming no host, port or path. */
+const SOCKET_HINTS: Readonly<Record<string, string>> = {
+  ENOTFOUND: "the host name does not resolve; check the host in the connection string",
+  EAI_AGAIN: "the DNS lookup of the host failed; check the host and the DNS of this machine",
+  ECONNREFUSED: "nothing listens on that port; check that the database runs and that the port is right",
+  ETIMEDOUT: "the host does not answer; check the host and that no firewall blocks the port",
+  EHOSTUNREACH: "the host cannot be reached from this network; check the host and the network",
+  ENETUNREACH: "the host cannot be reached from this network; check the host and the network",
+  ENOENT: "no socket file at that path; check socketPath and that the database runs",
+};
+
 export function mapSocketError(error: unknown): DriverError {
   if (error instanceof DriverError) return error;
-  return new DriverError("CONNECT_FAILED", `could not reach the database server (${errorCode(error)})`, {
+  const code = errorCode(error);
+  const hint = Object.hasOwn(SOCKET_HINTS, code) ? `: ${SOCKET_HINTS[code]}` : "";
+  return new DriverError("CONNECT_FAILED", `could not reach the database server (${code})${hint}`, {
     retryable: true,
   });
 }

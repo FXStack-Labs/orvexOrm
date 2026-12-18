@@ -34,6 +34,8 @@ export type ConnectionParts = {
   readonly options: ReadonlyMap<string, RawOption>;
   /** Key=value only: host=/path was given next to socketPath, which wins. */
   readonly socketHostIgnored?: boolean;
+  /** URL only: an unknown option holds an '@', as when an unencoded '?' cut the password. */
+  readonly passwordCutSuspected?: boolean;
 };
 
 /** Keeps the option map immutable to callers while a parser fills it. */
