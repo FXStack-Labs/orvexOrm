@@ -20,6 +20,7 @@ version mineure avec des changements cassants, fait exception.
 - Un `?` non encodé dans le mot de passe d'une URL est signalé, sans changer ce qui est accepté : quand un `@` suit le premier `?`, le refus `CONFIG_INVALID` se termine par « écris-le %3F », et une chaîne qui passe quand même avertit si une option inconnue contient un `@`. Aucune valeur n'est citée.
 - Temps passé sur la base par ressource : `stats().resourceLatency` donne, pour chaque ressource, son nombre d'appels, leur durée totale, le plus lent et le p95 de la dernière minute (requêtes, lots et ouverture des transactions interactives, attente du pool comprise). `orvexorm status` affiche les 10 ressources qui occupent le plus la base, et `orvexorm reset` remet ces mesures à zéro avec les pics. L'entrée d'une ressource disparaît à son arrêt ; 256 ressources au plus sont mesurées à la fois. Jamais de SQL ni de paramètre.
 - Nouvelle page de doc « Dépannage » : les erreurs de connexion classées par symptôme (base injoignable, chaîne refusée, identification refusée, TLS, version du serveur), avec quoi faire pour chacune.
+- `OrvexORM.stats()` et `OrvexORM.ping()` : une ressource qui importe l'ORM lit les statistiques du pilote sans passer par l'export ni son enveloppe, et mesure un aller-retour avec la base. `stats()` répond tout de suite, même hors d'un thread ; `ping()` attend la base et lève une erreur typée si elle ne répond pas. Avec un adaptateur perso dont le pilote n'a pas ces méthodes, l'appel lève une erreur qui le dit.
 
 ## [2.0.0-rc.2] - 2026-12-18
 

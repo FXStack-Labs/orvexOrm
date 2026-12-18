@@ -247,6 +247,35 @@ function ORM.serverInfo()
     return bridgeDriver.serverInfo
 end
 
+--- Calls `method` on the default adapter's driver. An adapter installed by ORM.setAdapter
+--- may wrap a driver without it: the error names the missing method.
+---@param method "stats"|"ping"
+---@return any
+local function callDriver(method)
+    local driver = defaultAdapter.driver
+    if type(driver) ~= "table" or type(driver[method]) ~= "function" then
+        Helpers.raise(("[OrvexORM] ORM.%s(): the default adapter's driver has no :%s() "
+            .. "(custom adapter set by ORM.setAdapter)"):format(method, method))
+    end
+    return driver[method](driver)
+end
+
+--- Pool statistics of the default adapter's driver (pool, sessions, counters, errors,
+--- latencies, time per resource). Answered at once, without a database round trip: it
+--- does not yield and may run outside a thread.
+---@return table stats
+function ORM.stats()
+    return callDriver("stats")
+end
+
+--- Round trip to the database on a pool connection (COM_PING on MySQL / MariaDB, a Sync
+--- message on PostgreSQL). It yields: call it in a thread. Raises a typed
+--- error when the database does not answer.
+---@return { latencyMs: number }
+function ORM.ping()
+    return callDriver("ping")
+end
+
 --- Value written as binary (BLOB / bytea): raw bytes do not survive the FiveM bridge.
 ORM.binary = OrvexDriverLib.binary
 

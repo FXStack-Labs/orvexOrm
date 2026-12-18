@@ -331,4 +331,37 @@ T.check(pcall(ORM.model, "orm_false_opts", { id = "number" }, false),
 T.raises(function() ORM.fromTable("orm_players", 42) end,
     "ORM.fromTable refuses opts that are not a table", "opts must be a table")
 
+-- ─── ORM.stats and ORM.ping ─────────────────────────────────────────
+
+T.section("ORM.stats and ORM.ping call the default adapter's driver")
+
+local calls = {}
+local poolStats = { pool = { total = 4, idle = 3, waiting = 0 } }
+local monitored = fakeAdapter("monitored")
+monitored.driver = {
+    stats = function(self) calls[#calls + 1] = { "stats", self }; return poolStats end,
+    ping = function(self) calls[#calls + 1] = { "ping", self }; return { latencyMs = 1.5 } end,
+}
+ORM.setAdapter(monitored)
+T.eq(ORM.stats(), poolStats, "ORM.stats() returns the driver's stats")
+T.eq(ORM.ping().latencyMs, 1.5, "ORM.ping() returns the driver's round trip")
+T.eq(#calls, 2, "each alias calls its driver method once")
+T.eq(calls[1][2], monitored.driver, "stats is called as a method of the driver")
+T.eq(calls[2][2], monitored.driver, "ping is called as a method of the driver")
+
+T.section("ORM.stats and ORM.ping name what is missing on a custom adapter")
+
+ORM.setAdapter(fakeAdapter("no driver"))
+T.raises(function() ORM.stats() end, "ORM.stats() without a driver raises",
+    "[OrvexORM] ORM.stats(): the default adapter's driver has no :stats()")
+T.raises(function() ORM.ping() end, "ORM.ping() without a driver raises",
+    "[OrvexORM] ORM.ping(): the default adapter's driver has no :ping()")
+local partial = fakeAdapter("partial")
+partial.driver = { stats = function() return {} end }
+ORM.setAdapter(partial)
+T.check(pcall(ORM.stats), "a driver with :stats() answers ORM.stats()")
+T.raises(function() ORM.ping() end, "a driver without :ping() is named",
+    "the default adapter's driver has no :ping()")
+ORM.setAdapter(inPlace)
+
 T.finish()

@@ -16,7 +16,7 @@ print(OrvexORM.version)  -- version lue dans le fxmanifest.lua d'orvexorm
 ```
 
 :::info[Async]
-Toutes les fonctions qui touchent la base (`ready`, `transaction`, `interactive`, `migrate`, `rollback`, `raw`, `rawExec`, `seed` selon son contenu, `introspect`, `fromTable`) attendent la réponse de la base : appelle-les depuis un thread, un event ou une commande. Voir [Async et threads](/docs/getting-started#async-et-threads). `model`, `enableCache`, `debug`, `setAdapter`, `getAdapter`, `dialect`, `serverInfo`, `binary`, `migrations` et `schema` ne font aucune requête.
+Toutes les fonctions qui touchent la base (`ready`, `ping`, `transaction`, `interactive`, `migrate`, `rollback`, `raw`, `rawExec`, `seed` selon son contenu, `introspect`, `fromTable`) attendent la réponse de la base : appelle-les depuis un thread, un event ou une commande. Voir [Async et threads](/docs/getting-started#async-et-threads). `model`, `enableCache`, `debug`, `setAdapter`, `getAdapter`, `dialect`, `serverInfo`, `stats`, `binary`, `migrations` et `schema` ne font aucune requête.
 :::
 
 ---
@@ -183,6 +183,38 @@ Renvoie `"mysql"` (MySQL et MariaDB) ou `"postgres"`, d'après le début de la c
 ## `ORM.serverInfo()`
 
 Renvoie les informations gardées par le dernier `ORM.ready()` réussi, ou `nil` s'il n'a pas encore réussi.
+
+---
+
+## `ORM.stats()`
+
+Renvoie les statistiques du pilote de l'adaptateur par défaut : pool, transactions interactives, compteurs, erreurs par code, latences et temps passé en base par ressource. Le détail des champs est dans [Surveiller le pilote](/docs/guides/connection#surveiller-le-pilote). La réponse est déjà prête : aucune requête, aucune attente, tu peux l'appeler hors d'un thread.
+
+```lua
+local stats = OrvexORM.stats()
+print(stats.pool.busy, stats.pool.waiting, stats.latency.queries.recent.p95Ms)
+```
+
+On n'y trouve ni SQL ni paramètre. Si tu as installé avec `ORM.setAdapter` un adaptateur dont le pilote n'a pas de `:stats()`, l'appel lève `[OrvexORM] ORM.stats(): the default adapter's driver has no :stats()`.
+
+---
+
+## `ORM.ping()`
+
+Fait un aller-retour avec la base sur une connexion du pool (`COM_PING` sur MySQL et MariaDB, un message `Sync` sur PostgreSQL) et renvoie `{ latencyMs }`. L'appel attend la réponse : lance-le depuis un thread.
+
+```lua
+CreateThread(function()
+    local ok, result = pcall(OrvexORM.ping)
+    if ok then
+        print(("database answered in %.1f ms"):format(result.latencyMs))
+    else
+        print("database unreachable: " .. tostring(result.code))
+    end
+end)
+```
+
+Si la base ne répond pas, il lève une erreur typée (`CONNECT_TIMEOUT`, `POOL_TIMEOUT`...), comme n'importe quelle requête : voir [Erreurs](/docs/guides/errors). Avec un adaptateur dont le pilote n'a pas de `:ping()`, il lève `[OrvexORM] ORM.ping(): the default adapter's driver has no :ping()`.
 
 ---
 

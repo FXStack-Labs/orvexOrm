@@ -261,6 +261,8 @@ local info = exports.orvexorm:info().value
 local stats = exports.orvexorm:stats().value
 ```
 
+Depuis une ressource qui importe l'ORM, [`OrvexORM.stats()`](/docs/api/orm#ormstats) renvoie la même table sans l'enveloppe, et [`OrvexORM.ping()`](/docs/api/orm#ormping) mesure un aller-retour avec la base (dans un thread).
+
 `stats()` donne :
 
 - `pool` : `size`, `open`, `idle`, `busy`, `waiting`, état du disjoncteur (`breaker`, `consecutiveFailures`) ;
