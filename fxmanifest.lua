@@ -99,7 +99,7 @@ convar_category 'OrvexORM' {
         { 'Query timeout (ms, 0 = off)', 'orvex_query_timeout', 'CV_INT', '60000', '0', '86400000' },
         { 'Transaction timeout (ms)', 'orvex_transaction_timeout', 'CV_INT', '30000', '1000', '300000' },
         { 'Startup wait for the database (ms)', 'orvex_boot_wait_ms', 'CV_INT', '60000', '0', '600000' },
-        { 'Slow query threshold (ms, 0 = off)', 'orvex_slow_query_ms', 'CV_INT', '0' },
+        { 'Slow query threshold (ms, 0 = off)', 'orvex_slow_query_ms', 'CV_INT', '0', '0', '86400000' },
         { 'Large result warning (rows, 0 = off)', 'orvex_large_result_rows', 'CV_INT', '10000', '0', '10000000' },
         { 'Error events', 'orvex_error_events', 'CV_BOOL', 'true' },
     }

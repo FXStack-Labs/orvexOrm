@@ -83,7 +83,9 @@ describe("fxmanifest.lua convar_category", () => {
   });
 
   test("the ORM convars keep their defaults", () => {
-    expect(entry("orvex_slow_query_ms")).toMatchObject({ kind: "CV_INT", fields: ["0"] });
+    // Read by the ORM, not by readSettings: its bounds are checked here. A value <= 0 turns it off;
+    // the maximum is one day, like orvex_query_timeout.
+    expect(entry("orvex_slow_query_ms")).toMatchObject({ kind: "CV_INT", fields: ["0", "0", "86400000"] });
     expect(entry("orvex_error_events")).toMatchObject({ kind: "CV_BOOL", fields: ["true"] });
   });
 
