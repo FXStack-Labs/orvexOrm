@@ -200,6 +200,8 @@ end)
 
 A client cannot forge an operator either: an argument decoded from the network can be shaped like `{ "LIKE", "%" }`, but only a value created by `OrvexORM.op` on the server is read as an operator. `User.find({ identifier = payload })` with a table therefore raises an error instead of becoming `identifier LIKE '%'`. The same goes for `OrvexORM.binary`: a `{ __orvex_b64 = "..." }` table from the network is not a binary value, and a `string` field refuses it like any other table.
 
+The [Net events](/docs/guides/net-events) guide gathers the other rules for a handler that queries the database: `source`, identifiers, allowlists for columns and sorting, written fields.
+
 ---
 
 ## Raw SQL with `:whereRaw()`

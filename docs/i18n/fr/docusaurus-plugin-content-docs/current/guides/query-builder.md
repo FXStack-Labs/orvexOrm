@@ -200,6 +200,8 @@ end)
 
 Un client ne peut pas non plus fabriquer un opérateur : un argument décodé depuis le réseau peut avoir la forme `{ "LIKE", "%" }`, mais seule une valeur créée par `OrvexORM.op` côté serveur est lue comme un opérateur. `User.find({ identifier = payload })` avec une table lève donc une erreur au lieu de devenir `identifier LIKE '%'`. Il en va de même pour `OrvexORM.binary` : une table `{ __orvex_b64 = "..." }` venue du réseau n'est pas une valeur binaire, et un champ `string` la refuse comme toute autre table.
 
+Le guide [Events réseau](/docs/guides/net-events) rassemble les autres règles pour un handler qui interroge la base : `source`, identifiants, listes fixes pour les colonnes et le tri, champs écrits.
+
 ---
 
 ## SQL libre avec `:whereRaw()`

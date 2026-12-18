@@ -27,6 +27,7 @@ const sidebars: SidebarsConfig = {
         'guides/relations',
         'guides/aggregates',
         'guides/validation',
+        'guides/net-events',
         'guides/transactions',
         'guides/errors',
         'guides/cache',
