@@ -199,6 +199,18 @@ describe("Observer latency by resource", () => {
     expect(observer.callsByResource()).toEqual({ shop: 1, bank: 1 });
   });
 
+  test("a call still running when its resource stops does not bring the entry back", async () => {
+    const { observer, call } = clocked();
+    let finish: () => void = () => undefined;
+    const pending = observer.track("queries", "shop", () => new Promise<void>((resolve) => (finish = resolve)));
+    observer.forgetResource("shop");
+    finish();
+    await pending;
+    expect(observer.latencyByResource()).toEqual({});
+    await observer.track("queries", "shop", call(4));
+    expect(observer.latencyByResource()).toEqual({ shop: { count: 1, totalMs: 4, maxMs: 4, recentP95Ms: 4 } });
+  });
+
   test("memory stays bounded: at most MAX_TIMED_RESOURCES resources are timed", async () => {
     const { observer, call } = clocked();
     for (let index = 0; index <= MAX_TIMED_RESOURCES; index += 1) {

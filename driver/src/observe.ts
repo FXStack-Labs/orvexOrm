@@ -130,6 +130,8 @@ export class Observer {
   private readonly resources = new Map<string, number>();
   private readonly large = new Map<string, number>();
   private timedResources = new Map<string, ResourceTiming>();
+  /** Stopped resources: their calls still in flight are not timed; their next call removes them. */
+  private readonly stopped = new Set<string>();
   private timing: Readonly<Record<CallKind, Totals>> = {
     queries: NO_CALL,
     batches: NO_CALL,
@@ -148,7 +150,10 @@ export class Observer {
   /** Counts one call (kind null: commit, rollback) and, when it fails, its error code. */
   async track<T>(kind: CallKind | null, owner: string | null, run: () => Promise<T>): Promise<T> {
     if (kind !== null) this.counts = { ...this.counts, [kind]: this.counts[kind] + 1 };
-    if (owner !== null) this.resources.set(owner, (this.resources.get(owner) ?? 0) + 1);
+    if (owner !== null) {
+      this.resources.set(owner, (this.resources.get(owner) ?? 0) + 1);
+      this.stopped.delete(owner);
+    }
     const startedAt = this.now();
     try {
       return await run();
@@ -168,6 +173,7 @@ export class Observer {
   }
 
   private recordResourceTiming(owner: string, elapsedMs: number): void {
+    if (this.stopped.has(owner)) return;
     let timing = this.timedResources.get(owner);
     if (timing === undefined) {
       if (this.timedResources.size >= MAX_TIMED_RESOURCES) return;
@@ -234,9 +240,10 @@ export class Observer {
     return Object.fromEntries(entries);
   }
 
-  /** Real stop of a resource: its time goes, its call count stays. */
+  /** Real stop of a resource: its time goes, its call count stays; its calls in flight are not timed. */
   forgetResource(owner: string): void {
     this.timedResources.delete(owner);
+    this.stopped.add(owner);
   }
 
   /**

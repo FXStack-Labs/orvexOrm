@@ -18,12 +18,12 @@ afterEach(() => {
   driver = undefined;
 });
 
-function subject(invoker: () => string | null = () => null) {
+function subject(invoker: () => string | null = () => null, now?: () => number) {
   const connector = fakeDriverConnector();
   connector.handler = () => OK_RESULT;
   driver = new Driver(
     loadDriverConfig((name) => (name === "orvex_connection_string" ? URL : "")),
-    { connector: connector.open, logger: { warn: () => undefined, error: () => undefined } },
+    { connector: connector.open, logger: { warn: () => undefined, error: () => undefined }, ...(now ? { now } : {}) },
   );
   driver.start();
   const printed: string[] = [];
@@ -63,8 +63,9 @@ describe("orvexorm status", () => {
     expect(current.stats().latency.queries.recent.count).toBe(0);
   });
 
-  test("lists the 10 resources with the most database time, slowest first", async () => {
-    const { driver: current, printed, run } = subject();
+  test("lists the 10 resources with the most database time; equal time, most calls first", async () => {
+    // Fixed clock: every call takes 0 ms, so only the call count orders them.
+    const { driver: current, printed, run } = subject(undefined, () => 0);
     for (let index = 1; index <= 12; index += 1) {
       for (let call = 0; call < index; call += 1) {
         await current.query(`res_${index}`, "SELECT 1", [], 0, undefined);
@@ -76,6 +77,25 @@ describe("orvexorm status", () => {
     expect(lines[0]).toMatch(/^ {4}res_12: 12 calls, total \d+ ms, max \d+ ms, p95 last 60 s \d+ ms$/);
     expect(printed.join("\n")).toContain("database time by resource (top 10 of 12)");
     expect(printed.join("\n")).not.toContain("    res_1:");
+  });
+
+  test("more database time comes first, even with fewer calls", async () => {
+    let clock = 0;
+    let step = 0;
+    const stepped = () => {
+      clock += step;
+      return clock;
+    };
+    const { driver: current, printed, run } = subject(undefined, stepped);
+    step = 50;
+    await current.query("res_slow", "SELECT 1", [], 0, undefined);
+    step = 1;
+    for (let call = 0; call < 5; call += 1) await current.query("res_busy", "SELECT 1", [], 0, undefined);
+    step = 0;
+    run(CONSOLE, ["status"]);
+    const lines = printed.filter((line) => line.startsWith("    res_"));
+    expect(lines.map((line) => line.trim().split(":")[0])).toEqual(["res_slow", "res_busy"]);
+    expect(lines[0]).toContain("1 calls");
   });
 
   test("reset also clears the time by resource", async () => {
