@@ -215,6 +215,8 @@ When calls find no free connection (`POOL_TIMEOUT`, `POOL_BUSY`), the console sa
 
 The driver reads its convars when the `orvexorm` resource starts: after a change, run `restart orvexorm`. Only `orvex_slow_query_ms`, `orvex_debug` and `orvex_error_events`, read by the ORM, apply within a second.
 
+In FxDK, the **Project Settings** page lists the main convars under **OrvexORM**: the connection string (masked, never pre-filled), `orvex_query_timeout`, `orvex_transaction_timeout`, `orvex_boot_wait_ms`, `orvex_slow_query_ms`, `orvex_large_result_rows` and `orvex_error_events`, with their defaults and limits. They stay plain `set` convars: none is sent to players or published in the server list. On a server without FxDK, nothing changes: you set them in `server.cfg` as before.
+
 `orvex_debug` names resources exactly as `GetCurrentResourceName()` returns them, case included. Debug lines hold the SQL and the number of parameters, never their values.
 
 `orvex_transaction_isolation_level` is strict: an unknown value prevents startup (`CONFIG_INVALID`). `mysql_transaction_isolation_level` stays lenient: a value outside 1 to 4 falls back to `READ COMMITTED` with a warning.

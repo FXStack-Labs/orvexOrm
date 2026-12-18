@@ -32,7 +32,9 @@ local function readFile(path)
 end
 
 --- Runs fxmanifest.lua like FiveM does: every directive is a function call,
---- and a plural directive (`server_scripts`) is stored under its singular key.
+--- and a plural directive (`server_scripts`) is stored under its singular key. A
+--- directive called twice (`convar_category 'Name' { ... }`) stores its second argument
+--- under `<directive>_extra`, as FXServer does.
 local function readManifestMetadata()
     local metadata = {}
     local function singular(directive)
@@ -47,6 +49,10 @@ local function readManifestMetadata()
                 metadata[key] = metadata[key] or {}
                 for _, entry in ipairs(type(value) == "table" and value or { value }) do
                     table.insert(metadata[key], entry)
+                end
+                return function(extra)
+                    metadata[directive .. "_extra"] = metadata[directive .. "_extra"] or {}
+                    table.insert(metadata[directive .. "_extra"], extra)
                 end
             end
         end,

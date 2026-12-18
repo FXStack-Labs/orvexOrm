@@ -73,7 +73,7 @@ files["fxmanifest.lua"] = {
         "author", "description", "repository", "lua54", "provide",
         "dependency", "dependencies", "files", "server_script", "server_scripts",
         "shared_script", "shared_scripts", "client_script", "client_scripts",
-        "ui_page", "node_version",
+        "ui_page", "node_version", "convar_category",
     },
 }
 
