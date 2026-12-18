@@ -80,6 +80,7 @@ describe("index", () => {
       ready: false,
       tls: null,
       limits: null,
+      game: "gta5",
     });
   });
 });

@@ -52,6 +52,8 @@ export type DriverDeps = {
   readonly resourceDir?: string;
   /** Monotonic clock in ms (performance.now by default); tests drive it. */
   readonly now?: () => number;
+  /** Game of the server, from the convar gamename ("gta5" for FiveM, "rdr3" for RedM); "gta5" by default. */
+  readonly game?: string;
 };
 
 export type PingResult = { latencyMs: number };
@@ -67,6 +69,8 @@ export type DriverInfo = {
   ready: boolean;
   tls: boolean | null;
   limits: DriverLimits | null;
+  /** "gta5" (FiveM) or "rdr3" (RedM): the convar gamename, read at load. */
+  game: string;
 };
 
 export type DriverStats = {
@@ -85,6 +89,9 @@ export type DriverStats = {
   /** Results (or batches) above orvex_large_result_rows (10 000 by default), by resource (A-18). */
   largeResults: Record<string, number>;
 };
+
+/** What FXServer assumes when the convar gamename is not set. */
+const DEFAULT_GAME = "gta5";
 
 type ServerFacts = Pick<DriverConnection, "flavor" | "serverVersion" | "tls">;
 
@@ -307,7 +314,7 @@ export class Driver {
     });
   }
 
-  /** The dialect comes from the scheme; nothing about the host or the credentials. */
+  /** The dialect comes from the scheme; nothing about the host or the credentials. The game comes from the deps. */
   info(): DriverInfo {
     const dialect = this.config.ok ? this.config.config.connection.dialect : null;
     const server = this.server;
@@ -325,6 +332,7 @@ export class Driver {
             transactionTimeoutMs: this.config.config.settings.transactionTimeoutMs,
           }
         : null,
+      game: this.deps.game ?? DEFAULT_GAME,
     };
   }
 

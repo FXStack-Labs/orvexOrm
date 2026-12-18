@@ -28,7 +28,7 @@ local RESOURCE = "orvexorm"
 function DriverMock.defaultServerInfo()
     return {
         version = "2.0.0-dev", dialect = "mysql", flavor = "mariadb",
-        serverVersion = "11.4.4-MariaDB", ready = true, tls = false,
+        serverVersion = "11.4.4-MariaDB", ready = true, tls = false, game = "gta5",
     }
 end
 

@@ -220,8 +220,11 @@ describe("buildBundle", () => {
 
   test("on Node 22, reads the connection string convar at load", async () => {
     // Port 1: the warm-up connection is refused at once, nothing listens there.
-    const registered = runRealBundle(built, "22.12.0", { orvex_connection_string: "postgres://app@localhost:1/game" });
-    expect(await registered.get("info")?.()).toMatchObject({ ok: true, value: { dialect: "postgres" } });
+    const registered = runRealBundle(built, "22.12.0", {
+      orvex_connection_string: "postgres://app@localhost:1/game",
+      gamename: "rdr3",
+    });
+    expect(await registered.get("info")?.()).toMatchObject({ ok: true, value: { dialect: "postgres", game: "rdr3" } });
     // The real stop has no invoking resource: one raised by "consumer" would be ignored.
     invokingResource = null;
     try {

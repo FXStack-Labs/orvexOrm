@@ -8,7 +8,7 @@
 import { loadDriverConfig, reportConfig } from "./config/load";
 import { Driver } from "./driver";
 import { registerExports } from "./exports";
-import { readConvar } from "./fivem/convars";
+import { readConvar, readGameName } from "./fivem/convars";
 import { consoleLogger } from "./fivem/log";
 import type { FiveMExports } from "./fivem/natives";
 import { onResourceStop } from "./fivem/resource-stop";
@@ -20,7 +20,11 @@ const resourceName = GetCurrentResourceName();
 
 // loadDriverConfig never throws, so registration below always runs.
 const config = loadDriverConfig(readConvar);
-const driver = new Driver(config, { logger: consoleLogger, resourceDir: GetResourcePath(resourceName) });
+const driver = new Driver(config, {
+  logger: consoleLogger,
+  resourceDir: GetResourcePath(resourceName),
+  game: readGameName(),
+});
 
 registerExports(fivemExports, driver);
 reportConfig(config, consoleLogger);

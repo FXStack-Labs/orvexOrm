@@ -1,7 +1,7 @@
 // driver/src/fivem/status-command.ts
 // Console command `orvexorm` (A-19): `orvexorm status` prints info() and stats() in a few
-// lines for an incident (txAdmin console included), with the 10 resources that spent the most
-// time on the database; `orvexorm reset` clears the latency peaks, the recent window and that
+// lines for an incident (txAdmin console included): the game (gta5 or rdr3) on the first
+// one, and the 10 resources that spent the most time on the database; `orvexorm reset` clears the latency peaks, the recent window and that
 // time by resource. Server console only (source 0). It prints what info() and
 // stats() expose and nothing else: never the host, the user, the password, the database,
 // any SQL text or param. ExecuteCommand from another server resource also runs with source 0,
@@ -9,7 +9,7 @@
 // line, so a reset the operator did not make shows in the log (G2 review). `orvexorm debug`
 // shows and edits the convar orvex_debug, and names the invoking resource the same way.
 
-import type { Driver } from "../driver";
+import type { Driver, DriverInfo } from "../driver";
 import { type Latency, RECENT_WINDOW_MS, type ResourceLatency } from "../observe";
 import { type DebugConvar, fivemDebugConvar, runDebugCommand } from "./debug-convar";
 
@@ -61,13 +61,18 @@ function scalars(record: object): Record<string, Scalar> {
   return Object.fromEntries(Object.entries(record).filter(([, value]) => SCALAR_TYPES.has(typeof value)));
 }
 
+/** "mysql mariadb 11.4.4-MariaDB", without the parts not known yet. */
+function database(info: DriverInfo): string {
+  return [info.dialect ?? "no dialect", info.flavor, info.serverVersion].filter((part) => part !== null).join(" ");
+}
+
 function statusLines(driver: Driver): string[] {
   const info = driver.info();
   const stats = driver.stats();
   const pool = stats.pool;
   const { sessions, counters } = stats;
   return [
-    `version ${info.version}, ${info.dialect ?? "no dialect"} ${info.flavor ?? ""} ${info.serverVersion ?? ""}`.trim(),
+    `version ${info.version}, ${database(info)}, game ${info.game}`,
     `  ready ${info.ready}, tls ${info.tls ?? "unknown"}`,
     pool === null ? "  pool: none" : `  pool: ${pairs(scalars(pool))}`,
     `  sessions: open ${sessions.open}, pinned ${sessions.pinned}, waiting ${sessions.waiting}`,

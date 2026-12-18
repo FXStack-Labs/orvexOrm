@@ -256,7 +256,7 @@ La ressource `orvexorm` expose deux exports de lecture. Comme tous ses exports, 
 ```lua
 local info = exports.orvexorm:info().value
 -- version, dialect ("mysql" ou "postgres"), flavor ("mysql", "mariadb", "postgres"),
--- serverVersion, ready, tls, limits ; jamais l'hôte ni les identifiants
+-- serverVersion, ready, tls, limits, game ("gta5" ou "rdr3") ; jamais l'hôte ni les identifiants
 
 local stats = exports.orvexorm:stats().value
 ```
@@ -283,7 +283,7 @@ Ni le SQL ni les paramètres n'y figurent.
 
 ### La commande console `orvexorm`
 
-Depuis la console du serveur (txAdmin compris), `orvexorm status` affiche `info()` et `stats()` en quelques lignes : version, état du pool, compteurs, erreurs par code, gros résultats par ressource, percentiles de la dernière minute et les 10 ressources qui passent le plus de temps sur la base (appels, total, max, p95 de la dernière minute). Rien sur l'hôte, l'utilisateur, le mot de passe ou la base, ni SQL ni paramètre. `orvexorm reset` remet à zéro les `peakMs`, la fenêtre récente et le temps par ressource, pour mesurer après un pic. La commande est restreinte, et un joueur qui la tape ne reçoit rien. Une autre ressource du serveur peut en revanche la lancer par `ExecuteCommand`, que le pilote ne distingue pas de la console : la ligne écrite par `orvexorm reset` nomme donc la ressource qui l'a lancée (ou indique la console), pour qu'une remise à zéro inattendue se voie dans le journal.
+Depuis la console du serveur (txAdmin compris), `orvexorm status` affiche `info()` et `stats()` en quelques lignes : version, base, jeu (`gta5` ou `rdr3`), état du pool, compteurs, erreurs par code, gros résultats par ressource, percentiles de la dernière minute et les 10 ressources qui passent le plus de temps sur la base (appels, total, max, p95 de la dernière minute). Rien sur l'hôte, l'utilisateur, le mot de passe ou la base, ni SQL ni paramètre. `orvexorm reset` remet à zéro les `peakMs`, la fenêtre récente et le temps par ressource, pour mesurer après un pic. La commande est restreinte, et un joueur qui la tape ne reçoit rien. Une autre ressource du serveur peut en revanche la lancer par `ExecuteCommand`, que le pilote ne distingue pas de la console : la ligne écrite par `orvexorm reset` nomme donc la ressource qui l'a lancée (ou indique la console), pour qu'une remise à zéro inattendue se voie dans le journal.
 
 `orvexorm debug` affiche la valeur actuelle de `orvex_debug`. `orvexorm debug add <ressource>` active le mode debug pour une ressource de plus, `orvexorm debug remove <ressource>` la retire de la liste, et `orvexorm debug clear` vide la convar : chaque ressource suit de nouveau son `ORM.debug()`. Retirer la dernière ressource de la liste a le même effet. Quand la convar vaut `true`, `add` et `remove` ne changent rien : fais d'abord `clear`. Comme pour `reset`, chaque changement écrit une ligne qui nomme la ressource à l'origine du changement, ou la console.
 

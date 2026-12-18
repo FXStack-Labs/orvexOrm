@@ -170,7 +170,7 @@ end)
 |---|---|---|---|
 | `timeoutMs` | `integer` | `orvex_boot_wait_ms` + 5 s | Longest wait |
 
-Returns `{ version, dialect, flavor, serverVersion, ready, tls, limits }`. `flavor` is `"mysql"`, `"mariadb"` or `"postgres"`. The default adapter then learns the real engine, which DDL needs (MariaDB before 10.5.2, for example).
+Returns `{ version, dialect, flavor, serverVersion, ready, tls, limits, game }`. `flavor` is `"mysql"`, `"mariadb"` or `"postgres"`. `game` is the `gamename` convar of the server: `"gta5"` on FiveM, `"rdr3"` on RedM. The default adapter then learns the real engine, which DDL needs (MariaDB before 10.5.2, for example).
 
 ---
 

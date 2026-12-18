@@ -299,6 +299,13 @@ describe("Driver.info, stats, ping", () => {
     expect(JSON.stringify(info)).not.toContain("127.0.0.1");
   });
 
+  test("info names the game the server runs, gta5 unless the deps say otherwise", () => {
+    expect(makeDriver(fakeDriverConnector()).info().game).toBe("gta5");
+    driver?.shutdown();
+    driver = new Driver(config(URL), { connector: fakeDriverConnector().open, logger: silentLogger, game: "rdr3" });
+    expect(driver.info().game).toBe("rdr3");
+  });
+
   test("ping measures a COM_PING", async () => {
     const subject = makeDriver(fakeDriverConnector());
     expect((await subject.ping()).latencyMs).toBeGreaterThanOrEqual(0);

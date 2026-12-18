@@ -8617,6 +8617,7 @@ function closedError() {
 var DRIVER_VERSION = "2.0.0-rc.2";
 
 // src/driver.ts
+var DEFAULT_GAME = "gta5";
 var LARGE_RESULT_WARN_INTERVAL_MS = 60000;
 function openersFor(config, resourceDir, counters, cancelFailures) {
   const report = (reason) => cancelFailures.report(reason);
@@ -8779,7 +8780,8 @@ class Driver {
         acquireTimeoutMs: this.config.config.options.acquireTimeoutMs,
         queryTimeoutMs: this.queryTimeoutMs(),
         transactionTimeoutMs: this.config.config.settings.transactionTimeoutMs
-      } : null
+      } : null,
+      game: this.deps.game ?? DEFAULT_GAME
     };
   }
   stats() {
@@ -9009,6 +9011,9 @@ function registerExports(register, driver) {
 function readConvar(name) {
   return GetConvar(name, "");
 }
+function readGameName() {
+  return GetConvar("gamename", "gta5") || "gta5";
+}
 
 // src/fivem/resource-stop.ts
 function invokerOf(readInvoking) {
@@ -9132,13 +9137,16 @@ var SCALAR_TYPES = new Set(["number", "string", "boolean"]);
 function scalars(record) {
   return Object.fromEntries(Object.entries(record).filter(([, value]) => SCALAR_TYPES.has(typeof value)));
 }
+function database(info) {
+  return [info.dialect ?? "no dialect", info.flavor, info.serverVersion].filter((part) => part !== null).join(" ");
+}
 function statusLines(driver) {
   const info = driver.info();
   const stats = driver.stats();
   const pool = stats.pool;
   const { sessions, counters } = stats;
   return [
-    `version ${info.version}, ${info.dialect ?? "no dialect"} ${info.flavor ?? ""} ${info.serverVersion ?? ""}`.trim(),
+    `version ${info.version}, ${database(info)}, game ${info.game}`,
     `  ready ${info.ready}, tls ${info.tls ?? "unknown"}`,
     pool === null ? "  pool: none" : `  pool: ${pairs(scalars(pool))}`,
     `  sessions: open ${sessions.open}, pinned ${sessions.pinned}, waiting ${sessions.waiting}`,
@@ -9181,7 +9189,11 @@ function statusCommand(driver, print, invokingResource = () => null, debugConvar
 var fivemExports = globalThis.exports;
 var resourceName = GetCurrentResourceName();
 var config = loadDriverConfig(readConvar);
-var driver = new Driver(config, { logger: consoleLogger, resourceDir: GetResourcePath(resourceName) });
+var driver = new Driver(config, {
+  logger: consoleLogger,
+  resourceDir: GetResourcePath(resourceName),
+  game: readGameName()
+});
 registerExports(fivemExports, driver);
 reportConfig(config, consoleLogger);
 driver.start();

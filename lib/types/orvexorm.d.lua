@@ -83,6 +83,7 @@
 ---@field ready boolean
 ---@field tls boolean|nil
 ---@field limits { acquireTimeoutMs: integer, queryTimeoutMs: integer, transactionTimeoutMs: integer }|nil effective timeouts of the driver (nil without a valid configuration)
+---@field game string game of the server, from the convar gamename: "gta5" (FiveM) or "rdr3" (RedM)
 
 ---@class OrvexInteractiveOpts
 ---@field isolation? "READ UNCOMMITTED"|"READ COMMITTED"|"REPEATABLE READ"|"SERIALIZABLE" level of this transaction (default: orvex_transaction_isolation_level)

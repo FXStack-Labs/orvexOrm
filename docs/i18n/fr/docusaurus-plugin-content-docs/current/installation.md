@@ -20,7 +20,7 @@ Sur un FXServer antérieur à 12913, la ressource ne démarre pas. Reste alors s
 :::
 
 :::info[RedM]
-Un serveur [RedM](https://redm.net/) tourne sur le même FXServer, avec `set gamename rdr3` : OrvexORM s'installe et se configure exactement comme sur FiveM. Le manifeste d'OrvexORM déclare `game 'common'` : la ressource se charge telle quelle, sans ligne `rdr3_warning`. Dans ta ressource, l'import reste la même ligne `server_script '@orvexorm/lib/import.lua'` que sur FiveM.
+Un serveur [RedM](https://redm.net/) tourne sur le même FXServer, avec `set gamename rdr3` : OrvexORM s'installe et se configure exactement comme sur FiveM. Le manifeste d'OrvexORM déclare `game 'common'` : la ressource se charge telle quelle, sans ligne `rdr3_warning`. Dans ta ressource, l'import reste la même ligne `server_script '@orvexorm/lib/import.lua'` que sur FiveM. La première ligne de `orvexorm status` se termine par `game rdr3`, et `info().game` vaut `"rdr3"` : précise-le dans un rapport de bug.
 :::
 
 ---

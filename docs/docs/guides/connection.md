@@ -256,7 +256,7 @@ The `orvexorm` resource exposes two read exports. Like all its exports, they ans
 ```lua
 local info = exports.orvexorm:info().value
 -- version, dialect ("mysql" or "postgres"), flavor ("mysql", "mariadb", "postgres"),
--- serverVersion, ready, tls, limits; never the host or the credentials
+-- serverVersion, ready, tls, limits, game ("gta5" or "rdr3"); never the host or the credentials
 
 local stats = exports.orvexorm:stats().value
 ```
@@ -283,7 +283,7 @@ Neither SQL nor parameters appear in it.
 
 ### The `orvexorm` console command
 
-From the server console (txAdmin included), `orvexorm status` prints `info()` and `stats()` in a few lines: version, pool state, counters, errors per code, large results per resource, the percentiles of the last minute and the 10 resources that spent the most time on the database (calls, total, max, p95 of the last minute). Nothing about the host, the user, the password or the database, no SQL and no parameter. `orvexorm reset` clears the `peakMs` values, the recent window and the time by resource, to measure after a spike. The command is restricted, and a player who types it gets nothing. Another server resource can still run it through `ExecuteCommand`, which the driver cannot tell apart from the console: the line `orvexorm reset` writes therefore names the resource that ran it (or says it came from the console), so an unexpected reset shows in the log.
+From the server console (txAdmin included), `orvexorm status` prints `info()` and `stats()` in a few lines: version, database, game (`gta5` or `rdr3`), pool state, counters, errors per code, large results per resource, the percentiles of the last minute and the 10 resources that spent the most time on the database (calls, total, max, p95 of the last minute). Nothing about the host, the user, the password or the database, no SQL and no parameter. `orvexorm reset` clears the `peakMs` values, the recent window and the time by resource, to measure after a spike. The command is restricted, and a player who types it gets nothing. Another server resource can still run it through `ExecuteCommand`, which the driver cannot tell apart from the console: the line `orvexorm reset` writes therefore names the resource that ran it (or says it came from the console), so an unexpected reset shows in the log.
 
 `orvexorm debug` prints the current value of `orvex_debug`. `orvexorm debug add <resource>` turns debug mode on for one more resource, `orvexorm debug remove <resource>` takes it out of the list, and `orvexorm debug clear` empties the convar so that each resource follows its `ORM.debug()` again; removing the last listed resource does the same. When the convar is `true`, `add` and `remove` change nothing: run `clear` first. Like `reset`, every change prints a line naming the resource that made it, or the console.
 

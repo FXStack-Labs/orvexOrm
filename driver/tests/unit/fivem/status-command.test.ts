@@ -46,6 +46,17 @@ describe("orvexorm status", () => {
     expect(text).toContain("errors: none");
   });
 
+  test("names the game on the first line", () => {
+    const connector = fakeDriverConnector();
+    driver = new Driver(
+      loadDriverConfig((name) => (name === "orvex_connection_string" ? URL : "")),
+      { connector: connector.open, logger: { warn: () => undefined, error: () => undefined }, game: "rdr3" },
+    );
+    const printed: string[] = [];
+    statusCommand(driver, (line) => printed.push(line))(CONSOLE, ["status"]);
+    expect(printed[0]).toMatch(/^version \S+, mysql, game rdr3$/);
+  });
+
   test("never prints the host, the user, the password, the database or a param", async () => {
     const { driver: current, printed, run } = subject();
     await current.query("res", "SELECT ? AS v", ["S3ntinel-param"], 1, undefined);
