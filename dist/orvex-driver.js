@@ -740,10 +740,12 @@ var DEFAULT_SETTINGS = {
   bootWaitMs: 60000,
   transactionTimeoutMs: 30000,
   isolationLevel: "READ COMMITTED",
-  sessionsPerResource: 2
+  sessionsPerResource: 2,
+  largeResultRows: 1e4
 };
 var DAY_MS = 86400000;
 var MAX_TRANSACTION_TIMEOUT_MS = 300000;
+var MAX_LARGE_RESULT_ROWS = 1e7;
 var SIGNED_INTEGER = /^-?[0-9]+$/;
 var ISOLATION_NAMES = new Set([
   "READ UNCOMMITTED",
@@ -769,6 +771,7 @@ function readInteger(readConvar, name, fallback, min, max) {
     throw invalidConvar(name, `an integer in ${min}..${max}`);
   return value;
 }
+var LARGE_RESULT_CONVAR = "orvex_large_result_rows";
 var ORVEX_ISOLATION = "orvex_transaction_isolation_level";
 var LEGACY_ISOLATION = "mysql_transaction_isolation_level";
 var QUERY_TIMEOUT_OFF_WARNING = "orvex_query_timeout is 0 or less: queries have no time limit, so a stuck query holds its connection forever";
@@ -810,7 +813,8 @@ function readSettings(readConvar) {
     bootWaitMs: readInteger(readConvar, "orvex_boot_wait_ms", DEFAULT_SETTINGS.bootWaitMs, 0, 600000),
     transactionTimeoutMs: readInteger(readConvar, "orvex_transaction_timeout", DEFAULT_SETTINGS.transactionTimeoutMs, 1000, MAX_TRANSACTION_TIMEOUT_MS),
     isolationLevel: isolation.value,
-    sessionsPerResource: DEFAULT_SETTINGS.sessionsPerResource
+    sessionsPerResource: DEFAULT_SETTINGS.sessionsPerResource,
+    largeResultRows: readInteger(readConvar, LARGE_RESULT_CONVAR, DEFAULT_SETTINGS.largeResultRows, 0, MAX_LARGE_RESULT_ROWS)
   };
   return { settings, warnings: [...queryTimeout.warnings, ...isolation.warnings] };
 }
@@ -8529,7 +8533,6 @@ function closedError() {
 var DRIVER_VERSION = "2.0.0-rc.2";
 
 // src/driver.ts
-var LARGE_RESULT_ROWS = 1e4;
 var LARGE_RESULT_WARN_INTERVAL_MS = 60000;
 function openersFor(config, resourceDir, counters, cancelFailures) {
   const report = (reason) => cancelFailures.report(reason);
@@ -8756,7 +8759,8 @@ class Driver {
     }
   }
   warnLargeResult(owner, rows) {
-    if (rows <= LARGE_RESULT_ROWS)
+    const threshold = this.config.ok ? this.config.config.settings.largeResultRows : 0;
+    if (threshold === 0 || rows <= threshold)
       return;
     this.observer.recordLargeResult(owner);
     const now = this.now();
@@ -8767,7 +8771,7 @@ class Driver {
     }
     const since = previous === undefined || previous.unreported === 0 ? "" : `, ${previous.unreported} more since the last warning`;
     this.largeWarnings.set(owner, { warnedAt: now, unreported: 0 });
-    this.deps.logger.warn(`resource ${owner} received ${rows} rows from one query or batch${since}; ` + "paginate large reads (at most one warning a minute per resource, all counted in stats().largeResults)");
+    this.deps.logger.warn(`resource ${owner} received ${rows} rows from one query or batch (${LARGE_RESULT_CONVAR}: ${threshold})${since}; ` + "paginate large reads (at most one warning a minute per resource, all counted in stats().largeResults)");
   }
 }
 

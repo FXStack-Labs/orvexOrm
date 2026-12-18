@@ -8,6 +8,7 @@ import { type BatchConnection, runBatch } from "./batch";
 import { CancelFailures } from "./cancel-failures";
 import type { ConfigResult, DriverConfig } from "./config/load";
 import { POOL_RESERVE } from "./config/options";
+import { LARGE_RESULT_CONVAR } from "./config/settings";
 import { batchOptions, type QueryResult, queryResult } from "./driver-results";
 import type { Logger } from "./fivem/log";
 import { readParams } from "./fivem/params";
@@ -79,14 +80,12 @@ export type DriverStats = {
   latency: LatencyByKind;
   /** Prepared statement cache of the MySQL / MariaDB connections; null on PostgreSQL (unnamed statements). */
   statements: StatementCacheStats | null;
-  /** Results (or batches) above 10 000 rows, by resource (A-18). */
+  /** Results (or batches) above orvex_large_result_rows (10 000 by default), by resource (A-18). */
   largeResults: Record<string, number>;
 };
 
 type ServerFacts = Pick<DriverConnection, "flavor" | "serverVersion" | "tls">;
 
-/** Plan §3.7: a warning above this many rows in one result (or in one batch, all results together). */
-const LARGE_RESULT_ROWS = 10_000;
 /** At most one large-result warning per resource in this period; the others are counted (A-18). */
 const LARGE_RESULT_WARN_INTERVAL_MS = 60_000;
 
@@ -406,7 +405,9 @@ export class Driver {
    * naming how many were not logged since (A-18). Never the SQL.
    */
   private warnLargeResult(owner: string, rows: number): void {
-    if (rows <= LARGE_RESULT_ROWS) return;
+    // Plan §3.7: one result, or one batch with all its results together; 0 turns it off.
+    const threshold = this.config.ok ? this.config.config.settings.largeResultRows : 0;
+    if (threshold === 0 || rows <= threshold) return;
     this.observer.recordLargeResult(owner);
     const now = this.now();
     const previous = this.largeWarnings.get(owner);
@@ -418,7 +419,7 @@ export class Driver {
       previous === undefined || previous.unreported === 0 ? "" : `, ${previous.unreported} more since the last warning`;
     this.largeWarnings.set(owner, { warnedAt: now, unreported: 0 });
     this.deps.logger.warn(
-      `resource ${owner} received ${rows} rows from one query or batch${since}; ` +
+      `resource ${owner} received ${rows} rows from one query or batch (${LARGE_RESULT_CONVAR}: ${threshold})${since}; ` +
         "paginate large reads (at most one warning a minute per resource, all counted in stats().largeResults)",
     );
   }

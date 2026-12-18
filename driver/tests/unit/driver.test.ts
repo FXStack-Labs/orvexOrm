@@ -122,6 +122,44 @@ describe("Driver.query", () => {
   });
 });
 
+describe("Driver: orvex_large_result_rows", () => {
+  function warningsAt(convars: Record<string, string>, rows: number) {
+    const lines: string[] = [];
+    const logger = { warn: (line: string) => lines.push(line), error: () => undefined };
+    const connector = fakeDriverConnector();
+    connector.handler = () => ({ ...OK_RESULT, rows: Array.from({ length: rows }, () => ({})) });
+    driver = new Driver(config(URL, convars), { connector: connector.open, logger });
+    driver.start();
+    return { subject: driver, lines };
+  }
+
+  test("a lower threshold warns before the maxRows limit, naming the resource and no SQL", async () => {
+    const { subject, lines } = warningsAt({ orvex_large_result_rows: "1000" }, 1001);
+    await subject.query("big_reader", "SELECT secret_column FROM t", [], 0, undefined);
+    const warnings = lines.filter((line) => line.includes("rows"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("big_reader");
+    expect(warnings[0]).toContain("1001 rows");
+    expect(warnings[0]).toContain("orvex_large_result_rows");
+    expect(warnings[0]).not.toContain("secret_column");
+    expect(subject.stats().largeResults).toEqual({ big_reader: 1 });
+  });
+
+  test("a result at the threshold is not large", async () => {
+    const { subject, lines } = warningsAt({ orvex_large_result_rows: "1000" }, 1000);
+    await subject.query("res", "SELECT a FROM t", [], 0, undefined);
+    expect(lines.filter((line) => line.includes("rows"))).toEqual([]);
+    expect(subject.stats().counters.largeResults).toBe(0);
+  });
+
+  test("0 turns the warning and the count off", async () => {
+    const { subject, lines } = warningsAt({ orvex_large_result_rows: "0" }, 10_001);
+    await subject.query("res", "SELECT a FROM t", [], 0, undefined);
+    expect(lines.filter((line) => line.includes("rows"))).toEqual([]);
+    expect(subject.stats().largeResults).toEqual({});
+  });
+});
+
 describe("Driver: shared session safety", () => {
   test("transaction control through query is refused before any connection is used", async () => {
     const connector = fakeDriverConnector();

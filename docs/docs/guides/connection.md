@@ -89,7 +89,7 @@ With `timezone=utc` or an offset, the session time zone also applies to `NOW()`,
 :::
 
 :::caution[Large results and hitches]
-A result reaches Lua in one block, on the server's main thread. On FXServer, 50,000 narrow rows cost 290 ms and 34 MB more (spike S1 measurement): every player feels it. That is why `maxRows` defaults to 10,000. Paginate reads with `limit` and `offset` (or `paginate`) instead of reading everything at once. If you raise `maxRows`, above 10,000 rows in one result or batch, the driver logs a warning naming the resource, at most once a minute per resource. Every large result is counted in `stats().largeResults`, even when the warning is not repeated.
+A result reaches Lua in one block, on the server's main thread. On FXServer, 50,000 narrow rows cost 290 ms and 34 MB more (spike S1 measurement): every player feels it. That is why `maxRows` defaults to 10,000. Paginate reads with `limit` and `offset` (or `paginate`) instead of reading everything at once. Above `orvex_large_result_rows` rows (10,000 by default) in one result or batch, the driver logs a warning naming the resource and the row count, never the SQL, at most once a minute per resource. Every large result is counted in `stats().largeResults`, even when the warning is not repeated. With the default, a single query only reaches it if you raise `maxRows`; set it lower (`set orvex_large_result_rows 1000`) to spot the resources that read too much before they hit `RESULT_TOO_LARGE`.
 :::
 
 ## TLS
@@ -208,6 +208,7 @@ When calls find no free connection (`POOL_TIMEOUT`, `POOL_BUSY`), the console sa
 | `orvex_transaction_isolation_level` | `READ COMMITTED` (falls back to `mysql_transaction_isolation_level`) | Isolation level: a name, or `1` to `4` |
 | `orvex_boot_wait_ms` | 60,000 | Wait for the first connection at startup, in ms (0 to 600,000) |
 | `orvex_slow_query_ms` | 0 (disabled) | Threshold of the slow query log, in ms |
+| `orvex_large_result_rows` | 10,000 | Rows in one result or batch above which the driver warns (0 to 10,000,000). `0` turns the warning and `stats().largeResults` off |
 | `orvex_debug` | empty (each resource follows its `ORM.debug()`) | Debug mode from the server: `true` (or `1`) in every resource, `false` (or `0`) nowhere, or a comma-separated list of resources. Set, it wins over [`ORM.debug()`](/docs/api/orm#ormdebugenabled) |
 | `orvex_error_events` | `true` | `false` (or `0`) stops the [`orvexorm:error` event](/docs/guides/errors#error-event) |
 | `orvex_studio_token`, `orvex_studio_allow`, `orvex_studio_host` | — | [Studio](/docs/guides/studio) settings |
@@ -265,7 +266,7 @@ local stats = exports.orvexorm:stats().value
 - `pool`: `size`, `open`, `idle`, `busy`, `waiting`, circuit breaker state (`breaker`, `consecutiveFailures`);
 - `sessions`: open interactive transactions (`open`, `pinned`, `waiting`, `byResource`);
 - `counters`, `errors` (error count per code), `resources` (calls per resource);
-- `largeResults`: number of results (or batches) above 10,000 rows, per resource; the total is in `counters.largeResults`;
+- `largeResults`: number of results (or batches) above `orvex_large_result_rows` rows (10,000 by default), per resource; the total is in `counters.largeResults`;
 - `latency`: for `queries` (interactive transactions included), `batches`, `pings` and `sessions` (opening an interactive transaction), pool wait included:
   - `count`, `totalMs` and `maxMs` (the slowest call) since startup;
   - `peakMs`: the slowest call since startup or the last `orvexorm reset`;

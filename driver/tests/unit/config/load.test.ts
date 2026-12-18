@@ -189,6 +189,7 @@ describe("loadDriverConfig: settings from convars", () => {
       transactionTimeoutMs: 30_000,
       isolationLevel: "READ COMMITTED",
       sessionsPerResource: 2,
+      largeResultRows: 10_000,
     });
   });
 
@@ -199,6 +200,9 @@ describe("loadDriverConfig: settings from convars", () => {
     [{ orvex_boot_wait_ms: "0" }, "bootWaitMs", 0],
     [{ orvex_boot_wait_ms: "120000" }, "bootWaitMs", 120_000],
     [{ orvex_transaction_timeout: "10000" }, "transactionTimeoutMs", 10_000],
+    [{ orvex_large_result_rows: "1000" }, "largeResultRows", 1000],
+    [{ orvex_large_result_rows: "0" }, "largeResultRows", 0],
+    [{ orvex_large_result_rows: " 2500 " }, "largeResultRows", 2500],
     [{ orvex_transaction_isolation_level: "serializable" }, "isolationLevel", "SERIALIZABLE"],
     [{ orvex_transaction_isolation_level: "repeatable-read" }, "isolationLevel", "REPEATABLE READ"],
     [{ mysql_transaction_isolation_level: "1" }, "isolationLevel", "REPEATABLE READ"],
@@ -223,6 +227,9 @@ describe("loadDriverConfig: settings from convars", () => {
     { orvex_transaction_timeout: "0" },
     { orvex_transaction_timeout: "300001" },
     { orvex_transaction_isolation_level: "chaos" },
+    { orvex_large_result_rows: "-1" },
+    { orvex_large_result_rows: "many" },
+    { orvex_large_result_rows: "10000001" },
     { orvex_transaction_isolation_level: "9" },
   ])("%o → CONFIG_INVALID naming the convar", (values) => {
     const [name] = Object.keys(values);

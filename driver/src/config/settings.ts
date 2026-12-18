@@ -16,6 +16,8 @@ export type DriverSettings = {
   readonly isolationLevel: IsolationLevel;
   /** Interactive sessions one resource may hold at once (plan §8). */
   readonly sessionsPerResource: number;
+  /** orvex_large_result_rows: a result (or batch) above this many rows is warned about; 0 = off. */
+  readonly largeResultRows: number;
 };
 
 export type ReadConvar = (name: string) => string;
@@ -26,11 +28,14 @@ export const DEFAULT_SETTINGS: DriverSettings = {
   transactionTimeoutMs: 30_000,
   isolationLevel: "READ COMMITTED",
   sessionsPerResource: 2,
+  largeResultRows: 10_000,
 };
 
 const DAY_MS = 86_400_000;
 /** ADR 0006: an interactive transaction lasts 300 s at most. */
 const MAX_TRANSACTION_TIMEOUT_MS = 300_000;
+/** The highest maxRows: a larger threshold could never be reached. */
+const MAX_LARGE_RESULT_ROWS = 10_000_000;
 const SIGNED_INTEGER = /^-?[0-9]+$/;
 
 const ISOLATION_NAMES: ReadonlySet<string> = new Set([
@@ -60,6 +65,7 @@ function readInteger(readConvar: ReadConvar, name: string, fallback: number, min
   return value;
 }
 
+export const LARGE_RESULT_CONVAR = "orvex_large_result_rows";
 const ORVEX_ISOLATION = "orvex_transaction_isolation_level";
 const LEGACY_ISOLATION = "mysql_transaction_isolation_level";
 
@@ -119,6 +125,13 @@ export function readSettings(readConvar: ReadConvar): SettingsResult {
     ),
     isolationLevel: isolation.value,
     sessionsPerResource: DEFAULT_SETTINGS.sessionsPerResource,
+    largeResultRows: readInteger(
+      readConvar,
+      LARGE_RESULT_CONVAR,
+      DEFAULT_SETTINGS.largeResultRows,
+      0,
+      MAX_LARGE_RESULT_ROWS,
+    ),
   };
   return { settings, warnings: [...queryTimeout.warnings, ...isolation.warnings] };
 }

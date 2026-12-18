@@ -89,7 +89,7 @@ Avec `timezone=utc` ou un décalage, le fuseau de la session vaut aussi pour `NO
 :::
 
 :::caution[Gros résultats et saccades]
-Un résultat arrive en Lua d'un seul bloc, sur le thread principal du serveur. Sur FXServer, 50 000 lignes étroites ont coûté 290 ms et 34 Mo de plus (mesure du spike S1) : tous les joueurs le ressentent. C'est pourquoi `maxRows` vaut 10 000 par défaut. Pagine les lectures avec `limit` et `offset` (ou `paginate`) au lieu de tout lire d'un coup. Si tu relèves `maxRows`, au-delà de 10 000 lignes dans un résultat ou un lot, le pilote écrit un avertissement qui nomme la ressource, au plus une fois par minute et par ressource. Chaque gros résultat est compté dans `stats().largeResults`, même quand l'avertissement n'est pas répété.
+Un résultat arrive en Lua d'un seul bloc, sur le thread principal du serveur. Sur FXServer, 50 000 lignes étroites ont coûté 290 ms et 34 Mo de plus (mesure du spike S1) : tous les joueurs le ressentent. C'est pourquoi `maxRows` vaut 10 000 par défaut. Pagine les lectures avec `limit` et `offset` (ou `paginate`) au lieu de tout lire d'un coup. Au-delà de `orvex_large_result_rows` lignes (10 000 par défaut) dans un résultat ou un lot, le pilote écrit un avertissement qui nomme la ressource et le nombre de lignes, jamais le SQL, au plus une fois par minute et par ressource. Chaque gros résultat est compté dans `stats().largeResults`, même quand l'avertissement n'est pas répété. Avec la valeur par défaut, une requête seule ne l'atteint que si tu relèves `maxRows` ; baisse-la (`set orvex_large_result_rows 1000`) pour repérer les ressources qui lisent trop avant qu'elles ne tombent sur `RESULT_TOO_LARGE`.
 :::
 
 ## TLS
@@ -208,6 +208,7 @@ Quand des appels ne trouvent pas de connexion libre (`POOL_TIMEOUT`, `POOL_BUSY`
 | `orvex_transaction_isolation_level` | `READ COMMITTED` (repli `mysql_transaction_isolation_level`) | Niveau d'isolation : un nom, ou `1` à `4` |
 | `orvex_boot_wait_ms` | 60 000 | Attente de la première connexion au démarrage, en ms (0 à 600 000) |
 | `orvex_slow_query_ms` | 0 (désactivé) | Seuil du journal des requêtes lentes, en ms |
+| `orvex_large_result_rows` | 10 000 | Nombre de lignes d'un résultat ou d'un lot au-delà duquel le pilote avertit (0 à 10 000 000). `0` coupe l'avertissement et `stats().largeResults` |
 | `orvex_debug` | vide (chaque ressource suit son `ORM.debug()`) | Mode debug piloté depuis le serveur : `true` (ou `1`) dans toutes les ressources, `false` (ou `0`) nulle part, ou une liste de ressources séparées par des virgules. Renseignée, elle passe avant [`ORM.debug()`](/docs/api/orm#ormdebugenabled) |
 | `orvex_error_events` | `true` | `false` (ou `0`) coupe l'[événement `orvexorm:error`](/docs/guides/errors#événement-derreur) |
 | `orvex_studio_token`, `orvex_studio_allow`, `orvex_studio_host` | — | Réglages du [Studio](/docs/guides/studio) |
@@ -265,7 +266,7 @@ local stats = exports.orvexorm:stats().value
 - `pool` : `size`, `open`, `idle`, `busy`, `waiting`, état du disjoncteur (`breaker`, `consecutiveFailures`) ;
 - `sessions` : transactions interactives ouvertes (`open`, `pinned`, `waiting`, `byResource`) ;
 - `counters`, `errors` (nombre d'erreurs par code), `resources` (appels par ressource) ;
-- `largeResults` : nombre de résultats (ou de lots) de plus de 10 000 lignes, par ressource ; le total est dans `counters.largeResults` ;
+- `largeResults` : nombre de résultats (ou de lots) de plus de `orvex_large_result_rows` lignes (10 000 par défaut), par ressource ; le total est dans `counters.largeResults` ;
 - `latency` : pour `queries` (transactions interactives comprises), `batches`, `pings` et `sessions` (l'ouverture d'une transaction interactive), attente du pool comprise :
   - `count`, `totalMs` et `maxMs` (l'appel le plus lent) depuis le démarrage ;
   - `peakMs` : l'appel le plus lent depuis le démarrage ou le dernier `orvexorm reset` ;
