@@ -572,6 +572,32 @@ local jobs = User.query():pluck("job")
 
 ---
 
+### `:keyBy(column)` → `table<any, OrvexInstance>`
+
+Retourne les lignes dans une table indexée par la valeur de `column`, au lieu d'une liste : `byId[row.identifier] = row`, sans la boucle. Sur une requête de modèle, les lignes sont des instances, comme avec `get()`. Une colonne qualifiée (`"users.identifier"`) se lit sous son nom nu.
+
+```lua
+local players = User.query():where("job", "police"):keyBy("identifier")
+local cop = players["license:abc"] -- l'instance, ou nil
+```
+
+Si deux lignes ont la même clé, la dernière l'emporte : ajoute un `orderBy` si le choix compte. Une ligne dont la clé vaut `NULL`, ou une colonne de clé que la requête ne sélectionne pas, lève une erreur plutôt que de perdre la ligne. Les clés sont lues sur l'instance et passent donc par le même décodage (une colonne `datetime` donne sa chaîne `"AAAA-MM-JJ HH:MM:SS"`).
+
+---
+
+### `:pluckKeyed(valueColumn, keyColumn)` → `table<any, any>`
+
+Retourne `valueColumn` indexé par `keyColumn`. La requête ne sélectionne que ces deux colonnes et ne crée aucune instance.
+
+```lua
+local moneyById = User.query():where("job", "police"):pluckKeyed("money", "identifier")
+-- { ["license:abc"] = 1500, ["license:def"] = 3000 }
+```
+
+Mêmes règles que `keyBy` : la dernière ligne l'emporte sur une clé en double, et une clé `NULL` lève une erreur. Une valeur `NULL` laisse sa clé absente de la table. Les deux colonnes reviennent sous leur nom nu : deux colonnes qui le partagent (`pluckKeyed("jobs.id", "users.id")`) sont donc refusées. Dans ce cas, sélectionne-les sous des alias et passe par `keyBy`. Clés et valeurs sont celles du pilote, comme pour `pluck` : une date devient un nombre de millisecondes, un `BIGINT` au-delà de 2^53 une chaîne.
+
+---
+
 ### `:exists()` → `boolean`
 
 Indique si au moins une ligne correspond, sans charger les données.

@@ -572,6 +572,32 @@ local jobs = User.query():pluck("job")
 
 ---
 
+### `:keyBy(column)` → `table<any, OrvexInstance>`
+
+Returns the rows in a table keyed by the value of `column`, instead of a list: `byId[row.identifier] = row` without the loop. On a model query the rows are instances, as with `get()`. A qualified column (`"users.identifier"`) is read under its bare name.
+
+```lua
+local players = User.query():where("job", "police"):keyBy("identifier")
+local cop = players["license:abc"] -- the instance, or nil
+```
+
+On a duplicate key, the last row wins: add an `orderBy` if the choice matters. A row whose key is `NULL`, or a key column the query does not select, raises an error instead of losing the row. Keys are read on the instance, so they get the same decoding (a `datetime` column gives its `"YYYY-MM-DD HH:MM:SS"` string).
+
+---
+
+### `:pluckKeyed(valueColumn, keyColumn)` → `table<any, any>`
+
+Returns `valueColumn` keyed by `keyColumn`. The query selects these two columns only and builds no instance.
+
+```lua
+local moneyById = User.query():where("job", "police"):pluckKeyed("money", "identifier")
+-- { ["license:abc"] = 1500, ["license:def"] = 3000 }
+```
+
+Same rules as `keyBy`: the last row wins on a duplicate key, and a `NULL` key raises an error. A `NULL` value leaves its key absent from the table. Both columns are read back under their bare name, so two columns that share it (`pluckKeyed("jobs.id", "users.id")`) are refused: select them under aliases and use `keyBy`. Keys and values are those of the driver, as for `pluck`: a date becomes a number of milliseconds, a `BIGINT` beyond 2^53 a string.
+
+---
+
 ### `:exists()` → `boolean`
 
 Checks whether at least one row matches. Does not load the data.

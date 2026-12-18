@@ -206,6 +206,8 @@
 ---@field first fun(where?: OrvexWhere): OrvexInstance|nil
 ---@field exists fun(where?: OrvexWhere): boolean
 ---@field pluck fun(column: string, where?: OrvexWhere): any[]
+---@field keyBy fun(column: string, where?: OrvexWhere): table<any, OrvexInstance> instances keyed by column; last row wins on a duplicate, a NULL key raises
+---@field pluckKeyed fun(valueColumn: string, keyColumn: string, where?: OrvexWhere): table<any, any> valueColumn keyed by keyColumn; last row wins on a duplicate, a NULL key raises
 ---@field count fun(where?: OrvexWhere): integer where first
 ---@field sum fun(column: string, where?: OrvexWhere): number column first
 ---@field avg fun(column: string, where?: OrvexWhere): number column first

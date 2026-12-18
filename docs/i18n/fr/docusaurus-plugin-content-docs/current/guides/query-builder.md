@@ -82,7 +82,7 @@ User.query():where({ job = "police", money = OrvexORM.op(">", 1000) }):get()
 -- SQL: WHERE `job` = ? AND `money` > ?
 ```
 
-Dans une table, une valeur simple est une égalité ; seule une valeur construite par `OrvexORM.op` est lue comme un opérateur. Une table ordinaire (`{ money = { ">", 1000 } }`, l'ancienne syntaxe) **lève une erreur**. La même règle vaut pour `orWhere`, et pour les `where` en table de `find`, `findAll`, `findOrFail`, `first`, `exists`, `count`, `pluck`, des agrégations, de `countByRelation` et des scopes.
+Dans une table, une valeur simple est une égalité ; seule une valeur construite par `OrvexORM.op` est lue comme un opérateur. Une table ordinaire (`{ money = { ">", 1000 } }`, l'ancienne syntaxe) **lève une erreur**. La même règle vaut pour `orWhere`, et pour les `where` en table de `find`, `findAll`, `findOrFail`, `first`, `exists`, `count`, `pluck`, `keyBy`, `pluckKeyed`, des agrégations, de `countByRelation` et des scopes.
 
 ### Plus grand / plus petit
 
@@ -179,7 +179,7 @@ Une valeur de condition (`where`, `orWhere`, éléments de `IN` / `BETWEEN`, cur
 
 La valeur doit aussi correspondre au **type déclaré** de la colonne : une colonne `string`, `date`, `datetime` ou `timestamp` attend une chaîne, une colonne `number` ou `float` un nombre (ou une chaîne décimale comme `"42"`), une colonne `boolean` un booléen (ou `0` / `1`). Sans ce contrôle, MySQL convertirait la colonne au lieu de comparer : `code = 0` est vrai pour toutes les chaînes non numériques. `Codes.find({ code = 0 })` lève donc `[OrvexORM] find where 'code': Field 'code': expected string, got number`. Les colonnes `auto` et `json`, les colonnes non déclarées, `LIKE` et `IS` ne sont pas contrôlés.
 
-En Lua, `{ discord = nil }` est une table **vide** : la clé disparaît. Un `where` vide passé explicitement lève donc une erreur au lieu de viser toutes les lignes, dans `find`, `findAll`, `findOrFail`, `first`, `exists`, `count`, `pluck`, `sum` / `avg` / `min` / `max`, `countByRelation` et `query():where({})` :
+En Lua, `{ discord = nil }` est une table **vide** : la clé disparaît. Un `where` vide passé explicitement lève donc une erreur au lieu de viser toutes les lignes, dans `find`, `findAll`, `findOrFail`, `first`, `exists`, `count`, `pluck`, `keyBy`, `pluckKeyed`, `sum` / `avg` / `min` / `max`, `countByRelation` et `query():where({})` :
 
 ```
 [OrvexORM] exists(): empty where (a nil value removes its key); use Model.all() / Model.first() for no filter
@@ -557,6 +557,18 @@ local jobs = User.query():pluck("job")
 -- { "police", "medic", "firefighter" }
 
 local richJobs = User.query():where("money", ">", 10000):pluck("job")
+```
+
+### `:keyBy(column)` et `:pluckKeyed(value, key)` — Indexer par une colonne
+
+`keyBy` retourne les lignes indexées par une colonne ; `pluckKeyed` retourne une colonne indexée par une autre, sans créer d'instances. Sur une clé en double, la dernière ligne l'emporte, et une clé `NULL` lève une erreur.
+
+```lua
+local players = User.query():where("job", "police"):keyBy("identifier")
+local cop = players["license:abc"]
+
+local moneyById = User.query():pluckKeyed("money", "identifier")
+-- { ["license:abc"] = 1500, ["license:def"] = 3000 }
 ```
 
 ### `:exists()` — Vérifier l'existence

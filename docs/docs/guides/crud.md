@@ -344,6 +344,18 @@ local moneys = User.pluck("money", { job = "police" })
 -- { 1500, 3000, 800 }
 ```
 
+### `keyBy` and `pluckKeyed` — Index by a column
+
+`keyBy` returns the instances keyed by a column, `pluckKeyed` one column keyed by another. The last row wins on a duplicate key; a `NULL` key raises an error.
+
+```lua
+local cops = User.keyBy("identifier", { job = "police" })
+local cop = cops["license:abc"]
+
+local moneyById = User.pluckKeyed("money", "identifier", { job = "police" })
+-- { ["license:abc"] = 1500, ["license:def"] = 3000 }
+```
+
 ### `toTable` — Send to the client
 
 An instance carries internal fields and a metatable: it does not go through `TriggerClientEvent` or `json.encode` as is. Use `:toTable()` to get a flat copy of the instance.
@@ -498,6 +510,7 @@ You do not need to declare `created_at` / `updated_at` (nor `deleted_at` with `s
 | Read all | `User.all(opts?)` | — |
 | Exists? | `User.exists(where)` | — |
 | Extract column | `User.pluck(col, where?)` | — |
+| Index by a column | `User.keyBy(col, where?)`, `User.pluckKeyed(value, key, where?)` | — |
 | Update | `User.update(data, where)` → affected rows | `player:update(data)` |
 | Update (alias, where first) | `User.updateWhere(where, data)` | — |
 | Delete | `User.delete(where)` | `player:delete()` |

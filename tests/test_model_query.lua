@@ -258,4 +258,88 @@ do
     T.match(dbLog[1].sql, "WHERE `sd_owners`%.`deleted_at` IS NOT NULL$", "onlyTrashed(): the filter names its table")
 end
 
+T.section("keyBy and pluckKeyed")
+
+do
+    reset()
+    mockResults[1] = {
+        { identifier = "license:a", money = 100, job = "police" },
+        { identifier = "license:b", money = 200, job = "medic" },
+    }
+    local byId = User.query():where("job", "!=", "fire"):keyBy("identifier")
+    T.match(dbLog[1].sql, "^SELECT %* FROM `users` WHERE", "keyBy: reads whole rows")
+    T.eq(byId["license:a"].money, 100, "keyBy: row found under its key")
+    T.eq(byId["license:b"].job, "medic", "keyBy: second row found under its key")
+    T.eq(byId[1], nil, "keyBy: the result is not a list")
+    T.check(type(byId["license:a"].update) == "function", "keyBy: model rows are instances")
+
+    reset()
+    mockResults[1] = {
+        { identifier = "license:a", money = 100, job = "police" },
+        { identifier = "license:b", money = 200, job = "police" },
+    }
+    local byJob = User.query():keyBy("job")
+    T.eq(byJob.police.identifier, "license:b", "keyBy: the last row wins on a duplicate key")
+
+    reset()
+    mockResults[1] = { { identifier = "license:a", money = 100 } }
+    T.raises(function() User.query():keyBy("job") end,
+        "keyBy: a row without a key is refused", "[OrvexORM] keyBy('job'): row 1 has no value for 'job'")
+    T.raises(function() User.query():keyBy("job; DROP") end,
+        "keyBy: the column is checked", "Invalid SQL identifier")
+
+    reset()
+    mockResults[1] = { { id = 1, identifier = "license:a" } }
+    local qualified = User.query():keyBy("users.identifier")
+    T.eq(qualified["license:a"].id, 1, "keyBy: a qualified column reads the bare key")
+
+    reset()
+    mockResults[1] = {
+        { identifier = "license:a", money = 100 },
+        { identifier = "license:b", money = 200 },
+        { identifier = "license:c" },
+    }
+    local moneyById = User.query():where("job", "police"):pluckKeyed("money", "identifier")
+    T.eq(dbLog[1].sql, "SELECT `identifier`, `money` FROM `users` WHERE `job` = ?",
+        "pluckKeyed: selects the key and the value only")
+    T.eq(moneyById["license:a"], 100, "pluckKeyed: value under its key")
+    T.eq(moneyById["license:b"], 200, "pluckKeyed: second value under its key")
+    T.eq(moneyById["license:c"], nil, "pluckKeyed: a NULL value leaves the key absent")
+
+    reset()
+    mockResults[1] = { { identifier = "license:a" } }
+    local self = User.query():pluckKeyed("identifier", "identifier")
+    T.eq(dbLog[1].sql, "SELECT `identifier` FROM `users`", "pluckKeyed: one column selected once")
+    T.eq(self["license:a"], "license:a", "pluckKeyed: same column as key and value")
+
+    reset()
+    mockResults[1] = { { identifier = "license:a", money = 1 }, { money = 2 } }
+    T.raises(function() User.query():pluckKeyed("money", "identifier") end,
+        "pluckKeyed: a row without a key is refused",
+        "[OrvexORM] pluckKeyed('money', 'identifier'): row 2 has no value for 'identifier'")
+
+    T.raises(function() User.query():pluckKeyed("jobs.id", "users.id") end,
+        "pluckKeyed: two columns read back under one name are refused", "both come back as 'id'")
+    T.raises(function() User.query():pluckKeyed("money", "1 OR 1") end,
+        "pluckKeyed: the key column is checked", "Invalid SQL identifier")
+    T.raises(function() User.query():pluckKeyed(nil, "identifier") end,
+        "pluckKeyed: the value column is checked", "Invalid SQL identifier")
+
+    reset()
+    mockResults[1] = { { identifier = "license:a", money = 100, job = "police" } }
+    local viaModel = User.keyBy("identifier", { job = "police" })
+    T.match(dbLog[1].sql, "^SELECT %* FROM `users` WHERE `job` = %?$", "Model.keyBy: filters with its where")
+    T.eq(viaModel["license:a"].money, 100, "Model.keyBy: keyed instances")
+
+    reset()
+    mockResults[1] = { { identifier = "license:a", money = 100 } }
+    local pairsViaModel = User.pluckKeyed("money", "identifier", { job = "police" })
+    T.match(dbLog[1].sql, "^SELECT `identifier`, `money` FROM `users` WHERE", "Model.pluckKeyed: filters with its where")
+    T.eq(pairsViaModel["license:a"], 100, "Model.pluckKeyed: keyed values")
+
+    reset()
+    mockResults[1] = { { identifier = "license:a", money = 100 } }
+    T.eq(User.pluckKeyed("money", "identifier")["license:a"], 100, "Model.pluckKeyed: where is optional")
+end
+
 T.finish()

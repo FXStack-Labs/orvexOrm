@@ -101,6 +101,7 @@ Golden.check(T, "builder", {
     ["sum.booleanWhere"] = function(d) return sent(d, function(b) b:where("vip", 1):sum("money") end) end,
     ["aggregate.groupBy"] = function(d) return sent(d, function(b) b:select("money"):groupBy("money"):max("money") end) end,
     pluck = function(d) return sent(d, function(b) b:pluck("name") end) end,
+    pluckKeyed = function(d) return sent(d, function(b) b:pluckKeyed("name", "users.id") end) end,
     exists = function(d) return sent(d, function(b) b:where("id", 3):exists() end) end,
     ["exists.distinctOrdered"] = function(d) return sent(d, function(b) b:distinct():orderBy("name"):exists() end) end,
     ["exists.aliasOrdered"] = function(d)

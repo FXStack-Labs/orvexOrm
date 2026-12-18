@@ -150,6 +150,21 @@ function Querying.install(M, ctx)
     function M.pluck(column, where)
         return filtered(M, where, "pluck"):pluck(column)
     end
+
+    ---@param column string
+    ---@param where? table<string, any>
+    ---@return table<any, OrvexInstance>
+    function M.keyBy(column, where)
+        return filtered(M, where, "keyBy"):keyBy(column)
+    end
+
+    ---@param valueColumn string
+    ---@param keyColumn string
+    ---@param where? table<string, any>
+    ---@return table<any, any>
+    function M.pluckKeyed(valueColumn, keyColumn, where)
+        return filtered(M, where, "pluckKeyed"):pluckKeyed(valueColumn, keyColumn)
+    end
 end
 
 OrvexModelQuerying = Querying

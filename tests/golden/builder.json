@@ -89,6 +89,11 @@
     "postgres": "SELECT \"name\" FROM \"users\"",
     "params": []
   },
+  "pluckKeyed": {
+    "mysql": "SELECT `users`.`id`, `name` FROM `users`",
+    "postgres": "SELECT \"users\".\"id\", \"name\" FROM \"users\"",
+    "params": []
+  },
   "select.joins": {
     "mysql": "SELECT `users`.`name`, `profiles`.`bio` FROM `users` LEFT JOIN `profiles` ON `profiles`.`user_id` = `users`.`id`",
     "postgres": "SELECT \"users\".\"name\", \"profiles\".\"bio\" FROM \"users\" LEFT JOIN \"profiles\" ON \"profiles\".\"user_id\" = \"users\".\"id\"",

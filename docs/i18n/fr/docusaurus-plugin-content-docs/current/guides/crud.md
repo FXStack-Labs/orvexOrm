@@ -348,6 +348,18 @@ local moneys = User.pluck("money", { job = "police" })
 -- { 1500, 3000, 800 }
 ```
 
+### `keyBy` et `pluckKeyed` — Indexer par une colonne
+
+`keyBy` retourne les instances indexées par une colonne, `pluckKeyed` une colonne indexée par une autre. Sur une clé en double, la dernière ligne l'emporte ; une clé `NULL` lève une erreur.
+
+```lua
+local cops = User.keyBy("identifier", { job = "police" })
+local cop = cops["license:abc"]
+
+local moneyById = User.pluckKeyed("money", "identifier", { job = "police" })
+-- { ["license:abc"] = 1500, ["license:def"] = 3000 }
+```
+
 ### `toTable` — Envoyer au client
 
 Une instance contient des champs internes et une métatable : elle ne passe pas telle quelle dans `TriggerClientEvent` ou `json.encode`. Utilise `:toTable()` pour obtenir une copie plate de l'instance.
@@ -502,6 +514,7 @@ Tu n'as pas besoin de déclarer `created_at` / `updated_at` (ni `deleted_at` ave
 | Lire tout | `User.all(opts?)` | — |
 | Existe ? | `User.exists(where)` | — |
 | Extraire une colonne | `User.pluck(col, where?)` | — |
+| Indexer par une colonne | `User.keyBy(col, where?)`, `User.pluckKeyed(value, key, where?)` | — |
 | Modifier | `User.update(data, where)` → lignes touchées | `player:update(data)` |
 | Modifier (alias, where d'abord) | `User.updateWhere(where, data)` | — |
 | Supprimer | `User.delete(where)` | `player:delete()` |

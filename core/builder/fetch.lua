@@ -1,6 +1,6 @@
 -- core/builder/fetch.lua
 -- Terminal reads of the query builder: the cached SELECT, row wrapping,
--- get / first / exists / pluck, count and the SUM / AVG / MIN / MAX aggregates.
+-- get / first / exists / pluck / keyBy / pluckKeyed, count and the SUM / AVG / MIN / MAX aggregates.
 
 local Helpers    = OrvexHelpers or require("utils.helpers")
 local CacheLib   = OrvexCache or require("utils.cache")
@@ -173,6 +173,65 @@ function Methods:pluck(column)
         values[i] = row[key]
     end
     return values
+end
+
+--- Key of the n-th row, read under the bare column name. A NULL key or a
+--- column the query does not select is refused: the row would be lost.
+---@param row table
+---@param n integer
+---@param key string bare column name
+---@param method string call shown in the error, e.g. "keyBy('job')"
+---@return any
+local function rowKey(row, n, key, method)
+    local value = row[key]
+    if value == nil then
+        Helpers.raise(("%s: row %d has no value for '%s' (NULL, or a column the query does not select)")
+            :format(method, n, key))
+    end
+    return value
+end
+
+--- Rows (instances on a model query) keyed by `column`; the last row wins on a
+--- duplicate key. Keys are the values the driver returns.
+---@param column string
+---@return table<any, OrvexInstance>
+function Methods:keyBy(column)
+    assertId(column)
+    local key = unqualified(column)
+    local method = ("keyBy('%s')"):format(column)
+    local byKey = {}
+    for n, row in ipairs(self:get()) do
+        byKey[rowKey(row, n, key, method)] = row
+    end
+    return byKey
+end
+
+--- `valueColumn` keyed by `keyColumn`, two columns read in one SELECT; the last
+--- row wins on a duplicate key and a NULL value leaves its key absent. Both are
+--- read back under their bare name: two columns sharing it are refused.
+---@param valueColumn string
+---@param keyColumn string
+---@return table<any, any>
+function Methods:pluckKeyed(valueColumn, keyColumn)
+    assertId(valueColumn)
+    assertId(keyColumn)
+    local valueName, keyName = unqualified(valueColumn), unqualified(keyColumn)
+    local method = ("pluckKeyed('%s', '%s')"):format(valueColumn, keyColumn)
+    local d = self._dialect
+    local selectExpr = d:quoteId(keyColumn)
+    if valueColumn ~= keyColumn then
+        Helpers.ensure(valueName ~= keyName, ("%s: both come back as '%s' and the row keeps only one of them, "
+            .. "select them under aliases and use keyBy instead"):format(method, keyName))
+        selectExpr = selectExpr .. ", " .. d:quoteId(valueColumn)
+    end
+    local sql, params = self:_buildSQL(selectExpr)
+    local rows = self:_cachedExecute(sql, params)
+
+    local byKey = {}
+    for n, row in ipairs(rows) do
+        byKey[rowKey(row, n, keyName, method)] = row[valueName]
+    end
+    return byKey
 end
 
 --- The order does not change whether a row exists, and it may name a column

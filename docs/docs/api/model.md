@@ -43,7 +43,7 @@ A SQL error reported by the driver is a Lua error too. Use `pcall` to catch them
 ### Conditions (`where`)
 
 - In a `{ column = value }` table, every value is an **equality**. An operator is written `OrvexORM.op(operator, value)`: `{ money = OrvexORM.op(">", 100) }`. A plain table (the old `{ money = { ">", 100 } }` syntax) raises an error.
-- `OrvexORM.op` is accepted by `find`, `findAll`, `findOrFail`, `first`, `exists`, `count`, `pluck`, `sum` / `avg` / `min` / `max`, `countByRelation` and the query builder (so scopes too).
+- `OrvexORM.op` is accepted by `find`, `findAll`, `findOrFail`, `first`, `exists`, `count`, `pluck`, `keyBy`, `pluckKeyed`, `sum` / `avg` / `min` / `max`, `countByRelation` and the query builder (so scopes too).
 - `update` / `updateWhere`, `delete` / `deleteWhere`, `forceDelete`, `restore`, `increment` / `decrement`, `findOrCreate` and `updateOrCreate` accept equalities only: an `OrvexORM.op` raises an error there.
 - A value must be a string, a boolean or a finite number (no table, `NaN` or infinity). Never pass a client's net-event argument without converting it: see [Values coming from the client](/docs/guides/query-builder#values-coming-from-the-client). `OrvexORM.NULL` is refused in a `where`: use `whereNull()`.
 - The value must also match the column's declared type (`Codes.find({ code = 0 })` on a `string` column raises `expected string, got number`), and an empty `where` passed explicitly (`{}`, or `{ discord = nil }`, which is the same table in Lua) raises an error instead of targeting every row. Without an argument, `find`, `findAll`, `first`, `count`... still apply no filter. Details in [Values coming from the client](/docs/guides/query-builder#values-coming-from-the-client).
@@ -299,6 +299,27 @@ local moneys = User.pluck("money", { job = "police" }) -- officers' money
 ```
 
 `pluck` returns the driver's value, without the decoding an instance gets: with the bundled driver, a `date`, `datetime` or `timestamp` column gives a number of milliseconds (`1700000000000`), where an instance reads a `"YYYY-MM-DD HH:MM:SS"` string, and a `json` column gives its text. The same goes for `min` and `max`.
+
+---
+
+### `Model.keyBy(column, where?)` → `table<any, OrvexInstance>`
+
+The instances that match `where`, keyed by the value of `column`. Shortcut for `Model.query():where(where):keyBy(column)`: see [`:keyBy`](./builder.md#keybycolumn--tableany-orvexinstance) for duplicates and `NULL` keys.
+
+```lua
+local cops = User.keyBy("identifier", { job = "police" })
+```
+
+---
+
+### `Model.pluckKeyed(valueColumn, keyColumn, where?)` → `table<any, any>`
+
+`valueColumn` keyed by `keyColumn`, without building instances. Shortcut for `Model.query():where(where):pluckKeyed(valueColumn, keyColumn)`: see [`:pluckKeyed`](./builder.md#pluckkeyedvaluecolumn-keycolumn--tableany-any).
+
+```lua
+local moneyById = User.pluckKeyed("money", "identifier", { job = "police" })
+-- { ["license:abc"] = 1500, ["license:def"] = 3000 }
+```
 
 ---
 

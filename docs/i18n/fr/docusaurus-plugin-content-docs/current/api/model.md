@@ -43,7 +43,7 @@ Une erreur SQL remontée par le driver est une erreur Lua elle aussi. Utilise `p
 ### Conditions (`where`)
 
 - Dans une table `{ colonne = valeur }`, chaque valeur est une **égalité**. Un opérateur s'écrit `OrvexORM.op(operateur, valeur)` : `{ money = OrvexORM.op(">", 100) }`. Une table ordinaire (l'ancienne syntaxe `{ money = { ">", 100 } }`) lève une erreur.
-- `OrvexORM.op` est accepté par `find`, `findAll`, `findOrFail`, `first`, `exists`, `count`, `pluck`, `sum` / `avg` / `min` / `max`, `countByRelation` et le query builder (donc les scopes).
+- `OrvexORM.op` est accepté par `find`, `findAll`, `findOrFail`, `first`, `exists`, `count`, `pluck`, `keyBy`, `pluckKeyed`, `sum` / `avg` / `min` / `max`, `countByRelation` et le query builder (donc les scopes).
 - `update` / `updateWhere`, `delete` / `deleteWhere`, `forceDelete`, `restore`, `increment` / `decrement`, `findOrCreate` et `updateOrCreate` n'acceptent que des égalités : un `OrvexORM.op` y lève une erreur.
 - Une valeur doit être une chaîne, un booléen ou un nombre fini (pas de table, de `NaN` ni d'infini). Ne passe jamais un argument d'event client sans le convertir : voir [Valeurs venues du client](/docs/guides/query-builder#valeurs-venues-du-client). `OrvexORM.NULL` est refusé dans un `where` : utilise `whereNull()`.
 - La valeur doit aussi correspondre au type déclaré de la colonne (`Codes.find({ code = 0 })` sur une colonne `string` lève `expected string, got number`), et un `where` vide passé explicitement (`{}`, ou `{ discord = nil }`, qui est la même table en Lua) lève une erreur au lieu de viser toutes les lignes. Sans argument, `find`, `findAll`, `first`, `count`... restent sans filtre. Détails dans [Valeurs venues du client](/docs/guides/query-builder#valeurs-venues-du-client).
@@ -299,6 +299,27 @@ local moneys = User.pluck("money", { job = "police" }) -- argent des policiers
 ```
 
 `pluck` rend la valeur du pilote, sans le décodage d'une instance : avec le pilote intégré, une colonne `date`, `datetime` ou `timestamp` donne un nombre de millisecondes (`1700000000000`), là où une instance lit une chaîne `"AAAA-MM-JJ HH:MM:SS"`, et une colonne `json` donne son texte. Il en va de même pour `min` et `max`.
+
+---
+
+### `Model.keyBy(column, where?)` → `table<any, OrvexInstance>`
+
+Les instances qui correspondent à `where`, indexées par la valeur de `column`. Raccourci de `Model.query():where(where):keyBy(column)` : voir [`:keyBy`](./builder.md#keybycolumn--tableany-orvexinstance) pour les doublons et les clés `NULL`.
+
+```lua
+local cops = User.keyBy("identifier", { job = "police" })
+```
+
+---
+
+### `Model.pluckKeyed(valueColumn, keyColumn, where?)` → `table<any, any>`
+
+`valueColumn` indexé par `keyColumn`, sans créer d'instances. Raccourci de `Model.query():where(where):pluckKeyed(valueColumn, keyColumn)` : voir [`:pluckKeyed`](./builder.md#pluckkeyedvaluecolumn-keycolumn--tableany-any).
+
+```lua
+local moneyById = User.pluckKeyed("money", "identifier", { job = "police" })
+-- { ["license:abc"] = 1500, ["license:def"] = 3000 }
+```
 
 ---
 
