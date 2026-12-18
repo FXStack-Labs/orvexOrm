@@ -309,6 +309,8 @@ Pendant un incident, tape d'abord `orvexorm status` dans la console, puis suis l
 - `largeResults` qui augmente pour une ressource : elle lit trop de lignes d'un coup. Pagine ses lectures (voir « Gros résultats et saccades » plus haut).
 - Mémoire Lua qui grossit avec le cache actif : `OrvexORM.cacheStats()` donne `bytes` et `maxBytes` (voir le [guide du cache](./cache.md)).
 
+Après la correction, `orvexorm reset` puis un nouveau `orvexorm status` quelques minutes plus tard montrent si les percentiles sont revenus à la normale.
+
 ### Profiler l'ORM
 
 Pour savoir quelle part d'une frame revient à l'ORM lui-même, enregistre un profil avec le profiler de FXServer : `profiler record 500` dans la console du serveur, puis `profiler view`, qui affiche un lien à ouvrir dans Chrome (voir la [doc FiveM sur le profiler](https://docs.fivem.net/docs/scripting-manual/debugging/using-profiler/)). Pendant l'enregistrement, le travail Lua d'OrvexORM apparaît dans la ressource qui l'importe, sous trois scopes :
@@ -322,8 +324,6 @@ Pour savoir quelle part d'une frame revient à l'ORM lui-même, enregistre un pr
 L'attente de la base n'entre pas dans ces scopes : aucun ne reste ouvert pendant un appel à la base, et aucun n'entoure tes hooks. Côté base, regarde le [journal des requêtes lentes](#journal-des-requêtes-lentes) et `orvexorm status`.
 
 Rien à activer. L'ORM regarde au plus une fois par seconde si le profiler enregistre : les scopes apparaissent donc moins d'une seconde après `profiler record`. Hors enregistrement, un appel couvert ne coûte qu'une lecture de l'horloge.
-
-Après la correction, `orvexorm reset` puis un nouveau `orvexorm status` quelques minutes plus tard montrent si les percentiles sont revenus à la normale.
 
 ## Frontière de confiance
 

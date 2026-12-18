@@ -309,6 +309,8 @@ During an incident, type `orvexorm status` in the console first, then follow the
 - `largeResults` rising for a resource: it reads too many rows at once. Paginate its reads (see "Large results and hitches" above).
 - Lua memory growing with the cache on: `OrvexORM.cacheStats()` gives `bytes` and `maxBytes` (see the [cache guide](./cache.md)).
 
+After the fix, `orvexorm reset` then a new `orvexorm status` a few minutes later show whether the percentiles are back to normal.
+
 ### Profiling the ORM
 
 To see how much of a frame the ORM itself takes, record a profile with the FXServer profiler: `profiler record 500` in the server console, then `profiler view`, which prints a link to open in Chrome (see the [FiveM documentation on the profiler](https://docs.fivem.net/docs/scripting-manual/debugging/using-profiler/)). While a recording runs, the Lua work of OrvexORM shows in the resource that imported it under three scopes:
@@ -322,8 +324,6 @@ To see how much of a frame the ORM itself takes, record a profile with the FXSer
 The time spent waiting for the database is not in these scopes: no scope stays open across a database call, and none wraps your hooks. For the database side, use the [slow query log](#slow-query-log) and `orvexorm status`.
 
 Nothing to turn on. The ORM checks whether the profiler records at most once per second, so the scopes show up within a second after `profiler record`. When nothing records, the cost is a clock read per wrapped call.
-
-After the fix, `orvexorm reset` then a new `orvexorm status` a few minutes later show whether the percentiles are back to normal.
 
 ## Trust boundary
 
