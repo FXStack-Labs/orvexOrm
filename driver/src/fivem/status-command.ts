@@ -1,7 +1,8 @@
 // driver/src/fivem/status-command.ts
 // Console command `orvexorm` (A-19): `orvexorm status` prints info() and stats() in a few
-// lines for an incident (txAdmin console included), `orvexorm reset` clears the latency
-// peaks and the recent window. Server console only (source 0). It prints what info() and
+// lines for an incident (txAdmin console included), with the 10 resources that spent the most
+// time on the database; `orvexorm reset` clears the latency peaks, the recent window and that
+// time by resource. Server console only (source 0). It prints what info() and
 // stats() expose and nothing else: never the host, the user, the password, the database,
 // any SQL text or param. ExecuteCommand from another server resource also runs with source 0,
 // so the console cannot be told apart from it: `reset` names the invoking resource in its
@@ -9,7 +10,7 @@
 // shows and edits the convar orvex_debug, and names the invoking resource the same way.
 
 import type { Driver } from "../driver";
-import type { Latency } from "../observe";
+import { type Latency, RECENT_WINDOW_MS, type ResourceLatency } from "../observe";
 import { type DebugConvar, fivemDebugConvar, runDebugCommand } from "./debug-convar";
 
 export const STATUS_COMMAND = "orvexorm";
@@ -25,6 +26,24 @@ function latencyLine(kind: string, latency: Latency): string {
     `last ${recent.windowMs / 1000} s: ${recent.count} calls, p50 ${recent.p50Ms} ms, ` +
     `p95 ${recent.p95Ms} ms, p99 ${recent.p99Ms} ms, max ${recent.maxMs} ms`
   );
+}
+
+/** Resources listed by `orvexorm status`, the most database time first. */
+const TOP_RESOURCES = 10;
+
+function resourceLines(byResource: Readonly<Record<string, ResourceLatency>>): string[] {
+  const entries = Object.entries(byResource);
+  if (entries.length === 0) return ["  database time by resource: none"];
+  // Most time first; on a tie (calls under a millisecond), most calls first.
+  const top = [...entries].sort(([, a], [, b]) => b.totalMs - a.totalMs || b.count - a.count).slice(0, TOP_RESOURCES);
+  return [
+    `  database time by resource (top ${top.length} of ${entries.length}):`,
+    ...top.map(
+      ([owner, latency]) =>
+        `    ${owner}: ${latency.count} calls, total ${latency.totalMs} ms, max ${latency.maxMs} ms, ` +
+        `p95 last ${RECENT_WINDOW_MS / 1000} s ${latency.recentP95Ms} ms`,
+    ),
+  ];
 }
 
 type Scalar = number | string | boolean;
@@ -57,6 +76,7 @@ function statusLines(driver: Driver): string[] {
     `  largeResults: ${pairs(stats.largeResults)}`,
     `  calls by resource: ${pairs(stats.resources)}`,
     ...Object.entries(stats.latency).map(([kind, latency]) => latencyLine(kind, latency)),
+    ...resourceLines(stats.resourceLatency),
     stats.statements === null ? "  statements: n/a" : `  statements: ${pairs(scalars(stats.statements))}`,
   ];
 }
@@ -81,7 +101,7 @@ export function statusCommand(
     }
     if (sub === "reset") {
       driver.resetPeaks();
-      print(`latency peaks and recent window reset (${resetOrigin(invokingResource())})`);
+      print(`latency peaks, recent window and database time by resource reset (${resetOrigin(invokingResource())})`);
       return;
     }
     if (sub === "debug") {

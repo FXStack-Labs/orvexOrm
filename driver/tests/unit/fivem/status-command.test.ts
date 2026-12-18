@@ -63,6 +63,29 @@ describe("orvexorm status", () => {
     expect(current.stats().latency.queries.recent.count).toBe(0);
   });
 
+  test("lists the 10 resources with the most database time, slowest first", async () => {
+    const { driver: current, printed, run } = subject();
+    for (let index = 1; index <= 12; index += 1) {
+      for (let call = 0; call < index; call += 1) {
+        await current.query(`res_${index}`, "SELECT 1", [], 0, undefined);
+      }
+    }
+    run(CONSOLE, ["status"]);
+    const lines = printed.filter((line) => line.startsWith("    res_"));
+    expect(lines).toHaveLength(10);
+    expect(lines[0]).toMatch(/^ {4}res_12: 12 calls, total \d+ ms, max \d+ ms, p95 last 60 s \d+ ms$/);
+    expect(printed.join("\n")).toContain("database time by resource (top 10 of 12)");
+    expect(printed.join("\n")).not.toContain("    res_1:");
+  });
+
+  test("reset also clears the time by resource", async () => {
+    const { driver: current, run } = subject();
+    await current.query("res", "SELECT 1", [], 0, undefined);
+    expect(Object.keys(current.stats().resourceLatency)).toEqual(["res"]);
+    run(CONSOLE, ["reset"]);
+    expect(current.stats().resourceLatency).toEqual({});
+  });
+
   test("reset names the resource that ran it (ExecuteCommand also runs with source 0)", () => {
     const { printed, run } = subject(() => "res_other");
     run(CONSOLE, ["reset"]);

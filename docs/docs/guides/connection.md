@@ -273,6 +273,7 @@ local stats = exports.orvexorm:stats().value
   - `recent`: over the last minute (`windowMs`, at most the latest 4,096 calls), `count`, `p50Ms`, `p95Ms`, `p99Ms` and `maxMs`.
 
   `commit` and `rollback` are not measured;
+- `resourceLatency`: the database time of each resource since startup, its last stop or the last `orvexorm reset`, counting its queries, batches and the opening of its interactive transactions, pool wait included: `count`, `totalMs`, `maxMs` and `recentP95Ms` (p95 of its calls of the last minute, at most its latest 256). A resource that stops loses this entry, not its count in `resources`. At most 256 resources are timed at once; the calls of the others still show in `resources`;
 - `statements`: hits and misses of the prepared statement cache, on MySQL and MariaDB; `nil` on PostgreSQL;
 - `bridge.droppedAnswers`: answers not sent to a resource that stopped in the meantime.
 
@@ -280,7 +281,7 @@ Neither SQL nor parameters appear in it.
 
 ### The `orvexorm` console command
 
-From the server console (txAdmin included), `orvexorm status` prints `info()` and `stats()` in a few lines: version, pool state, counters, errors per code, large results per resource and the percentiles of the last minute. Nothing about the host, the user, the password or the database, no SQL and no parameter. `orvexorm reset` clears the `peakMs` values and the recent window, to measure after a spike. The command is restricted, and a player who types it gets nothing. Another server resource can still run it through `ExecuteCommand`, which the driver cannot tell apart from the console: the line `orvexorm reset` writes therefore names the resource that ran it (or says it came from the console), so an unexpected reset shows in the log.
+From the server console (txAdmin included), `orvexorm status` prints `info()` and `stats()` in a few lines: version, pool state, counters, errors per code, large results per resource, the percentiles of the last minute and the 10 resources that spent the most time on the database (calls, total, max, p95 of the last minute). Nothing about the host, the user, the password or the database, no SQL and no parameter. `orvexorm reset` clears the `peakMs` values, the recent window and the time by resource, to measure after a spike. The command is restricted, and a player who types it gets nothing. Another server resource can still run it through `ExecuteCommand`, which the driver cannot tell apart from the console: the line `orvexorm reset` writes therefore names the resource that ran it (or says it came from the console), so an unexpected reset shows in the log.
 
 `orvexorm debug` prints the current value of `orvex_debug`. `orvexorm debug add <resource>` turns debug mode on for one more resource, `orvexorm debug remove <resource>` takes it out of the list, and `orvexorm debug clear` empties the convar so that each resource follows its `ORM.debug()` again; removing the last listed resource does the same. When the convar is `true`, `add` and `remove` change nothing: run `clear` first. Like `reset`, every change prints a line naming the resource that made it, or the console.
 
@@ -299,6 +300,7 @@ During an incident, type `orvexorm status` in the console first, then follow the
 
 - High `waiting` in `pool`, with `POOL_TIMEOUT` or `POOL_BUSY`: every connection is taken. Look for the resource that holds the most in `calls by resource` and in `sessions` (`byResource`), then for its slow queries in the [log](#slow-query-log).
 - `p95Ms` or `p99Ms` of `queries` rising without pool wait: the database itself slows down (locks, missing index).
+- To find the resource behind it: the top of `database time by resource` spends the most time on the database. A high total with a low p95 means many short calls (a loop, a missing cache); a high p95 means slow queries, to look up in the [log](#slow-query-log).
 
 ### The server hitches
 

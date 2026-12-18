@@ -3,7 +3,7 @@
 // waiting for a lease never shows up as query time; commit and rollback are not timed.
 
 import { describe, expect, test } from "bun:test";
-import { Observer, SampleRing } from "../../src/observe";
+import { MAX_TIMED_RESOURCES, Observer, SampleRing } from "../../src/observe";
 import { DriverError } from "../../src/protocol/envelope";
 
 /** Clock that `run` advances by `ms` before answering. */
@@ -152,5 +152,63 @@ describe("Observer failure hook", () => {
       }),
     ).rejects.toThrow("boom");
     expect(codes).toEqual(["POOL_TIMEOUT", "INTERNAL_ERROR"]);
+  });
+});
+
+describe("Observer latency by resource", () => {
+  test("count, total, max and the p95 of the last minute, per resource", async () => {
+    let now = 0;
+    const observer = new Observer(() => now);
+    const call = (ms: number) => async () => {
+      now += ms;
+    };
+    await observer.track("queries", "shop", call(9000));
+    now = 120_000;
+    for (let ms = 1; ms <= 20; ms += 1) await observer.track("queries", "shop", call(ms));
+    await observer.track("batches", "bank", call(40));
+    await observer.track("sessions", "bank", call(60));
+    expect(observer.latencyByResource()).toEqual({
+      shop: { count: 21, totalMs: 9210, maxMs: 9000, recentP95Ms: 19 },
+      bank: { count: 2, totalMs: 100, maxMs: 60, recentP95Ms: 60 },
+    });
+  });
+
+  test("failed calls count; commit, rollback and pings (no owner or no kind) do not", async () => {
+    const { observer, call } = clocked();
+    await expect(observer.track("queries", "shop", call(7, true))).rejects.toBeInstanceOf(DriverError);
+    await observer.track(null, "shop", call(50));
+    await observer.track("pings", null, call(900));
+    expect(observer.latencyByResource()).toEqual({ shop: { count: 1, totalMs: 7, maxMs: 7, recentP95Ms: 7 } });
+  });
+
+  test("resetPeaks clears every resource", async () => {
+    const { observer, call } = clocked();
+    await observer.track("queries", "shop", call(5));
+    observer.resetPeaks();
+    expect(observer.latencyByResource()).toEqual({});
+    await observer.track("queries", "shop", call(3));
+    expect(observer.latencyByResource()).toEqual({ shop: { count: 1, totalMs: 3, maxMs: 3, recentP95Ms: 3 } });
+  });
+
+  test("forgetResource drops one resource and keeps the others", async () => {
+    const { observer, call } = clocked();
+    await observer.track("queries", "shop", call(5));
+    await observer.track("queries", "bank", call(6));
+    observer.forgetResource("shop");
+    expect(Object.keys(observer.latencyByResource())).toEqual(["bank"]);
+    expect(observer.callsByResource()).toEqual({ shop: 1, bank: 1 });
+  });
+
+  test("memory stays bounded: at most MAX_TIMED_RESOURCES resources are timed", async () => {
+    const { observer, call } = clocked();
+    for (let index = 0; index <= MAX_TIMED_RESOURCES; index += 1) {
+      await observer.track("queries", `res_${index}`, call(1));
+    }
+    const timed = observer.latencyByResource();
+    expect(Object.keys(timed)).toHaveLength(MAX_TIMED_RESOURCES);
+    expect(timed[`res_${MAX_TIMED_RESOURCES}`]).toBeUndefined();
+    observer.forgetResource("res_0");
+    await observer.track("queries", `res_${MAX_TIMED_RESOURCES}`, call(1));
+    expect(observer.latencyByResource()[`res_${MAX_TIMED_RESOURCES}`]).toMatchObject({ count: 1 });
   });
 });

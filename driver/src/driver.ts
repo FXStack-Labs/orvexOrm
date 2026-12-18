@@ -17,7 +17,7 @@ import { KillSwitch } from "./mysql/kill-switch";
 import { mysqlOpeners } from "./mysql/pool-connector";
 import type { ResultLimits } from "./mysql/result-set";
 import { type StatementCacheStats, StatementCounters } from "./mysql/statements";
-import { type Counters, type LatencyByKind, Observer } from "./observe";
+import { type Counters, type LatencyByKind, Observer, type ResourceLatency } from "./observe";
 import { Breaker, DEFAULT_BREAKER_SETTINGS } from "./pool/breaker";
 import { POOL_TIMINGS, Pool } from "./pool/pool";
 import type { Connector, Lease, PoolConnection, PoolStats } from "./pool/types";
@@ -76,6 +76,8 @@ export type DriverStats = {
   counters: Counters & { readonly cancelFailures: number };
   errors: Record<string, number>;
   resources: Record<string, number>;
+  /** Database time per resource since the start, its last stop or the last reset. */
+  resourceLatency: Record<string, ResourceLatency>;
   /** Per call kind; commit and rollback are not timed. */
   latency: LatencyByKind;
   /** Prepared statement cache of the MySQL / MariaDB connections; null on PostgreSQL (unnamed statements). */
@@ -288,9 +290,10 @@ export class Driver {
     return this.observer.track(null, owner, async () => this.requireSessions().rollback(owner, readSessionId(rawId)));
   }
 
-  /** A consumer resource stopped: ROLLBACK of its sessions, started synchronously. */
+  /** A consumer resource stopped: ROLLBACK of its sessions, started synchronously; its time by resource goes. */
   releaseOwner(owner: string): void {
     this.sessions?.releaseOwner(owner);
+    this.observer.forgetResource(owner);
   }
 
   ping(): Promise<PingResult> {
@@ -332,13 +335,14 @@ export class Driver {
       counters: { ...this.observer.counters(), cancelFailures: this.cancelFailures.count },
       errors: this.observer.errorsByCode(),
       resources: this.observer.callsByResource(),
+      resourceLatency: this.observer.latencyByResource(),
       latency: this.observer.latency(),
       statements: this.usesStatementCache() ? this.statementCounters.snapshot() : null,
       largeResults: this.observer.largeResultsByResource(),
     };
   }
 
-  /** Console `orvexorm reset`: the latency peaks and the recent window start over. */
+  /** Console `orvexorm reset`: the latency peaks, the recent window and the time by resource start over. */
   resetPeaks(): void {
     this.observer.resetPeaks();
   }

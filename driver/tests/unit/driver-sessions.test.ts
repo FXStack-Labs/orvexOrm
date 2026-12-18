@@ -86,6 +86,16 @@ describe("session exports", () => {
     expect(connector.created[0]?.sent).toEqual(["START TRANSACTION", "ROLLBACK"]);
   });
 
+  test("releaseOwner forgets the time of the stopped resource, not its call count", async () => {
+    const { call, driver: subject } = setup();
+    await call("shop", "begin");
+    await call("bank", "begin");
+    expect(Object.keys(subject.stats().resourceLatency).sort()).toEqual(["bank", "shop"]);
+    subject.releaseOwner("shop");
+    expect(Object.keys(subject.stats().resourceLatency)).toEqual(["bank"]);
+    expect(subject.stats().resources).toMatchObject({ shop: 1, bank: 1 });
+  });
+
   test("shutdown destroys the pinned connections synchronously", async () => {
     const { connector, call, driver: subject } = setup();
     await call("shop", "begin");

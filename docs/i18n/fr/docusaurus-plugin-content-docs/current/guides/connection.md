@@ -273,6 +273,7 @@ local stats = exports.orvexorm:stats().value
   - `recent` : sur la dernière minute (`windowMs`, au plus les 4 096 derniers appels), `count`, `p50Ms`, `p95Ms`, `p99Ms` et `maxMs`.
 
   `commit` et `rollback` ne sont pas mesurés ;
+- `resourceLatency` : le temps passé sur la base par chaque ressource depuis le démarrage, son dernier arrêt ou le dernier `orvexorm reset`. Il compte ses requêtes, ses lots et l'ouverture de ses transactions interactives, attente du pool comprise : `count`, `totalMs`, `maxMs` et `recentP95Ms` (p95 de ses appels de la dernière minute, au plus ses 256 derniers). Une ressource qui s'arrête perd cette entrée, pas son compte dans `resources`. 256 ressources au plus sont mesurées à la fois ; les appels des autres restent comptés dans `resources` ;
 - `statements` : succès (`hits`) et échecs (`misses`) du cache des requêtes préparées, sur MySQL et MariaDB ; `nil` sur PostgreSQL ;
 - `bridge.droppedAnswers` : réponses non envoyées à une ressource arrêtée entre-temps.
 
@@ -280,7 +281,7 @@ Ni le SQL ni les paramètres n'y figurent.
 
 ### La commande console `orvexorm`
 
-Depuis la console du serveur (txAdmin compris), `orvexorm status` affiche `info()` et `stats()` en quelques lignes : version, état du pool, compteurs, erreurs par code, gros résultats par ressource et percentiles de la dernière minute. Rien sur l'hôte, l'utilisateur, le mot de passe ou la base, ni SQL ni paramètre. `orvexorm reset` remet à zéro les `peakMs` et la fenêtre récente, pour mesurer après un pic. La commande est restreinte, et un joueur qui la tape ne reçoit rien. Une autre ressource du serveur peut en revanche la lancer par `ExecuteCommand`, que le pilote ne distingue pas de la console : la ligne écrite par `orvexorm reset` nomme donc la ressource qui l'a lancée (ou indique la console), pour qu'une remise à zéro inattendue se voie dans le journal.
+Depuis la console du serveur (txAdmin compris), `orvexorm status` affiche `info()` et `stats()` en quelques lignes : version, état du pool, compteurs, erreurs par code, gros résultats par ressource, percentiles de la dernière minute et les 10 ressources qui passent le plus de temps sur la base (appels, total, max, p95 de la dernière minute). Rien sur l'hôte, l'utilisateur, le mot de passe ou la base, ni SQL ni paramètre. `orvexorm reset` remet à zéro les `peakMs`, la fenêtre récente et le temps par ressource, pour mesurer après un pic. La commande est restreinte, et un joueur qui la tape ne reçoit rien. Une autre ressource du serveur peut en revanche la lancer par `ExecuteCommand`, que le pilote ne distingue pas de la console : la ligne écrite par `orvexorm reset` nomme donc la ressource qui l'a lancée (ou indique la console), pour qu'une remise à zéro inattendue se voie dans le journal.
 
 `orvexorm debug` affiche la valeur actuelle de `orvex_debug`. `orvexorm debug add <ressource>` active le mode debug pour une ressource de plus, `orvexorm debug remove <ressource>` la retire de la liste, et `orvexorm debug clear` vide la convar : chaque ressource suit de nouveau son `ORM.debug()`. Retirer la dernière ressource de la liste a le même effet. Quand la convar vaut `true`, `add` et `remove` ne changent rien : fais d'abord `clear`. Comme pour `reset`, chaque changement écrit une ligne qui nomme la ressource à l'origine du changement, ou la console.
 
@@ -299,6 +300,7 @@ Pendant un incident, tape d'abord `orvexorm status` dans la console, puis suis l
 
 - `waiting` élevé dans `pool`, avec des `POOL_TIMEOUT` ou `POOL_BUSY` : toutes les connexions sont prises. Cherche la ressource qui en garde le plus dans `calls by resource` et dans `sessions` (`byResource`), puis ses requêtes lentes dans le [journal](#journal-des-requêtes-lentes).
 - `p95Ms` ou `p99Ms` de `queries` en hausse sans attente du pool : la base elle-même ralentit (verrous, index manquant).
+- Pour trouver la ressource en cause : celle en tête de `database time by resource` est celle qui occupe le plus la base. Un gros total avec un p95 bas, ce sont beaucoup d'appels courts (une boucle, un cache absent) ; un p95 élevé, ce sont des requêtes lentes, à retrouver dans le [journal](#journal-des-requêtes-lentes).
 
 ### Le serveur saccade
 

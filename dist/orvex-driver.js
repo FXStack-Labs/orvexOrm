@@ -4248,8 +4248,13 @@ function mysqlOpeners(config, resourceDir, counters) {
 // src/observe.ts
 var RECENT_WINDOW_MS = 60000;
 var RECENT_SAMPLES = 4096;
+var MAX_TIMED_RESOURCES = 256;
+var RESOURCE_SAMPLES = 256;
 var CALL_KINDS = ["queries", "batches", "pings", "sessions"];
 var NO_CALL = { count: 0, totalMs: 0, maxMs: 0, peakMs: 0 };
+function sortedSince(samples, since) {
+  return samples.filter((sample) => sample.at >= since).map((sample) => sample.ms).sort((a, b) => a - b);
+}
 function percentile(sorted, rank) {
   if (sorted.length === 0)
     return 0;
@@ -4291,6 +4296,7 @@ class Observer {
   errors = new Map;
   resources = new Map;
   large = new Map;
+  timedResources = new Map;
   timing = {
     queries: NO_CALL,
     batches: NO_CALL,
@@ -4319,9 +4325,26 @@ class Observer {
       this.onFailure(code);
       throw error;
     } finally {
-      if (kind !== null)
-        this.recordTiming(kind, this.now() - startedAt);
+      if (kind !== null) {
+        const elapsedMs = this.now() - startedAt;
+        this.recordTiming(kind, elapsedMs);
+        if (owner !== null)
+          this.recordResourceTiming(owner, elapsedMs);
+      }
     }
+  }
+  recordResourceTiming(owner, elapsedMs) {
+    let timing = this.timedResources.get(owner);
+    if (timing === undefined) {
+      if (this.timedResources.size >= MAX_TIMED_RESOURCES)
+        return;
+      timing = { count: 0, totalMs: 0, maxMs: 0, samples: new SampleRing(RESOURCE_SAMPLES) };
+      this.timedResources.set(owner, timing);
+    }
+    timing.count += 1;
+    timing.totalMs += elapsedMs;
+    timing.maxMs = Math.max(timing.maxMs, elapsedMs);
+    timing.samples.push({ at: this.now(), ms: elapsedMs });
   }
   recordTiming(kind, elapsedMs) {
     const { count, totalMs, maxMs, peakMs } = this.timing[kind];
@@ -4336,7 +4359,7 @@ class Observer {
   }
   recent(kind) {
     const since = this.now() - RECENT_WINDOW_MS;
-    const sorted = this.samples[kind].values().filter((sample) => sample.at >= since).map((sample) => sample.ms).sort((a, b) => a - b);
+    const sorted = sortedSince(this.samples[kind].values(), since);
     return {
       windowMs: RECENT_WINDOW_MS,
       count: sorted.length,
@@ -4359,10 +4382,27 @@ class Observer {
     };
     return { queries: entry("queries"), batches: entry("batches"), pings: entry("pings"), sessions: entry("sessions") };
   }
+  latencyByResource() {
+    const since = this.now() - RECENT_WINDOW_MS;
+    const entries = [...this.timedResources].map(([owner, timing]) => [
+      owner,
+      {
+        count: timing.count,
+        totalMs: Math.round(timing.totalMs),
+        maxMs: Math.round(timing.maxMs),
+        recentP95Ms: percentile(sortedSince(timing.samples.values(), since), 95)
+      }
+    ]);
+    return Object.fromEntries(entries);
+  }
+  forgetResource(owner) {
+    this.timedResources.delete(owner);
+  }
   resetPeaks() {
     const reset = (kind) => ({ ...this.timing[kind], peakMs: 0 });
     this.timing = Object.fromEntries(CALL_KINDS.map((kind) => [kind, reset(kind)]));
     this.samples = emptySamples();
+    this.timedResources = new Map;
   }
   recordLargeResult(owner) {
     this.counts = { ...this.counts, largeResults: this.counts.largeResults + 1 };
@@ -8707,6 +8747,7 @@ class Driver {
   }
   releaseOwner(owner) {
     this.sessions?.releaseOwner(owner);
+    this.observer.forgetResource(owner);
   }
   ping() {
     return this.observer.track("pings", null, async () => {
@@ -8742,6 +8783,7 @@ class Driver {
       counters: { ...this.observer.counters(), cancelFailures: this.cancelFailures.count },
       errors: this.observer.errorsByCode(),
       resources: this.observer.callsByResource(),
+      resourceLatency: this.observer.latencyByResource(),
       latency: this.observer.latency(),
       statements: this.usesStatementCache() ? this.statementCounters.snapshot() : null,
       largeResults: this.observer.largeResultsByResource()
@@ -9065,6 +9107,17 @@ function latencyLine(kind, latency) {
   const { recent } = latency;
   return `  latency ${kind}: ${latency.count} calls, max ${latency.maxMs} ms, peak ${latency.peakMs} ms; ` + `last ${recent.windowMs / 1000} s: ${recent.count} calls, p50 ${recent.p50Ms} ms, ` + `p95 ${recent.p95Ms} ms, p99 ${recent.p99Ms} ms, max ${recent.maxMs} ms`;
 }
+var TOP_RESOURCES = 10;
+function resourceLines(byResource) {
+  const entries = Object.entries(byResource);
+  if (entries.length === 0)
+    return ["  database time by resource: none"];
+  const top = [...entries].sort(([, a], [, b]) => b.totalMs - a.totalMs || b.count - a.count).slice(0, TOP_RESOURCES);
+  return [
+    `  database time by resource (top ${top.length} of ${entries.length}):`,
+    ...top.map(([owner, latency]) => `    ${owner}: ${latency.count} calls, total ${latency.totalMs} ms, max ${latency.maxMs} ms, ` + `p95 last ${RECENT_WINDOW_MS / 1000} s ${latency.recentP95Ms} ms`)
+  ];
+}
 function pairs(record) {
   const entries = Object.entries(record);
   return entries.length === 0 ? "none" : entries.map(([key, value]) => `${key}=${value}`).join(", ");
@@ -9088,6 +9141,7 @@ function statusLines(driver) {
     `  largeResults: ${pairs(stats.largeResults)}`,
     `  calls by resource: ${pairs(stats.resources)}`,
     ...Object.entries(stats.latency).map(([kind, latency]) => latencyLine(kind, latency)),
+    ...resourceLines(stats.resourceLatency),
     stats.statements === null ? "  statements: n/a" : `  statements: ${pairs(scalars(stats.statements))}`
   ];
 }
@@ -9106,7 +9160,7 @@ function statusCommand(driver, print, invokingResource = () => null, debugConvar
     }
     if (sub === "reset") {
       driver.resetPeaks();
-      print(`latency peaks and recent window reset (${resetOrigin(invokingResource())})`);
+      print(`latency peaks, recent window and database time by resource reset (${resetOrigin(invokingResource())})`);
       return;
     }
     if (sub === "debug") {
