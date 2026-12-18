@@ -70,6 +70,10 @@
 ---@field serverInfo fun(): OrvexDriverInfo|nil info cached by the last successful ORM.ready()
 ---@field stats fun(): table pool statistics of the default adapter's driver (pool, sessions, counters, errors, latency, resourceLatency...); answers at once, no thread needed; raises when a custom adapter's driver has no :stats()
 ---@field ping fun(): { latencyMs: number } round trip to the database on a pool connection (in a thread); raises an OrvexDbError when the database does not answer, or when a custom adapter's driver has no :ping()
+---@field rawSingle fun(sql: string, params?: any[]): table|nil first row of a raw statement (in a thread), nil without a row; bound `?` params only; a write invalidates the cache like ORM.raw
+--- `rawScalar`: first column of the first row of a raw statement (in a thread), in the order of its SELECT;
+--- nil without a row or for NULL. Needs an adapter whose :run() returns the column names (the bundled driver does).
+---@field rawScalar fun(sql: string, params?: any[]): any
 ---@field getAdapter fun(): OrvexAdapter the default adapter (bundled driver, or the one ORM.setAdapter installed); its dialect is adapter.dialect
 ---@field binary fun(bytes: string): table binary value for a BLOB / bytea param (raw bytes do not survive the FiveM bridge); sent as base64 and decoded by the driver
 ---@field debug fun(enabled: boolean) debug mode of this resource (SQL lines, never the param values); the convar orvex_debug, when set, wins over it

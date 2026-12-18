@@ -374,6 +374,8 @@ assert_eq(type(OrvexORM.migrate), "function", "ORM.migrate is a function via glo
 assert_eq(type(OrvexORM.rollback), "function", "ORM.rollback is a function via globals")
 assert_eq(type(OrvexORM.raw), "function", "ORM.raw is a function via globals")
 assert_eq(type(OrvexORM.rawExec), "function", "ORM.rawExec is a function via globals")
+assert_eq(type(OrvexORM.rawSingle), "function", "ORM.rawSingle is a function via globals")
+assert_eq(type(OrvexORM.rawScalar), "function", "ORM.rawScalar is a function via globals")
 assert_eq(type(OrvexORM.seed), "function", "ORM.seed is a function via globals")
 assert_eq(type(OrvexORM.debug), "function", "ORM.debug is a function via globals")
 assert_eq(type(OrvexORM.enableCache), "function", "ORM.enableCache is a function via globals")

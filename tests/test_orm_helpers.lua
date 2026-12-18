@@ -39,6 +39,66 @@ T.eq(execOk, false, "ORM.rawExec(42) raises")
 T.eq(Driver.errorCode(execErr), "PARAMS_INVALID", "ORM.rawExec(42): the driver's PARAMS_INVALID")
 T.eq(#dbLog, 0, "no statement is sent")
 
+-- ─── Test: ORM.rawSingle / ORM.rawScalar ──────────────────────────
+
+T.section("ORM.rawSingle")
+
+local DriverMock = require("tests.support.driver_mock")
+
+reset()
+mockResults[1] = { { id = 7, name = "Ann" }, { id = 8, name = "Bob" } }
+local single = ORM.rawSingle("SELECT * FROM users WHERE job = ?", { "police" })
+T.eq(single and single.id, 7, "ORM.rawSingle: the first row")
+T.eq(dbLog[1].params[1], "police", "ORM.rawSingle: the params are bound")
+
+reset()
+mockResults[1] = {}
+T.eq(ORM.rawSingle("SELECT * FROM users WHERE id = ?", { 404 }), nil, "ORM.rawSingle: nil without a row")
+
+reset()
+T.eq(ORM.rawSingle("DELETE FROM logs WHERE age > ?", { 30 }), nil, "ORM.rawSingle: nil for a write")
+
+reset()
+mockResults[1] = { { id = 1 } }
+ORM.rawSingle("SELECT * FROM users")
+T.eq(#dbLog, 1, "ORM.rawSingle: params are optional")
+
+T.raises(function() ORM.rawSingle("SELECT ?", { {} }) end, "ORM.rawSingle checks its params",
+    "ORM.rawSingle() param 1")
+
+T.section("ORM.rawScalar")
+
+reset()
+mockResults[1] = DriverMock.ok({ rows = { { total = 12, job = "police" } }, columns = { "total", "job" },
+    affectedRows = 0, warnings = 0 })
+T.eq(ORM.rawScalar("SELECT COUNT(*) AS total, job FROM users WHERE job = ?", { "police" }), 12,
+    "ORM.rawScalar: the first column of the first row, in the statement's order")
+T.eq(dbLog[1].opts and dbLog[1].opts.columns, true, "ORM.rawScalar: asks the driver for the column names")
+
+reset()
+mockResults[1] = DriverMock.ok({ rows = { {} }, columns = { "name" }, affectedRows = 0, warnings = 0 })
+T.eq(ORM.rawScalar("SELECT name FROM users WHERE id = ?", { 1 }), nil, "ORM.rawScalar: nil for a NULL value")
+
+reset()
+mockResults[1] = DriverMock.ok({ rows = {}, columns = { "name" }, affectedRows = 0, warnings = 0 })
+T.eq(ORM.rawScalar("SELECT name FROM users WHERE id = ?", { 404 }), nil, "ORM.rawScalar: nil without a row")
+
+reset()
+T.eq(ORM.rawScalar("UPDATE users SET money = 0"), nil, "ORM.rawScalar: nil for a write")
+
+reset()
+mockResults[1] = DriverMock.ok({ rows = { { n = 3 } }, affectedRows = 0, warnings = 0 })
+T.raises(function() ORM.rawScalar("SELECT 3 AS n") end, "ORM.rawScalar: refuses a result without column names",
+    "[OrvexORM] ORM.rawScalar(): the driver did not return the column names")
+
+T.raises(function() ORM.rawScalar("SELECT ?", { {} }) end, "ORM.rawScalar checks its params",
+    "ORM.rawScalar() param 1")
+
+reset()
+local scalarOk, scalarErr = pcall(ORM.rawScalar, 42)
+T.eq(scalarOk, false, "ORM.rawScalar(42) raises")
+T.eq(Driver.errorCode(scalarErr), "PARAMS_INVALID", "ORM.rawScalar(42): the driver's PARAMS_INVALID")
+
 -- ─── Test: Debug / Logger ─────────────────────────────────────────
 
 T.section("Debug / Logger")

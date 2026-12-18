@@ -16,7 +16,7 @@ print(OrvexORM.version)  -- version read from orvexorm's fxmanifest.lua
 ```
 
 :::info[Async]
-Every function that touches the database (`ready`, `ping`, `transaction`, `interactive`, `migrate`, `rollback`, `raw`, `rawExec`, `seed` depending on its content, `introspect`, `fromTable`) waits for the database's answer: call them from a thread, an event or a command. See [Async and threads](/docs/getting-started#async-and-threads). `model`, `enableCache`, `debug`, `setAdapter`, `getAdapter`, `dialect`, `serverInfo`, `stats`, `binary`, `migrations` and `schema` run no query.
+Every function that touches the database (`ready`, `ping`, `transaction`, `interactive`, `migrate`, `rollback`, `raw`, `rawExec`, `rawSingle`, `rawScalar`, `seed` depending on its content, `introspect`, `fromTable`) waits for the database's answer: call them from a thread, an event or a command. See [Async and threads](/docs/getting-started#async-and-threads). `model`, `enableCache`, `debug`, `setAdapter`, `getAdapter`, `dialect`, `serverInfo`, `stats`, `binary`, `migrations` and `schema` run no query.
 :::
 
 ---
@@ -508,6 +508,34 @@ On PostgreSQL, an `INSERT` only returns an id with `RETURNING`: `OrvexORM.rawExe
 local affected = OrvexORM.rawExec("UPDATE users SET money = money + ? WHERE job = ?", { 100, "police" })
 print(affected .. " officer(s) paid")
 ```
+
+---
+
+## `ORM.rawSingle(sql, params?)`
+
+Runs a raw SQL query and returns its first row, or `nil` when it answers none. A write answers no row, so it returns `nil` too. The row is a plain table, as with `ORM.raw`: a `NULL` column is an absent key.
+
+```lua
+local user = OrvexORM.rawSingle("SELECT * FROM users WHERE identifier = ?", { identifier })
+if user then print(user.name) end
+```
+
+Add a `LIMIT 1` when the query can match several rows: the database then sends only one. The params and the cache follow the rules of `ORM.raw`; an invalid param error names `ORM.rawSingle()`.
+
+---
+
+## `ORM.rawScalar(sql, params?)`
+
+Runs a raw SQL query and returns the first column of its first row, in the order of the `SELECT`. Returns `nil` when there is no row or when the value is `NULL`.
+
+```lua
+local count = OrvexORM.rawScalar("SELECT COUNT(*) FROM users WHERE job = ?", { "police" })
+local money = OrvexORM.rawScalar("SELECT money FROM users WHERE identifier = ?", { identifier })
+```
+
+The first column is read from the column names the driver returns. The bundled driver always returns them; an adapter installed by `ORM.setAdapter` needs a `:run()` that returns them, otherwise the call raises `[OrvexORM] ORM.rawScalar() needs an adapter with :run()...` or `[OrvexORM] ORM.rawScalar(): the driver did not return the column names...`. In that case, use `ORM.rawSingle` and read the column by name. The params and the cache follow the rules of `ORM.raw`.
+
+Raw SQL is not translated from one database to another: see [Databases](/docs/guides/databases#raw-sql).
 
 ---
 

@@ -179,18 +179,25 @@ function ORM.getAdapter()
     return defaultAdapter
 end
 
+local RAW_SCALAR_NEEDS_RUN = "[OrvexORM] ORM.rawScalar() needs an adapter with :run() (the column names "
+    .. "tell the first column): the default adapter has none"
+local RAW_SCALAR_NO_COLUMNS = "[OrvexORM] ORM.rawScalar(): the driver did not return the column names, so "
+    .. "the first column cannot be told; use ORM.rawSingle() and read the column by name"
+
 --- Runs a raw statement, then invalidates what it may have written even
 --- when the driver raises: the server may have applied it before the error.
 --- Params must be strings, booleans or finite numbers, without nil holes.
----@param method "execute"|"scalar"
+---@param caller string name quoted by the param errors ("ORM.raw()")
 ---@param sql string
 ---@param params any[]
+---@param call fun(adapter: OrvexAdapter): any runs the statement on the default adapter
 ---@return any
-local function runRaw(method, sql, params)
-    BoundValues.ensureBindableParams(params, method == "execute" and "ORM.raw()" or "ORM.rawExec()")
-    local ok, result = pcall(defaultAdapter[method], defaultAdapter, sql, params)
+local function runRaw(caller, sql, params, call)
+    BoundValues.ensureBindableParams(params, caller)
+    local adapter = defaultAdapter
+    local ok, result = pcall(call, adapter)
     -- SQL that is not a string never ran: the driver's PARAMS_INVALID is raised as is.
-    if type(sql) == "string" then Transaction.invalidateWritten(globalCache, sql, defaultAdapter.dialect) end
+    if type(sql) == "string" then Transaction.invalidateWritten(globalCache, sql, adapter.dialect) end
     if not ok then error(result, 0) end
     return result
 end
@@ -201,7 +208,9 @@ end
 ---@param params? any[]
 ---@return table[] rows
 function ORM.raw(sql, params)
-    return runRaw("execute", sql, params or {}) or {}
+    return runRaw("ORM.raw()", sql, params or {}, function(adapter)
+        return adapter:execute(sql, params or {})
+    end) or {}
 end
 
 --- See `ORM.raw` for the cache invalidation.
@@ -209,7 +218,41 @@ end
 ---@param params? any[]
 ---@return any
 function ORM.rawExec(sql, params)
-    return runRaw("scalar", sql, params or {})
+    return runRaw("ORM.rawExec()", sql, params or {}, function(adapter)
+        return adapter:scalar(sql, params or {})
+    end)
+end
+
+--- The first row of a raw statement, or nil when it answers none (a write answers none).
+--- See `ORM.raw` for the cache invalidation.
+---@param sql string
+---@param params? any[]
+---@return table|nil row
+function ORM.rawSingle(sql, params)
+    local rows = runRaw("ORM.rawSingle()", sql, params or {}, function(adapter)
+        return adapter:execute(sql, params or {})
+    end)
+    return type(rows) == "table" and rows[1] or nil
+end
+
+--- The first column of the first row of a raw statement, in the order of its SELECT, or nil
+--- when there is no row or the value is NULL (a NULL column is an absent key). Needs an
+--- adapter with :run() that returns the column names (the bundled driver does). See
+--- `ORM.raw` for the cache invalidation.
+---@param sql string
+---@param params? any[]
+---@return any
+function ORM.rawScalar(sql, params)
+    params = params or {}
+    BoundValues.ensureBindableParams(params, "ORM.rawScalar()")
+    Helpers.ensure(type(defaultAdapter.run) == "function", RAW_SCALAR_NEEDS_RUN)
+    local result = runRaw("ORM.rawScalar()", sql, params, function(adapter)
+        return adapter:run(sql, params, { columns = true })
+    end)
+    local first = type(result) == "table" and type(result.rows) == "table" and result.rows[1] or nil
+    if first == nil then return nil end
+    Helpers.ensure(type(result.columns) == "table" and result.columns[1] ~= nil, RAW_SCALAR_NO_COLUMNS)
+    return first[result.columns[1]]
 end
 
 --- Waits until the bundled driver reaches the database (boot wait), checks that its

@@ -73,6 +73,14 @@ ORM.raw("SELECT 1")
 ORM.rawExec("UPDATE orm_after SET id = 2")
 T.eq(#second.log, 2, "ORM.raw and ORM.rawExec use the adapter set last")
 
+second:reset()
+T.eq(ORM.rawSingle("SELECT * FROM orm_after WHERE id = ?", { 1 }).name, "row",
+    "ORM.rawSingle runs on an adapter without :run()")
+T.raises(function() ORM.rawScalar("SELECT COUNT(*) FROM orm_after") end,
+    "ORM.rawScalar refuses an adapter without :run()",
+    "[OrvexORM] ORM.rawScalar() needs an adapter with :run()")
+T.eq(#second.log, 1, "the refused ORM.rawScalar sends no statement")
+
 local explicit = fakeAdapter("explicit")
 ORM.model("orm_explicit", { id = "number" }, { adapter = explicit }).find({ id = 1 })
 T.eq(#explicit.log, 1, "opts.adapter still wins over the default adapter")

@@ -407,6 +407,10 @@ ORM.raw("DELETE FROM conv_users WHERE id = 3")
 cachedFind()
 assertEq(selects(), 6, "ORM.raw invalidates a write as well")
 
+ORM.rawSingle("UPDATE conv_users SET money = 1 WHERE id = 3 RETURNING id")
+cachedFind()
+assertEq(selects(), 7, "ORM.rawSingle invalidates a write as well")
+
 local plainTx = Transaction.new(db)
 plainTx:insert("conv_users", { name = "q" })
 assertEq(plainTx:commit(), true, "a transaction without a cache still commits")

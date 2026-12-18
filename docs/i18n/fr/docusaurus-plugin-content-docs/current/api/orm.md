@@ -16,7 +16,7 @@ print(OrvexORM.version)  -- version lue dans le fxmanifest.lua d'orvexorm
 ```
 
 :::info[Async]
-Toutes les fonctions qui touchent la base (`ready`, `ping`, `transaction`, `interactive`, `migrate`, `rollback`, `raw`, `rawExec`, `seed` selon son contenu, `introspect`, `fromTable`) attendent la réponse de la base : appelle-les depuis un thread, un event ou une commande. Voir [Async et threads](/docs/getting-started#async-et-threads). `model`, `enableCache`, `debug`, `setAdapter`, `getAdapter`, `dialect`, `serverInfo`, `stats`, `binary`, `migrations` et `schema` ne font aucune requête.
+Toutes les fonctions qui touchent la base (`ready`, `ping`, `transaction`, `interactive`, `migrate`, `rollback`, `raw`, `rawExec`, `rawSingle`, `rawScalar`, `seed` selon son contenu, `introspect`, `fromTable`) attendent la réponse de la base : appelle-les depuis un thread, un event ou une commande. Voir [Async et threads](/docs/getting-started#async-et-threads). `model`, `enableCache`, `debug`, `setAdapter`, `getAdapter`, `dialect`, `serverInfo`, `stats`, `binary`, `migrations` et `schema` ne font aucune requête.
 :::
 
 ---
@@ -508,6 +508,34 @@ Sur PostgreSQL, un `INSERT` ne renvoie d'id qu'avec `RETURNING` : `OrvexORM.rawE
 local affected = OrvexORM.rawExec("UPDATE users SET money = money + ? WHERE job = ?", { 100, "police" })
 print(affected .. " policier(s) payé(s)")
 ```
+
+---
+
+## `ORM.rawSingle(sql, params?)`
+
+Exécute une requête SQL brute et renvoie sa première ligne, ou `nil` si elle n'en renvoie aucune. Une écriture ne renvoie pas de ligne : l'appel renvoie donc `nil` aussi. La ligne est une table simple, comme avec `ORM.raw` : une colonne `NULL` y est une clé absente.
+
+```lua
+local user = OrvexORM.rawSingle("SELECT * FROM users WHERE identifier = ?", { identifier })
+if user then print(user.name) end
+```
+
+Ajoute un `LIMIT 1` quand la requête peut trouver plusieurs lignes : la base n'en envoie alors qu'une. Les paramètres et le cache suivent les règles de `ORM.raw` ; une erreur de paramètre nomme `ORM.rawSingle()`.
+
+---
+
+## `ORM.rawScalar(sql, params?)`
+
+Exécute une requête SQL brute et renvoie la première colonne de sa première ligne, dans l'ordre du `SELECT`. Renvoie `nil` s'il n'y a pas de ligne ou si la valeur est `NULL`.
+
+```lua
+local count = OrvexORM.rawScalar("SELECT COUNT(*) FROM users WHERE job = ?", { "police" })
+local money = OrvexORM.rawScalar("SELECT money FROM users WHERE identifier = ?", { identifier })
+```
+
+La première colonne se lit dans les noms de colonnes que renvoie le pilote. Le pilote fourni les renvoie toujours. Un adaptateur posé par `ORM.setAdapter` doit avoir un `:run()` qui les renvoie, sinon l'appel lève `[OrvexORM] ORM.rawScalar() needs an adapter with :run()...` ou `[OrvexORM] ORM.rawScalar(): the driver did not return the column names...`. Dans ce cas, passe par `ORM.rawSingle` et lis la colonne par son nom. Les paramètres et le cache suivent les règles de `ORM.raw`.
+
+Le SQL brut n'est pas traduit d'une base à l'autre : voir [Bases de données](/docs/guides/databases#sql-brut).
 
 ---
 
