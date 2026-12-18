@@ -41,6 +41,90 @@ for _, case in ipairs({
 end
 Logger.setEnabled(false)
 
+T.section("logger: orvex_debug convar, read at most once a second, wins when set")
+
+-- FiveM doubles: the convar, the resource name, and a second that only the test advances.
+local debugConvars, convarReads = {}, 0
+local realTime = os.time
+local seconds = 1000
+---@diagnostic disable-next-line: duplicate-set-field
+os.time = function() return seconds end -- luacheck: ignore 122
+_G.GetConvar = function(name, default)
+    convarReads = convarReads + 1
+    return debugConvars[name] or default
+end
+_G.GetCurrentResourceName = function() return "my_shop" end
+
+--- Sets orvex_debug and lets a second pass, so the logger reads it again.
+local function setDebugConvar(value)
+    debugConvars.orvex_debug = value
+    seconds = seconds + 1
+end
+
+--- Whether a query line is printed, and whether isEnabled says the same.
+local function debugOn()
+    lines = {}
+    Logger.query("SELECT 1", { "s3ntinel-param" })
+    local printed = #lines == 1
+    T.eq(Logger.isEnabled(), printed, "isEnabled agrees with the query lines")
+    return printed
+end
+
+setDebugConvar(nil)
+Logger.setEnabled(true)
+T.eq(debugOn(), true, "convar unset: ORM.debug(true) decides")
+Logger.setEnabled(false)
+T.eq(debugOn(), false, "convar unset: ORM.debug(false) decides")
+setDebugConvar("  ")
+Logger.setEnabled(true)
+T.eq(debugOn(), true, "convar blank: the code decides")
+
+for _, case in ipairs({
+    { value = "true", code = false, on = true }, { value = "TRUE", code = false, on = true },
+    { value = "1", code = false, on = true }, { value = " true ", code = false, on = true },
+    { value = "false", code = true, on = false }, { value = "0", code = true, on = false },
+    { value = "my_shop", code = false, on = true }, { value = "esx_core, my_shop", code = false, on = true },
+    { value = "esx_core,,ox_inventory", code = true, on = false }, { value = "my_shop_extra", code = false, on = false },
+    { value = "My_Shop", code = false, on = false },
+}) do
+    setDebugConvar(case.value)
+    Logger.setEnabled(case.code)
+    T.eq(debugOn(), case.on, ('orvex_debug "%s" wins over ORM.debug(%s)'):format(case.value, tostring(case.code)))
+end
+
+setDebugConvar("my_shop")
+lines = {}
+Logger.info("ORM.ready: something")
+T.eq(#lines, 1, "Logger.info follows the convar too")
+lines = {}
+Logger.query("SELECT ?", { "s3ntinel-param" })
+T.check(not contains(lines[1] or "", "s3ntinel-param"), "a query line never carries a param value")
+
+setDebugConvar("true")
+debugOn()
+local readsBefore = convarReads
+debugConvars.orvex_debug = "false"
+for _ = 1, 50 do Logger.query("SELECT 1", {}) end
+T.eq(Logger.isEnabled(), true, "a change applies at the next second, not before")
+T.eq(convarReads, readsBefore, "the convar is not read again within the same second")
+seconds = seconds + 1
+T.eq(Logger.isEnabled(), false, "the next second reads the new value")
+T.eq(convarReads, readsBefore + 1, "one read for the new second")
+
+setDebugConvar("my_shop")
+_G.GetCurrentResourceName = nil
+seconds = seconds + 1
+Logger.setEnabled(true)
+T.eq(Logger.isEnabled(), false, "a list outside FiveM (no resource name) matches no resource")
+
+_G.GetConvar = nil
+seconds = seconds + 1
+T.eq(Logger.isEnabled(), true, "without GetConvar (outside FiveM), the code decides")
+
+Logger.setEnabled(false)
+os.time = realTime -- luacheck: ignore 122
+lines = {}
+
 T.section("logger: control characters")
 
 local line = logLine("before\27[31mafter")

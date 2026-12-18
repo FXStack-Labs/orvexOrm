@@ -87,3 +87,117 @@ describe("orvexorm status", () => {
     expect(printed.join("\n")).toContain("orvexorm status");
   });
 });
+
+describe("orvexorm debug (convar orvex_debug)", () => {
+  function debugSubject(initial = "", invoker: () => string | null = () => null) {
+    const connector = fakeDriverConnector();
+    driver = new Driver(
+      loadDriverConfig((name) => (name === "orvex_connection_string" ? URL : "")),
+      { connector: connector.open, logger: { warn: () => undefined, error: () => undefined } },
+    );
+    const convar = { value: initial, writes: 0 };
+    const printed: string[] = [];
+    const run = statusCommand(driver, (line) => printed.push(line), invoker, {
+      read: () => convar.value,
+      write: (value) => {
+        convar.value = value;
+        convar.writes += 1;
+      },
+    });
+    return { convar, printed, run };
+  }
+
+  test("without arguments, prints the current value", () => {
+    const { printed, run } = debugSubject("esx_core,my_shop");
+    run(CONSOLE, ["debug"]);
+    expect(printed.join("\n")).toContain("orvex_debug: esx_core,my_shop");
+  });
+
+  test("an empty convar says the code decides", () => {
+    const { printed, run } = debugSubject("");
+    run(CONSOLE, ["debug"]);
+    expect(printed.join("\n")).toContain("ORM.debug");
+  });
+
+  test("add starts a list, then appends to it", () => {
+    const { convar, run } = debugSubject("");
+    run(CONSOLE, ["debug", "add", "esx_core"]);
+    expect(convar.value).toBe("esx_core");
+    run(CONSOLE, ["debug", "add", "my_shop"]);
+    expect(convar.value).toBe("esx_core,my_shop");
+  });
+
+  test("add replaces false, and leaves true alone", () => {
+    const off = debugSubject("false");
+    off.run(CONSOLE, ["debug", "add", "my_shop"]);
+    expect(off.convar.value).toBe("my_shop");
+    const on = debugSubject("true");
+    on.run(CONSOLE, ["debug", "add", "my_shop"]);
+    expect(on.convar.writes).toBe(0);
+    expect(on.printed.join("\n")).toContain("every resource");
+  });
+
+  test("add of a name already listed writes nothing", () => {
+    const { convar, run } = debugSubject(" esx_core , my_shop ");
+    run(CONSOLE, ["debug", "add", "my_shop"]);
+    expect(convar.writes).toBe(0);
+  });
+
+  test("remove takes the name out; the last one empties the convar (the code decides again)", () => {
+    const { convar, run } = debugSubject("esx_core,my_shop");
+    run(CONSOLE, ["debug", "remove", "esx_core"]);
+    expect(convar.value).toBe("my_shop");
+    run(CONSOLE, ["debug", "remove", "my_shop"]);
+    expect(convar.value).toBe("");
+  });
+
+  test("remove from true writes nothing and says why", () => {
+    const { convar, printed, run } = debugSubject("TRUE");
+    run(CONSOLE, ["debug", "remove", "my_shop"]);
+    expect(convar.writes).toBe(0);
+    expect(printed.join("\n")).toContain("every resource");
+  });
+
+  test("clear empties the convar", () => {
+    const { convar, run } = debugSubject("esx_core");
+    run(CONSOLE, ["debug", "clear"]);
+    expect(convar.value).toBe("");
+  });
+
+  test("a change names the resource that ran it, or the console", () => {
+    const byResource = debugSubject("", () => "res_other");
+    byResource.run(CONSOLE, ["debug", "add", "my_shop"]);
+    expect(byResource.printed.join("\n")).toContain("by resource res_other");
+    const byConsole = debugSubject("");
+    byConsole.run(CONSOLE, ["debug", "add", "my_shop"]);
+    expect(byConsole.printed.join("\n")).toContain("from the console");
+  });
+
+  test("refuses a missing name, a name with a comma and a name that reads as a switch", () => {
+    for (const args of [
+      ["debug", "add"],
+      ["debug", "add", "a,b"],
+      ["debug", "add", "true"],
+      ["debug", "remove", "0"],
+    ]) {
+      const { convar, printed, run } = debugSubject("esx_core");
+      run(CONSOLE, args);
+      expect(convar.writes).toBe(0);
+      expect(printed.join("\n")).toContain("usage");
+    }
+  });
+
+  test("an unknown debug action prints the usage", () => {
+    const { convar, printed, run } = debugSubject("");
+    run(CONSOLE, ["debug", "nope"]);
+    expect(convar.writes).toBe(0);
+    expect(printed.join("\n")).toContain("orvexorm debug");
+  });
+
+  test("a player (source > 0) changes nothing", () => {
+    const { convar, printed, run } = debugSubject("");
+    run(12, ["debug", "add", "my_shop"]);
+    expect(convar.writes).toBe(0);
+    expect(printed).toEqual([]);
+  });
+});

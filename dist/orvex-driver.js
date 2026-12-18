@@ -8944,10 +8944,81 @@ function onResourceStop(driver, self, readInvoking) {
   };
 }
 
+// src/fivem/debug-convar.ts
+var DEBUG_CONVAR = "orvex_debug";
+var fivemDebugConvar = {
+  read: () => GetConvar(DEBUG_CONVAR, ""),
+  write: (value) => SetConvar(DEBUG_CONVAR, value)
+};
+var DEBUG_USAGE = "usage: orvexorm debug [add <resource> | remove <resource> | clear]";
+var SWITCH_ON = new Set(["true", "1"]);
+var SWITCH_OFF = new Set(["false", "0"]);
+var RESOURCE_NAME = /^[^\s,]+$/;
+function parse3(value) {
+  const trimmed = value.trim();
+  if (trimmed === "")
+    return { kind: "empty" };
+  const lowered = trimmed.toLowerCase();
+  if (SWITCH_ON.has(lowered))
+    return { kind: "on" };
+  if (SWITCH_OFF.has(lowered))
+    return { kind: "off" };
+  const names = trimmed.split(",").map((name) => name.trim()).filter((name) => name !== "");
+  return { kind: "list", names };
+}
+function validName(name) {
+  return name !== undefined && RESOURCE_NAME.test(name) && !SWITCH_ON.has(name.toLowerCase()) && !SWITCH_OFF.has(name.toLowerCase());
+}
+function add(current, name) {
+  if (current.kind === "on")
+    return { unchanged: `${DEBUG_CONVAR} is on for every resource: nothing to add` };
+  if (current.kind !== "list")
+    return { value: name };
+  if (current.names.includes(name))
+    return { unchanged: `${name} is already in ${DEBUG_CONVAR}` };
+  return { value: [...current.names, name].join(",") };
+}
+function remove(current, name) {
+  if (current.kind === "on") {
+    return { unchanged: `${DEBUG_CONVAR} is on for every resource: clear it, then add the resources to log` };
+  }
+  if (current.kind !== "list" || !current.names.includes(name)) {
+    return { unchanged: `${name} is not in ${DEBUG_CONVAR}` };
+  }
+  return { value: current.names.filter((listed) => listed !== name).join(",") };
+}
+function describe(value) {
+  const trimmed = value.trim();
+  return trimmed === "" ? `${DEBUG_CONVAR}: empty (each resource follows its ORM.debug())` : `${DEBUG_CONVAR}: ${trimmed}`;
+}
+function runDebugCommand(convar, args, print, origin) {
+  const [action, name] = args;
+  if (action === undefined) {
+    print(describe(convar.read()));
+    return;
+  }
+  let edit;
+  if (action === "clear" && name === undefined) {
+    edit = { value: "" };
+  } else if ((action === "add" || action === "remove") && validName(name) && args.length === 2) {
+    const current = parse3(convar.read());
+    edit = action === "add" ? add(current, name) : remove(current, name);
+  } else {
+    print(DEBUG_USAGE);
+    return;
+  }
+  if ("unchanged" in edit) {
+    print(edit.unchanged);
+    return;
+  }
+  convar.write(edit.value);
+  print(`${describe(edit.value)} (${origin()})`);
+}
+
 // src/fivem/status-command.ts
 var STATUS_COMMAND = "orvexorm";
 var CONSOLE_SOURCE = 0;
-var USAGE = "usage: orvexorm status | orvexorm reset";
+var USAGE = "usage: orvexorm status | orvexorm reset | orvexorm debug [add <resource> | remove <resource> | clear]";
 function latencyLine(kind, latency) {
   const { recent } = latency;
   return `  latency ${kind}: ${latency.count} calls, max ${latency.maxMs} ms, peak ${latency.peakMs} ms; ` + `last ${recent.windowMs / 1000} s: ${recent.count} calls, p50 ${recent.p50Ms} ms, ` + `p95 ${recent.p95Ms} ms, p99 ${recent.p99Ms} ms, max ${recent.maxMs} ms`;
@@ -8981,7 +9052,7 @@ function statusLines(driver) {
 function resetOrigin(invoker) {
   return invoker === null || invoker === "" ? "from the console" : `by resource ${invoker}`;
 }
-function statusCommand(driver, print, invokingResource = () => null) {
+function statusCommand(driver, print, invokingResource = () => null, debugConvar = fivemDebugConvar) {
   return (source, args) => {
     if (source !== CONSOLE_SOURCE)
       return;
@@ -8994,6 +9065,10 @@ function statusCommand(driver, print, invokingResource = () => null) {
     if (sub === "reset") {
       driver.resetPeaks();
       print(`latency peaks and recent window reset (${resetOrigin(invokingResource())})`);
+      return;
+    }
+    if (sub === "debug") {
+      runDebugCommand(debugConvar, args.slice(1), print, () => resetOrigin(invokingResource()));
       return;
     }
     print(USAGE);

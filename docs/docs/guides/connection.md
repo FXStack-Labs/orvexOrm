@@ -208,9 +208,12 @@ When calls find no free connection (`POOL_TIMEOUT`, `POOL_BUSY`), the console sa
 | `orvex_transaction_isolation_level` | `READ COMMITTED` (falls back to `mysql_transaction_isolation_level`) | Isolation level: a name, or `1` to `4` |
 | `orvex_boot_wait_ms` | 60,000 | Wait for the first connection at startup, in ms (0 to 600,000) |
 | `orvex_slow_query_ms` | 0 (disabled) | Threshold of the slow query log, in ms |
+| `orvex_debug` | empty (each resource follows its `ORM.debug()`) | Debug mode from the server: `true` (or `1`) in every resource, `false` (or `0`) nowhere, or a comma-separated list of resources. Set, it wins over [`ORM.debug()`](/docs/api/orm#ormdebugenabled) |
 | `orvex_studio_token`, `orvex_studio_allow`, `orvex_studio_host` | — | [Studio](/docs/guides/studio) settings |
 
-The driver reads its convars when the `orvexorm` resource starts: after a change, run `restart orvexorm`. Only `orvex_slow_query_ms`, read by the ORM, applies within a second.
+The driver reads its convars when the `orvexorm` resource starts: after a change, run `restart orvexorm`. Only `orvex_slow_query_ms` and `orvex_debug`, read by the ORM, apply within a second.
+
+`orvex_debug` names resources exactly as `GetCurrentResourceName()` returns them, case included. Debug lines hold the SQL and the number of parameters, never their values.
 
 `orvex_transaction_isolation_level` is strict: an unknown value prevents startup (`CONFIG_INVALID`). `mysql_transaction_isolation_level` stays lenient: a value outside 1 to 4 falls back to `READ COMMITTED` with a warning.
 
@@ -276,6 +279,8 @@ Neither SQL nor parameters appear in it.
 ### The `orvexorm` console command
 
 From the server console (txAdmin included), `orvexorm status` prints `info()` and `stats()` in a few lines: version, pool state, counters, errors per code, large results per resource and the percentiles of the last minute. Nothing about the host, the user, the password or the database, no SQL and no parameter. `orvexorm reset` clears the `peakMs` values and the recent window, to measure after a spike. The command is restricted, and a player who types it gets nothing. Another server resource can still run it through `ExecuteCommand`, which the driver cannot tell apart from the console: the line `orvexorm reset` writes therefore names the resource that ran it (or says it came from the console), so an unexpected reset shows in the log.
+
+`orvexorm debug` prints the current value of `orvex_debug`. `orvexorm debug add <resource>` turns debug mode on for one more resource, `orvexorm debug remove <resource>` takes it out of the list, and `orvexorm debug clear` empties the convar so that each resource follows its `ORM.debug()` again; removing the last listed resource does the same. When the convar is `true`, `add` and `remove` change nothing: run `clear` first. Like `reset`, every change prints a line naming the resource that made it, or the console.
 
 ## Operations and incidents
 

@@ -1,5 +1,7 @@
 -- utils/logger.lua
 
+-- luacheck: read globals GetConvar GetCurrentResourceName
+
 ---@class OrvexLogger
 local Logger = { _enabled = false, _sink = nil }
 
@@ -215,16 +217,70 @@ local function emit(level, message, context)
     if not delivered then print(line) end
 end
 
---- Debug mode follows the Lua truth of `enabled`, for the query lines and isEnabled alike.
-function Logger.setEnabled(enabled) Logger._enabled = enabled and true or false end
---- Whether debug mode is on (statements are logged).
+-- ─── Debug mode ───────────────────────────────────────────────────
+
+--- Server-wide debug switch: "true" (or "1") turns debug on in every resource, "false"
+--- (or "0") turns it off, a comma-separated list of resource names turns it on in those
+--- resources only. Set, it wins over ORM.debug(); empty, ORM.debug() decides.
+local DEBUG_CONVAR = "orvex_debug"
+local CONVAR_ON = { ["true"] = true, ["1"] = true }
+local CONVAR_OFF = { ["false"] = true, ["0"] = true }
+
+--- Debug state the convar imposes on this resource (nil: the code decides), and the
+--- os.time() second of the read: the convar is read at most once per second, so a logged
+--- statement does not pay a native call (a change applies within a second).
+local debugConvarCache = { state = nil, readAt = nil }
+
+--- Whether `list` (names separated by commas, spaces around them ignored) holds `name`.
+---@param list string
+---@param name string
 ---@return boolean
-function Logger.isEnabled() return Logger._enabled == true end
+local function listHolds(list, name)
+    for entry in list:gmatch("[^,]+") do
+        if entry:match("^%s*(.-)%s*$") == name then return true end
+    end
+    return false
+end
+
+--- The state orvex_debug imposes on the resource running this copy of the ORM.
+---@return boolean|nil
+local function readDebugConvar()
+    if type(GetConvar) ~= "function" then return nil end
+    local value = tostring(GetConvar(DEBUG_CONVAR, "")):match("^%s*(.-)%s*$")
+    if value == "" then return nil end
+    local lowered = value:lower()
+    if CONVAR_ON[lowered] then return true end
+    if CONVAR_OFF[lowered] then return false end
+    local resource = type(GetCurrentResourceName) == "function" and GetCurrentResourceName() or nil
+    return resource ~= nil and listHolds(value, resource)
+end
+
+---@return boolean|nil
+local function debugConvarState()
+    local second = os.time()
+    if debugConvarCache.readAt ~= second then
+        debugConvarCache = { state = readDebugConvar(), readAt = second }
+    end
+    return debugConvarCache.state
+end
+
+--- Debug mode chosen by the code (ORM.debug), following the Lua truth of `enabled`. The
+--- convar orvex_debug, when set, wins over it.
+function Logger.setEnabled(enabled) Logger._enabled = enabled and true or false end
+--- Whether debug mode is on (statements are logged): orvex_debug when set, else the
+--- choice of the code.
+---@return boolean
+function Logger.isEnabled()
+    local imposed = debugConvarState()
+    if imposed ~= nil then return imposed end
+    return Logger._enabled == true
+end
 function Logger.setSink(sink) Logger._sink = sink end
 function Logger.sanitize(value) return sanitize(value) end
 
+--- Debug mode only: the SQL and the number of params, never their values.
 function Logger.query(sql, params)
-    if Logger._enabled then emit("debug", "Database query", { sql = sql, parameterCount = params and #params or 0 }) end
+    if Logger.isEnabled() then emit("debug", "Database query", { sql = sql, parameterCount = params and #params or 0 }) end
 end
 
 --- First 80 characters of `sql`, whitespace runs collapsed, credential literals masked
@@ -266,7 +322,7 @@ function Logger.slowQuery(sql, durationMs, thresholdMs, extra)
 end
 
 function Logger.info(message, context)
-    if Logger._enabled then emit("info", message, context) end
+    if Logger.isEnabled() then emit("info", message, context) end
 end
 
 function Logger.warn(message, context) emit("warn", message, context) end

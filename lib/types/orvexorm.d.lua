@@ -70,6 +70,7 @@
 ---@field serverInfo fun(): OrvexDriverInfo|nil info cached by the last successful ORM.ready()
 ---@field getAdapter fun(): OrvexAdapter the default adapter (bundled driver, or the one ORM.setAdapter installed); its dialect is adapter.dialect
 ---@field binary fun(bytes: string): table binary value for a BLOB / bytea param (raw bytes do not survive the FiveM bridge); sent as base64 and decoded by the driver
+---@field debug fun(enabled: boolean) debug mode of this resource (SQL lines, never the param values); the convar orvex_debug, when set, wins over it
 ---@field escapeLike fun(text: string): string escapes `!`, `%` and `_` (prefixing them with `!`, the escape character the builder declares) for a LIKE pattern: `whereLike("name", "%" .. ORM.escapeLike(search) .. "%")`; a non-string raises
 
 ---@class OrvexDriverInfo

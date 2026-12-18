@@ -12,6 +12,8 @@ declare global {
   function GetCurrentResourceName(): string;
   /** Value of a server convar, or defaultValue when it is not set. */
   function GetConvar(name: string, defaultValue: string): string;
+  /** Sets a server convar, as `set name value` in the console would. */
+  function SetConvar(name: string, value: string): void;
   /** Name of the resource that called the current export, or null/"" when there is none. */
   function GetInvokingResource(): string | null;
   /** "started", "starting", "stopping", "stopped", "missing"... */

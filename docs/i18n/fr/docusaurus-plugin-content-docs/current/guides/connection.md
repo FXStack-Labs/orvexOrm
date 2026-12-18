@@ -208,9 +208,12 @@ Quand des appels ne trouvent pas de connexion libre (`POOL_TIMEOUT`, `POOL_BUSY`
 | `orvex_transaction_isolation_level` | `READ COMMITTED` (repli `mysql_transaction_isolation_level`) | Niveau d'isolation : un nom, ou `1` à `4` |
 | `orvex_boot_wait_ms` | 60 000 | Attente de la première connexion au démarrage, en ms (0 à 600 000) |
 | `orvex_slow_query_ms` | 0 (désactivé) | Seuil du journal des requêtes lentes, en ms |
+| `orvex_debug` | vide (chaque ressource suit son `ORM.debug()`) | Mode debug piloté depuis le serveur : `true` (ou `1`) dans toutes les ressources, `false` (ou `0`) nulle part, ou une liste de ressources séparées par des virgules. Renseignée, elle passe avant [`ORM.debug()`](/docs/api/orm#ormdebugenabled) |
 | `orvex_studio_token`, `orvex_studio_allow`, `orvex_studio_host` | — | Réglages du [Studio](/docs/guides/studio) |
 
-Le pilote lit ses convars au démarrage de la ressource `orvexorm` : après un changement, fais `restart orvexorm`. Seule `orvex_slow_query_ms`, lue par l'ORM, s'applique dans la seconde.
+Le pilote lit ses convars au démarrage de la ressource `orvexorm` : après un changement, fais `restart orvexorm`. Seules `orvex_slow_query_ms` et `orvex_debug`, lues par l'ORM, s'appliquent dans la seconde.
+
+`orvex_debug` désigne les ressources exactement comme `GetCurrentResourceName()` les renvoie, casse comprise. Les lignes de debug contiennent le SQL et le nombre de paramètres, jamais leurs valeurs.
 
 `orvex_transaction_isolation_level` est strict : une valeur inconnue empêche le démarrage (`CONFIG_INVALID`). `mysql_transaction_isolation_level` reste tolérante : une valeur hors de 1 à 4 retombe sur `READ COMMITTED` avec un avertissement.
 
@@ -276,6 +279,8 @@ Ni le SQL ni les paramètres n'y figurent.
 ### La commande console `orvexorm`
 
 Depuis la console du serveur (txAdmin compris), `orvexorm status` affiche `info()` et `stats()` en quelques lignes : version, état du pool, compteurs, erreurs par code, gros résultats par ressource et percentiles de la dernière minute. Rien sur l'hôte, l'utilisateur, le mot de passe ou la base, ni SQL ni paramètre. `orvexorm reset` remet à zéro les `peakMs` et la fenêtre récente, pour mesurer après un pic. La commande est restreinte, et un joueur qui la tape ne reçoit rien. Une autre ressource du serveur peut en revanche la lancer par `ExecuteCommand`, que le pilote ne distingue pas de la console : la ligne écrite par `orvexorm reset` nomme donc la ressource qui l'a lancée (ou indique la console), pour qu'une remise à zéro inattendue se voie dans le journal.
+
+`orvexorm debug` affiche la valeur actuelle de `orvex_debug`. `orvexorm debug add <ressource>` active le mode debug pour une ressource de plus, `orvexorm debug remove <ressource>` la retire de la liste, et `orvexorm debug clear` vide la convar : chaque ressource suit de nouveau son `ORM.debug()`. Retirer la dernière ressource de la liste a le même effet. Quand la convar vaut `true`, `add` et `remove` ne changent rien : fais d'abord `clear`. Comme pour `reset`, chaque changement écrit une ligne qui nomme la ressource à l'origine du changement, ou la console.
 
 ## Exploitation et incident
 

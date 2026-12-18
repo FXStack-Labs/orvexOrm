@@ -522,6 +522,10 @@ OrvexORM.debug(true)   -- Active les logs SQL
 OrvexORM.debug(false)  -- Désactive les logs
 ```
 
+Chaque ligne contient le SQL et le nombre de paramètres, jamais leurs valeurs.
+
+Dès qu'elle est renseignée, la convar `orvex_debug` passe avant `ORM.debug()` : `true` active le mode debug dans toutes les ressources, `false` le coupe partout, et une liste séparée par des virgules (`set orvex_debug "esx_core,my_shop"`) ne l'active que dans les ressources listées. Vide (le défaut), chaque ressource suit son propre `ORM.debug()`. L'ORM relit la convar au plus une fois par seconde : un changement s'applique sans redémarrage. Voir [les convars](/docs/guides/connection#les-convars).
+
 ---
 
 ## `ORM.seed(fn)`

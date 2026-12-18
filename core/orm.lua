@@ -250,6 +250,8 @@ end
 --- Value written as binary (BLOB / bytea): raw bytes do not survive the FiveM bridge.
 ORM.binary = OrvexDriverLib.binary
 
+--- Debug mode of this resource: SQL lines (never the param values). The convar
+--- orvex_debug, when set, wins over it (utils/logger.lua).
 ---@param enabled boolean
 function ORM.debug(enabled)
     Logger.setEnabled(enabled)

@@ -5,14 +5,16 @@
 // stats() expose and nothing else: never the host, the user, the password, the database,
 // any SQL text or param. ExecuteCommand from another server resource also runs with source 0,
 // so the console cannot be told apart from it: `reset` names the invoking resource in its
-// line, so a reset the operator did not make shows in the log (G2 review).
+// line, so a reset the operator did not make shows in the log (G2 review). `orvexorm debug`
+// shows and edits the convar orvex_debug, and names the invoking resource the same way.
 
 import type { Driver } from "../driver";
 import type { Latency } from "../observe";
+import { type DebugConvar, fivemDebugConvar, runDebugCommand } from "./debug-convar";
 
 export const STATUS_COMMAND = "orvexorm";
 const CONSOLE_SOURCE = 0;
-const USAGE = "usage: orvexorm status | orvexorm reset";
+const USAGE = "usage: orvexorm status | orvexorm reset | orvexorm debug [add <resource> | remove <resource> | clear]";
 
 export type CommandHandler = (source: number, args: readonly string[]) => void;
 
@@ -59,7 +61,7 @@ function statusLines(driver: Driver): string[] {
   ];
 }
 
-/** "by resource x" or "from the console". */
+/** "by resource x" or "from the console": who ran reset or a debug change. */
 function resetOrigin(invoker: string | null): string {
   return invoker === null || invoker === "" ? "from the console" : `by resource ${invoker}`;
 }
@@ -68,6 +70,7 @@ export function statusCommand(
   driver: Driver,
   print: (line: string) => void,
   invokingResource: () => string | null = () => null,
+  debugConvar: DebugConvar = fivemDebugConvar,
 ): CommandHandler {
   return (source, args) => {
     if (source !== CONSOLE_SOURCE) return;
@@ -79,6 +82,10 @@ export function statusCommand(
     if (sub === "reset") {
       driver.resetPeaks();
       print(`latency peaks and recent window reset (${resetOrigin(invokingResource())})`);
+      return;
+    }
+    if (sub === "debug") {
+      runDebugCommand(debugConvar, args.slice(1), print, () => resetOrigin(invokingResource()));
       return;
     }
     print(USAGE);
