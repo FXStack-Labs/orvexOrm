@@ -1,10 +1,11 @@
 -- lib/studio/api.lua
 -- Studio API: the route handlers (tables, schema, count, rows, insert, update,
--- delete, connection) and the route table. Queries go through the ORM's default
+-- delete, connection, queries) and the route table. Queries go through the ORM's default
 -- adapter and its dialect (lib/studio/db.lua), so the Studio speaks MySQL, MariaDB
 -- and PostgreSQL like the ORM itself; the SQL is built in lib/studio/statements.lua.
 
 local Errors     = OrvexErrors or require("utils.errors")
+local Logger     = OrvexLogger or require("utils.logger")
 local Db         = OrvexStudioDb or require("lib.studio.db")
 local Schema     = OrvexStudioSchema or require("lib.studio.schema")
 local Statements = OrvexStudioStatements or require("lib.studio.statements")
@@ -13,6 +14,8 @@ local DEFAULT_PAGE_SIZE = 25
 local MAX_PAGE_SIZE = 100
 --- Beyond it the OFFSET leaves the exact integer range of the bridge.
 local MAX_PAGE = 1000000000
+--- Characters of SQL the query log shows, after masking.
+local QUERY_SQL_CHARS = 300
 
 local function validationError(message)
     error(Errors.new("VALIDATION_ERROR", message), 0)
@@ -138,6 +141,31 @@ local function apiConnection()
     return { connected = true, dialect = Db.adapter().dialect.name }
 end
 
+-- ─── Query log ─────────────────────────────────────────────────────
+
+--- The statements the driver kept during this Studio session, newest first: resource,
+--- SQL (credential literals masked, cut to QUERY_SQL_CHARS), duration, rows, error code.
+--- Never a param: the driver keeps none. available = false with a driver that keeps no log.
+local function apiQueries()
+    local slowQueryMs = type(GetConvarInt) == "function" and GetConvarInt("orvex_slow_query_ms", 0) or 0
+    local log = Db.queryLog("read")
+    if log == nil then return { available = false, active = false, slowQueryMs = slowQueryMs, entries = {} } end
+    local entries = {}
+    for index, entry in ipairs(log.entries or {}) do
+        entries[index] = {
+            at = entry.at,
+            resource = tostring(entry.resource),
+            sql = Logger.excerpt(entry.sql or "", QUERY_SQL_CHARS),
+            durationMs = entry.durationMs,
+            rows = entry.rows,
+            affectedRows = entry.affectedRows,
+            error = entry.error,
+        }
+    end
+    return { available = true, active = log.active == true, capacity = log.capacity, slowQueryMs = slowQueryMs,
+        entries = entries }
+end
+
 -- ─── Routes ────────────────────────────────────────────────────────
 
 -- Each handler receives (tableName, params, body); tableName is the route capture.
@@ -152,6 +180,7 @@ local API_ROUTES = {
         DELETE = function(tn, _, body) return apiDelete(tn, body) end,
     } },
     { pattern = "^/api/connection$", methods = { GET = function() return apiConnection() end } },
+    { pattern = "^/api/queries$", methods = { GET = function() return apiQueries() end } },
 }
 
 ---@return table|nil route

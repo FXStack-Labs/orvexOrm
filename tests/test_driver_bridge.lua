@@ -628,6 +628,23 @@ Mock.randomBytesResult = DriverMock.failure("PARAMS_INVALID", "randomBytes count
 T.eq(Driver.errorCode(caught(function() rng:randomBytes(4097) end)), "PARAMS_INVALID",
     "a failed envelope is raised as a typed error")
 
+T.section("queryLog (Studio)")
+
+reset()
+local logged = Driver.new()
+T.eq(logged:queryLog("start", 1800000).active, true, "queryLog start answers the log, now active")
+T.eq(Mock.calls[1][2], "start", "the command reaches the export")
+T.eq(Mock.calls[1][3], 1800000, "the lifetime reaches the export")
+T.eq(logged:queryLog("read").capacity, 500, "queryLog read answers the log")
+T.eq(logged:queryLog("stop").active, false, "queryLog stop answers the log, now off")
+Mock.queryLogResult = DriverMock.failure("PERMISSION_DENIED", "only the resource that runs the driver can use the query log")
+T.eq(Driver.errorCode(caught(function() logged:queryLog("read") end)), "PERMISSION_DENIED",
+    "a refused queryLog is raised as a typed error")
+Mock.queryLogResult = nil
+Mock.outsideThread = true
+T.eq(logged:queryLog("read").active, false, "queryLog answers outside a thread: it never waits for the pool")
+Mock.outsideThread = nil
+
 T.section("Interactive sessions under the watchdog")
 
 require("database.driver_session")

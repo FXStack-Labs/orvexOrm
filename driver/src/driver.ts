@@ -1,6 +1,6 @@
 // driver/src/driver.ts
-// What the exports call (plan §2.4): query, batch, ping, info, stats, and the synchronous
-// shutdown. Validates the bridge input first, then borrows a pooled connection, runs the
+// What the exports call (plan §2.4): query, batch, ping, info, stats, the Studio query log
+// (query-log.ts), and the synchronous shutdown. Validates the bridge input first, then borrows a pooled connection, runs the
 // work, gives the connection back and adds the timings. A configuration error is answered
 // by every call that needs the database (ADR 0004).
 
@@ -23,8 +23,9 @@ import { POOL_TIMINGS, Pool } from "./pool/pool";
 import type { Connector, Lease, PoolConnection, PoolStats } from "./pool/types";
 import { PoolPressure } from "./pool-pressure";
 import { postgresOpener } from "./postgres/pool-connector";
-import { DriverError } from "./protocol/envelope";
-import { readBatch, readQueryOptions, readSql } from "./request";
+import { DriverError, type ErrorCode } from "./protocol/envelope";
+import { QUERY_LOG_CAPACITY, QueryLog, type QueryLogEntry } from "./query-log";
+import { type BatchQuery, readBatch, readQueryOptions, readSql } from "./request";
 import { readSessionId } from "./session/begin-options";
 import { type SessionConnection, SessionRegistry, type SessionStats } from "./session/sessions";
 import { altersSession, assertPoolSafe } from "./statement-guard";
@@ -54,6 +55,8 @@ export type DriverDeps = {
   readonly now?: () => number;
   /** Game of the server, from the convar gamename ("gta5" for FiveM, "rdr3" for RedM); "gta5" by default. */
   readonly game?: string;
+  /** Resource that runs the driver, the only one allowed to use the query log; "orvexorm" by default. */
+  readonly resource?: string;
 };
 
 export type PingResult = { latencyMs: number };
@@ -89,6 +92,21 @@ export type DriverStats = {
   /** Results (or batches) above orvex_large_result_rows (10 000 by default), by resource (A-18). */
   largeResults: Record<string, number>;
 };
+
+/** What the queryLog export answers: whether the log runs, how many entries it keeps, newest first. */
+export type QueryLogState = { active: boolean; capacity: number; entries: QueryLogEntry[] };
+
+/** Commands of the queryLog export. */
+const QUERY_LOG_COMMANDS: ReadonlySet<string> = new Set(["start", "stop", "read"]);
+
+const DEFAULT_RESOURCE = "orvexorm";
+
+function errorCodeOf(error: unknown): ErrorCode {
+  return error instanceof DriverError ? error.code : "INTERNAL_ERROR";
+}
+
+/** What the Studio query log keeps of a result: its row counts. */
+type LoggedResult = { readonly rows: readonly unknown[]; readonly affectedRows: number };
 
 /** What FXServer assumes when the convar gamename is not set. */
 const DEFAULT_GAME = "gta5";
@@ -135,6 +153,8 @@ export class Driver {
   private readonly cancelFailures: CancelFailures;
   /** Updated in place on the call path, never handed out (same policy as observe.ts). */
   private readonly largeWarnings = new Map<string, LargeResultWarnings>();
+  /** Studio query log: empty and off unless a Studio session started it. */
+  private readonly queryLogStore: QueryLog;
   private server: ServerFacts | null = null;
   private stopped = false;
 
@@ -146,6 +166,7 @@ export class Driver {
     const pressure = new PoolPressure(deps.logger, config.ok ? config.config.options.poolSize : 0, this.now);
     this.observer = new Observer(this.now, (code) => pressure.report(code));
     this.cancelFailures = new CancelFailures(deps.logger);
+    this.queryLogStore = new QueryLog(this.now);
     if (!config.ok) {
       this.failure = config.error;
       return;
@@ -214,55 +235,86 @@ export class Driver {
     rawCount: unknown,
     rawOptions: unknown,
   ): Promise<QueryResult> {
-    return this.observer.track("queries", owner, async () => {
-      const pool = this.requirePool();
-      const sql = readSql(rawSql);
-      assertPoolSafe(sql);
-      const params = readParams(rawParams, typeof rawCount === "number" ? rawCount : Number.NaN);
-      const options = readQueryOptions(rawOptions, this.queryTimeoutMs());
-      return this.withConnection(
-        pool,
-        async (connection, waitMs) => {
-          const startedAt = performance.now();
-          const result = await connection.query(sql, params, {
-            timeoutMs: options.timeoutMs,
-            columns: options.columns,
-            insertIdColumn: options.insertIdColumn,
-            canceller: this.canceller ?? undefined,
-          });
-          this.warnLargeResult(owner, result.rows.length);
-          return queryResult(result, performance.now() - startedAt, waitMs);
-        },
-        altersSession(sql),
-      );
-    });
+    return this.observer.track("queries", owner, () =>
+      this.logged(owner, rawSql, () => this.runQuery(owner, rawSql, rawParams, rawCount, rawOptions)),
+    );
+  }
+
+  private async runQuery(
+    owner: string,
+    rawSql: unknown,
+    rawParams: unknown,
+    rawCount: unknown,
+    rawOptions: unknown,
+  ): Promise<QueryResult> {
+    const pool = this.requirePool();
+    const sql = readSql(rawSql);
+    assertPoolSafe(sql);
+    const params = readParams(rawParams, typeof rawCount === "number" ? rawCount : Number.NaN);
+    const options = readQueryOptions(rawOptions, this.queryTimeoutMs());
+    return this.withConnection(
+      pool,
+      async (connection, waitMs) => {
+        const startedAt = performance.now();
+        const result = await connection.query(sql, params, {
+          timeoutMs: options.timeoutMs,
+          columns: options.columns,
+          insertIdColumn: options.insertIdColumn,
+          canceller: this.canceller ?? undefined,
+        });
+        this.warnLargeResult(owner, result.rows.length);
+        return queryResult(result, performance.now() - startedAt, waitMs);
+      },
+      altersSession(sql),
+    );
   }
 
   batch(owner: string, rawQueries: unknown, rawOptions: unknown): Promise<{ results: QueryResult[] }> {
     return this.observer.track("batches", owner, async () => {
       const pool = this.requirePool();
       const queries = readBatch(rawQueries);
-      const options = readQueryOptions(rawOptions, this.queryTimeoutMs());
-      if (queries.length === 0) return { results: [] };
-      const discard = queries.some((query) => altersSession(query.sql));
-      return this.withConnection(
-        pool,
-        async (connection, waitMs) => {
-          const results = await runBatch(
-            connection,
-            queries,
-            batchOptions(options, this.canceller, this.resultLimits()),
-            this.dialect(),
-          );
-          this.warnLargeResult(
-            owner,
-            results.reduce((total, result) => total + result.rows.length, 0),
-          );
-          return { results: results.map((result) => queryResult(result, result.durationMs, waitMs)) };
-        },
-        discard,
-      );
+      if (!this.queryLogStore.active) return this.runBatchOn(pool, owner, queries, rawOptions);
+      const startedAt = this.now();
+      try {
+        const answer = await this.runBatchOn(pool, owner, queries, rawOptions);
+        for (const [position, result] of answer.results.entries()) {
+          this.logResult(owner, queries[position]?.sql, result.durationMs, result);
+        }
+        return answer;
+      } catch (error) {
+        const index = error instanceof DriverError ? error.details.index : undefined;
+        this.logFailure(owner, queries[(index ?? 1) - 1]?.sql, this.now() - startedAt, error);
+        throw error;
+      }
     });
+  }
+
+  private async runBatchOn(
+    pool: Pool<DriverConnection>,
+    owner: string,
+    queries: readonly BatchQuery[],
+    rawOptions: unknown,
+  ): Promise<{ results: QueryResult[] }> {
+    const options = readQueryOptions(rawOptions, this.queryTimeoutMs());
+    if (queries.length === 0) return { results: [] };
+    const discard = queries.some((query) => altersSession(query.sql));
+    return this.withConnection(
+      pool,
+      async (connection, waitMs) => {
+        const results = await runBatch(
+          connection,
+          queries,
+          batchOptions(options, this.canceller, this.resultLimits()),
+          this.dialect(),
+        );
+        this.warnLargeResult(
+          owner,
+          results.reduce((total, result) => total + result.rows.length, 0),
+        );
+        return { results: results.map((result) => queryResult(result, result.durationMs, waitMs)) };
+      },
+      discard,
+    );
   }
 
   // ─── Interactive sessions (ADR 0006) ───
@@ -279,14 +331,16 @@ export class Driver {
     rawCount: unknown,
     rawOptions: unknown,
   ): Promise<QueryResult> {
-    return this.observer.track("queries", owner, async () => {
-      const sessions = this.requireSessions();
-      const id = readSessionId(rawId);
-      const startedAt = performance.now();
-      const result = await sessions.query(owner, id, rawSql, rawParams, rawCount, rawOptions);
-      this.warnLargeResult(owner, result.rows.length);
-      return queryResult(result, performance.now() - startedAt, 0);
-    });
+    return this.observer.track("queries", owner, () =>
+      this.logged(owner, rawSql, async () => {
+        const sessions = this.requireSessions();
+        const id = readSessionId(rawId);
+        const startedAt = performance.now();
+        const result = await sessions.query(owner, id, rawSql, rawParams, rawCount, rawOptions);
+        this.warnLargeResult(owner, result.rows.length);
+        return queryResult(result, performance.now() - startedAt, 0);
+      }),
+    );
   }
 
   commit(owner: string, rawId: unknown): Promise<Record<string, never>> {
@@ -350,6 +404,23 @@ export class Driver {
     };
   }
 
+  /**
+   * Studio query log, for the resource that runs the driver only (the Studio is served by it):
+   * `start` (with its lifetime in ms) begins a fresh log, `stop` forgets it, `read` returns it.
+   * Answers without a database: it never touches the pool.
+   */
+  queryLog(owner: string, command: unknown, lifetimeMs: unknown): QueryLogState {
+    if (owner !== (this.deps.resource ?? DEFAULT_RESOURCE)) {
+      throw new DriverError("PERMISSION_DENIED", "only the resource that runs the driver can use the query log");
+    }
+    if (typeof command !== "string" || !QUERY_LOG_COMMANDS.has(command)) {
+      throw new DriverError("PARAMS_INVALID", "the query log command must be start, stop or read");
+    }
+    if (command === "start") this.queryLogStore.start(lifetimeMs);
+    if (command === "stop") this.queryLogStore.stop();
+    return { active: this.queryLogStore.active, capacity: QUERY_LOG_CAPACITY, entries: this.queryLogStore.entries() };
+  }
+
   /** Console `orvexorm reset`: the latency peaks, the recent window and the time by resource start over. */
   resetPeaks(): void {
     this.observer.resetPeaks();
@@ -368,6 +439,36 @@ export class Driver {
   }
 
   // ─── Helpers ───
+
+  /** Runs one statement and, while the Studio query log runs, keeps it there. */
+  private async logged<T extends LoggedResult>(owner: string, rawSql: unknown, run: () => Promise<T>): Promise<T> {
+    if (!this.queryLogStore.active) return run();
+    const startedAt = this.now();
+    try {
+      const result = await run();
+      this.logResult(owner, rawSql, this.now() - startedAt, result);
+      return result;
+    } catch (error) {
+      this.logFailure(owner, rawSql, this.now() - startedAt, error);
+      throw error;
+    }
+  }
+
+  private logResult(owner: string, sql: unknown, durationMs: number, result: LoggedResult): void {
+    if (typeof sql !== "string") return;
+    this.queryLogStore.record({
+      resource: owner,
+      sql,
+      durationMs,
+      rows: result.rows.length,
+      affectedRows: result.affectedRows,
+    });
+  }
+
+  private logFailure(owner: string, sql: unknown, durationMs: number, error: unknown): void {
+    if (typeof sql !== "string") return;
+    this.queryLogStore.record({ resource: owner, sql, durationMs, error: errorCodeOf(error) });
+  }
 
   private requirePool(): Pool<DriverConnection> {
     if (this.failure !== null) throw this.failure;

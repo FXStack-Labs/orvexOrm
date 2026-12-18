@@ -361,3 +361,112 @@ describe("Driver.shutdown", () => {
     expect(subject.info().ready).toBe(false);
   });
 });
+
+describe("Driver.queryLog (Studio)", () => {
+  const LIFETIME_MS = 60_000;
+
+  test("records nothing until the orvexorm resource starts it", async () => {
+    const subject = makeDriver(fakeDriverConnector());
+    await subject.query("res", "SELECT 1", [], 0, undefined);
+    expect(subject.queryLog("orvexorm", "read", undefined)).toEqual({ active: false, capacity: 500, entries: [] });
+  });
+
+  test("once started, keeps each statement with its resource, rows and duration, never a param", async () => {
+    const connector = fakeDriverConnector();
+    connector.handler = (sql) =>
+      sql.startsWith("SELECT") ? { ...OK_RESULT, rows: [{ id: 1 }, { id: 2 }] } : { ...OK_RESULT, affectedRows: 1 };
+    const subject = makeDriver(connector);
+    subject.queryLog("orvexorm", "start", LIFETIME_MS);
+    await subject.query("es_extended", "SELECT id FROM users WHERE name = ?", ["S3cret-Param"], 1, undefined);
+    await subject.query("qbx_core", "UPDATE players SET money = ? WHERE id = ?", [5, 1], 2, undefined);
+    const log = subject.queryLog("orvexorm", "read", undefined);
+    expect(log.active).toBe(true);
+    expect(log.entries).toMatchObject([
+      { resource: "qbx_core", sql: "UPDATE players SET money = ? WHERE id = ?", rows: 0, affectedRows: 1, error: null },
+      { resource: "es_extended", sql: "SELECT id FROM users WHERE name = ?", rows: 2, error: null },
+    ]);
+    expect(log.entries[0]?.durationMs).toBeGreaterThanOrEqual(0);
+    expect(JSON.stringify(log)).not.toContain("S3cret-Param");
+  });
+
+  test("keeps a failed statement with its stable code, never the server message", async () => {
+    const connector = fakeDriverConnector();
+    connector.handler = () => {
+      throw new DriverError("UNIQUE_VIOLATION", "duplicate", { dbMessage: "Duplicate entry 'S3cret' for key" });
+    };
+    const subject = makeDriver(connector);
+    subject.queryLog("orvexorm", "start", LIFETIME_MS);
+    await failureOf(subject.query("res", "INSERT INTO t VALUES (?)", ["S3cret"], 1, undefined));
+    const log = subject.queryLog("orvexorm", "read", undefined);
+    expect(log.entries).toMatchObject([{ resource: "res", rows: null, error: "UNIQUE_VIOLATION" }]);
+    expect(JSON.stringify(log)).not.toContain("S3cret");
+  });
+
+  test("a batch adds one entry per query", async () => {
+    const subject = makeDriver(fakeDriverConnector());
+    subject.queryLog("orvexorm", "start", LIFETIME_MS);
+    await subject.batch(
+      "res",
+      [
+        { sql: "INSERT INTO a VALUES (?)", params: [1], n: 1 },
+        { sql: "INSERT INTO b VALUES (?)", params: [2], n: 1 },
+      ],
+      undefined,
+    );
+    const { entries } = subject.queryLog("orvexorm", "read", undefined);
+    expect(entries.map((entry) => entry.sql)).toEqual(["INSERT INTO b VALUES (?)", "INSERT INTO a VALUES (?)"]);
+  });
+
+  test("a failed batch adds its failing query with the error code", async () => {
+    const connector = fakeDriverConnector();
+    connector.handler = (sql) => {
+      if (sql.startsWith("INSERT INTO b")) throw new DriverError("NOT_NULL_VIOLATION", "null");
+      return OK_RESULT;
+    };
+    const subject = makeDriver(connector);
+    subject.queryLog("orvexorm", "start", LIFETIME_MS);
+    await failureOf(
+      subject.batch(
+        "res",
+        [
+          { sql: "INSERT INTO a VALUES (?)", params: [1], n: 1 },
+          { sql: "INSERT INTO b VALUES (?)", params: [2], n: 1 },
+        ],
+        undefined,
+      ),
+    );
+    const { entries } = subject.queryLog("orvexorm", "read", undefined);
+    expect(entries).toMatchObject([{ sql: "INSERT INTO b VALUES (?)", error: "NOT_NULL_VIOLATION", rows: null }]);
+  });
+
+  test("stop forgets everything and records nothing more", async () => {
+    const subject = makeDriver(fakeDriverConnector());
+    subject.queryLog("orvexorm", "start", LIFETIME_MS);
+    await subject.query("res", "SELECT 1", [], 0, undefined);
+    expect(subject.queryLog("orvexorm", "stop", undefined)).toEqual({ active: false, capacity: 500, entries: [] });
+    await subject.query("res", "SELECT 2", [], 0, undefined);
+    expect(subject.queryLog("orvexorm", "read", undefined).entries).toEqual([]);
+  });
+
+  test("only the resource that runs the driver may start, stop or read it", async () => {
+    const subject = makeDriver(fakeDriverConnector());
+    for (const command of ["start", "stop", "read"]) {
+      expect(() => subject.queryLog("rogue", command, LIFETIME_MS)).toThrow(
+        expect.objectContaining({ code: "PERMISSION_DENIED" }),
+      );
+    }
+    expect(subject.queryLog("orvexorm", "read", undefined).active).toBe(false);
+  });
+
+  test("an unknown command is PARAMS_INVALID", () => {
+    const subject = makeDriver(fakeDriverConnector());
+    expect(() => subject.queryLog("orvexorm", "drop", undefined)).toThrow(
+      expect.objectContaining({ code: "PARAMS_INVALID" }),
+    );
+  });
+
+  test("answers without a valid configuration: the Studio can still open", () => {
+    driver = new Driver(config(""), { connector: fakeDriverConnector().open, logger: silentLogger });
+    expect(driver.queryLog("orvexorm", "start", LIFETIME_MS).active).toBe(true);
+  });
+});

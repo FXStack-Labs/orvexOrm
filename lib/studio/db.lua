@@ -88,6 +88,20 @@ function Db.dialect()
     return adapter.dialect
 end
 
+-- ─── Query log ────────────────────────────────────────────────────
+
+--- The query log the bundled driver keeps for the Studio: "start" (with its lifetime in ms),
+--- "stop" or "read". nil when the default adapter's driver keeps none (a custom driver).
+---@param command "start"|"stop"|"read"
+---@param lifetimeMs? integer
+---@return { active: boolean, capacity: integer, entries: table[] }|nil
+function Db.queryLog(command, lifetimeMs)
+    local found, adapter = pcall(Db.adapter)
+    local driver = found and type(adapter) == "table" and adapter.driver or nil
+    if type(driver) ~= "table" or type(driver.queryLog) ~= "function" then return nil end
+    return guarded(driver.queryLog, driver, command, lifetimeMs)
+end
+
 -- ─── Statements ───────────────────────────────────────────────────
 
 ---@param sql string

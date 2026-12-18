@@ -11,7 +11,7 @@
     var unsupported = function () {
       return { ok: false, error: { code: "RUNTIME_UNSUPPORTED", message: message, retryable: false } };
     };
-    var names = ["query","batch","begin","sessionQuery","commit","rollback","info","stats","ping","randomBytes"];
+    var names = ["query","batch","begin","sessionQuery","commit","rollback","info","stats","ping","randomBytes","queryLog"];
     for (var i = 0; i < names.length; i++) {
       root.exports(names[i], unsupported);
     }
@@ -8049,6 +8049,73 @@ function postgresOpener(config, resourceDir, onCancelFailure) {
   return async (signal) => connectPostgres(postgresConnectParams(config, await ca(), scramCache, onCancelFailure), signal);
 }
 
+// src/query-log.ts
+var QUERY_LOG_CAPACITY = 500;
+var QUERY_LOG_SQL_CHARS = 2048;
+var SQL_SCAN_CHARS = 4 * QUERY_LOG_SQL_CHARS;
+function flatten(sql) {
+  return sql.slice(0, SQL_SCAN_CHARS).replace(/\s+/g, " ").trim().slice(0, QUERY_LOG_SQL_CHARS);
+}
+
+class QueryLog {
+  now;
+  wallClock;
+  slots = [];
+  next = 0;
+  endsAt = null;
+  constructor(now = () => performance.now(), wallClock = () => Date.now()) {
+    this.now = now;
+    this.wallClock = wallClock;
+  }
+  get active() {
+    if (this.endsAt === null)
+      return false;
+    if (this.now() < this.endsAt)
+      return true;
+    this.stop();
+    return false;
+  }
+  start(lifetimeMs) {
+    if (typeof lifetimeMs !== "number" || !Number.isSafeInteger(lifetimeMs) || lifetimeMs <= 0) {
+      throw new DriverError("PARAMS_INVALID", "the query log lifetime must be a positive integer (ms)");
+    }
+    this.clear();
+    this.endsAt = this.now() + lifetimeMs;
+  }
+  stop() {
+    this.clear();
+    this.endsAt = null;
+  }
+  record(entry) {
+    if (!this.active)
+      return;
+    const kept = {
+      at: this.wallClock(),
+      resource: entry.resource,
+      sql: flatten(entry.sql),
+      durationMs: Math.round(entry.durationMs * 10) / 10,
+      rows: entry.error === undefined ? entry.rows ?? 0 : null,
+      affectedRows: entry.affectedRows ?? null,
+      error: entry.error ?? null
+    };
+    if (this.slots.length < QUERY_LOG_CAPACITY)
+      this.slots.push(kept);
+    else
+      this.slots[this.next] = kept;
+    this.next = (this.next + 1) % QUERY_LOG_CAPACITY;
+  }
+  entries() {
+    if (!this.active)
+      return [];
+    const oldestFirst = this.slots.length < QUERY_LOG_CAPACITY ? this.slots : [...this.slots.slice(this.next), ...this.slots.slice(0, this.next)];
+    return [...oldestFirst].reverse();
+  }
+  clear() {
+    this.slots = [];
+    this.next = 0;
+  }
+}
+
 // src/request.ts
 var MAX_TIMEOUT_MS = 86400000;
 var MAX_BATCH_SIZE = 1000;
@@ -8617,6 +8684,11 @@ function closedError() {
 var DRIVER_VERSION = "2.0.0-rc.2";
 
 // src/driver.ts
+var QUERY_LOG_COMMANDS = new Set(["start", "stop", "read"]);
+var DEFAULT_RESOURCE = "orvexorm";
+function errorCodeOf(error) {
+  return error instanceof DriverError ? error.code : "INTERNAL_ERROR";
+}
 var DEFAULT_GAME = "gta5";
 var LARGE_RESULT_WARN_INTERVAL_MS = 60000;
 function openersFor(config, resourceDir, counters, cancelFailures) {
@@ -8643,6 +8715,7 @@ class Driver {
   statementCounters = new StatementCounters;
   cancelFailures;
   largeWarnings = new Map;
+  queryLogStore;
   server = null;
   stopped = false;
   constructor(config, deps) {
@@ -8652,6 +8725,7 @@ class Driver {
     const pressure = new PoolPressure(deps.logger, config.ok ? config.config.options.poolSize : 0, this.now);
     this.observer = new Observer(this.now, (code) => pressure.report(code));
     this.cancelFailures = new CancelFailures(deps.logger);
+    this.queryLogStore = new QueryLog(this.now);
     if (!config.ok) {
       this.failure = config.error;
       return;
@@ -8699,52 +8773,69 @@ class Driver {
     this.pool?.start();
   }
   query(owner, rawSql, rawParams, rawCount, rawOptions) {
-    return this.observer.track("queries", owner, async () => {
-      const pool = this.requirePool();
-      const sql = readSql(rawSql);
-      assertPoolSafe(sql);
-      const params = readParams(rawParams, typeof rawCount === "number" ? rawCount : Number.NaN);
-      const options = readQueryOptions(rawOptions, this.queryTimeoutMs());
-      return this.withConnection(pool, async (connection, waitMs) => {
-        const startedAt = performance.now();
-        const result = await connection.query(sql, params, {
-          timeoutMs: options.timeoutMs,
-          columns: options.columns,
-          insertIdColumn: options.insertIdColumn,
-          canceller: this.canceller ?? undefined
-        });
-        this.warnLargeResult(owner, result.rows.length);
-        return queryResult(result, performance.now() - startedAt, waitMs);
-      }, altersSession(sql));
-    });
+    return this.observer.track("queries", owner, () => this.logged(owner, rawSql, () => this.runQuery(owner, rawSql, rawParams, rawCount, rawOptions)));
+  }
+  async runQuery(owner, rawSql, rawParams, rawCount, rawOptions) {
+    const pool = this.requirePool();
+    const sql = readSql(rawSql);
+    assertPoolSafe(sql);
+    const params = readParams(rawParams, typeof rawCount === "number" ? rawCount : Number.NaN);
+    const options = readQueryOptions(rawOptions, this.queryTimeoutMs());
+    return this.withConnection(pool, async (connection, waitMs) => {
+      const startedAt = performance.now();
+      const result = await connection.query(sql, params, {
+        timeoutMs: options.timeoutMs,
+        columns: options.columns,
+        insertIdColumn: options.insertIdColumn,
+        canceller: this.canceller ?? undefined
+      });
+      this.warnLargeResult(owner, result.rows.length);
+      return queryResult(result, performance.now() - startedAt, waitMs);
+    }, altersSession(sql));
   }
   batch(owner, rawQueries, rawOptions) {
     return this.observer.track("batches", owner, async () => {
       const pool = this.requirePool();
       const queries = readBatch(rawQueries);
-      const options = readQueryOptions(rawOptions, this.queryTimeoutMs());
-      if (queries.length === 0)
-        return { results: [] };
-      const discard = queries.some((query) => altersSession(query.sql));
-      return this.withConnection(pool, async (connection, waitMs) => {
-        const results = await runBatch(connection, queries, batchOptions(options, this.canceller, this.resultLimits()), this.dialect());
-        this.warnLargeResult(owner, results.reduce((total, result) => total + result.rows.length, 0));
-        return { results: results.map((result) => queryResult(result, result.durationMs, waitMs)) };
-      }, discard);
+      if (!this.queryLogStore.active)
+        return this.runBatchOn(pool, owner, queries, rawOptions);
+      const startedAt = this.now();
+      try {
+        const answer = await this.runBatchOn(pool, owner, queries, rawOptions);
+        for (const [position, result] of answer.results.entries()) {
+          this.logResult(owner, queries[position]?.sql, result.durationMs, result);
+        }
+        return answer;
+      } catch (error) {
+        const index = error instanceof DriverError ? error.details.index : undefined;
+        this.logFailure(owner, queries[(index ?? 1) - 1]?.sql, this.now() - startedAt, error);
+        throw error;
+      }
     });
+  }
+  async runBatchOn(pool, owner, queries, rawOptions) {
+    const options = readQueryOptions(rawOptions, this.queryTimeoutMs());
+    if (queries.length === 0)
+      return { results: [] };
+    const discard = queries.some((query) => altersSession(query.sql));
+    return this.withConnection(pool, async (connection, waitMs) => {
+      const results = await runBatch(connection, queries, batchOptions(options, this.canceller, this.resultLimits()), this.dialect());
+      this.warnLargeResult(owner, results.reduce((total, result) => total + result.rows.length, 0));
+      return { results: results.map((result) => queryResult(result, result.durationMs, waitMs)) };
+    }, discard);
   }
   begin(owner, rawOptions) {
     return this.observer.track("sessions", owner, async () => this.requireSessions().begin(owner, rawOptions));
   }
   sessionQuery(owner, rawId, rawSql, rawParams, rawCount, rawOptions) {
-    return this.observer.track("queries", owner, async () => {
+    return this.observer.track("queries", owner, () => this.logged(owner, rawSql, async () => {
       const sessions = this.requireSessions();
       const id = readSessionId(rawId);
       const startedAt = performance.now();
       const result = await sessions.query(owner, id, rawSql, rawParams, rawCount, rawOptions);
       this.warnLargeResult(owner, result.rows.length);
       return queryResult(result, performance.now() - startedAt, 0);
-    });
+    }));
   }
   commit(owner, rawId) {
     return this.observer.track(null, owner, async () => this.requireSessions().commit(owner, readSessionId(rawId)));
@@ -8797,6 +8888,19 @@ class Driver {
       largeResults: this.observer.largeResultsByResource()
     };
   }
+  queryLog(owner, command, lifetimeMs) {
+    if (owner !== (this.deps.resource ?? DEFAULT_RESOURCE)) {
+      throw new DriverError("PERMISSION_DENIED", "only the resource that runs the driver can use the query log");
+    }
+    if (typeof command !== "string" || !QUERY_LOG_COMMANDS.has(command)) {
+      throw new DriverError("PARAMS_INVALID", "the query log command must be start, stop or read");
+    }
+    if (command === "start")
+      this.queryLogStore.start(lifetimeMs);
+    if (command === "stop")
+      this.queryLogStore.stop();
+    return { active: this.queryLogStore.active, capacity: QUERY_LOG_CAPACITY, entries: this.queryLogStore.entries() };
+  }
   resetPeaks() {
     this.observer.resetPeaks();
   }
@@ -8808,6 +8912,35 @@ class Driver {
     this.sessions?.closeAll();
     this.pool?.close();
     this.canceller?.close();
+  }
+  async logged(owner, rawSql, run) {
+    if (!this.queryLogStore.active)
+      return run();
+    const startedAt = this.now();
+    try {
+      const result = await run();
+      this.logResult(owner, rawSql, this.now() - startedAt, result);
+      return result;
+    } catch (error) {
+      this.logFailure(owner, rawSql, this.now() - startedAt, error);
+      throw error;
+    }
+  }
+  logResult(owner, sql, durationMs, result) {
+    if (typeof sql !== "string")
+      return;
+    this.queryLogStore.record({
+      resource: owner,
+      sql,
+      durationMs,
+      rows: result.rows.length,
+      affectedRows: result.affectedRows
+    });
+  }
+  logFailure(owner, sql, durationMs, error) {
+    if (typeof sql !== "string")
+      return;
+    this.queryLogStore.record({ resource: owner, sql, durationMs, error: errorCodeOf(error) });
   }
   requirePool() {
     if (this.failure !== null)
@@ -8984,7 +9117,8 @@ var EXPORT_NAMES = [
   "info",
   "stats",
   "ping",
-  "randomBytes"
+  "randomBytes",
+  "queryLog"
 ];
 function buildHandlers(driver) {
   return {
@@ -8997,7 +9131,8 @@ function buildHandlers(driver) {
     info: wrap(() => driver.info()),
     stats: wrap(() => ({ ...driver.stats(), bridge: { droppedAnswers: droppedAnswers() } })),
     ping: wrap(() => driver.ping()),
-    randomBytes: wrap((_context, count) => secureRandomHex(count))
+    randomBytes: wrap((_context, count) => secureRandomHex(count)),
+    queryLog: wrap((context, command, lifetimeMs) => driver.queryLog(context.owner, command, lifetimeMs))
   };
 }
 function registerExports(register, driver) {
@@ -9192,7 +9327,8 @@ var config = loadDriverConfig(readConvar);
 var driver = new Driver(config, {
   logger: consoleLogger,
   resourceDir: GetResourcePath(resourceName),
-  game: readGameName()
+  game: readGameName(),
+  resource: resourceName
 });
 registerExports(fivemExports, driver);
 reportConfig(config, consoleLogger);

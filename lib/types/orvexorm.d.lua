@@ -126,7 +126,7 @@
 --- line and the table of its fields (masked, no dbMessage); a sink that raises falls back to
 --- the console; nil restores it.
 ---@field setSink fun(sink: fun(line: string, fields: table)|nil)
----@field excerpt fun(sql: string): string first 80 characters of `sql`, whitespace collapsed, credential literals masked
+---@field excerpt fun(sql: string, maxChars?: integer): string first `maxChars` characters of `sql` (80 by default), whitespace collapsed, credential literals masked
 
 -- ─── NULL sentinel ─────────────────────────────────────────────────
 
@@ -288,3 +288,4 @@
 ---@field sessionQuery? fun(self: OrvexDriver, sessionId: string, query: string, params?: any[], opts?: OrvexRunOptions): OrvexResult bundled driver: one statement in the session
 ---@field commit? fun(self: OrvexDriver, sessionId: string): true bundled driver
 ---@field rollback? fun(self: OrvexDriver, sessionId: string): boolean bundled driver, idempotent: true when the session had already ended
+---@field queryLog? fun(self: OrvexDriver, command: "start"|"stop"|"read", lifetimeMs?: integer): { active: boolean, capacity: integer, entries: table[] } bundled driver: the Studio query log, for the orvexorm resource only

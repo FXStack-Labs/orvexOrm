@@ -433,6 +433,17 @@ function Driver:randomBytes(byteCount)
     return self:_call("randomBytes", table.pack(byteCount), SHORT_CALL_MS)
 end
 
+--- Query log of the Studio, kept by the driver while a Studio session runs: "start" (with
+--- its lifetime in ms) opens a fresh one, "stop" forgets it, "read" returns it. Only the
+--- resource that runs the driver may call it (PERMISSION_DENIED otherwise). Not a database
+--- call: a short deadline, no thread needed.
+---@param command "start"|"stop"|"read"
+---@param lifetimeMs? integer for "start"
+---@return { active: boolean, capacity: integer, entries: table[] }
+function Driver:queryLog(command, lifetimeMs)
+    return self:_call("queryLog", table.pack(command, lifetimeMs), SHORT_CALL_MS)
+end
+
 -- ─── Dialect and readiness ────────────────────────────────────────
 
 --- Dialect named by the connection string convar, read synchronously (no database needed).

@@ -193,6 +193,7 @@ describe("buildBundle", () => {
       "stats",
       "ping",
       "randomBytes",
+      "queryLog",
     ]);
     expect(await registered.get("ping")?.()).toMatchObject({ ok: false, error: { code: "CONFIG_MISSING" } });
     // randomBytes is pure node:crypto: it answers without a connection string (the nonce pool

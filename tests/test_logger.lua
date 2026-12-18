@@ -306,6 +306,9 @@ T.check(utf8.len(excerpt) ~= nil, "a multibyte character at the cut is not split
 T.eq(excerpt, string.rep("a", 79) .. "\u{e9}...", "the excerpt keeps 80 characters, not 80 bytes")
 T.eq(Logger.excerpt(string.rep("\u{e9}", 80)), string.rep("\u{e9}", 80), "80 multibyte characters are not cut")
 T.eq(Logger.excerpt(string.rep("a", 80) .. "\255"), string.rep("a", 80) .. "...", "invalid UTF-8 falls back to bytes")
+T.eq(Logger.excerpt(string.rep("a", 400), 300), string.rep("a", 300) .. "...", "a longer excerpt keeps the length asked for")
+excerpt = Logger.excerpt(string.rep("x", 290) .. " IDENTIFIED BY '" .. DDL_SECRET .. "'", 300)
+T.check(not contains(excerpt, DDL_SECRET:sub(1, 3)), "a longer excerpt is masked before its cut too: " .. excerpt)
 lines = {}
 Logger.slowQuery(accented, 300, 200)
 T.check(utf8.len(lines[1] or "") ~= nil, "the slow query line is valid UTF-8")

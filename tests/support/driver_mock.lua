@@ -13,6 +13,8 @@
 --   state.calls       = every export call, as { name, ... }
 --   state.randomBytesResult = envelope answered by the next randomBytes calls (count * 2 hex
 --                       characters by default)
+--   state.queryLog    = what the queryLog export keeps ({ active, entries }); state.queryLogResult
+--                       = envelope answered by the next queryLog calls instead
 -- Interactive sessions (begin / sessionQuery / commit / rollback) follow the driver's rules:
 --   state.log[n].session = id of the session a sessionQuery ran in (same log and results)
 --   state.sessions[id]   = { status = "open" | "failed" | "closed", opts } (the driver's check of
@@ -209,6 +211,15 @@ function DriverMock.exports(state)
     function driver.stats()
         enter(state, "stats")
         return DriverMock.ok({ counters = { queries = #state.log } })
+    end
+    function driver.queryLog(_, command, lifetimeMs)
+        enter(state, "queryLog", command, lifetimeMs)
+        if state.queryLogResult then return state.queryLogResult end
+        local log = state.queryLog or { active = false, entries = {} }
+        state.queryLog = log
+        if command == "start" then log.active, log.entries = true, {} end
+        if command == "stop" then log.active, log.entries = false, {} end
+        return DriverMock.ok({ active = log.active, capacity = 500, entries = log.entries })
     end
     function driver.randomBytes(_, count)
         enter(state, "randomBytes", count)

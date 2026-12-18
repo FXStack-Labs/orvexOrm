@@ -24,6 +24,7 @@ const driver = new Driver(config, {
   logger: consoleLogger,
   resourceDir: GetResourcePath(resourceName),
   game: readGameName(),
+  resource: resourceName,
 });
 
 registerExports(fivemExports, driver);

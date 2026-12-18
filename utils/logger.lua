@@ -288,20 +288,22 @@ function Logger.query(sql, params)
     if Logger.isEnabled() then emit("debug", "Database query", { sql = sql, parameterCount = params and #params or 0 }) end
 end
 
---- First 80 characters of `sql`, whitespace runs collapsed, credential literals masked
---- before the cut, "..." when cut. Cut on a UTF-8 character boundary (on a byte when
---- `sql` is not valid UTF-8).
+--- First `maxChars` characters of `sql` (80 by default), whitespace runs collapsed,
+--- credential literals masked before the cut, "..." when cut. Cut on a UTF-8 character
+--- boundary (on a byte when `sql` is not valid UTF-8).
 ---@param sql string
+---@param maxChars? integer
 ---@return string
-function Logger.excerpt(sql)
+function Logger.excerpt(sql, maxChars)
+    local limit = maxChars or EXCERPT_LENGTH
     local flat = sanitizeString(tostring(sql):gsub("%s+", " "):match("^%s*(.-)%s*$"))
     local length = utf8.len(flat)
     if length == nil then
-        if #flat <= EXCERPT_LENGTH then return flat end
-        return flat:sub(1, EXCERPT_LENGTH) .. "..."
+        if #flat <= limit then return flat end
+        return flat:sub(1, limit) .. "..."
     end
-    if length <= EXCERPT_LENGTH then return flat end
-    return flat:sub(1, utf8.offset(flat, EXCERPT_LENGTH + 1) - 1) .. "..."
+    if length <= limit then return flat end
+    return flat:sub(1, utf8.offset(flat, limit + 1) - 1) .. "..."
 end
 
 --- Warns about a statement that took `durationMs` (orvex_slow_query_ms): an excerpt of

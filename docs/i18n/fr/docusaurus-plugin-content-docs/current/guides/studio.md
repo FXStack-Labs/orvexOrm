@@ -211,6 +211,17 @@ Sur PostgreSQL, une colonne déclarée `ENUM` par une migration OrvexORM est un 
 
 L'onglet « Schema » affiche la structure de la table (colonnes, types, clés, valeurs par défaut), lue par la même introspection qu'[`ORM.introspect`](/docs/api/orm) : même forme sur les trois bases.
 
+### Journal des requêtes
+
+« Query log », en haut du panneau de gauche, liste les dernières requêtes passées par le pilote pendant que le Studio tourne, de la plus récente à la plus ancienne : heure, ressource qui a envoyé la requête, durée (attente du pool comprise), lignes renvoyées (ou lignes trouvées pour une écriture, ou code d'erreur en cas d'échec) et SQL. Tu peux filtrer par ressource, chercher dans le SQL et trier par durée. « Refresh » recharge la liste.
+
+- Le pilote garde les **500 dernières requêtes** en mémoire, et seulement pendant une session du Studio : `orvexstudio` démarre le journal, `orvexstudio stop` ou l'expiration du token l'efface. Le pilote le coupe de lui-même au bout de 30 minutes, même si personne n'arrête le Studio. Rien n'est écrit sur le disque
+- Le SQL s'affiche avec ses `?`, **jamais les valeurs des paramètres**. Les mots de passe écrits en dur dans le SQL (`IDENTIFIED BY '...'`, `PASSWORD '...'`) sont masqués, et le texte est coupé à **300 caractères**. Une valeur écrite directement dans le SQL au lieu d'un paramètre lié, elle, apparaît : raison de plus pour toujours lier les valeurs
+- Le journal couvre les requêtes simples, celles d'un lot (une ligne chacune) et celles des transactions interactives, quelle que soit la ressource, Studio compris (ressource `orvexorm`)
+- Les requêtes qui atteignent [`orvex_slow_query_ms`](/docs/guides/connection) sont surlignées et marquées « slow ». Sans cette convar, rien n'est surligné
+- Le journal est servi sur `GET /api/queries`, derrière le même token et la même liste d'adresses que le reste du Studio. Seule la ressource `orvexorm` peut le démarrer, l'arrêter ou le lire dans le pilote : une autre ressource qui appelle l'export `queryLog` reçoit `PERMISSION_DENIED`
+- Avec un pilote perso qui ne tient pas de journal, la page reste vide et le dit
+
 ## Raccourcis clavier
 
 | Raccourci | Action |

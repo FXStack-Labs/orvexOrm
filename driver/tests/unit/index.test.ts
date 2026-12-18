@@ -31,6 +31,7 @@ describe("index", () => {
       "info",
       "ping",
       "query",
+      "queryLog",
       "randomBytes",
       "rollback",
       "sessionQuery",

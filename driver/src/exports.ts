@@ -19,6 +19,7 @@ export const EXPORT_NAMES = [
   "stats",
   "ping",
   "randomBytes",
+  "queryLog",
 ] as const;
 
 export type ExportName = (typeof EXPORT_NAMES)[number];
@@ -42,6 +43,9 @@ function buildHandlers(driver: Driver): Readonly<Record<ExportName, AnyExport>> 
     stats: wrap(() => ({ ...driver.stats(), bridge: { droppedAnswers: droppedAnswers() } })),
     ping: wrap(() => driver.ping()),
     randomBytes: wrap((_context, count: unknown) => secureRandomHex(count)),
+    queryLog: wrap((context, command: unknown, lifetimeMs: unknown) =>
+      driver.queryLog(context.owner, command, lifetimeMs),
+    ),
   };
 }
 

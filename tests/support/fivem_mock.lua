@@ -89,6 +89,8 @@ function Mock.reset()
     Mock.batchResult = nil
     Mock.pingResult = nil
     Mock.randomBytesResult = nil
+    Mock.queryLog = nil
+    Mock.queryLogResult = nil
     Mock.driverLoaded = nil
     Mock.outsideThread = nil
 end

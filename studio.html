@@ -23,6 +23,8 @@
     --accent-glow: rgba(52,211,153,0.35);
     --danger: #f87171;
     --danger-dim: rgba(248,113,113,0.1);
+    --warning: #fbbf24;
+    --warning-dim: rgba(251,191,36,0.08);
     --r-sm: 6px;
     --r-md: 8px;
     --r-lg: 10px;
@@ -160,6 +162,7 @@ input, select, textarea { font-family: inherit; font-size: 13px; color: var(--te
 }
 .table-item.active .t-count { color: var(--accent); }
 .sidebar-empty { padding: 10px 14px; color: var(--text-3); font-size: 12px; }
+.sidebar-tools { padding: 0 0 8px; }
 
 /* ─── Main ───────────────────────────────────────────────────────── */
 .main { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--surface); border-left: 1px solid var(--hairline); }
@@ -168,6 +171,7 @@ input, select, textarea { font-family: inherit; font-size: 13px; color: var(--te
 .page-title { font-size: 19px; font-weight: 650; letter-spacing: -0.02em; font-family: var(--font-mono); }
 .page-head-row { display: flex; align-items: flex-start; gap: 16px; }
 .page-head-row .spacer { flex: 1; }
+.page-hint { margin-top: 8px; margin-bottom: 14px; color: var(--text-3); font-size: 12px; max-width: 72ch; }
 
 .tabs { display: flex; gap: 20px; margin-top: 14px; }
 .tab {
@@ -295,6 +299,14 @@ table.grid { width: 100%; border-collapse: collapse; }
 .skel-row td { padding: 12px 16px; }
 .skel-row td:first-child { padding-left: 28px; }
 .skel { display: block; height: 10px; border-radius: 5px; background: var(--raised); animation: shimmer 1.4s var(--ease) infinite; }
+
+/* Query log */
+.grid.static th { cursor: default; }
+.grid.static th:hover { color: var(--text-3); }
+.grid td.sql-cell { max-width: 640px; color: var(--text); }
+.grid tr.slow { background: var(--warning-dim); }
+.grid tr.slow td.duration-cell { color: var(--warning); font-weight: 600; }
+.grid tr.failed td.status-cell { color: var(--danger); }
 
 @keyframes rowsIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 .grid tbody.fade-in tr { animation: rowsIn var(--t-med) var(--ease) both; }
@@ -514,6 +526,9 @@ table.grid { width: 100%; border-collapse: collapse; }
         <div class="sidebar-search">
             <input type="text" id="tableSearch" placeholder="Filter tables…" aria-label="Filter tables">
         </div>
+        <div class="sidebar-tools">
+            <button class="table-item" id="queriesItem" data-action="show-queries"><span class="t-name">Query log</span></button>
+        </div>
         <div class="sidebar-label">Tables</div>
         <div class="table-list" id="tableList" role="list"></div>
     </nav>
@@ -559,6 +574,26 @@ table.grid { width: 100%; border-collapse: collapse; }
         </div>
         <div class="grid-wrapper" id="gridWrapper" role="tabpanel" aria-labelledby="tabData"></div>
         <div class="pagination" id="pagination"></div>
+</template>
+
+<template id="queriesTemplate">
+        <div class="page-head">
+            <div class="page-head-row">
+                <div>
+                    <h2 class="page-title" tabindex="-1">Query log</h2>
+                    <p class="page-hint" id="queriesHint"></p>
+                </div>
+                <div class="spacer"></div>
+                <button class="btn btn-ghost" data-action="refresh-queries">Refresh</button>
+            </div>
+        </div>
+        <div class="tabs-rule"></div>
+        <div class="filter-bar">
+            <select id="queryResource" aria-label="Filter by resource"><option value="">All resources</option></select>
+            <input type="text" id="querySearch" class="filter-value" placeholder="Search SQL…" aria-label="Search SQL">
+            <select id="querySort" aria-label="Sort queries"><option value="recent">Newest first</option><option value="slowest">Slowest first</option></select>
+        </div>
+        <div class="grid-wrapper" id="queriesWrapper"></div>
 </template>
 
 <script nonce="{{NONCE}}">
@@ -812,6 +847,7 @@ async function selectTable(name) {
 }
 
 function renderMainArea() {
+    setQueriesItemActive(false);
     const main = document.getElementById('mainArea');
     main.replaceChildren(document.getElementById('mainAreaTemplate').content.cloneNode(true));
     main.querySelector('.page-title').textContent = String(currentTable);
@@ -1055,6 +1091,129 @@ function showTab(tab, btn) {
         loadRows();
     }
 }
+
+/* ─── Query log ─────────────────────────────────────────────────── */
+
+// The driver keeps the latest statements while this Studio session runs: resource, SQL
+// with its placeholders (credential literals masked by the server), duration, rows. Never
+// a param value. Filtering and sorting happen here, on what the last refresh brought.
+let queryLog = null;
+
+function setQueriesItemActive(active) {
+    const item = document.getElementById('queriesItem');
+    item.classList.toggle('active', active);
+    if (active) item.setAttribute('aria-current', 'true'); else item.removeAttribute('aria-current');
+}
+
+async function showQueries() {
+    ++viewSeq;
+    currentTable = null;
+    filterTables();
+    setQueriesItemActive(true);
+    closeSidebarMobile();
+    const main = document.getElementById('mainArea');
+    main.replaceChildren(document.getElementById('queriesTemplate').content.cloneNode(true));
+    main.querySelector('.page-title').focus();
+    await loadQueries();
+}
+
+async function loadQueries() {
+    const seq = viewSeq;
+    const wrapper = document.getElementById('queriesWrapper');
+    if (!wrapper) return;
+    wrapper.setAttribute('aria-busy', 'true');
+    try {
+        const d = await api('/api/queries');
+        if (seq !== viewSeq) return;
+        queryLog = d;
+        renderQueries();
+    } catch (error) {
+        /* api() already reported it. */
+        if (seq === viewSeq) wrapper.removeAttribute('aria-busy');
+    }
+}
+
+function formatTime(at) {
+    const date = new Date(Number(at));
+    return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString();
+}
+
+function isSlow(entry) {
+    return queryLog.slowQueryMs > 0 && Number(entry.durationMs) >= queryLog.slowQueryMs;
+}
+
+function queryStatus(entry) {
+    if (entry.error) return String(entry.error);
+    if (entry.rows > 0 || !entry.affectedRows) return String(entry.rows ?? 0);
+    return entry.affectedRows + ' affected';
+}
+
+function queryRow(entry) {
+    const slow = isSlow(entry);
+    const className = [slow ? 'slow' : '', entry.error ? 'failed' : ''].join(' ').trim();
+    return h('tr', { className },
+        h('td', {}, formatTime(entry.at)),
+        h('td', {}, String(entry.resource)),
+        h('td', { className: 'duration-cell' }, Number(entry.durationMs).toFixed(1) + ' ms' + (slow ? ' · slow' : '')),
+        h('td', { className: 'status-cell' }, queryStatus(entry)),
+        h('td', { className: 'sql-cell', title: String(entry.sql) }, String(entry.sql)));
+}
+
+function renderQueryHint() {
+    const parts = [];
+    if (queryLog.available) {
+        parts.push(`The last ${queryLog.capacity} statements at most, kept in memory while this Studio session runs, without their parameter values.`);
+        parts.push(queryLog.slowQueryMs > 0
+            ? `Statements of ${queryLog.slowQueryMs} ms or more are marked slow (orvex_slow_query_ms).`
+            : 'Set orvex_slow_query_ms to mark slow statements.');
+    }
+    document.getElementById('queriesHint').textContent = parts.join(' ');
+}
+
+function renderResourceOptions(entries) {
+    const select = document.getElementById('queryResource');
+    const chosen = select.value;
+    const resources = [...new Set(entries.map(entry => String(entry.resource)))].sort();
+    select.replaceChildren(h('option', { value: '' }, 'All resources'),
+        resources.map(resource => h('option', { value: resource }, resource)));
+    select.value = resources.includes(chosen) ? chosen : '';
+}
+
+function visibleQueries(entries) {
+    const resource = document.getElementById('queryResource').value;
+    const search = document.getElementById('querySearch').value.toLowerCase();
+    const shown = entries.filter(entry => (!resource || String(entry.resource) === resource)
+        && (!search || String(entry.sql).toLowerCase().includes(search)));
+    if (document.getElementById('querySort').value === 'slowest') {
+        shown.sort((a, b) => Number(b.durationMs) - Number(a.durationMs));
+    }
+    return shown;
+}
+
+function renderQueries() {
+    const wrapper = document.getElementById('queriesWrapper');
+    if (!wrapper || !queryLog) return;
+    wrapper.removeAttribute('aria-busy');
+    renderQueryHint();
+    if (!queryLog.available) {
+        wrapper.replaceChildren(emptyState('No query log', 'The database driver in use keeps no query log: only the driver bundled with OrvexORM does.', ICONS.emptyTable));
+        return;
+    }
+    const entries = queryLog.entries || [];
+    renderResourceOptions(entries);
+    const shown = visibleQueries(entries);
+    if (!shown.length) {
+        wrapper.replaceChildren(entries.length
+            ? emptyState('No statement matches', 'Change the resource or the search to see more.', ICONS.emptyTable)
+            : emptyState('No statement yet', 'Statements run by your resources appear here while the Studio runs. Use Refresh to update the list.', ICONS.emptyTable));
+        return;
+    }
+    const head = h('thead', {}, h('tr', {}, ['Time', 'Resource', 'Duration', 'Rows', 'SQL'].map(heading => h('th', { scope: 'col' }, heading))));
+    wrapper.replaceChildren(h('table', { className: 'grid static', 'aria-label': 'Query log' }, head,
+        h('tbody', { className: 'fade-in' }, shown.map(queryRow))));
+}
+
+const renderQueriesSoon = debounce(renderQueries, 80);
 
 /* ─── Forms ─────────────────────────────────────────────────────── */
 
@@ -1344,6 +1503,8 @@ const CLICK_ACTIONS = {
     'submit-add': el => submitAdd(el),
     'submit-edit': el => submitEditCurrent(el),
     'execute-delete': () => executeDelete(),
+    'show-queries': () => showQueries(),
+    'refresh-queries': () => loadQueries(),
 };
 
 // The backdrop closes the modal only when the press started on it too: a text selection
@@ -1362,10 +1523,12 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
     if (!e.target.dataset) return;
     if (e.target.dataset.action === 'per-page') changePerPage(e.target.value);
+    if (e.target.id === 'queryResource' || e.target.id === 'querySort') renderQueries();
     if (e.target.dataset.nullFor && !e.target.disabled) document.getElementById(e.target.dataset.nullFor).disabled = e.target.checked;
 });
 
 document.getElementById('tableSearch').addEventListener('input', debounce(filterTables, 80));
+document.addEventListener('input', e => { if (e.target.id === 'querySearch') renderQueriesSoon(); });
 
 function moveTabFocus(e) {
     const tabs = [...document.querySelectorAll('.tab')];

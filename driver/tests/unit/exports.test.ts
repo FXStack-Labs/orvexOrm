@@ -178,3 +178,20 @@ describe("ping and stats", () => {
     });
   });
 });
+
+describe("queryLog", () => {
+  test("answers the orvexorm resource, which serves the Studio", () => {
+    const registered = registerWith("mysql://root@localhost/es");
+    shim.setInvokingResource("orvexorm");
+    expect(registered.get("queryLog")?.("start", 60_000)).toMatchObject({
+      ok: true,
+      value: { active: true, capacity: 500, entries: [] },
+    });
+  });
+
+  test("refuses any other resource with PERMISSION_DENIED", () => {
+    const registered = registerWith("mysql://root@localhost/es");
+    shim.setInvokingResource("rogue");
+    expect(registered.get("queryLog")?.("read")).toMatchObject({ ok: false, error: { code: "PERMISSION_DENIED" } });
+  });
+});

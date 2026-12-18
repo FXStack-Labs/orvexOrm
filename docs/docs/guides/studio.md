@@ -211,6 +211,17 @@ On PostgreSQL, a column declared `ENUM` by an OrvexORM migration is a `VARCHAR` 
 
 The "Schema" tab displays the table structure (columns, types, keys, default values), read by the same introspection as [`ORM.introspect`](/docs/api/orm): same shape on all three databases.
 
+### Query log
+
+"Query log", at the top of the left panel, lists the latest statements the driver ran while the Studio runs, newest first: time, resource that sent the statement, duration (pool wait included), rows returned (or rows found for a write, or the error code of a failure) and SQL. You can filter by resource, search the SQL and sort by duration. "Refresh" reloads the list.
+
+- The driver keeps the **last 500 statements** in memory, and only while a Studio session runs: `orvexstudio` starts the log, `orvexstudio stop` or the expiry of the token clears it. The driver turns it off by itself after 30 minutes, even if nobody stops the Studio. Nothing is written to disk
+- The SQL is shown with its `?` placeholders, **never the parameter values**. Credential literals written into the SQL (`IDENTIFIED BY '...'`, `PASSWORD '...'`) are masked, and the text is cut to **300 characters**. A value written directly into the SQL instead of a bound parameter does show: one more reason to always bind values
+- The log covers statements, the queries of a batch (one line each) and the queries of interactive transactions, whatever the resource, the Studio's own included (resource `orvexorm`)
+- Statements that take as long as [`orvex_slow_query_ms`](/docs/guides/connection) or longer are highlighted and marked "slow". Without that convar, nothing is highlighted
+- The log is served on `GET /api/queries`, behind the same token and allowlist as the rest of the Studio. Only the `orvexorm` resource can start, stop or read it in the driver: another resource that calls the `queryLog` export gets `PERMISSION_DENIED`
+- A custom driver without a query log leaves the page empty, with a message saying so
+
 ## Keyboard shortcuts
 
 | Shortcut | Action |
