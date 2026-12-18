@@ -103,8 +103,9 @@
 ---@field readOnly? boolean refuse writes
 ---@field timeoutMs? integer hard limit, capped by orvex_transaction_timeout (30 s by default, 300 s at most); past it the driver rolls back
 --- `retries`: 0 to 10, 0 by default. Times fn runs again, in a new session after a short random pause, when
---- the transaction failed on DEADLOCK or SERIALIZATION_FAILURE and the rollback is confirmed; never after
---- another error nor after COMMIT_UNKNOWN. What fn does outside the database (events, prints) is done again.
+--- the transaction's session failed on DEADLOCK or SERIALIZATION_FAILURE and the rollback is confirmed; never
+--- after another error, one raised by a pool query run from fn, nor COMMIT_UNKNOWN. What fn does outside tx
+--- (events, prints, writes through unbound models, raw or transaction) is done again.
 ---@field retries? integer
 
 --- The transaction given to `ORM.interactive(fn)`. Use it only inside fn and in the thread

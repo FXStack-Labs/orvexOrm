@@ -254,6 +254,28 @@ T.eq(attempts, 1, "a deadlock fn caught is not retried (the commit answers TX_AB
 T.eq(Driver.errorCode(value), "TX_ABORTED", "TX_ABORTED comes back")
 
 resetRetries()
+Mock.results[1] = DriverMock.failure("DEADLOCK", "deadlock")
+attempts = 0
+ok, value = ORM.interactive(function()
+    attempts = attempts + 1
+    ORM.raw("UPDATE logs SET seen = 1 WHERE id = ?", { 1 })
+end, { retries = 3 })
+T.eq(attempts, 1, "a DEADLOCK of a pool query run from fn is not retried (the session did not fail)")
+T.eq(Driver.errorCode(value), "DEADLOCK", "that DEADLOCK comes back")
+T.eq(#waits, 0, "no pause before a retry that does not happen")
+
+resetRetries()
+Mock.results[2] = DriverMock.failure("DEADLOCK", "deadlock")
+attempts = 0
+ok, value = ORM.interactive(function(tx)
+    attempts = attempts + 1
+    ORM.raw("INSERT INTO logs (line) VALUES (?)", { "attempt" })
+    tx:query("UPDATE users SET money = 1 WHERE id = ?", { 1 })
+end, { retries = 1 })
+T.eq(attempts, 2, "a DEADLOCK of the session is retried even after a pool write in fn")
+T.eq(ok, true, "and the retry commits")
+
+resetRetries()
 attempts = 0
 ORM.interactive(function() attempts = attempts + 1; error("out of stock", 0) end, { retries = 3 })
 T.eq(attempts, 1, "a Lua error of fn is not retried")

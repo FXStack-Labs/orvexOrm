@@ -147,7 +147,7 @@ end, { timeoutMs = 5000 })
 | `opts.isolation` | `string` | Non | `READ UNCOMMITTED`, `READ COMMITTED`, `REPEATABLE READ` ou `SERIALIZABLE` |
 | `opts.readOnly` | `boolean` | Non | Refuse toute écriture |
 | `opts.timeoutMs` | `integer` | Non | Délai maximal, plafonné par `orvex_transaction_timeout` (30 s par défaut) |
-| `opts.retries` | `integer` | Non | De 0 à 10, 0 par défaut. Relance `fn` dans une nouvelle session après un `DEADLOCK` ou un `SERIALIZATION_FAILURE`, jamais après une autre erreur. Ce que `fn` fait hors de la base est refait : voir [Options](/docs/guides/transactions#options) |
+| `opts.retries` | `integer` | Non | De 0 à 10, 0 par défaut. Relance `fn` dans une nouvelle session après un `DEADLOCK` ou un `SERIALIZATION_FAILURE`, jamais après une autre erreur ni après une erreur levée par une requête que `fn` lance hors de `tx`. Ce que `fn` fait hors de `tx`, écritures comprises, est refait : voir [Options](/docs/guides/transactions#options) |
 
 ### Retour
 

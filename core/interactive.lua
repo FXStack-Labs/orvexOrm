@@ -7,8 +7,10 @@
 -- tx:model(M) run their statements in the session and skip the cache; what they and
 -- tx:query write is invalidated once the commit succeeds (or may have succeeded).
 -- opts.retries (0 by default) runs fn again in a new session after a DEADLOCK or a
--- SERIALIZATION_FAILURE, once the first session is rolled back: the server undid everything,
--- so nothing of the failed attempt is written. Never after any other error.
+-- SERIALIZATION_FAILURE answered by this session (a statement or the COMMIT), once it is
+-- rolled back: the server undid what the session wrote. Never after any other error, nor
+-- after one a pool query run from fn raised. What fn writes outside tx (unbound models, raw
+-- queries, ORM.transaction) is not undone and is written again by each attempt.
 
 local Adapter = OrvexAdapter or require("database.adapter")
 local Driver  = OrvexDriver or require("database.driver")
@@ -173,7 +175,7 @@ end
 
 --- After fn returned: COMMIT. An unknown outcome is raised, a refused one returned, with
 --- whether the session is known to be over without a write (the driver ends it after a
---- server error answering the COMMIT).
+--- server error answering the COMMIT) and whether the refusal may be retried.
 local function finish(tx, driver, sessionId, value)
     local ok, err = Adapter.reportingPcall(driver.commit, driver, sessionId)
     if ok then
@@ -191,7 +193,7 @@ local function finish(tx, driver, sessionId, value)
     local closed = true
     if code == "TX_ABORTED" or code == "SESSION_BUSY" then closed = rollBack(driver, sessionId) end
     Logger.warn("[OrvexORM] interactive transaction not committed", { cause = tostring(err) })
-    return false, err, closed
+    return false, err, closed, RETRIED[code] == true
 end
 
 --- Splits opts into the session options (for the driver) and the number of retries.
@@ -227,8 +229,9 @@ local function retryDelay(n)
     return half + math.random(0, ceiling - half)
 end
 
---- One attempt: a session, fn, then COMMIT. Returns (ok, valueOrCause, closed): closed is
---- true when a failed attempt's session is known to be rolled back.
+--- One attempt: a session, fn, then COMMIT. Returns (ok, valueOrCause, closed, retryable):
+--- closed is true when a failed attempt's session is known to be rolled back, retryable when
+--- the cause is a DEADLOCK or SERIALIZATION_FAILURE this session answered.
 local function attempt(adapter, cache, fn, sessionOpts, thread)
     local driver = adapter.driver
     local began, sessionId = Adapter.reportingPcall(driver.begin, driver, sessionOpts)
@@ -236,7 +239,7 @@ local function attempt(adapter, cache, fn, sessionOpts, thread)
         if RAISED_AT_BEGIN[Driver.errorCode(sessionId)] then error(sessionId, 0) end
         return false, sessionId, true
     end
-    local state = { open = true }
+    local state = { open = true, failures = {} }
     local bound = Adapter.new(driver:session(sessionId, state), { dialect = adapter.dialect })
     bound.interactive = true
     local tx = setmetatable({
@@ -258,7 +261,8 @@ local function attempt(adapter, cache, fn, sessionOpts, thread)
     if not outcome[1] then
         local closed = rollBack(driver, sessionId)
         Logger.warn("[OrvexORM] interactive transaction rolled back", { cause = tostring(outcome[2]) })
-        return false, outcome[2], closed
+        local code = Driver.errorCode(outcome[2])
+        return false, outcome[2], closed, RETRIED[code] == true and state.failures[code] == true
     end
     return finish(tx, driver, sessionId, outcome[2])
 end
@@ -280,12 +284,11 @@ function Interactive.run(adapter, cache, fn, opts)
 
     local tries = 0
     while true do
-        local ok, result, closed = attempt(adapter, cache, fn, sessionOpts, thread)
-        local code = not ok and Driver.errorCode(result) or nil
-        if ok or tries >= retries or not RETRIED[code] or not closed then return ok, result end
+        local ok, result, closed, retryable = attempt(adapter, cache, fn, sessionOpts, thread)
+        if ok or tries >= retries or not retryable or not closed then return ok, result end
         tries = tries + 1
         Logger.warn("[OrvexORM] interactive transaction retried", {
-            code = code, attempt = tries + 1, attempts = retries + 1,
+            code = Driver.errorCode(result), attempt = tries + 1, attempts = retries + 1,
         })
         Wait(retryDelay(tries))
     end
