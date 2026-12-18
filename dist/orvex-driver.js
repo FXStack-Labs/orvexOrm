@@ -8803,7 +8803,8 @@ class Driver {
       try {
         const answer = await this.runBatchOn(pool, owner, queries, rawOptions);
         for (const [position, result] of answer.results.entries()) {
-          this.logResult(owner, queries[position]?.sql, result.durationMs, result);
+          const durationMs = position === 0 ? result.durationMs + result.waitMs : result.durationMs;
+          this.logResult(owner, queries[position]?.sql, durationMs, result);
         }
         return answer;
       } catch (error) {

@@ -417,6 +417,33 @@ describe("Driver.queryLog (Studio)", () => {
     expect(entries.map((entry) => entry.sql)).toEqual(["INSERT INTO b VALUES (?)", "INSERT INTO a VALUES (?)"]);
   });
 
+  test("a batch counts its pool wait on its first entry, like a query does", async () => {
+    const connector = fakeDriverConnector();
+    connector.handler = async (sql) => {
+      if (sql === "SELECT SLEEP(1)") await sleep(80);
+      return OK_RESULT;
+    };
+    const subject = makeDriver(connector, silentLogger, `${URL}?poolSize=1`);
+    subject.queryLog("orvexorm", "start", LIFETIME_MS);
+    const holder = subject.query("res", "SELECT SLEEP(1)", [], 0, undefined);
+    await sleep(5);
+    const { results } = await subject.batch(
+      "res",
+      [
+        { sql: "INSERT INTO a VALUES (?)", params: [1], n: 1 },
+        { sql: "INSERT INTO b VALUES (?)", params: [2], n: 1 },
+      ],
+      undefined,
+    );
+    await holder;
+    const [first, second] = results;
+    expect(first?.waitMs).toBeGreaterThan(40);
+    const { entries } = subject.queryLog("orvexorm", "read", undefined);
+    const logged = (sql: string) => entries.find((entry) => entry.sql === sql)?.durationMs;
+    expect(logged("INSERT INTO a VALUES (?)")).toBeCloseTo((first?.durationMs ?? 0) + (first?.waitMs ?? 0), 0);
+    expect(logged("INSERT INTO b VALUES (?)")).toBeCloseTo(second?.durationMs ?? 0, 0);
+  });
+
   test("a failed batch adds its failing query with the error code", async () => {
     const connector = fakeDriverConnector();
     connector.handler = (sql) => {

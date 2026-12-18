@@ -21,7 +21,10 @@ export type QueryLogEntry = {
   readonly at: number;
   readonly resource: string;
   readonly sql: string;
-  /** From the call to its answer, pool wait included, to 0.1 ms. */
+  /**
+   * From the call to its answer, pool wait included, to 0.1 ms. In a batch: the query's own
+   * time, plus the pool wait on the first; a failed batch shows the whole batch up to it.
+   */
   readonly durationMs: number;
   /** Rows the statement returned; null for a failure. */
   readonly rows: number | null;

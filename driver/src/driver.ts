@@ -277,8 +277,12 @@ export class Driver {
       const startedAt = this.now();
       try {
         const answer = await this.runBatchOn(pool, owner, queries, rawOptions);
+        // Each entry shows its query's own time; the first also carries the pool wait, so a
+        // batch held up by a full pool reads as slow as a query would. A failure shows the
+        // whole batch up to it (pool wait included): its query's own time is not kept.
         for (const [position, result] of answer.results.entries()) {
-          this.logResult(owner, queries[position]?.sql, result.durationMs, result);
+          const durationMs = position === 0 ? result.durationMs + result.waitMs : result.durationMs;
+          this.logResult(owner, queries[position]?.sql, durationMs, result);
         }
         return answer;
       } catch (error) {
