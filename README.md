@@ -4,12 +4,13 @@
 
 # OrvexORM
 
-**A Lua ORM for FiveM, easy to pick up and light at runtime.**
+**A Lua ORM for FiveM and RedM, easy to pick up and light at runtime.**
 
 Zero SQL. Zero hassle. Just clean Lua.
 
 [![Lua](https://img.shields.io/badge/Lua-5.4-blue?logo=lua&logoColor=white)](https://www.lua.org/)
 [![FiveM](https://img.shields.io/badge/FiveM-Compatible-orange)](https://fivem.net/)
+[![RedM](https://img.shields.io/badge/RedM-Compatible-red)](https://redm.net/)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 [![MySQL](https://img.shields.io/badge/MySQL-8.0%2B-purple)](https://fxstack-labs.github.io/orvexOrm/docs/guides/databases)
 [![MariaDB](https://img.shields.io/badge/MariaDB-10.4%2B-purple)](https://fxstack-labs.github.io/orvexOrm/docs/guides/databases)
@@ -48,9 +49,9 @@ player:update({ money = 1000 })
 
 ## Installation
 
-You need **FXServer 12913 or later** (Node 22 runtime) and a **MySQL 8.0+**,
-**MariaDB 10.4+** or **PostgreSQL 14+** database. OrvexORM has its own driver: oxmysql and mysql-async
-are no longer needed.
+On FiveM and RedM servers alike, you need **FXServer 12913 or later** (Node 22 runtime) and a
+**MySQL 8.0+**, **MariaDB 10.4+** or **PostgreSQL 14+** database. OrvexORM has its own driver:
+oxmysql and mysql-async are no longer needed.
 
 1. Download the `orvexorm-2.x.y.zip` file of a 2.x release from [GitHub Releases](https://github.com/FXStack-Labs/orvexOrm/releases). During the beta, that is the `2.0.0-rc.N` pre-release ("Pre-release" label): GitHub still marks 1.3.0 as "Latest", and 1.3.0 does not read `orvex_connection_string`.
 2. Extract the `orvexorm` folder into your server's `resources/` folder.
@@ -512,7 +513,7 @@ set orvex_studio_allow "127.0.0.1, ::1, 10.0.0.0/24"   # IPs, IPv4 CIDR ranges, 
 
 | | Supported |
 |---|---|
-| FXServer | 12913 or later (Node 22), Lua 5.4 |
+| FXServer (FiveM and RedM) | 12913 or later (Node 22), Lua 5.4 |
 | MySQL | 8.0+ |
 | MariaDB | 10.4+ (XAMPP included) |
 | PostgreSQL | 14+ |

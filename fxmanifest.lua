@@ -5,7 +5,7 @@ server_only 'yes'
 name 'orvexorm'
 version '2.0.0-rc.2'
 author 'Orvex'
-description 'Lightweight ORM for FiveM with its own MySQL, MariaDB and PostgreSQL driver'
+description 'Lightweight ORM for FiveM and RedM with its own MySQL, MariaDB and PostgreSQL driver'
 
 server_scripts {
     'dist/orvex-driver.js',

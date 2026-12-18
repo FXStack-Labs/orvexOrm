@@ -4,12 +4,13 @@
 
 # OrvexORM
 
-**Un ORM Lua pour FiveM, simple à prendre en main et léger à l'exécution.**
+**Un ORM Lua pour FiveM et RedM, simple à prendre en main et léger à l'exécution.**
 
 Zéro SQL. Zéro galère. Juste du Lua propre.
 
 [![Lua](https://img.shields.io/badge/Lua-5.4-blue?logo=lua&logoColor=white)](https://www.lua.org/)
 [![FiveM](https://img.shields.io/badge/FiveM-Compatible-orange)](https://fivem.net/)
+[![RedM](https://img.shields.io/badge/RedM-Compatible-red)](https://redm.net/)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 [![MySQL](https://img.shields.io/badge/MySQL-8.0%2B-purple)](https://fxstack-labs.github.io/orvexOrm/fr/docs/guides/databases)
 [![MariaDB](https://img.shields.io/badge/MariaDB-10.4%2B-purple)](https://fxstack-labs.github.io/orvexOrm/fr/docs/guides/databases)
@@ -48,9 +49,9 @@ player:update({ money = 1000 })
 
 ## Installation
 
-Il te faut **FXServer 12913 ou plus récent** (runtime Node 22) et une base **MySQL 8.0+**,
-**MariaDB 10.4+** ou **PostgreSQL 14+**. OrvexORM a son propre pilote : oxmysql et mysql-async ne
-sont plus nécessaires.
+Sur un serveur FiveM comme sur un serveur RedM, il te faut **FXServer 12913 ou plus récent**
+(runtime Node 22) et une base **MySQL 8.0+**, **MariaDB 10.4+** ou **PostgreSQL 14+**.
+OrvexORM a son propre pilote : oxmysql et mysql-async ne sont plus nécessaires.
 
 1. Télécharge le fichier `orvexorm-2.x.y.zip` d'une release 2.x sur [GitHub Releases](https://github.com/FXStack-Labs/orvexOrm/releases). Pendant la bêta, c'est la préversion `2.0.0-rc.N` (étiquette « Pre-release ») : GitHub marque encore la 1.3.0 comme « Latest », et la 1.3.0 ne lit pas `orvex_connection_string`.
 2. Extrais le dossier `orvexorm` dans le dossier `resources/` de ton serveur.
@@ -512,7 +513,7 @@ set orvex_studio_allow "127.0.0.1, ::1, 10.0.0.0/24"   # IP, plages IPv4 CIDR, o
 
 | | Supporté |
 |---|---|
-| FXServer | 12913 ou plus récent (Node 22), Lua 5.4 |
+| FXServer (FiveM et RedM) | 12913 ou plus récent (Node 22), Lua 5.4 |
 | MySQL | 8.0+ |
 | MariaDB | 10.4+ (XAMPP compris) |
 | PostgreSQL | 14+ |

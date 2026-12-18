@@ -28,7 +28,7 @@ function homepageDescription(): string {
   return translate({
     id: 'homepage.layout.description',
     // Kept under 160 characters: search results cut longer descriptions.
-    message: 'Open-source Lua 5.4 ORM for FiveM with its own MySQL, MariaDB and PostgreSQL driver: models, query builder, relations, migrations, transactions and caching.',
+    message: 'Lua 5.4 ORM for FiveM and RedM with its own MySQL, MariaDB and PostgreSQL driver: models, query builder, relations, migrations, transactions and caching.',
   });
 }
 
@@ -105,10 +105,10 @@ function StructuredData() {
         image: imageUrl,
         codeRepository: REPOSITORY_URL,
         programmingLanguage: {'@type': 'ComputerLanguage', name: 'Lua', version: '5.4'},
-        runtimePlatform: 'FiveM',
+        runtimePlatform: 'FiveM, RedM',
         version,
         license: 'https://opensource.org/licenses/MIT',
-        keywords: 'FiveM, ORM, Lua, MySQL, MariaDB, PostgreSQL, TLS',
+        keywords: 'FiveM, RedM, ORM, Lua, MySQL, MariaDB, PostgreSQL, TLS',
       },
     ],
   };
@@ -129,7 +129,7 @@ function About() {
           </Heading>
           <p className={styles.aboutText}>
             <Translate id="homepage.about.text">
-              OrvexORM is an open-source Object-Relational Mapping (ORM) library for FiveM servers, released under the MIT license. Written in Lua 5.4, it runs server-side and connects by itself to MySQL 8, MariaDB 10.4 or PostgreSQL 14 and newer, with its own driver and no other database resource. A remote database always goes through TLS. You describe a table as a Lua model and OrvexORM generates the SQL: create, read, update and delete, a chainable query builder, relations between models, aggregates, transactions (interactive ones included), versioned migrations and a cache with automatic invalidation. Values go through bound parameters instead of being concatenated into the query. A built-in web studio also lets you browse the database from your browser.
+              OrvexORM is an open-source Object-Relational Mapping (ORM) library for FiveM and RedM servers, released under the MIT license. Written in Lua 5.4, it runs server-side and connects by itself to MySQL 8, MariaDB 10.4 or PostgreSQL 14 and newer, with its own driver and no other database resource. A remote database always goes through TLS. You describe a table as a Lua model and OrvexORM generates the SQL: create, read, update and delete, a chainable query builder, relations between models, aggregates, transactions (interactive ones included), versioned migrations and a cache with automatic invalidation. Values go through bound parameters instead of being concatenated into the query. A built-in web studio also lets you browse the database from your browser.
             </Translate>
           </p>
         </div>
@@ -145,14 +145,14 @@ function HomepageHeader() {
         <div className={styles.heroInner}>
           <div>
             <span className={styles.heroEyebrow}>
-              <Translate id="homepage.eyebrow">Open source · FiveM · Lua 5.4</Translate>
+              <Translate id="homepage.eyebrow">Open source · FiveM · RedM · Lua 5.4</Translate>
             </span>
             <Heading as="h1" className={styles.heroTitle}>
               <Translate id="homepage.headline">The ORM that makes SQL disappear.</Translate>
             </Heading>
             <p className={styles.heroSubtitle}>
               <Translate id="homepage.subtitle">
-                A lightweight ORM for FiveM. Transform your SQL queries into readable Lua code.
+                A lightweight ORM for FiveM and RedM. Transform your SQL queries into readable Lua code.
               </Translate>
             </p>
             <div className={styles.buttons}>
@@ -179,7 +179,7 @@ function QuickStart() {
     {
       num: '1',
       title: translate({id: 'homepage.path.install.title', message: 'Installation'}),
-      desc: translate({id: 'homepage.path.install.desc', message: 'Set up OrvexORM in your FiveM server.'}),
+      desc: translate({id: 'homepage.path.install.desc', message: 'Set up OrvexORM in your FiveM or RedM server.'}),
       link: '/docs/installation',
     },
     {
@@ -235,7 +235,7 @@ function QuickStart() {
 export default function Home(): ReactNode {
   return (
     <Layout
-      title={translate({id: 'homepage.layout.title', message: 'Lua ORM for FiveM (MySQL, MariaDB, PostgreSQL)'})}
+      title={translate({id: 'homepage.layout.title', message: 'Lua ORM for FiveM and RedM (MySQL, MariaDB, PostgreSQL)'})}
       description={homepageDescription()}>
       <StructuredData />
       <main>

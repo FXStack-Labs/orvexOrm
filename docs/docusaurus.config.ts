@@ -46,17 +46,17 @@ const LLMS_TXT_OPTIONS = isFrenchBuild
   ? {
       docsDir: 'i18n/fr/docusaurus-plugin-content-docs/current',
       description:
-        'ORM Lua 5.4 pour serveurs FiveM, avec son propre pilote MySQL, MariaDB et PostgreSQL : modèles, CRUD, query builder, relations, migrations, cache et transactions.',
+        'ORM Lua 5.4 pour serveurs FiveM et RedM, avec son propre pilote MySQL, MariaDB et PostgreSQL : modèles, CRUD, query builder, relations, migrations, cache et transactions.',
     }
   : {
       docsDir: 'docs',
       description:
-        'Lua 5.4 ORM for FiveM servers with its own MySQL, MariaDB and PostgreSQL driver: models, CRUD, query builder, relations, migrations, caching and transactions.',
+        'Lua 5.4 ORM for FiveM and RedM servers with its own MySQL, MariaDB and PostgreSQL driver: models, CRUD, query builder, relations, migrations, caching and transactions.',
     };
 
 const config: Config = {
   title: 'OrvexORM',
-  tagline: isFrenchBuild ? 'Un ORM Lua léger pour les serveurs FiveM' : 'A lightweight Lua ORM for FiveM servers',
+  tagline: isFrenchBuild ? 'Un ORM Lua léger pour les serveurs FiveM et RedM' : 'A lightweight Lua ORM for FiveM and RedM servers',
   favicon: 'img/favicon.ico',
 
   // Icons from the R1 identity kit (branding/GUIDELINES.md §9).

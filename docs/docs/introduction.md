@@ -1,16 +1,16 @@
 ---
 sidebar_position: 1
 slug: /introduction
-title: "Introduction — Lua ORM for FiveM Servers"
+title: "Introduction — Lua ORM for FiveM and RedM Servers"
 sidebar_label: "Introduction"
-description: "Discover OrvexORM, a Lua ORM for FiveM servers: define a model, read and write MySQL, MariaDB or PostgreSQL data without hand-written SQL, and check the requirements."
+description: "Discover OrvexORM, a Lua ORM for FiveM and RedM servers: define a model, read and write MySQL, MariaDB or PostgreSQL data without hand-written SQL, and check the requirements."
 ---
 
 # Introduction
 
 ## What is OrvexORM?
 
-When you build a FiveM server, you often need to save things in a database: a player's money, their vehicles, their job, etc.
+When you build a FiveM or RedM server, you often need to save things in a database: a player's money, their vehicles, their job, etc.
 
 Normally, to do that, you have to write **SQL** by hand. It looks like this:
 
@@ -87,7 +87,7 @@ It's as simple as that. No SQL, no complicated callbacks.
 
 To use OrvexORM, you need:
 
-- a **FiveM** server running **FXServer 12913 or later** (it embeds Node 22);
+- a **FiveM** or **[RedM](https://redm.net/)** server running **FXServer 12913 or later** (it embeds Node 22);
 - a **MySQL 8.0+**, **MariaDB 10.4+** or **PostgreSQL 14+** database.
 
 OrvexORM connects to the database by itself, with its own driver: no other database resource is needed. You point at your database in a convar, and the same Lua code works on all three. Head over to the [Installation](/docs/installation) page.

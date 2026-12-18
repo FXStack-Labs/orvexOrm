@@ -1,22 +1,26 @@
 ---
 sidebar_position: 2
 slug: /installation
-title: "Installation sur un serveur FiveM — ORM Lua"
+title: "Installation sur un serveur FiveM ou RedM — ORM Lua"
 sidebar_label: "Installation"
-description: "Installe OrvexORM 2.0 sur ton serveur FiveM : prérequis FXServer et Node 22, chaîne de connexion MySQL, MariaDB ou PostgreSQL, import dans ta ressource et création des tables."
+description: "Installe OrvexORM 2.0 sur ton serveur FiveM ou RedM : prérequis FXServer et Node 22, chaîne de connexion MySQL, MariaDB ou PostgreSQL, import dans ta ressource et création des tables."
 ---
 
 # Installation
 
 ## Prérequis
 
-- Un serveur **FiveM** avec **FXServer 12913 ou plus récent** (runtime **Node 22**)
+- Un serveur **FiveM** ou **RedM** avec **FXServer 12913 ou plus récent** (runtime **Node 22**)
 - Une base **MySQL 8.0+**, **MariaDB 10.4+** (XAMPP compris) ou **PostgreSQL 14+**
 
 OrvexORM 2.0 se connecte lui-même à la base, avec son propre pilote : **aucune autre ressource de base de données n'est nécessaire**. Les autres ressources de ton serveur peuvent garder la leur.
 
 :::info[Serveur plus ancien]
 Sur un FXServer antérieur à 12913, la ressource ne démarre pas. Reste alors sur la version 1.x (tag `v1.3.0`). Tu viens de la 1.x ? Lis [Migrer vers la 2.0](/docs/migration-2.0).
+:::
+
+:::info[RedM]
+Un serveur [RedM](https://redm.net/) tourne sur le même FXServer, avec `set gamename rdr3` : OrvexORM s'installe et se configure exactement comme sur FiveM. Le manifeste d'OrvexORM déclare `game 'common'` : la ressource se charge telle quelle, sans ligne `rdr3_warning`. Dans ta ressource, l'import reste la même ligne `server_script '@orvexorm/lib/import.lua'` que sur FiveM.
 :::
 
 ---
