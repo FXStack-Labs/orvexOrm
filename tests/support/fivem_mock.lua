@@ -85,6 +85,8 @@ function Mock.reset()
     Mock.sessionCount = nil
     Mock.beginResult = nil
     Mock.commitResult = nil
+    Mock.commitCount = nil
+    Mock.rollbackResult = nil
     Mock.serverInfo = nil
     Mock.batchResult = nil
     Mock.pingResult = nil

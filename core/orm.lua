@@ -132,9 +132,10 @@ end
 --- COMMIT_UNKNOWN when the outcome of the COMMIT is unknown, or when a statement committed
 --- the transaction by itself (DDL on MySQL / MariaDB), even if fn caught that error. The session is rolled back
 --- by the driver past opts.timeoutMs (orvex_transaction_timeout at most, 30 s by default)
---- and when the calling resource stops.
+--- and when the calling resource stops. opts.retries (0 to 10, 0 by default) runs fn again in a
+--- new session after a DEADLOCK or a SERIALIZATION_FAILURE, never after another error.
 ---@param fn fun(tx: OrvexInteractiveTx): any
----@param opts? { isolation?: "READ UNCOMMITTED"|"READ COMMITTED"|"REPEATABLE READ"|"SERIALIZABLE", readOnly?: boolean, timeoutMs?: integer }
+---@param opts? { isolation?: "READ UNCOMMITTED"|"READ COMMITTED"|"REPEATABLE READ"|"SERIALIZABLE", readOnly?: boolean, timeoutMs?: integer, retries?: integer }
 ---@return boolean ok
 ---@return any valueOrCause
 function ORM.interactive(fn, opts)

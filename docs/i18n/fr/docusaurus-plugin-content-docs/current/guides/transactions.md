@@ -205,7 +205,7 @@ Comme toute requête, `OrvexORM.interactive` doit tourner dans un thread (`Creat
 | Connexion perdue pendant le `COMMIT` | erreur **levée** `COMMIT_UNKNOWN` : on ne sait pas si les données sont écrites |
 | Une requête valide la transaction d'elle-même (DDL comme `ALTER TABLE` sur MySQL et MariaDB, même en échec) | erreur **levée** `COMMIT_UNKNOWN` : ce qui précède est écrit, même si `fn` a intercepté l'erreur ; la suite de la session est refusée |
 
-Dans les cas `false`, rien n'a été écrit par `tx`. `COMMIT_UNKNOWN` est levé exprès : avant de recommencer, vérifie en base si l'écriture a eu lieu.
+Dans les cas `false`, rien n'a été écrit par `tx`. Avec [`opts.retries`](#options), un `DEADLOCK` ou un `SERIALIZATION_FAILURE` relance `fn` avant tout retour. `COMMIT_UNKNOWN` est levé exprès : avant de recommencer, vérifie en base si l'écriture a eu lieu.
 
 :::caution[Tout passe par `tx`]
 Dans `fn`, seules les requêtes de `tx:query` et des modèles obtenus par `tx:model` font partie de la transaction. Un modèle non lié (`Account.update(...)`), `OrvexORM.raw` ou `OrvexORM.transaction` partent sur une autre connexion du pool : ils sont validés tout de suite et ne sont pas annulés si la transaction échoue. Pire, s'ils touchent une ligne que la transaction a verrouillée (`lockForUpdate`), ils attendent ce verrou jusqu'à `orvex_transaction_timeout` (30 s par défaut), puis la session est annulée et `OrvexORM.interactive` renvoie `false`, alors que leur écriture est faite.
@@ -232,10 +232,19 @@ OrvexORM.interactive(fn, {
     isolation = "SERIALIZABLE",  -- READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ ou SERIALIZABLE
     readOnly = true,             -- refuse toute écriture
     timeoutMs = 10000,           -- délai maximal de la transaction
+    retries = 3,                 -- relance fn après un deadlock (0 par défaut)
 })
 ```
 
 Sans `isolation`, la transaction prend le niveau de `orvex_transaction_isolation_level` (`READ COMMITTED` par défaut).
+
+`retries` (de 0 à 10, 0 par défaut) relance `fn` en entier quand la transaction a échoué sur `DEADLOCK` ou `SERIALIZATION_FAILURE`. Sur ces deux erreurs, la base a défait toute la transaction : rien de la tentative ratée n'est écrit. Chaque nouvelle tentative ouvre une nouvelle session après une courte pause aléatoire (25 ms la première fois, doublée à chaque relance, 1 s au plus), avec son propre délai maximal. Si toutes les tentatives échouent, `OrvexORM.interactive` renvoie `false` et la dernière erreur. Chaque relance écrit un avertissement dans le log, avec le code et le numéro de la tentative, jamais le SQL ni un paramètre.
+
+Aucune autre erreur n'est relancée : ni `LOCK_TIMEOUT` (MySQL ne défait que l'instruction qui attendait, pas la transaction), ni une erreur Lua de `fn`, ni un rollback que le pilote n'a pas confirmé, ni `COMMIT_UNKNOWN`, qui est toujours levé. Un deadlock n'est relancé que s'il remonte jusqu'à `OrvexORM.interactive` : si `fn` l'attrape avec `pcall` et continue, le commit échoue en `TX_ABORTED`, qui n'est pas relancé.
+
+:::danger[`fn` repart du début]
+**Tout ce que `fn` fait hors de la base est refait à chaque tentative** : un `TriggerClientEvent`, un `print`, une variable modifiée hors de `fn`, l'appel d'une autre ressource. Garde ces effets pour après `OrvexORM.interactive`, une fois `ok` à `true`.
+:::
 
 ### Limites et sécurité
 

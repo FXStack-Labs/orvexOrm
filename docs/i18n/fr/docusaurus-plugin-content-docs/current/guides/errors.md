@@ -17,7 +17,7 @@ L'erreur levée est une table Lua (`OrvexDbError`) :
 |---|---|
 | `code` | Code stable : `UNIQUE_VIOLATION`, `QUERY_TIMEOUT`, `TLS_REQUIRED`... |
 | `message` | Message en anglais. Il ne contient jamais de paramètre lié, mais celui d'un `QUERY_TIMEOUT` cite les 80 premiers caractères du SQL : un littéral écrit dans du SQL brut peut y apparaître |
-| `retryable` | `true` si recommencer plus tard peut réussir (indicatif : l'ORM ne recommence jamais seul) |
+| `retryable` | `true` si recommencer plus tard peut réussir (indicatif : l'ORM ne recommence jamais seul, sauf `OrvexORM.interactive` avec [`opts.retries`](/docs/guides/transactions#options)) |
 | `sqlState` | Code SQLSTATE de la base, quand il y en a un |
 | `dbCode` | Numéro d'erreur MySQL ou MariaDB |
 | `constraint` | Nom de la contrainte en cause, quand la base le donne |
@@ -111,8 +111,8 @@ Les transactions ne lèvent pas toujours :
 
 | Code | Cause | Que faire |
 |---|---|---|
-| `DEADLOCK` | Interblocage détecté par la base ; la transaction est annulée | Recommence toute la transaction |
-| `SERIALIZATION_FAILURE` | Conflit en isolation `SERIALIZABLE` ou `REPEATABLE READ` | Recommence toute la transaction |
+| `DEADLOCK` | Interblocage détecté par la base ; la transaction est annulée | Recommence toute la transaction (l'option `retries` de `OrvexORM.interactive` le fait pour toi) |
+| `SERIALIZATION_FAILURE` | Conflit en isolation `SERIALIZABLE` ou `REPEATABLE READ` | Recommence toute la transaction (l'option `retries` de `OrvexORM.interactive` le fait pour toi) |
 | `LOCK_TIMEOUT` | Verrou attendu trop longtemps | Raccourcis les transactions qui tiennent ce verrou |
 | `TX_ABORTED` | Requête envoyée après une erreur dans une transaction interactive | Laisse la transaction s'annuler |
 | `COMMIT_UNKNOWN` | Pas de réponse du serveur au `COMMIT` (connexion perdue, délai dépassé, pilote qui ne répond plus), ou instruction qui a validé d'elle-même la transaction d'un lot ou d'une transaction interactive (DDL sur MySQL et MariaDB, même en échec) : on ne sait pas ce qui est écrit | Vérifie en base avant de recommencer |

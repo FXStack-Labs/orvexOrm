@@ -205,7 +205,7 @@ Like every query, `OrvexORM.interactive` must run in a thread (`CreateThread`, a
 | Connection lost during the `COMMIT` | **raised** `COMMIT_UNKNOWN` error: nobody knows whether the data was written |
 | A statement commits the transaction by itself (DDL such as `ALTER TABLE` on MySQL and MariaDB, even one that fails) | **raised** `COMMIT_UNKNOWN` error: what ran before is written, even if `fn` caught the error; the rest of the session is refused |
 
-In the `false` cases, nothing was written through `tx`. `COMMIT_UNKNOWN` is raised on purpose: before retrying, check in the database whether the write happened.
+In the `false` cases, nothing was written through `tx`. With [`opts.retries`](#options), a `DEADLOCK` or a `SERIALIZATION_FAILURE` runs `fn` again before anything is returned. `COMMIT_UNKNOWN` is raised on purpose: before retrying, check in the database whether the write happened.
 
 :::caution[Everything goes through `tx`]
 Inside `fn`, only the statements of `tx:query` and of the models returned by `tx:model` are part of the transaction. An unbound model (`Account.update(...)`), `OrvexORM.raw` or `OrvexORM.transaction` run on another connection of the pool: they are committed at once and are not rolled back if the transaction fails. Worse, if they touch a row the transaction locked (`lockForUpdate`), they wait for that lock until `orvex_transaction_timeout` (30 s by default); the session is then rolled back and `OrvexORM.interactive` returns `false`, although their write is done.
@@ -232,10 +232,19 @@ OrvexORM.interactive(fn, {
     isolation = "SERIALIZABLE",  -- READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ or SERIALIZABLE
     readOnly = true,             -- refuse every write
     timeoutMs = 10000,           -- time limit of the transaction
+    retries = 3,                 -- run fn again after a deadlock (0 by default)
 })
 ```
 
 Without `isolation`, the transaction uses the level of `orvex_transaction_isolation_level` (`READ COMMITTED` by default).
+
+`retries` (0 to 10, 0 by default) runs the whole of `fn` again when the transaction failed on `DEADLOCK` or `SERIALIZATION_FAILURE`: on these two errors the database has undone the whole transaction, so nothing of the failed attempt is written. Each new attempt opens a new session after a short random pause (25 ms the first time, doubled at each retry, 1 s at most), with its own time limit. When every attempt fails, `OrvexORM.interactive` returns `false` and the last error. Each retry writes a warning to the log, with the code and the attempt number, never the SQL or a param.
+
+There is no retry after any other error: not after `LOCK_TIMEOUT` (MySQL only undoes the statement that waited, not the transaction), nor after a Lua error of `fn`, a rollback the driver did not confirm, or `COMMIT_UNKNOWN`, which is still raised. A deadlock is retried only if it reaches `OrvexORM.interactive`: if `fn` catches it with `pcall` and carries on, the commit fails with `TX_ABORTED`, which is not retried.
+
+:::danger[`fn` runs again from the start]
+**Everything `fn` does outside the database is done again at each attempt**: a `TriggerClientEvent`, a `print`, a variable changed outside `fn`, a call to another resource. Keep these effects after `OrvexORM.interactive`, once `ok` is `true`.
+:::
 
 ### Limits and safety
 

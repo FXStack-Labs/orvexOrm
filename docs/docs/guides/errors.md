@@ -17,7 +17,7 @@ The raised error is a Lua table (`OrvexDbError`):
 |---|---|
 | `code` | Stable code: `UNIQUE_VIOLATION`, `QUERY_TIMEOUT`, `TLS_REQUIRED`... |
 | `message` | English message. It never holds a bound param, but a `QUERY_TIMEOUT` message quotes the first 80 characters of the SQL: a literal written inline in raw SQL can show up there |
-| `retryable` | `true` when trying again later may succeed (informative: the ORM never retries by itself) |
+| `retryable` | `true` when trying again later may succeed (informative: the ORM never retries by itself, except `OrvexORM.interactive` with [`opts.retries`](/docs/guides/transactions#options)) |
 | `sqlState` | SQLSTATE code of the database, when there is one |
 | `dbCode` | MySQL or MariaDB error number |
 | `constraint` | Name of the constraint at fault, when the database gives it |
@@ -111,8 +111,8 @@ Transactions do not always raise:
 
 | Code | Cause | What to do |
 |---|---|---|
-| `DEADLOCK` | Deadlock detected by the database; the transaction is rolled back | Run the whole transaction again |
-| `SERIALIZATION_FAILURE` | Conflict under `SERIALIZABLE` or `REPEATABLE READ` isolation | Run the whole transaction again |
+| `DEADLOCK` | Deadlock detected by the database; the transaction is rolled back | Run the whole transaction again (`retries` of `OrvexORM.interactive` does it for you) |
+| `SERIALIZATION_FAILURE` | Conflict under `SERIALIZABLE` or `REPEATABLE READ` isolation | Run the whole transaction again (`retries` of `OrvexORM.interactive` does it for you) |
 | `LOCK_TIMEOUT` | A lock was awaited too long | Shorten the transactions that hold that lock |
 | `TX_ABORTED` | Statement sent after an error in an interactive transaction | Let the transaction roll back |
 | `COMMIT_UNKNOWN` | No answer from the server to the `COMMIT` (connection lost, timeout, driver that no longer answers), or a statement that committed the transaction by itself in a batch or an interactive transaction (DDL on MySQL and MariaDB, even one that fails): nobody knows what is written | Check in the database before trying again |

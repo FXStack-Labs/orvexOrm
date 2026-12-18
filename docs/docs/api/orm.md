@@ -147,6 +147,7 @@ end, { timeoutMs = 5000 })
 | `opts.isolation` | `string` | No | `READ UNCOMMITTED`, `READ COMMITTED`, `REPEATABLE READ` or `SERIALIZABLE` |
 | `opts.readOnly` | `boolean` | No | Refuses any write |
 | `opts.timeoutMs` | `integer` | No | Longest duration, capped by `orvex_transaction_timeout` (30 s by default) |
+| `opts.retries` | `integer` | No | 0 to 10, 0 by default. Runs `fn` again in a new session after a `DEADLOCK` or a `SERIALIZATION_FAILURE`, never after another error. What `fn` does outside the database is done again: see [Options](/docs/guides/transactions#options) |
 
 ### Return
 

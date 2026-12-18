@@ -21,6 +21,8 @@
 --                          the session owner is not simulated)
 --   state.txEvents[n]    = { "begin" | "commit" | "rollback", id }
 --   state.beginResult / state.commitResult = envelope answered by the next begin / commit
+--                         (commitResult may be a function(id, count) returning the envelope)
+--   state.rollbackResult = envelope answered by every rollback (a failure records nothing)
 
 local DriverMock = {}
 
@@ -184,12 +186,15 @@ function DriverMock.exports(state)
         if refused then return refused end
         state.txEvents[#state.txEvents + 1] = { "commit", id }
         session.status = "closed"
+        state.commitCount = (state.commitCount or 0) + 1
+        if type(state.commitResult) == "function" then return state.commitResult(id, state.commitCount) end
         return state.commitResult or DriverMock.ok({})
     end
     function driver.rollback(_, id)
         enter(state, "rollback", id)
         local session = state.sessions[id]
         if session == nil then return DriverMock.failure("SESSION_NOT_FOUND", "no session has this id") end
+        if state.rollbackResult then return state.rollbackResult end
         state.txEvents[#state.txEvents + 1] = { "rollback", id }
         local already = session.status == "closed"
         session.status = "closed"

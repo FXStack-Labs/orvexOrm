@@ -2,7 +2,7 @@
 -- ORM.interactive (plan J10, ADR 0006): sessions through the begin / sessionQuery / commit /
 -- rollback exports, (ok, valueOrCause) results, rollback on a Lua error, COMMIT_UNKNOWN
 -- raised, models bound to the transaction (tx:model), cache invalidated after the commit,
--- lockForUpdate only inside a transaction.
+-- lockForUpdate only inside a transaction, opts.retries after a deadlock or a serialization failure.
 -- Run: sh scripts/lua-tests.sh tests/test_interactive.lua
 
 package.path = "./?/init.lua;./?.lua;" .. package.path
@@ -13,6 +13,7 @@ local DriverMock = require("tests.support.driver_mock")
 
 local ORM = require("core.orm")
 local Driver = require("database.driver")
+local Logger = require("utils.logger")
 
 local User = ORM.model("users", { id = "number", name = "string", money = "number" })
 
@@ -152,6 +153,151 @@ T.eq(ok, true, "tx:query with a nil hole: the transaction commits")
 T.eq(Mock.log[1].n, 2, "tx:query with a nil hole: both params are sent")
 T.eq(Mock.log[1].params[1], nil, "tx:query with a nil hole: the hole is sent as nil (bound as NULL)")
 T.eq(Mock.log[1].params[2], 5, "tx:query with a nil hole: the next param keeps its place")
+
+-- ─── Retries ──────────────────────────────────────────────────────
+
+T.section("ORM.interactive: opts.retries")
+
+--- Pauses between attempts (Wait is FiveM's; here it only records the delay).
+local waits = {}
+function Wait(ms) waits[#waits + 1] = ms end
+
+local function resetRetries()
+    Mock.reset()
+    for i in pairs(waits) do waits[i] = nil end
+end
+
+resetRetries()
+Mock.results[1] = DriverMock.failure("DEADLOCK", "deadlock")
+local attempts = 0
+ok, value = ORM.interactive(function(tx)
+    attempts = attempts + 1
+    tx:query("UPDATE users SET money = 1 WHERE id = ?", { 1 })
+end)
+T.eq(attempts, 1, "without retries, a deadlock is not retried")
+T.eq(Driver.errorCode(value), "DEADLOCK", "without retries, the DEADLOCK comes back")
+T.eq(#waits, 0, "without retries, no pause")
+
+resetRetries()
+Mock.results[1] = DriverMock.failure("DEADLOCK", "deadlock")
+attempts = 0
+ok, value = ORM.interactive(function(tx)
+    attempts = attempts + 1
+    tx:query("UPDATE users SET money = 1 WHERE id = ?", { 1 })
+    return attempts
+end, { retries = 3 })
+T.eq(ok, true, "a deadlock then a success: the retried transaction commits")
+T.eq(value, 2, "fn ran twice and its last value comes back")
+T.eq(events(), "begin,rollback,begin,commit", "the first session is rolled back, a new one commits")
+T.eq(Mock.log[2].session, "session-2", "the retry runs in a new session")
+T.eq(#waits, 1, "one pause before the retry")
+T.check(waits[1] > 0 and waits[1] <= 1000, "the pause is positive and capped")
+
+resetRetries()
+Mock.commitResult = function(_, count)
+    if count == 1 then return DriverMock.failure("SERIALIZATION_FAILURE", "could not serialize") end
+    return DriverMock.ok({})
+end
+attempts = 0
+ok, value = ORM.interactive(function() attempts = attempts + 1; return "done" end,
+    { isolation = "SERIALIZABLE", retries = 1 })
+T.eq(ok, true, "a COMMIT refused with SERIALIZATION_FAILURE is retried")
+T.eq(value, "done", "and the retry's value comes back")
+T.eq(events(), "begin,commit,begin,commit", "a new session commits")
+
+resetRetries()
+for i = 1, 3 do Mock.results[i] = DriverMock.failure("DEADLOCK", "deadlock") end
+attempts = 0
+ok, value = ORM.interactive(function(tx)
+    attempts = attempts + 1
+    tx:query("UPDATE users SET money = 1", {})
+end, { retries = 2 })
+T.eq(attempts, 3, "retries = 2: fn runs three times at most")
+T.eq(ok, false, "every attempt failed: false")
+T.eq(Driver.errorCode(value), "DEADLOCK", "with the last DEADLOCK")
+T.eq(#waits, 2, "a pause before each retry")
+T.check(waits[2] >= waits[1] // 2, "the pause does not shrink below half the previous one")
+
+local function attemptsWith(code)
+    resetRetries()
+    Mock.results[1] = DriverMock.failure(code, "failure")
+    local runs = 0
+    local _, cause = ORM.interactive(function(tx)
+        runs = runs + 1
+        tx:query("UPDATE users SET money = 1", {})
+    end, { retries = 3 })
+    return runs, Driver.errorCode(cause)
+end
+for _, code in ipairs({ "LOCK_TIMEOUT", "UNIQUE_VIOLATION", "QUERY_TIMEOUT", "SESSION_EXPIRED" }) do
+    local runs, returned = attemptsWith(code)
+    T.eq(runs, 1, code .. " is never retried")
+    T.eq(returned, code, code .. " comes back as is")
+end
+
+resetRetries()
+Mock.commitResult = DriverMock.failure("COMMIT_UNKNOWN", "the connection was lost during COMMIT")
+attempts = 0
+err = caught(function()
+    ORM.interactive(function() attempts = attempts + 1 end, { retries = 3 })
+end)
+T.eq(Driver.errorCode(err), "COMMIT_UNKNOWN", "COMMIT_UNKNOWN is still raised with retries")
+T.eq(attempts, 1, "COMMIT_UNKNOWN is never retried")
+
+resetRetries()
+Mock.results[1] = DriverMock.failure("DEADLOCK", "deadlock")
+attempts = 0
+ok, value = ORM.interactive(function(tx)
+    attempts = attempts + 1
+    pcall(tx.query, tx, "UPDATE users SET money = 1", {})
+end, { retries = 3 })
+T.eq(attempts, 1, "a deadlock fn caught is not retried (the commit answers TX_ABORTED)")
+T.eq(Driver.errorCode(value), "TX_ABORTED", "TX_ABORTED comes back")
+
+resetRetries()
+attempts = 0
+ORM.interactive(function() attempts = attempts + 1; error("out of stock", 0) end, { retries = 3 })
+T.eq(attempts, 1, "a Lua error of fn is not retried")
+
+resetRetries()
+Mock.results[1] = DriverMock.failure("DEADLOCK", "deadlock")
+Mock.rollbackResult = DriverMock.failure("DRIVER_UNRESPONSIVE", "no answer")
+attempts = 0
+ok, value = ORM.interactive(function(tx)
+    attempts = attempts + 1
+    tx:query("UPDATE users SET money = 1", {})
+end, { retries = 3 })
+T.eq(attempts, 1, "without a confirmed rollback, a deadlock is not retried")
+T.eq(Driver.errorCode(value), "DEADLOCK", "and the DEADLOCK comes back")
+
+resetRetries()
+local logged = {}
+Logger.setSink(function(_, event) logged[#logged + 1] = event end)
+Mock.results[1] = DriverMock.failure("DEADLOCK", "deadlock")
+ORM.interactive(function(tx) tx:query("UPDATE users SET money = ? WHERE id = ?", { 999, 7 }) end, { retries = 1 })
+Logger.setSink(nil)
+local retryLine
+for _, event in ipairs(logged) do
+    if tostring(event.message):find("retried", 1, true) then retryLine = event end
+end
+T.check(retryLine ~= nil, "a retry is logged")
+T.eq(retryLine and retryLine.code, "DEADLOCK", "the log line names the code")
+T.eq(retryLine and retryLine.attempt, 2, "the log line names the next attempt")
+T.check(retryLine and not tostring(retryLine.message):find("999", 1, true), "no param in the log line")
+
+resetRetries()
+ORM.interactive(function() end, { retries = 2, readOnly = true })
+for _, call in ipairs(Mock.calls) do if call[1] == "begin" then beginCall = call end end
+T.eq(beginCall[2].retries, nil, "retries is not sent to the driver")
+T.eq(beginCall[2].readOnly, true, "the other options still reach begin")
+
+resetRetries()
+T.eq(ORM.interactive(function() return 1 end, { retries = 0 }), true, "retries = 0 is accepted")
+for _, bad in ipairs({ -1, 1.5, "3", 11, true }) do
+    T.raises(function() ORM.interactive(function() end, { retries = bad }) end,
+        "retries = " .. tostring(bad) .. " is refused", "opts.retries must be an integer from 0 to 10")
+end
+T.raises(function() ORM.interactive(function() end, { retry = 3 }) end, "a misspelt retries is refused",
+    "unknown option (expected isolation, readOnly, timeoutMs, retries)")
 
 -- ─── The transaction object ───────────────────────────────────────
 

@@ -6,6 +6,9 @@
 -- A commit whose outcome is unknown is raised as COMMIT_UNKNOWN. Models bound with
 -- tx:model(M) run their statements in the session and skip the cache; what they and
 -- tx:query write is invalidated once the commit succeeds (or may have succeeded).
+-- opts.retries (0 by default) runs fn again in a new session after a DEADLOCK or a
+-- SERIALIZATION_FAILURE, once the first session is rolled back: the server undid everything,
+-- so nothing of the failed attempt is written. Never after any other error.
 
 local Adapter = OrvexAdapter or require("database.adapter")
 local Driver  = OrvexDriver or require("database.driver")
@@ -28,6 +31,15 @@ local OTHER_ADAPTER = "[OrvexORM] tx:model(M): '%s' belongs to another adapter t
     .. "its statements cannot run in this session (open an ORM.interactive on its adapter)"
 --- Failures the caller must see as errors, not as a rolled back transaction.
 local RAISED_AT_BEGIN = { THREAD_REQUIRED = true, PARAMS_INVALID = true }
+--- Failures after which the server has rolled the whole transaction back by itself, and
+--- running it again from the start may succeed. LOCK_TIMEOUT is not one: MySQL only undoes
+--- the waiting statement (innodb_rollback_on_timeout=OFF).
+local RETRIED = { DEADLOCK = true, SERIALIZATION_FAILURE = true }
+local MAX_RETRIES = 10
+--- Pause before retry n: half of min(BASE * 2^(n-1), CAP) plus a random part up to the other half.
+local RETRY_BASE_MS = 25
+local RETRY_CAP_MS = 1000
+local OPTION_KEYS = { isolation = true, readOnly = true, timeoutMs = true, retries = true }
 
 --- Threads running an interactive transaction.
 local active = setmetatable({}, { __mode = "k" })
@@ -152,12 +164,16 @@ end
 
 -- ─── Running a transaction ───────────────────────────────────────
 
+--- true once the driver confirmed the session is rolled back (or had already ended).
 local function rollBack(driver, sessionId)
     local ok, err = pcall(driver.rollback, driver, sessionId)
     if not ok then Logger.warn("[OrvexORM] interactive rollback failed", { cause = tostring(err) }) end
+    return ok
 end
 
---- After fn returned: COMMIT. An unknown outcome is raised, a refused one returned.
+--- After fn returned: COMMIT. An unknown outcome is raised, a refused one returned, with
+--- whether the session is known to be over without a write (the driver ends it after a
+--- server error answering the COMMIT).
 local function finish(tx, driver, sessionId, value)
     local ok, err = Adapter.reportingPcall(driver.commit, driver, sessionId)
     if ok then
@@ -172,29 +188,53 @@ local function finish(tx, driver, sessionId, value)
     end
     -- An aborted session, or one whose query still runs in another thread (SESSION_BUSY),
     -- refused the COMMIT and is still open: roll it back (the driver interrupts that query).
-    if code == "TX_ABORTED" or code == "SESSION_BUSY" then rollBack(driver, sessionId) end
+    local closed = true
+    if code == "TX_ABORTED" or code == "SESSION_BUSY" then closed = rollBack(driver, sessionId) end
     Logger.warn("[OrvexORM] interactive transaction not committed", { cause = tostring(err) })
-    return false, err
+    return false, err, closed
 end
 
----@param adapter OrvexAdapter
----@param cache? OrvexCache invalidated after the commit for what tx:query writes
----@param fn fun(tx: OrvexInteractiveTx): any
----@param opts? { isolation?: string, readOnly?: boolean, timeoutMs?: integer }
----@return boolean ok
----@return any valueOrCause
-function Interactive.run(adapter, cache, fn, opts)
-    Helpers.ensure(type(fn) == "function", "[OrvexORM] ORM.interactive(fn, opts): fn must be a function")
-    local driver = adapter.driver
-    Helpers.ensure(type(driver) == "table" and driver.begin and driver.session, NEEDS_SESSIONS)
-    Driver.beginOptions(opts)
-    local thread = coroutine.running()
-    Helpers.ensure(not active[thread], NESTED)
+--- Splits opts into the session options (for the driver) and the number of retries.
+---@param opts? table
+---@return table|nil sessionOpts
+---@return integer retries
+local function readOptions(opts)
+    if type(opts) ~= "table" then return opts, 0 end
+    local sessionOpts = {}
+    for key, value in pairs(opts) do
+        if not OPTION_KEYS[key] then
+            error(Driver.newError("PARAMS_INVALID",
+                "unknown option (expected isolation, readOnly, timeoutMs, retries)"), 0)
+        end
+        if key ~= "retries" then sessionOpts[key] = value end
+    end
+    local retries = opts.retries
+    if retries == nil then return sessionOpts, 0 end
+    if math.type(retries) ~= "integer" or retries < 0 or retries > MAX_RETRIES then
+        error(Driver.newError("PARAMS_INVALID",
+            ("opts.retries must be an integer from 0 to %d"):format(MAX_RETRIES)), 0)
+    end
+    return sessionOpts, retries
+end
 
-    local began, sessionId = Adapter.reportingPcall(driver.begin, driver, opts)
+--- Pause before retry `n` (from 1): exponential, capped, half of it random so that the
+--- transactions that collided do not start again at the same instant.
+---@param n integer
+---@return integer ms
+local function retryDelay(n)
+    local ceiling = math.min(RETRY_BASE_MS << (n - 1), RETRY_CAP_MS)
+    local half = ceiling // 2
+    return half + math.random(0, ceiling - half)
+end
+
+--- One attempt: a session, fn, then COMMIT. Returns (ok, valueOrCause, closed): closed is
+--- true when a failed attempt's session is known to be rolled back.
+local function attempt(adapter, cache, fn, sessionOpts, thread)
+    local driver = adapter.driver
+    local began, sessionId = Adapter.reportingPcall(driver.begin, driver, sessionOpts)
     if not began then
         if RAISED_AT_BEGIN[Driver.errorCode(sessionId)] then error(sessionId, 0) end
-        return false, sessionId
+        return false, sessionId, true
     end
     local state = { open = true }
     local bound = Adapter.new(driver:session(sessionId, state), { dialect = adapter.dialect })
@@ -216,11 +256,39 @@ function Interactive.run(adapter, cache, fn, opts)
         error(state.outcomeUnknown, 0)
     end
     if not outcome[1] then
-        rollBack(driver, sessionId)
+        local closed = rollBack(driver, sessionId)
         Logger.warn("[OrvexORM] interactive transaction rolled back", { cause = tostring(outcome[2]) })
-        return false, outcome[2]
+        return false, outcome[2], closed
     end
     return finish(tx, driver, sessionId, outcome[2])
+end
+
+---@param adapter OrvexAdapter
+---@param cache? OrvexCache invalidated after the commit for what tx:query writes
+---@param fn fun(tx: OrvexInteractiveTx): any
+---@param opts? { isolation?: string, readOnly?: boolean, timeoutMs?: integer, retries?: integer }
+---@return boolean ok
+---@return any valueOrCause
+function Interactive.run(adapter, cache, fn, opts)
+    Helpers.ensure(type(fn) == "function", "[OrvexORM] ORM.interactive(fn, opts): fn must be a function")
+    local driver = adapter.driver
+    Helpers.ensure(type(driver) == "table" and driver.begin and driver.session, NEEDS_SESSIONS)
+    local sessionOpts, retries = readOptions(opts)
+    Driver.beginOptions(sessionOpts)
+    local thread = coroutine.running()
+    Helpers.ensure(not active[thread], NESTED)
+
+    local tries = 0
+    while true do
+        local ok, result, closed = attempt(adapter, cache, fn, sessionOpts, thread)
+        local code = not ok and Driver.errorCode(result) or nil
+        if ok or tries >= retries or not RETRIED[code] or not closed then return ok, result end
+        tries = tries + 1
+        Logger.warn("[OrvexORM] interactive transaction retried", {
+            code = code, attempt = tries + 1, attempts = retries + 1,
+        })
+        Wait(retryDelay(tries))
+    end
 end
 
 OrvexInteractive = Interactive

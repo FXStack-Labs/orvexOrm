@@ -64,7 +64,8 @@
 ---@field ready fun(timeoutMs?: integer): OrvexDriverInfo waits (in a thread) until the bundled driver reaches the database, checks the dialect and caches the info; raises an OrvexDbError (CONNECT_TIMEOUT, AUTH_FAILED, CONFIG_INVALID...)
 --- `interactive`: interactive transaction on one pinned connection (in a thread). Returns true and fn's value
 --- once committed, or false and the cause (OrvexDbError or Lua error) when nothing was written; raises
---- COMMIT_UNKNOWN when the outcome of the COMMIT is unknown.
+--- COMMIT_UNKNOWN when the outcome of the COMMIT is unknown. opts.retries runs fn again after a DEADLOCK
+--- or a SERIALIZATION_FAILURE (0 by default).
 ---@field interactive fun(fn: fun(tx: OrvexInteractiveTx): any, opts?: OrvexInteractiveOpts): boolean, any
 ---@field dialect fun(): "mysql"|"postgres" dialect named by the connection string convar, without touching the database
 ---@field serverInfo fun(): OrvexDriverInfo|nil info cached by the last successful ORM.ready()
@@ -93,6 +94,10 @@
 ---@field isolation? "READ UNCOMMITTED"|"READ COMMITTED"|"REPEATABLE READ"|"SERIALIZABLE" level of this transaction (default: orvex_transaction_isolation_level)
 ---@field readOnly? boolean refuse writes
 ---@field timeoutMs? integer hard limit, capped by orvex_transaction_timeout (30 s by default, 300 s at most); past it the driver rolls back
+--- `retries`: 0 to 10, 0 by default. Times fn runs again, in a new session after a short random pause, when
+--- the transaction failed on DEADLOCK or SERIALIZATION_FAILURE and the rollback is confirmed; never after
+--- another error nor after COMMIT_UNKNOWN. What fn does outside the database (events, prints) is done again.
+---@field retries? integer
 
 --- The transaction given to `ORM.interactive(fn)`. Use it only inside fn and in the thread
 --- that runs fn, one call at a time (a concurrent call answers SESSION_BUSY). After any
