@@ -230,6 +230,18 @@ set orvex_slow_query_ms 200
 
 Any query that lasts at least 200 ms is logged as a warning, with the first 80 characters of the SQL (spaces collapsed), its duration and the threshold, never its parameters. Models, raw SQL, transactions and interactive transactions are covered. A failed query is logged too.
 
+The line also names the resource that sent the query (`resource`) and, when the driver can tell, splits `durationMs` in three:
+
+```json
+{"bridgeMs":20.5,"dbMs":41.5,"durationMs":312,"level":"warn","message":"[OrvexORM] slow query","poolWaitMs":250,"resource":"my_shop","service":"orvexorm","sql":"SELECT * FROM `shops` WHERE `id` = ?","thresholdMs":200,"timestamp":"2026-12-18T20:14:03Z"}
+```
+
+- `dbMs`: time spent on the connection, measured by the driver. It is not pure database time: a busy driver inflates it too.
+- `poolWaitMs`: time spent waiting for a free connection. A high value means the pool is full: see [Monitoring the driver](#monitoring-the-driver).
+- `bridgeMs`: the rest, between the resource and the driver (exports, server ticks). A high value points at a server that freezes, not at the database.
+
+The threshold applies to `durationMs`, the full time the resource waited, so a frozen server shows up too. For a transaction, `dbMs` adds up its queries. Interactive transactions, and custom drivers that do not report these times, give `resource` and `durationMs` only.
+
 Values passed as parameters never show up. A literal written straight into raw SQL, however, shows up in the excerpt, except the passwords of the `IDENTIFIED BY '…'`, `PASSWORD('…')` and `PASSWORD '…'` forms, which are masked.
 
 ## Monitoring the driver

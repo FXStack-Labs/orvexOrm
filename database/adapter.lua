@@ -1,6 +1,6 @@
 -- database/adapter.lua
 
--- luacheck: read globals GetConvarInt GetGameTimer
+-- luacheck: read globals GetConvarInt GetGameTimer GetCurrentResourceName
 
 local Helpers = OrvexHelpers or require("utils.helpers")
 local Dialect = OrvexDialect or require("database.dialect")
@@ -140,20 +140,71 @@ local function nowMs()
     return os.clock() * 1000
 end
 
+--- Milliseconds to 0.1 ms, an integer when whole: the log line stays short.
+---@param ms number
+---@return number
+local function roundMs(ms)
+    local rounded = math.floor(ms * 10 + 0.5) / 10
+    return math.tointeger(rounded) or rounded
+end
+
+--- Resource the caller runs in: every resource has its own copy of the ORM, so
+--- GetCurrentResourceName() names the one that sent the statement. nil outside FiveM.
+---@return string|nil
+local function callingResource()
+    if type(GetCurrentResourceName) ~= "function" then return nil end
+    return GetCurrentResourceName()
+end
+
+--- How the driver split the statement's time: OrvexDriver keeps it per thread
+--- (_takeTiming), a custom driver may return it in the OrvexResult of its :run().
+---@param driver table
+---@param fn function the driver method timed() ran
+---@param outcome table packed pcall results
+---@return number|nil dbMs, number|nil poolWaitMs
+local function driverSplit(driver, fn, outcome)
+    if type(driver._takeTiming) == "function" then
+        local timing = driver:_takeTiming()
+        if timing then return timing.dbMs, timing.poolWaitMs end
+        return nil, nil
+    end
+    local result = fn == driver.run and outcome[1] and outcome[2]
+    if type(result) == "table" and type(result.durationMs) == "number" then
+        return result.durationMs, type(result.waitMs) == "number" and result.waitMs or nil
+    end
+    return nil, nil
+end
+
 --- Runs `fn(...)` and logs it when it reaches orvex_slow_query_ms, failed or not. The
---- results, or the error, pass through unchanged.
+--- results, or the error, pass through unchanged. The threshold applies to the wall time:
+--- a frozen bridge or a late tick must show up too. The line adds the calling resource and,
+--- when the driver tells, the split: dbMs (on the connection, measured by the driver, so a
+--- busy driver inflates it too), poolWaitMs (waiting for a connection), bridgeMs (the rest:
+--- the bridge and the server ticks).
+---@param adapter OrvexAdapter
 ---@param sql string statement quoted in the log (an excerpt, never its params)
 ---@param queries? integer statements of a transaction
 ---@param fn function
 ---@return any ...
-local function timed(sql, queries, fn, ...)
+local function timed(adapter, sql, queries, fn, ...)
     local threshold = slowQueryThreshold()
     if threshold <= 0 then return fn(...) end
+    local driver = adapter.driver
+    -- Drops a split left by a statement timed while the log was off.
+    if type(driver._takeTiming) == "function" then driver:_takeTiming() end
     local startedAt = nowMs()
     local outcome = table.pack(pcall(fn, ...))
     local durationMs = nowMs() - startedAt
+    local dbMs, poolWaitMs = driverSplit(driver, fn, outcome)
     if durationMs >= threshold then
-        Logger.slowQuery(sql, durationMs, threshold, { failed = not outcome[1] or nil, queries = queries })
+        Logger.slowQuery(sql, durationMs, threshold, {
+            failed = not outcome[1] or nil,
+            queries = queries,
+            resource = callingResource(),
+            dbMs = dbMs and roundMs(dbMs),
+            poolWaitMs = poolWaitMs and roundMs(poolWaitMs),
+            bridgeMs = dbMs and roundMs(math.max(0, durationMs - dbMs - (poolWaitMs or 0))),
+        })
     end
     if not outcome[1] then error(outcome[2], 0) end
     return table.unpack(outcome, 2, outcome.n)
@@ -171,7 +222,7 @@ function Adapter:run(query, params, opts)
     Helpers.ensure(self.driver.run, RUN_REQUIRED)
     Logger.query(query, params)
     warnOutsideSession(self, query)
-    return timed(query, nil, self.driver.run, self.driver, query, params, opts)
+    return timed(self, query, nil, self.driver.run, self.driver, query, params, opts)
 end
 
 ---@param query string
@@ -180,7 +231,7 @@ end
 function Adapter:execute(query, params)
     Logger.query(query, params)
     warnOutsideSession(self, query)
-    return timed(query, nil, self.driver.execute, self.driver, query, params)
+    return timed(self, query, nil, self.driver.execute, self.driver, query, params)
 end
 
 ---@param query string
@@ -189,7 +240,7 @@ end
 function Adapter:scalar(query, params)
     Logger.query(query, params)
     warnOutsideSession(self, query)
-    return timed(query, nil, self.driver.scalar, self.driver, query, params)
+    return timed(self, query, nil, self.driver.scalar, self.driver, query, params)
 end
 
 --- Delegates to driver:transaction(). A driver without it is refused unless the
@@ -210,7 +261,7 @@ function Adapter:transaction(queries)
     for _, q in ipairs(queries) do Logger.query(q.query, q.values) end
     local first = queries[1]
     warnOutsideSession(self, first and first.query or "")
-    return timed(first and first.query or "", #queries, self._transaction, self, queries)
+    return timed(self, first and first.query or "", #queries, self._transaction, self, queries)
 end
 
 ---@param queries OrvexTransactionQuery[]

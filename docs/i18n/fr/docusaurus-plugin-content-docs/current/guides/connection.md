@@ -230,6 +230,18 @@ set orvex_slow_query_ms 200
 
 Toute requête qui dure au moins 200 ms est écrite en avertissement, avec les 80 premiers caractères du SQL (espaces regroupés), sa durée et le seuil, jamais ses paramètres. Les modèles, le SQL brut, les transactions et les transactions interactives sont couverts. Une requête en échec est journalisée aussi.
 
+La ligne nomme aussi la ressource qui a envoyé la requête (`resource`) et, quand le pilote le sait, découpe `durationMs` en trois :
+
+```json
+{"bridgeMs":20.5,"dbMs":41.5,"durationMs":312,"level":"warn","message":"[OrvexORM] slow query","poolWaitMs":250,"resource":"my_shop","service":"orvexorm","sql":"SELECT * FROM `shops` WHERE `id` = ?","thresholdMs":200,"timestamp":"2026-12-18T20:14:03Z"}
+```
+
+- `dbMs` : le temps passé sur la connexion, mesuré par le pilote. Ce n'est pas un temps « pur base » : un pilote surchargé le gonfle aussi.
+- `poolWaitMs` : l'attente d'une connexion libre. Une valeur haute veut dire que le pool est plein : regarde [Surveiller le pilote](#surveiller-le-pilote).
+- `bridgeMs` : le reste, entre la ressource et le pilote (exports, ticks du serveur). Une valeur haute désigne un serveur qui gèle, pas la base.
+
+Le seuil porte sur `durationMs`, tout le temps qu'a attendu la ressource : un serveur gelé apparaît donc lui aussi. Pour une transaction, `dbMs` additionne ses requêtes. Les transactions interactives, et les pilotes perso qui ne donnent pas ces temps, n'affichent que `resource` et `durationMs`.
+
 Les valeurs passées en paramètres n'apparaissent jamais. En revanche, un littéral écrit directement dans du SQL brut apparaît dans l'extrait, sauf les mots de passe des formes `IDENTIFIED BY '…'`, `PASSWORD('…')` et `PASSWORD '…'`, qui sont masqués.
 
 ## Surveiller le pilote

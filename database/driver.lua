@@ -303,7 +303,34 @@ function Driver:run(sql, params, opts)
     local wire, n = Driver.ensureBindableParams(params)
     local deadline = self:_deadline(self:_queryTimeout(opts))
     local args = table.pack(sql, wire, n, wireOptions(opts))
-    return Result.fromWire(self:_call("query", args, deadline, sql))
+    local result = Result.fromWire(self:_call("query", args, deadline, sql))
+    self:_recordTiming(result.durationMs, result.waitMs)
+    return result
+end
+
+--- Keeps the split of the last statement or batch this thread ran, for the slow query log
+--- (Adapter, orvex_slow_query_ms). Keyed by thread: another thread may run on this driver
+--- while this one waits for the bridge. A session driver keeps none (Driver:session).
+---@param dbMs number|nil time on the connection, measured by the driver
+---@param poolWaitMs number|nil wait for a free connection
+function Driver:_recordTiming(dbMs, poolWaitMs)
+    local timings = rawget(self, "_timings")
+    if timings == nil then
+        timings = setmetatable({}, { __mode = "k" })
+        self._timings = timings
+    end
+    timings[coroutine.running()] = dbMs ~= nil and { dbMs = dbMs, poolWaitMs = poolWaitMs } or nil
+end
+
+--- The split _recordTiming kept for this thread, then forgets it; nil when none.
+---@return { dbMs: number, poolWaitMs: number|nil }|nil
+function Driver:_takeTiming()
+    local timings = rawget(self, "_timings")
+    if timings == nil then return nil end
+    local thread = coroutine.running()
+    local timing = timings[thread]
+    timings[thread] = nil
+    return timing
 end
 
 --- Whether a statement answered rows (a read, a RETURNING): the column names tell (PostgreSQL
@@ -355,7 +382,13 @@ function Driver:batch(queries)
     local function failingSql(err) return err.index and queries[err.index] and queries[err.index].query end
     local value = self:_call("batch", table.pack(wire), deadline, failingSql)
     local results = {}
-    for index, item in ipairs(value.results or {}) do results[index] = Result.fromWire(item) end
+    local dbMs = 0
+    for index, item in ipairs(value.results or {}) do
+        results[index] = Result.fromWire(item)
+        dbMs = dbMs and results[index].durationMs and dbMs + results[index].durationMs
+    end
+    -- The queries of a batch share one connection: its pool wait is counted once.
+    self:_recordTiming(results[1] and dbMs or nil, results[1] and results[1].waitMs)
     return results
 end
 

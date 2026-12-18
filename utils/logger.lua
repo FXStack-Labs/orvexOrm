@@ -244,18 +244,24 @@ function Logger.excerpt(sql)
 end
 
 --- Warns about a statement that took `durationMs` (orvex_slow_query_ms): an excerpt of
---- the SQL and the timing, never a param.
+--- the SQL, the calling resource and the timing, never a param. dbMs, poolWaitMs and
+--- bridgeMs split durationMs when the driver tells (database/adapter.lua).
 ---@param sql string
----@param durationMs number
+---@param durationMs number wall time
 ---@param thresholdMs integer
----@param extra? { failed?: boolean, queries?: integer }
+---@param extra? { failed?: boolean, queries?: integer, resource?: string, dbMs?: number, poolWaitMs?: number, bridgeMs?: number }
 function Logger.slowQuery(sql, durationMs, thresholdMs, extra)
+    extra = extra or {}
     emit("warn", "[OrvexORM] slow query", {
         sql = Logger.excerpt(sql),
         durationMs = durationMs,
         thresholdMs = thresholdMs,
-        failed = extra and extra.failed or nil,
-        queries = extra and extra.queries or nil,
+        failed = extra.failed or nil,
+        queries = extra.queries,
+        resource = extra.resource,
+        dbMs = extra.dbMs,
+        poolWaitMs = extra.poolWaitMs,
+        bridgeMs = extra.bridgeMs,
     })
 end
 

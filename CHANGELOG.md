@@ -11,6 +11,7 @@ version mineure avec des changements cassants, fait exception.
 ### Ajouts
 
 - Compatibilité RedM documentée : OrvexORM déclare `game 'common'` et se charge sur un serveur RedM sans aucun changement (même installation, mêmes convars, mêmes prérequis). La recette de la 2.0.0-rc.2 a été rejouée sur un FXServer en mode RedM (`gamename rdr3`) avec MySQL 8.4, MariaDB 10.4 et PostgreSQL 17 : tout passe ([résultats](tests/fivem/RESULTS-redm-2.0.0-rc.2.md)).
+- Le journal des requêtes lentes (`orvex_slow_query_ms`) nomme la ressource qui a envoyé la requête (`resource`) et découpe sa durée : `dbMs` (temps sur la connexion, mesuré par le pilote), `poolWaitMs` (attente d'une connexion libre) et `bridgeMs` (le reste : exports et ticks du serveur). Le seuil porte toujours sur la durée totale. Les transactions interactives et les pilotes perso sans ces mesures n'ont que `resource` et `durationMs`. Jamais de paramètre dans la ligne.
 
 ## [2.0.0-rc.2] - 2026-12-18
 
