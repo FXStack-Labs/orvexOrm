@@ -91,6 +91,19 @@ mockResults[1] = DriverMock.ok({ rows = { { n = 3 } }, affectedRows = 0, warning
 T.raises(function() ORM.rawScalar("SELECT 3 AS n") end, "ORM.rawScalar: refuses a result without column names",
     "[OrvexORM] ORM.rawScalar(): the driver did not return the column names")
 
+-- Rows are keyed by name: a first column whose name comes back later lost its value.
+reset()
+mockResults[1] = DriverMock.ok({ rows = { { id = 9 } }, columns = { "id", "id" }, affectedRows = 0, warnings = 0 })
+T.raises(function() ORM.rawScalar("SELECT a.id, b.id FROM a JOIN b ON b.a_id = a.id") end,
+    "ORM.rawScalar: refuses a first column whose name is not unique",
+    "[OrvexORM] ORM.rawScalar(): the first column \"id\" is not the only one with that name")
+
+reset()
+mockResults[1] = DriverMock.ok({ rows = { { total = 2, id = 9 } }, columns = { "total", "id", "id" },
+    affectedRows = 0, warnings = 0 })
+T.eq(ORM.rawScalar("SELECT COUNT(*) AS total, a.id, b.id FROM a JOIN b ON b.a_id = a.id"), 2,
+    "ORM.rawScalar: a duplicate name after the first column does not matter")
+
 T.raises(function() ORM.rawScalar("SELECT ?", { {} }) end, "ORM.rawScalar checks its params",
     "ORM.rawScalar() param 1")
 

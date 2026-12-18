@@ -183,6 +183,8 @@ local RAW_SCALAR_NEEDS_RUN = "[OrvexORM] ORM.rawScalar() needs an adapter with :
     .. "tell the first column): the default adapter has none"
 local RAW_SCALAR_NO_COLUMNS = "[OrvexORM] ORM.rawScalar(): the driver did not return the column names, so "
     .. "the first column cannot be told; use ORM.rawSingle() and read the column by name"
+local RAW_SCALAR_DUPLICATE = "[OrvexORM] ORM.rawScalar(): the first column \"%s\" is not the only one with that "
+    .. "name, so the row may hold another column's value; give it a unique alias (SELECT a.id AS aid, b.id ...)"
 
 --- Runs a raw statement, then invalidates what it may have written even
 --- when the driver raises: the server may have applied it before the error.
@@ -251,8 +253,13 @@ function ORM.rawScalar(sql, params)
     end)
     local first = type(result) == "table" and type(result.rows) == "table" and result.rows[1] or nil
     if first == nil then return nil end
-    Helpers.ensure(type(result.columns) == "table" and result.columns[1] ~= nil, RAW_SCALAR_NO_COLUMNS)
-    return first[result.columns[1]]
+    local columns = result.columns
+    Helpers.ensure(type(columns) == "table" and columns[1] ~= nil, RAW_SCALAR_NO_COLUMNS)
+    -- Rows are keyed by column name: a later column with the same name may have replaced the first one's value.
+    for i = 2, #columns do
+        if columns[i] == columns[1] then error(RAW_SCALAR_DUPLICATE:format(tostring(columns[1])), 0) end
+    end
+    return first[columns[1]]
 end
 
 --- Waits until the bundled driver reaches the database (boot wait), checks that its
