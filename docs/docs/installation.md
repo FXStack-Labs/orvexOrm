@@ -45,6 +45,51 @@ your-server/
 
 ---
 
+## Method 2: txAdmin recipe
+
+A server created by a txAdmin recipe can get OrvexORM at deployment time. Add these tasks to the recipe, replacing `2.x.y` with the version you want:
+
+```yaml title="recipe.yaml"
+tasks:
+  # ... the tasks of your recipe
+  - action: download_file
+    url: https://github.com/FXStack-Labs/orvexOrm/releases/download/v2.x.y/orvexorm-2.x.y.zip
+    path: ./tmp/orvexorm.zip
+  - action: unzip
+    src: ./tmp/orvexorm.zip
+    dest: ./resources/[db]      # the zip holds the orvexorm folder
+```
+
+In the `server.cfg` the recipe writes, give OrvexORM the string txAdmin builds from what you typed in the database step, and start it before the resources that import it:
+
+```cfg title="server.cfg"
+set orvex_connection_string "{{dbConnectionString}}"
+
+ensure orvexorm
+```
+
+txAdmin only fills `{{svLicense}}` in `server.cfg` by itself. If your recipe does not already have one, end it with a task that fills the other variables:
+
+```yaml title="recipe.yaml"
+  - action: replace_string
+    mode: all_vars
+    file: ./server.cfg
+```
+
+txAdmin writes `mysql://user:password@host[:port]/database?charset=utf8mb4`. OrvexORM accepts `charset=utf8mb4` without a warning: the driver always talks utf8mb4. Any other `charset` value is ignored with a warning.
+
+:::caution[The password is copied as typed]
+txAdmin does not percent-encode the password. `@`, `#`, `:`, `&` or a `/` alone go through. Three cases fail:
+
+- a `?` cuts the password: startup is refused with `CONFIG_INVALID` and a hint to write it `%3F`;
+- a `%` is read as the start of an encoded character: a `%` followed by anything other than two hexadecimal digits is refused, and `%41` would be read as `A`, so the login fails;
+- a password holding both `@` and `/` is refused as ambiguous.
+
+With such a password, edit the line in `server.cfg` after deployment and write `?` as `%3F`, `%` as `%25`, `@` as `%40` and `/` as `%2F`. Simpler: choose a password made of letters, digits, `-` and `_`.
+:::
+
+---
+
 ## Configure the connection
 
 Point at your database in `server.cfg`, **before** `ensure orvexorm`:

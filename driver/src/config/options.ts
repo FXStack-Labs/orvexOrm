@@ -98,6 +98,16 @@ function optional<T>(option: RawOption | undefined, parse: (option: RawOption) =
 }
 
 /**
+ * The driver always talks utf8mb4 (UTF8 on PostgreSQL): `charset=utf8mb4`, which txAdmin
+ * recipes append to the string they write, asks for what already happens.
+ */
+const SILENT_CHARSET = "utf8mb4";
+
+function isSilentOption(lowerKey: string, option: RawOption): boolean {
+  return lowerKey === "charset" && option.value.toLowerCase() === SILENT_CHARSET;
+}
+
+/**
  * Why a known key is ignored, naming the key only. A connection field reaches the options
  * only from a URL query (key=value reads it as a field): it belongs elsewhere in the URL.
  */
@@ -105,13 +115,14 @@ function ignoredReason(lowerKey: string): string {
   const field = CONNECTION_FIELD_ALIASES.get(lowerKey);
   if (field === "socketPath") return "in a URL, give the socket path as socketPath=/path or host=/path";
   if (field !== undefined) return `in a URL, write it in the authority (${URL_AUTHORITY})`;
+  if (lowerKey === "charset") return `the driver always uses ${SILENT_CHARSET}`;
   return "it has no effect in OrvexORM 2.0";
 }
 
 function warningsFor(raw: ReadonlyMap<string, RawOption>): string[] {
   const warnings: string[] = [];
   for (const [lowerKey, option] of raw) {
-    if (isOptionKey(lowerKey)) continue;
+    if (isOptionKey(lowerKey) || isSilentOption(lowerKey, option)) continue;
     warnings.push(
       isKnownKey(lowerKey)
         ? `ignored option "${option.key}": ${ignoredReason(lowerKey)}`

@@ -64,7 +64,7 @@ A transaction cannot mix oxmysql and OrvexORM: each has its own connections.
 A connection string that worked with oxmysql usually works as is. To check:
 
 - in a URL, the password is percent-decoded: a literal `%` is written `%25`; a password that holds both `@` and `/` must write them `%40` and `%2F`;
-- the `multipleStatements`, `charset`, `namedPlaceholders` options and the other mysql2 options are ignored, with a warning;
+- the `multipleStatements`, `charset`, `namedPlaceholders` options and the other mysql2 options are ignored, with a warning (`charset=utf8mb4` excepted: it is what the driver always uses);
 - write the convar with `set`, never `setr` or `sets`, which publish the value.
 
 Everything is detailed in [Connection and TLS](/docs/guides/connection).

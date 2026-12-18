@@ -45,6 +45,51 @@ ton-serveur/
 
 ---
 
+## Méthode 2 : recette txAdmin
+
+Un serveur créé par une recette txAdmin peut recevoir OrvexORM au moment du déploiement. Ajoute ces tâches à la recette, en remplaçant `2.x.y` par la version voulue :
+
+```yaml title="recipe.yaml"
+tasks:
+  # ... les tâches de ta recette
+  - action: download_file
+    url: https://github.com/FXStack-Labs/orvexOrm/releases/download/v2.x.y/orvexorm-2.x.y.zip
+    path: ./tmp/orvexorm.zip
+  - action: unzip
+    src: ./tmp/orvexorm.zip
+    dest: ./resources/[db]      # le zip contient le dossier orvexorm
+```
+
+Dans le `server.cfg` que la recette écrit, donne à OrvexORM la chaîne que txAdmin construit à partir de ce que tu as saisi à l'étape base de données, et démarre-le avant les ressources qui l'importent :
+
+```cfg title="server.cfg"
+set orvex_connection_string "{{dbConnectionString}}"
+
+ensure orvexorm
+```
+
+De lui-même, txAdmin ne remplit que `{{svLicense}}` dans le `server.cfg`. Si ta recette n'en a pas déjà une, termine-la par une tâche qui remplit les autres variables :
+
+```yaml title="recipe.yaml"
+  - action: replace_string
+    mode: all_vars
+    file: ./server.cfg
+```
+
+txAdmin écrit `mysql://user:motdepasse@hote[:port]/base?charset=utf8mb4`. OrvexORM accepte `charset=utf8mb4` sans avertissement, puisque le pilote parle toujours en utf8mb4. Toute autre valeur de `charset` est ignorée avec un avertissement.
+
+:::caution[Le mot de passe est recopié tel quel]
+txAdmin n'encode pas le mot de passe. `@`, `#`, `:`, `&` ou un `/` seul passent sans souci. Trois cas coincent :
+
+- un `?` coupe le mot de passe : le démarrage est refusé avec `CONFIG_INVALID`, et le message te dit de l'écrire `%3F` ;
+- un `%` est lu comme le début d'un caractère encodé : suivi d'autre chose que deux chiffres hexadécimaux, il est refusé, et `%41` serait lu comme `A`, donc la connexion échoue ;
+- un mot de passe qui contient à la fois `@` et `/` est refusé, car ambigu.
+
+Avec un mot de passe de ce genre, corrige la ligne du `server.cfg` après le déploiement : `?` s'écrit `%3F`, `%` s'écrit `%25`, `@` s'écrit `%40` et `/` s'écrit `%2F`. Plus simple : choisis un mot de passe fait de lettres, de chiffres, de `-` et de `_`.
+:::
+
+---
+
 ## Configurer la connexion
 
 Indique ta base dans le `server.cfg`, **avant** `ensure orvexorm` :

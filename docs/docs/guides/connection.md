@@ -78,7 +78,7 @@ Options go after `?` in a URL, or as extra keys in the key=value form.
 | `timezone` | `local` | Time zone of dates without one: `local`, `utc` or an offset such as `+02:00`. With `utc` or an offset, the driver also sets the session time zone (`SET time_zone` on MySQL and MariaDB, `TimeZone` on PostgreSQL). MariaDB accepts an offset from `-12:59` to `+13:00`, MySQL from `-13:59` to `+14:00`; beyond that, opening fails with `CONFIG_INVALID`. Keep `local` with models, which read dates back in that time zone |
 | `allowCleartextPassword` | `false` | Cleartext password, only over verified TLS |
 
-The options of older MySQL connectors that have no effect here (`multipleStatements`, `charset`, `namedPlaceholders`, `supportBigNumbers`, `dateStrings`, `waitForConnections`...) are ignored with a warning at startup. An unknown option is ignored too, and its text is never copied into the log.
+The options of older MySQL connectors that have no effect here (`multipleStatements`, `charset`, `namedPlaceholders`, `supportBigNumbers`, `dateStrings`, `waitForConnections`...) are ignored with a warning at startup. `charset=utf8mb4`, which txAdmin recipes add, is accepted without a warning, since the driver always uses utf8mb4. An unknown option is ignored too, and its text is never copied into the log.
 
 :::caution[Memory]
 `maxResultBytes` applies to each result. In the worst case the driver holds `poolSize × maxResultBytes` in memory. On a machine short of memory, lower one of the two values.

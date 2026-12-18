@@ -255,6 +255,33 @@ describe("loadDriverConfig: legacy convars behave as in oxmysql", () => {
   );
 });
 
+// txAdmin's deployer writes mysql://user:password@host[:port]/db?charset=utf8mb4, without
+// percent-encoding the password, and drops ":password" when it is empty.
+describe("loadDriverConfig: the string a txAdmin recipe writes", () => {
+  test.each([
+    ["mysql://root:p@ss#w:rd&x@localhost/es_extended?charset=utf8mb4", "p@ss#w:rd&x", 3306],
+    ["mysql://root:pa/ss@127.0.0.1:3307/es_extended?charset=utf8mb4", "pa/ss", 3307],
+    ["mysql://root@localhost/es_extended?charset=utf8mb4", "", 3306],
+  ])("%s connects with the exact password and no warning", (raw, password, port) => {
+    const result = loadDriverConfig(convars({ orvex_connection_string: raw }));
+    if (!result.ok) throw result.error;
+    expect(result.warnings).toEqual([]);
+    expect(result.config.connection.user).toBe("root");
+    expect(result.config.connection.database).toBe("es_extended");
+    expect(result.config.connection.password()).toBe(password);
+    expect(result.config.connection.endpoint).toMatchObject({ kind: "tcp", port });
+  });
+
+  test("a password with '?' is refused with the %3F hint, without echoing it", () => {
+    const result = loadDriverConfig(
+      convars({ orvex_connection_string: `mysql://root:${SENTINEL}?x@localhost/es_extended?charset=utf8mb4` }),
+    );
+    const message = expectError(result, "CONFIG_INVALID");
+    expect(message).toContain("%3F");
+    expect(message).not.toContain(SENTINEL);
+  });
+});
+
 describe("loadDriverConfig: query timeout", () => {
   test.each(["0", "-1"])("orvex_query_timeout=%s turns the timeout off with a warning", (value) => {
     const result = loadDriverConfig(

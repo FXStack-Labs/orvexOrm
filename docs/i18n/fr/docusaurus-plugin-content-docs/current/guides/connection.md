@@ -78,7 +78,7 @@ Les options se placent après `?` dans une URL, ou comme des clés de plus dans 
 | `timezone` | `local` | Fuseau des dates sans fuseau : `local`, `utc` ou un décalage comme `+02:00`. Avec `utc` ou un décalage, le pilote règle aussi le fuseau de la session (`SET time_zone` sur MySQL et MariaDB, `TimeZone` sur PostgreSQL). MariaDB accepte un décalage de `-12:59` à `+13:00`, MySQL de `-13:59` à `+14:00` ; au-delà, l'ouverture échoue en `CONFIG_INVALID`. Garde `local` avec les modèles, qui relisent les dates dans ce fuseau |
 | `allowCleartextPassword` | `false` | Mot de passe en clair, seulement sur un TLS vérifié |
 
-Les options des anciens connecteurs MySQL qui n'ont pas d'effet ici (`multipleStatements`, `charset`, `namedPlaceholders`, `supportBigNumbers`, `dateStrings`, `waitForConnections`...) sont ignorées avec un avertissement au démarrage. Une option inconnue l'est aussi, sans que son texte soit recopié dans le journal.
+Les options des anciens connecteurs MySQL qui n'ont pas d'effet ici (`multipleStatements`, `charset`, `namedPlaceholders`, `supportBigNumbers`, `dateStrings`, `waitForConnections`...) sont ignorées avec un avertissement au démarrage. `charset=utf8mb4`, que les recettes txAdmin ajoutent, est accepté sans avertissement, puisque le pilote utilise toujours utf8mb4. Une option inconnue l'est aussi, sans que son texte soit recopié dans le journal.
 
 :::caution[Mémoire]
 `maxResultBytes` vaut pour chaque résultat. Dans le pire cas, le pilote garde en mémoire `poolSize × maxResultBytes`. Sur une machine juste en mémoire, baisse l'une des deux valeurs.

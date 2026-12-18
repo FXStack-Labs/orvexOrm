@@ -190,7 +190,7 @@ describe("resolveOptions: TLS settings", () => {
 describe("resolveOptions: unknown options", () => {
   test("ignores them with one warning that names a known key, and only the position of an unknown one", () => {
     const { warnings } = resolveOptions(
-      raw({ multipleStatements: "true", charset: "utf8mb4", namedPlaceholders: SENTINEL, foo: SENTINEL }),
+      raw({ multipleStatements: "true", charset: "latin1", namedPlaceholders: SENTINEL, foo: SENTINEL }),
     );
 
     expect(warnings).toHaveLength(4);
@@ -209,5 +209,24 @@ describe("resolveOptions: unknown options", () => {
     ]) {
       expect(errorOf(entries).message).not.toContain(SENTINEL);
     }
+  });
+});
+
+describe("resolveOptions: charset", () => {
+  test.each(["utf8mb4", "UTF8MB4", "Utf8mb4"])("charset=%s is accepted without a warning", (value) => {
+    expect(resolveOptions(raw({ charset: value })).warnings).toEqual([]);
+  });
+
+  test.each(["utf8", "latin1", "utf8mb4_unicode_ci", ""])(
+    "charset=%s is ignored with a warning that names utf8mb4",
+    (value) => {
+      expect(resolveOptions(raw({ charset: value })).warnings).toEqual([
+        'ignored option "charset": the driver always uses utf8mb4',
+      ]);
+    },
+  );
+
+  test("the charset warning never repeats the value", () => {
+    expect(resolveOptions(raw({ charset: SENTINEL })).warnings.join("\n")).not.toContain(SENTINEL);
   });
 });

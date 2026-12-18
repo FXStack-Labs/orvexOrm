@@ -727,18 +727,24 @@ function integer(raw, field) {
 function optional(option, parse, fallback) {
   return option === undefined ? fallback : parse(option);
 }
+var SILENT_CHARSET = "utf8mb4";
+function isSilentOption(lowerKey, option) {
+  return lowerKey === "charset" && option.value.toLowerCase() === SILENT_CHARSET;
+}
 function ignoredReason(lowerKey) {
   const field = CONNECTION_FIELD_ALIASES.get(lowerKey);
   if (field === "socketPath")
     return "in a URL, give the socket path as socketPath=/path or host=/path";
   if (field !== undefined)
     return `in a URL, write it in the authority (${URL_AUTHORITY})`;
+  if (lowerKey === "charset")
+    return `the driver always uses ${SILENT_CHARSET}`;
   return "it has no effect in OrvexORM 2.0";
 }
 function warningsFor(raw) {
   const warnings = [];
   for (const [lowerKey, option] of raw) {
-    if (isOptionKey(lowerKey))
+    if (isOptionKey(lowerKey) || isSilentOption(lowerKey, option))
       continue;
     warnings.push(isKnownKey(lowerKey) ? `ignored option "${option.key}": ${ignoredReason(lowerKey)}` : `ignored unknown option at position ${option.position}`);
   }

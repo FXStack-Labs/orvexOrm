@@ -64,7 +64,7 @@ Une transaction ne peut pas mêler oxmysql et OrvexORM : chacun a ses propres co
 Une chaîne de connexion qui marchait avec oxmysql marche en général telle quelle. À vérifier :
 
 - dans une URL, le mot de passe est décodé (encodage pourcent) : un `%` littéral s'écrit `%25` ; un mot de passe qui contient à la fois `@` et `/` doit les écrire `%40` et `%2F` ;
-- les options `multipleStatements`, `charset`, `namedPlaceholders` et les autres options de mysql2 sont ignorées, avec un avertissement ;
+- les options `multipleStatements`, `charset`, `namedPlaceholders` et les autres options de mysql2 sont ignorées, avec un avertissement (sauf `charset=utf8mb4`, ce que le pilote utilise de toute façon) ;
 - écris la convar avec `set`, jamais `setr` ni `sets`, qui publient la valeur.
 
 Tout est détaillé dans [Connexion et TLS](/docs/guides/connection).
