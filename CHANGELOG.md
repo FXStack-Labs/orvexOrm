@@ -8,6 +8,8 @@ version mineure avec des changements cassants, fait exception.
 
 ## [Non publié]
 
+## [2.0.0-rc.2] - 2026-12-18
+
 ### Corrections
 
 - createMany, createWith (hasMany, belongsToMany), whereIn, whereNotIn, `ORM.op("IN")`, `findOpts.include` et `findOpts.select`, ainsi que la cible `conflict` d'upsert, refusent une liste trouée au lieu de perdre sans rien dire les éléments situés après le trou.

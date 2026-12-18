@@ -3,7 +3,7 @@ game 'common'
 server_only 'yes'
 
 name 'orvexorm'
-version '2.0.0-rc.1'
+version '2.0.0-rc.2'
 author 'Orvex'
 description 'Lightweight ORM for FiveM with its own MySQL, MariaDB and PostgreSQL driver'
 
