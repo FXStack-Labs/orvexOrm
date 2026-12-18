@@ -130,3 +130,32 @@ Les transactions ne lèvent pas toujours :
 | `DRIVER_UNRESPONSIVE` | Le pilote n'a pas répondu à temps, ou `orvexorm` s'est arrêtée pendant l'appel | Regarde la console de `orvexorm` ; une écriture a pu s'appliquer |
 
 Les erreurs de l'ORM lui-même (validation d'un modèle, `where` vide, champ inconnu) sont des chaînes qui commencent par `[OrvexORM]`, sans code. Le Studio a ses propres codes HTTP, décrits dans [Studio](/docs/guides/studio).
+
+## Événement d'erreur
+
+Chaque requête qui échoue sur une erreur typée déclenche aussi l'événement serveur local `orvexorm:error`, dans la ressource qui l'a envoyée. Une ressource de journalisation peut ainsi recueillir toutes les erreurs de base du serveur (Discord, Loki, un fichier) sans toucher aux autres ressources.
+
+```lua
+AddEventHandler("orvexorm:error", function(event)
+    if event.resource ~= GetInvokingResource() then return end -- déclenché par une autre ressource
+    print(("[db] %s dans %s après %s ms (retryable : %s)")
+        :format(event.code, event.resource, event.durationMs, tostring(event.retryable)))
+end)
+```
+
+| Champ | Contenu |
+|---|---|
+| `code` | Code stable de l'erreur (`UNIQUE_VIOLATION`, `QUERY_TIMEOUT`...) |
+| `resource` | Ressource qui a envoyé la requête |
+| `durationMs` | Durée de l'appel en ms, vue depuis la ressource appelante |
+| `retryable` | Le même que sur l'erreur |
+
+L'événement ne porte rien d'autre : ni SQL, ni paramètre, ni message, ni `dbMessage`, puisque n'importe quelle ressource du serveur peut l'écouter.
+
+- Sont couverts les modèles, le SQL brut, les lots de `ORM.transaction` (qui renvoient `false` au lieu de lever) ainsi que les requêtes, le `BEGIN` et le `COMMIT` de `ORM.interactive`. Une erreur rattrapée par `pcall` part aussi : l'ORM ne sait pas quelle erreur tu attendais.
+- Une erreur sans code (validation de l'ORM, pilote maison qui lève une chaîne) ne déclenche rien.
+- Un handler qui plante ne change pas l'erreur que reçoit l'appelant.
+- N'importe quelle ressource du serveur peut déclencher `orvexorm:error` avec `TriggerEvent`. Le vrai événement vient de la ressource nommée dans `resource` : compare-la à `GetInvokingResource()`, comme ci-dessus.
+- N'écris pas dans la base depuis le handler. Si la base tombe, chaque écriture ratée déclencherait un nouvel événement, en boucle.
+
+`set orvex_error_events false` coupe l'événement ; l'ORM relit la convar au plus une fois par seconde. Voir [les convars](/docs/guides/connection#les-convars).

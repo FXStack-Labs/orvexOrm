@@ -275,6 +275,11 @@ function Logger.isEnabled()
     if imposed ~= nil then return imposed end
     return Logger._enabled == true
 end
+--- Sends the log lines of this resource's copy of the ORM to `sink(line, fields)` instead of
+--- the console: `line` is the JSON line, `fields` the table it encodes (same fields, already
+--- masked, dbMessage dropped). A sink that raises loses nothing: the line is printed. nil
+--- restores the console.
+---@param sink fun(line: string, fields: table)|nil
 function Logger.setSink(sink) Logger._sink = sink end
 function Logger.sanitize(value) return sanitize(value) end
 

@@ -107,6 +107,24 @@
 ---@field index? integer failing query of a batch, 1-based; for a PARAMS_INVALID outside a batch, the position of the refused param
 ---@field retryable boolean
 
+--- Payload of the local server event `orvexorm:error`, raised for each statement that fails
+--- with an OrvexDbError (set `orvex_error_events false` to stop it). It never holds the SQL,
+--- a param, the message or dbMessage. Any server resource can raise the event: compare
+--- `resource` with `GetInvokingResource()` in the handler.
+---@class OrvexErrorEvent
+---@field code string stable code of the error
+---@field resource? string resource that sent the statement (GetCurrentResourceName)
+---@field durationMs number wall time of the call, in ms
+---@field retryable boolean
+
+--- `OrvexLogger`: the log of this resource's copy of the ORM.
+---@class OrvexLogger
+--- `setSink`: sends this resource's log lines to `sink` instead of the console, as the JSON
+--- line and the table of its fields (masked, no dbMessage); a sink that raises falls back to
+--- the console; nil restores it.
+---@field setSink fun(sink: fun(line: string, fields: table)|nil)
+---@field excerpt fun(sql: string): string first 80 characters of `sql`, whitespace collapsed, credential literals masked
+
 -- ─── NULL sentinel ─────────────────────────────────────────────────
 
 --- `OrvexORM.NULL` (also `OrvexHelpers.NULL`, tested with `OrvexHelpers.isNull`):

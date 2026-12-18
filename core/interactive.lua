@@ -159,7 +159,7 @@ end
 
 --- After fn returned: COMMIT. An unknown outcome is raised, a refused one returned.
 local function finish(tx, driver, sessionId, value)
-    local ok, err = pcall(driver.commit, driver, sessionId)
+    local ok, err = Adapter.reportingPcall(driver.commit, driver, sessionId)
     if ok then
         tx:_invalidate()
         return true, value
@@ -191,7 +191,7 @@ function Interactive.run(adapter, cache, fn, opts)
     local thread = coroutine.running()
     Helpers.ensure(not active[thread], NESTED)
 
-    local began, sessionId = pcall(driver.begin, driver, opts)
+    local began, sessionId = Adapter.reportingPcall(driver.begin, driver, opts)
     if not began then
         if RAISED_AT_BEGIN[Driver.errorCode(sessionId)] then error(sessionId, 0) end
         return false, sessionId

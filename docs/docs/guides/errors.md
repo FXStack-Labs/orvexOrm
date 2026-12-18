@@ -130,3 +130,32 @@ Transactions do not always raise:
 | `DRIVER_UNRESPONSIVE` | The driver did not answer in time, or `orvexorm` stopped during the call | Look at the `orvexorm` console; a write may have been applied |
 
 Errors of the ORM itself (model validation, empty `where`, unknown field) are strings starting with `[OrvexORM]`, without a code. The Studio has its own HTTP codes, described in [Studio](/docs/guides/studio).
+
+## Error event
+
+Each statement that fails with a typed error also raises the local server event `orvexorm:error`, in the resource that sent it. A logging resource can then collect every database error of the server (Discord, Loki, a file) without touching the other resources.
+
+```lua
+AddEventHandler("orvexorm:error", function(event)
+    if event.resource ~= GetInvokingResource() then return end -- raised by another resource
+    print(("[db] %s in %s after %s ms (retryable: %s)")
+        :format(event.code, event.resource, event.durationMs, tostring(event.retryable)))
+end)
+```
+
+| Field | Content |
+|---|---|
+| `code` | Stable code of the error (`UNIQUE_VIOLATION`, `QUERY_TIMEOUT`...) |
+| `resource` | Resource that sent the statement |
+| `durationMs` | Time of the call, in ms, as the calling resource saw it |
+| `retryable` | Same as on the error |
+
+The event carries nothing else: no SQL, no parameter, no message and no `dbMessage`, because every server resource can listen to it.
+
+- Models, raw SQL, `ORM.transaction` batches (which return `false` instead of raising) and the statements, `BEGIN` and `COMMIT` of `ORM.interactive` are covered. An error caught with `pcall` is reported too: the ORM cannot tell an expected error from another.
+- Errors without a code (ORM validation, a custom driver that raises a string) raise no event.
+- A handler that fails does not change the error the caller receives.
+- Any server resource can raise `orvexorm:error` with `TriggerEvent`. The real event comes from the resource named in `resource`: check it against `GetInvokingResource()`, as above.
+- Do not write to the database from the handler. When the database is down, each failed write would raise a new event, in a loop.
+
+`set orvex_error_events false` stops the event; the ORM reads the convar at most once a second. See [the convars](/docs/guides/connection#the-convars).

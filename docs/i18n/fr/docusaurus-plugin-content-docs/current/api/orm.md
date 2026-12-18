@@ -528,6 +528,27 @@ Dès qu'elle est renseignée, la convar `orvex_debug` passe avant `ORM.debug()` 
 
 ---
 
+## `OrvexLogger.setSink(sink)`
+
+Envoie les lignes du journal de l'ORM à une fonction plutôt qu'à la console.
+
+```lua
+OrvexLogger.setSink(function(line, fields)
+    if fields.level == "error" or fields.level == "warn" then
+        print(line) -- ou envoie-la à ton service de logs
+    end
+end)
+```
+
+- `line` est la ligne JSON que la console aurait affichée.
+- `fields` est la table que cette ligne encode, avec les mêmes champs : `level`, `message`, `timestamp`, `service` et le contexte de la ligne (`sql`, `resource`, `durationMs`...). Les mots de passe et les jetons y sont déjà masqués, et `dbMessage` en est retiré.
+
+Chaque ressource fait tourner sa propre copie de l'ORM : `setSink` ne capte que les lignes de la ressource qui l'appelle. Si la fonction lève une erreur, la ligne part dans la console. `OrvexLogger.setSink(nil)` renvoie les lignes vers la console.
+
+Pour regrouper les erreurs de base de toutes les ressources au même endroit, écoute l'[événement `orvexorm:error`](/docs/guides/errors#événement-derreur).
+
+---
+
 ## `ORM.seed(fn)`
 
 Exécute une fonction de seed qui remplit la base avec des données initiales.

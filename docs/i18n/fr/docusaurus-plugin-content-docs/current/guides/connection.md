@@ -209,9 +209,10 @@ Quand des appels ne trouvent pas de connexion libre (`POOL_TIMEOUT`, `POOL_BUSY`
 | `orvex_boot_wait_ms` | 60 000 | Attente de la première connexion au démarrage, en ms (0 à 600 000) |
 | `orvex_slow_query_ms` | 0 (désactivé) | Seuil du journal des requêtes lentes, en ms |
 | `orvex_debug` | vide (chaque ressource suit son `ORM.debug()`) | Mode debug piloté depuis le serveur : `true` (ou `1`) dans toutes les ressources, `false` (ou `0`) nulle part, ou une liste de ressources séparées par des virgules. Renseignée, elle passe avant [`ORM.debug()`](/docs/api/orm#ormdebugenabled) |
+| `orvex_error_events` | `true` | `false` (ou `0`) coupe l'[événement `orvexorm:error`](/docs/guides/errors#événement-derreur) |
 | `orvex_studio_token`, `orvex_studio_allow`, `orvex_studio_host` | — | Réglages du [Studio](/docs/guides/studio) |
 
-Le pilote lit ses convars au démarrage de la ressource `orvexorm` : après un changement, fais `restart orvexorm`. Seules `orvex_slow_query_ms` et `orvex_debug`, lues par l'ORM, s'appliquent dans la seconde.
+Le pilote lit ses convars au démarrage de la ressource `orvexorm` : après un changement, fais `restart orvexorm`. Seules `orvex_slow_query_ms`, `orvex_debug` et `orvex_error_events`, lues par l'ORM, s'appliquent dans la seconde.
 
 `orvex_debug` désigne les ressources exactement comme `GetCurrentResourceName()` les renvoie, casse comprise. Les lignes de debug contiennent le SQL et le nombre de paramètres, jamais leurs valeurs.
 

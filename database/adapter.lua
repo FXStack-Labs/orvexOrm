@@ -1,9 +1,10 @@
 -- database/adapter.lua
 
--- luacheck: read globals GetConvarInt GetGameTimer GetCurrentResourceName
+-- luacheck: read globals GetConvar GetConvarInt GetGameTimer GetCurrentResourceName TriggerEvent
 
 local Helpers = OrvexHelpers or require("utils.helpers")
 local Dialect = OrvexDialect or require("database.dialect")
+local Driver = OrvexDriver or require("database.driver")
 local Logger = OrvexLogger or require("utils.logger")
 
 ---@class OrvexAdapterOptions
@@ -11,8 +12,8 @@ local Logger = OrvexLogger or require("utils.logger")
 ---@field dialect? OrvexDialect|string SQL dialect; by default driver:dialectName(), or mysql for a custom driver without it
 
 --- Every statement goes through one of the methods below, which log it (Logger.query, debug
---- mode only) and time it (Logger.slowQuery past orvex_slow_query_ms): callers never log a
---- statement themselves.
+--- mode only), time it (Logger.slowQuery past orvex_slow_query_ms) and report its typed
+--- failure (the orvexorm:error event): callers never log a statement themselves.
 ---@class OrvexAdapter
 ---@field driver OrvexDriver
 ---@field allowNonAtomicTransactions boolean
@@ -27,6 +28,11 @@ local RUN_REQUIRED = "[OrvexORM] this driver has no :run(sql, params, opts): imp
 
 --- Statements slower than this many ms are logged (0: off, the default).
 local SLOW_QUERY_CONVAR = "orvex_slow_query_ms"
+--- "false" (or "0") stops the orvexorm:error event; anything else, unset included, keeps it.
+local ERROR_EVENTS_CONVAR = "orvex_error_events"
+--- Local server event raised for each statement that fails with a typed error.
+local ERROR_EVENT = "orvexorm:error"
+local EVENTS_OFF = { ["false"] = true, ["0"] = true }
 
 local NON_ATOMIC_REFUSED = "[OrvexORM] this driver has no :transaction(), so a transaction cannot be atomic. "
     .. "Implement driver:transaction(queries), or accept partial commits explicitly with "
@@ -175,12 +181,60 @@ local function driverSplit(driver, fn, outcome)
     return nil, nil
 end
 
+-- ─── Error event ──────────────────────────────────────────────────
+
+--- orvex_error_events as last read, cached like orvex_slow_query_ms (one read per second).
+local errorEventsCache = { enabled = true, readAt = nil }
+
+---@return boolean
+local function errorEventsEnabled()
+    local second = os.time()
+    if errorEventsCache.readAt == second then return errorEventsCache.enabled end
+    local value = type(GetConvar) == "function" and tostring(GetConvar(ERROR_EVENTS_CONVAR, "")) or ""
+    local enabled = not EVENTS_OFF[value:match("^%s*(.-)%s*$"):lower()]
+    errorEventsCache = { enabled = enabled, readAt = second }
+    return enabled
+end
+
+--- Raises orvexorm:error for a typed error (OrvexDbError): its code, the calling resource,
+--- the wall time and retryable, nothing else. Never the SQL, a param, the message or
+--- dbMessage (ADR 0010): any server resource can listen to a local event. An error without
+--- a code (a custom driver's string) raises nothing. A failing subscriber is ignored: the
+--- caller gets its own error.
+---@param err any
+---@param durationMs number
+local function reportError(err, durationMs)
+    local code = Driver.errorCode(err)
+    if code == nil or type(TriggerEvent) ~= "function" or not errorEventsEnabled() then return end
+    pcall(TriggerEvent, ERROR_EVENT, {
+        code = code,
+        resource = callingResource(),
+        durationMs = roundMs(durationMs),
+        retryable = err.retryable == true,
+    })
+end
+
+--- pcall(fn, ...) that reports a typed failure (orvexorm:error), for the driver calls that
+--- do not go through an adapter (BEGIN and COMMIT of ORM.interactive).
+---@param fn function
+---@return boolean ok
+---@return any ...
+function Adapter.reportingPcall(fn, ...)
+    local startedAt = nowMs()
+    local outcome = table.pack(pcall(fn, ...))
+    if not outcome[1] then reportError(outcome[2], nowMs() - startedAt) end
+    return table.unpack(outcome, 1, outcome.n)
+end
+
+-- ─── Timing ───────────────────────────────────────────────────────
+
 --- Runs `fn(...)` and logs it when it reaches orvex_slow_query_ms, failed or not. The
 --- results, or the error, pass through unchanged. The threshold applies to the wall time:
 --- a frozen bridge or a late tick must show up too. The line adds the calling resource and,
 --- when the driver tells, the split: dbMs (on the connection, measured by the driver, so a
 --- busy driver inflates it too), poolWaitMs (waiting for a connection), bridgeMs (the rest:
---- the bridge and the server ticks).
+--- the bridge and the server ticks). A typed failure raises orvexorm:error, including the
+--- one a batch transaction returns (its fourth value) instead of raising.
 ---@param adapter OrvexAdapter
 ---@param sql string statement quoted in the log (an excerpt, never its params)
 ---@param queries? integer statements of a transaction
@@ -188,23 +242,33 @@ end
 ---@return any ...
 local function timed(adapter, sql, queries, fn, ...)
     local threshold = slowQueryThreshold()
-    if threshold <= 0 then return fn(...) end
+    local events = errorEventsEnabled()
+    if threshold <= 0 and not events then return fn(...) end
     local driver = adapter.driver
     -- Drops a split left by a statement timed while the log was off.
     if type(driver._takeTiming) == "function" then driver:_takeTiming() end
     local startedAt = nowMs()
     local outcome = table.pack(pcall(fn, ...))
     local durationMs = nowMs() - startedAt
-    local dbMs, poolWaitMs = driverSplit(driver, fn, outcome)
-    if durationMs >= threshold then
-        Logger.slowQuery(sql, durationMs, threshold, {
-            failed = not outcome[1] or nil,
-            queries = queries,
-            resource = callingResource(),
-            dbMs = dbMs and roundMs(dbMs),
-            poolWaitMs = poolWaitMs and roundMs(poolWaitMs),
-            bridgeMs = dbMs and roundMs(math.max(0, durationMs - dbMs - (poolWaitMs or 0))),
-        })
+    if events then
+        if not outcome[1] then
+            reportError(outcome[2], durationMs)
+        elseif queries and outcome[2] == false then
+            reportError(outcome[5], durationMs)
+        end
+    end
+    if threshold > 0 then
+        local dbMs, poolWaitMs = driverSplit(driver, fn, outcome)
+        if durationMs >= threshold then
+            Logger.slowQuery(sql, durationMs, threshold, {
+                failed = not outcome[1] or nil,
+                queries = queries,
+                resource = callingResource(),
+                dbMs = dbMs and roundMs(dbMs),
+                poolWaitMs = poolWaitMs and roundMs(poolWaitMs),
+                bridgeMs = dbMs and roundMs(math.max(0, durationMs - dbMs - (poolWaitMs or 0))),
+            })
+        end
     end
     if not outcome[1] then error(outcome[2], 0) end
     return table.unpack(outcome, 2, outcome.n)

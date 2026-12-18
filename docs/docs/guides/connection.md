@@ -209,9 +209,10 @@ When calls find no free connection (`POOL_TIMEOUT`, `POOL_BUSY`), the console sa
 | `orvex_boot_wait_ms` | 60,000 | Wait for the first connection at startup, in ms (0 to 600,000) |
 | `orvex_slow_query_ms` | 0 (disabled) | Threshold of the slow query log, in ms |
 | `orvex_debug` | empty (each resource follows its `ORM.debug()`) | Debug mode from the server: `true` (or `1`) in every resource, `false` (or `0`) nowhere, or a comma-separated list of resources. Set, it wins over [`ORM.debug()`](/docs/api/orm#ormdebugenabled) |
+| `orvex_error_events` | `true` | `false` (or `0`) stops the [`orvexorm:error` event](/docs/guides/errors#error-event) |
 | `orvex_studio_token`, `orvex_studio_allow`, `orvex_studio_host` | — | [Studio](/docs/guides/studio) settings |
 
-The driver reads its convars when the `orvexorm` resource starts: after a change, run `restart orvexorm`. Only `orvex_slow_query_ms` and `orvex_debug`, read by the ORM, apply within a second.
+The driver reads its convars when the `orvexorm` resource starts: after a change, run `restart orvexorm`. Only `orvex_slow_query_ms`, `orvex_debug` and `orvex_error_events`, read by the ORM, apply within a second.
 
 `orvex_debug` names resources exactly as `GetCurrentResourceName()` returns them, case included. Debug lines hold the SQL and the number of parameters, never their values.
 
