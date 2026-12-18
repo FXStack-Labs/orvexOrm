@@ -16,7 +16,7 @@ print(OrvexORM.version)  -- version lue dans le fxmanifest.lua d'orvexorm
 ```
 
 :::info[Async]
-Toutes les fonctions qui touchent la base (`ready`, `ping`, `transaction`, `interactive`, `migrate`, `rollback`, `raw`, `rawExec`, `rawSingle`, `rawScalar`, `seed` selon son contenu, `introspect`, `fromTable`) attendent la réponse de la base : appelle-les depuis un thread, un event ou une commande. Voir [Async et threads](/docs/getting-started#async-et-threads). `model`, `enableCache`, `debug`, `setAdapter`, `getAdapter`, `dialect`, `serverInfo`, `stats`, `binary`, `migrations` et `schema` ne font aucune requête.
+Toutes les fonctions qui touchent la base (`ready`, `ping`, `transaction`, `interactive`, `migrate`, `rollback`, `raw`, `rawExec`, `rawSingle`, `rawScalar`, `seed` selon son contenu, `introspect`, `fromTable`) attendent la réponse de la base : appelle-les depuis un thread, un event ou une commande. Voir [Async et threads](/docs/getting-started#async-et-threads). `model`, `enableCache`, `debug`, `setAdapter`, `getAdapter`, `dialect`, `serverInfo`, `stats`, `onShutdown`, `binary`, `migrations` et `schema` ne font aucune requête.
 :::
 
 ---
@@ -216,6 +216,26 @@ end)
 ```
 
 Si la base ne répond pas, il lève une erreur typée (`CONNECT_TIMEOUT`, `POOL_TIMEOUT`...), comme n'importe quelle requête : voir [Erreurs](/docs/guides/errors). Avec un adaptateur dont le pilote n'a pas de `:ping()`, il lève `[OrvexORM] ORM.ping(): the default adapter's driver has no :ping()`.
+
+---
+
+## `ORM.onShutdown(fn, opts?)`
+
+Lance `fn` quand txAdmin annonce l'arrêt du serveur (`txAdmin:events:serverShuttingDown`), une seule fois, dans son propre thread : `fn` peut donc interroger la base. Seul compte l'événement envoyé par la ressource de txAdmin, `monitor` ; le même événement envoyé par une autre ressource ne lance rien. Sans txAdmin, `fn` ne tourne jamais. L'appel lui-même ne fait aucune requête et ne renvoie rien.
+
+```lua
+OrvexORM.onShutdown(function(info)
+    -- info.delayMs : le délai laissé par txAdmin avant de tuer le processus
+    -- info.budgetMs : le temps dans lequel ce callback doit finir
+    savePlayers()
+end, { budgetMs = 3000 })
+```
+
+| Option | Type | Description |
+|---|---|---|
+| `budgetMs` | `integer` | Temps dans lequel le callback doit finir, plafonné au délai annoncé. 80 % du délai par défaut |
+
+L'ORM ne peut pas interrompre un callback en retard : s'il tourne encore à la fin de son budget, un avertissement donne le budget, le délai et la ressource. Un callback qui lève une erreur est logué avec sa cause et n'empêche pas les autres de tourner. Rien n'est refusé ni retenu pendant le délai, et rien n'est garanti après : sauvegarde plutôt sur les annonces de redémarrage qu'à la dernière seconde, voir [Arrêt du serveur avec txAdmin](/docs/guides/connection#arrêt-du-serveur-avec-txadmin).
 
 ---
 

@@ -65,6 +65,7 @@ server_scripts {
     'core/model/nested.lua',
     'core/model.lua',
     'core/interactive.lua',
+    'core/shutdown.lua',
     'core/orm.lua',
 
     'lib/export.lua',

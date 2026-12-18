@@ -325,6 +325,35 @@ L'attente de la base n'entre pas dans ces scopes : aucun ne reste ouvert pendant
 
 Rien à activer. L'ORM regarde au plus une fois par seconde si le profiler enregistre : les scopes apparaissent donc moins d'une seconde après `profiler record`. Hors enregistrement, un appel couvert ne coûte qu'une lecture de l'horloge.
 
+## Arrêt du serveur avec txAdmin
+
+Quand txAdmin arrête ou redémarre le serveur, il prévient d'abord les ressources, puis tue le processus. Ce qu'une ressource n'a pas écrit à ce moment-là est perdu. Après, rien n'est garanti : txAdmin lui-même déconseille de compter sur ces événements quand la cohérence des données est critique. Une sauvegarde importante s'écrit donc aussi en cours de partie, pas seulement à la fin.
+
+### Sauvegarder sur les annonces de redémarrage
+
+Avant un redémarrage planifié, txAdmin envoie plusieurs fois `txAdmin:events:scheduledRestart`, avec `secondsRemaining`. C'est le bon moment pour sauvegarder : il reste du temps, et un échec peut encore être rattrapé. Comme tout événement local, n'importe quelle ressource peut l'envoyer : vérifie qu'il vient de `monitor`.
+
+```lua
+AddEventHandler("txAdmin:events:scheduledRestart", function(event)
+    if GetInvokingResource() ~= "monitor" then return end
+    if event.secondsRemaining <= 60 then
+        CreateThread(savePlayers)
+    end
+end)
+```
+
+### À l'annonce de l'arrêt
+
+Juste avant de tuer le processus, txAdmin envoie `txAdmin:events:serverShuttingDown` avec `delay`, les millisecondes qui restent. [`OrvexORM.onShutdown(fn, opts?)`](/docs/api/orm#ormonshutdownfn-opts) lance alors `fn` dans un thread, avec un budget inférieur au délai, et signale dans le log un callback qui tourne encore au-delà. C'est une dernière chance, pas une stratégie : garde cette sauvegarde courte.
+
+À la même annonce, la ressource `orvexorm` écrit une ligne avec le travail encore en cours, par exemple :
+
+```text
+[OrvexORM] txAdmin announced the server shutdown in 5000 ms (connections in use: 3, waiting for a connection: 0, interactive transactions open: 1)
+```
+
+À ce moment, le pilote ne refuse rien et ne ferme rien : d'autres ressources sauvegardent justement sur cet événement, et l'ordre dans lequel les ressources le reçoivent n'est pas garanti. Les connexions se ferment quand `orvexorm` s'arrête.
+
 ## Frontière de confiance
 
 Toute ressource du serveur peut appeler les exports de `orvexorm` (`query`, `batch`, `begin`...) et donc lire ou écrire la base, comme avec tout connecteur de base FiveM. N'installe que des ressources de confiance. Entre ressources, le pilote isole les transactions interactives (une ressource ne peut pas toucher la session d'une autre) et les quotas de sessions.

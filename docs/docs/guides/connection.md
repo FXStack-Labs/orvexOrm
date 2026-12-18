@@ -325,6 +325,35 @@ The time spent waiting for the database is not in these scopes: no scope stays o
 
 Nothing to turn on. The ORM checks whether the profiler records at most once per second, so the scopes show up within a second after `profiler record`. When nothing records, the cost is a clock read per wrapped call.
 
+## Server shutdown with txAdmin
+
+When txAdmin stops or restarts the server, it warns the resources first, then kills the process. What a resource has not written by then is lost. Nothing is guaranteed past that point: txAdmin itself says not to rely on these events when consistency is critical, so a save that matters is also written as the game goes, not only at the end.
+
+### Save on the restart warnings
+
+Before a scheduled restart, txAdmin raises `txAdmin:events:scheduledRestart` several times, with `secondsRemaining`. That is the right moment to save: there is time left, and a failure can still be retried. Like every local event, any resource can raise it, so check that it comes from `monitor`:
+
+```lua
+AddEventHandler("txAdmin:events:scheduledRestart", function(event)
+    if GetInvokingResource() ~= "monitor" then return end
+    if event.secondsRemaining <= 60 then
+        CreateThread(savePlayers)
+    end
+end)
+```
+
+### At the shutdown announcement
+
+Right before it kills the process, txAdmin raises `txAdmin:events:serverShuttingDown` with `delay`, the milliseconds left. [`OrvexORM.onShutdown(fn, opts?)`](/docs/api/orm#ormonshutdownfn-opts) runs `fn` in a thread at that moment, with a budget below the delay, and logs a callback still running after it. It is a last chance, not a plan: keep that save short.
+
+At the same announcement, the `orvexorm` resource prints one line with the work still in flight, for instance:
+
+```text
+[OrvexORM] txAdmin announced the server shutdown in 5000 ms (connections in use: 3, waiting for a connection: 0, interactive transactions open: 1)
+```
+
+The driver refuses nothing and closes nothing at that point: other resources save on this very event, and the order in which resources receive it is not guaranteed. The connections close when `orvexorm` itself stops.
+
 ## Trust boundary
 
 Any server resource can call the `orvexorm` exports (`query`, `batch`, `begin`...) and therefore read or write the database, as with any FiveM database connector. Only install resources you trust. Between resources, the driver isolates the interactive transactions (a resource cannot touch another one's session) and the session quotas.

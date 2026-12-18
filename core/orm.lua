@@ -13,6 +13,7 @@ local Helpers       = OrvexHelpers or require("utils.helpers")
 local BoundValues   = OrvexBoundValues or require("utils.bound_values")
 local Introspect    = OrvexIntrospect or require("core.introspect")
 local Interactive   = OrvexInteractive or require("core.interactive")
+local Shutdown      = OrvexShutdown or require("core.shutdown")
 
 ---@class OrvexORM
 local ORM = {}
@@ -325,6 +326,21 @@ end
 ---@return { latencyMs: number }
 function ORM.ping()
     return callDriver("ping")
+end
+
+---@type OrvexShutdownRegistry
+local shutdownCallbacks = Shutdown.new()
+
+--- Runs `fn` in its own thread when txAdmin announces the server shutdown
+--- (txAdmin:events:serverShuttingDown from its resource `monitor`), once. `info.delayMs` is
+--- the delay txAdmin gave before the kill, `info.budgetMs` the time to finish in:
+--- opts.budgetMs capped to the delay, 80 % of the delay by default. A callback still running
+--- after its budget is logged, so is a failing one. Without txAdmin, it never runs. It runs
+--- no query itself.
+---@param fn fun(info: OrvexShutdownInfo)
+---@param opts? { budgetMs?: integer }
+function ORM.onShutdown(fn, opts)
+    shutdownCallbacks:add(fn, opts)
 end
 
 --- Value written as binary (BLOB / bytea): raw bytes do not survive the FiveM bridge.

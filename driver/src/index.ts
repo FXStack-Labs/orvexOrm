@@ -3,7 +3,8 @@
 // while the resource loads, so a consumer starting right after `ensure orvexorm` never
 // sees "No such export". Then the warm-up connection starts (boot wait) and the resource
 // stop is handled synchronously: an async onResourceStop never completes (spike S1). The
-// console command `orvexorm` prints info() and stats() for an incident.
+// console command `orvexorm` prints info() and stats() for an incident, and the txAdmin shutdown
+// announcement is logged with the work still in flight.
 
 import { loadDriverConfig, reportConfig } from "./config/load";
 import { Driver } from "./driver";
@@ -12,6 +13,7 @@ import { readConvar, readGameName } from "./fivem/convars";
 import { consoleLogger } from "./fivem/log";
 import type { FiveMExports } from "./fivem/natives";
 import { onResourceStop } from "./fivem/resource-stop";
+import { onServerShuttingDown, SERVER_SHUTTING_DOWN_EVENT } from "./fivem/server-shutdown";
 import { STATUS_COMMAND, statusCommand } from "./fivem/status-command";
 
 // Read through globalThis: a bare `exports` could be bound to a CommonJS module object.
@@ -48,4 +50,15 @@ RegisterCommand(
 on(
   "onResourceStop",
   onResourceStop(driver, resourceName, () => GetInvokingResource()),
+);
+
+// txAdmin announces the shutdown before it kills the process: one line with the work still in
+// flight. Nothing is refused nor closed (resources save on this event); only `monitor` counts.
+on(
+  SERVER_SHUTTING_DOWN_EVENT,
+  onServerShuttingDown(
+    driver,
+    (line) => consoleLogger.warn(line),
+    () => GetInvokingResource(),
+  ),
 );

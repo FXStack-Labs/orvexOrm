@@ -68,6 +68,24 @@ describe("index", () => {
     expect(shim.eventHandlers.has("onResourceStop")).toBe(true);
   });
 
+  test("logs the txAdmin shutdown announcement from monitor only", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      shim.setInvokingResource("evil");
+      shim.emit("txAdmin:events:serverShuttingDown", { delay: 5000 });
+      expect(warn).not.toHaveBeenCalled();
+      shim.setInvokingResource("monitor");
+      shim.emit("txAdmin:events:serverShuttingDown", { delay: 5000 });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]?.[0])).toStartWith(
+        "[OrvexORM] txAdmin announced the server shutdown in 5000 ms",
+      );
+    } finally {
+      shim.setInvokingResource(null);
+      warn.mockRestore();
+    }
+  });
+
   test("info reports the version and a driver that is not connected yet (no convar set)", () => {
     const envelope = callExport("info") as { ok: true; value: Record<string, unknown> };
 

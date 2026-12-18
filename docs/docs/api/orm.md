@@ -16,7 +16,7 @@ print(OrvexORM.version)  -- version read from orvexorm's fxmanifest.lua
 ```
 
 :::info[Async]
-Every function that touches the database (`ready`, `ping`, `transaction`, `interactive`, `migrate`, `rollback`, `raw`, `rawExec`, `rawSingle`, `rawScalar`, `seed` depending on its content, `introspect`, `fromTable`) waits for the database's answer: call them from a thread, an event or a command. See [Async and threads](/docs/getting-started#async-and-threads). `model`, `enableCache`, `debug`, `setAdapter`, `getAdapter`, `dialect`, `serverInfo`, `stats`, `binary`, `migrations` and `schema` run no query.
+Every function that touches the database (`ready`, `ping`, `transaction`, `interactive`, `migrate`, `rollback`, `raw`, `rawExec`, `rawSingle`, `rawScalar`, `seed` depending on its content, `introspect`, `fromTable`) waits for the database's answer: call them from a thread, an event or a command. See [Async and threads](/docs/getting-started#async-and-threads). `model`, `enableCache`, `debug`, `setAdapter`, `getAdapter`, `dialect`, `serverInfo`, `stats`, `onShutdown`, `binary`, `migrations` and `schema` run no query.
 :::
 
 ---
@@ -216,6 +216,26 @@ end)
 ```
 
 When the database does not answer, it raises a typed error (`CONNECT_TIMEOUT`, `POOL_TIMEOUT`...), like any query: see [Errors](/docs/guides/errors). With an adapter whose driver has no `:ping()`, it raises `[OrvexORM] ORM.ping(): the default adapter's driver has no :ping()`.
+
+---
+
+## `ORM.onShutdown(fn, opts?)`
+
+Runs `fn` when txAdmin announces that the server shuts down (`txAdmin:events:serverShuttingDown`), once, in its own thread: `fn` can query the database. Only the event raised by txAdmin's resource, `monitor`, counts; the same event raised by another resource runs nothing. Without txAdmin, `fn` never runs. The call itself runs no query and returns nothing.
+
+```lua
+OrvexORM.onShutdown(function(info)
+    -- info.delayMs: time txAdmin gave before it kills the process
+    -- info.budgetMs: time this callback should finish in
+    savePlayers()
+end, { budgetMs = 3000 })
+```
+
+| Option | Type | Description |
+|---|---|---|
+| `budgetMs` | `integer` | Time the callback should finish in, capped to the announced delay. 80 % of the delay by default |
+
+The ORM cannot stop a callback that runs late: when it still runs after its budget, a warning names the budget, the delay and the resource. A callback that raises is logged with its cause and does not stop the others. Nothing is refused or held back during the delay, and nothing is guaranteed after it: save on the restart warnings rather than at the last second, see [Server shutdown with txAdmin](/docs/guides/connection#server-shutdown-with-txadmin).
 
 ---
 

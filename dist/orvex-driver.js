@@ -9175,6 +9175,33 @@ function onResourceStop(driver, self, readInvoking) {
   };
 }
 
+// src/fivem/server-shutdown.ts
+var SERVER_SHUTTING_DOWN_EVENT = "txAdmin:events:serverShuttingDown";
+var TXADMIN_RESOURCE = "monitor";
+function raisedByTxAdmin(readInvoking) {
+  try {
+    return readInvoking() === TXADMIN_RESOURCE;
+  } catch {
+    return false;
+  }
+}
+function announcedDelay(payload) {
+  if (typeof payload !== "object" || payload === null)
+    return null;
+  const delay = payload.delay;
+  return typeof delay === "number" && Number.isFinite(delay) && delay >= 0 ? delay : null;
+}
+function onServerShuttingDown(driver, log, readInvoking) {
+  return (payload) => {
+    if (!raisedByTxAdmin(readInvoking))
+      return;
+    const delay = announcedDelay(payload);
+    const { pool, sessions } = driver.stats();
+    const when = delay === null ? "" : ` in ${delay} ms`;
+    log(`txAdmin announced the server shutdown${when} (connections in use: ${pool?.busy ?? 0}, ` + `waiting for a connection: ${pool?.waiting ?? 0}, interactive transactions open: ${sessions.open})`);
+  };
+}
+
 // src/fivem/debug-convar.ts
 var DEBUG_CONVAR = "orvex_debug";
 var fivemDebugConvar = {
@@ -9336,4 +9363,5 @@ reportConfig(config, consoleLogger);
 driver.start();
 RegisterCommand(STATUS_COMMAND, statusCommand(driver, (line) => consoleLogger.warn(line), () => GetInvokingResource()), true);
 on("onResourceStop", onResourceStop(driver, resourceName, () => GetInvokingResource()));
+on(SERVER_SHUTTING_DOWN_EVENT, onServerShuttingDown(driver, (line) => consoleLogger.warn(line), () => GetInvokingResource()));
 })();

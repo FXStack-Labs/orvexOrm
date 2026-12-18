@@ -71,6 +71,10 @@
 ---@field serverInfo fun(): OrvexDriverInfo|nil info cached by the last successful ORM.ready()
 ---@field stats fun(): table pool statistics of the default adapter's driver (pool, sessions, counters, errors, latency, resourceLatency...); answers at once, no thread needed; raises when a custom adapter's driver has no :stats()
 ---@field ping fun(): { latencyMs: number } round trip to the database on a pool connection (in a thread); raises an OrvexDbError when the database does not answer, or when a custom adapter's driver has no :ping()
+--- `onShutdown`: runs fn once, in its own thread, when txAdmin (its resource `monitor`) announces the server
+--- shutdown; never without txAdmin. info.budgetMs is opts.budgetMs capped to info.delayMs, 80 % of it by default.
+--- A failing callback, or one still running after its budget, is logged. Runs no query itself.
+---@field onShutdown fun(fn: fun(info: OrvexShutdownInfo), opts?: { budgetMs?: integer })
 ---@field rawSingle fun(sql: string, params?: any[]): table|nil first row of a raw statement (in a thread), nil without a row; bound `?` params only; a write invalidates the cache like ORM.raw
 --- `rawScalar`: first column of the first row of a raw statement (in a thread), in the order of its SELECT;
 --- nil without a row or for NULL. Needs an adapter whose :run() returns the column names (the bundled driver does).
@@ -89,6 +93,10 @@
 ---@field tls boolean|nil
 ---@field limits { acquireTimeoutMs: integer, queryTimeoutMs: integer, transactionTimeoutMs: integer }|nil effective timeouts of the driver (nil without a valid configuration)
 ---@field game string game of the server, from the convar gamename: "gta5" (FiveM) or "rdr3" (RedM)
+
+---@class OrvexShutdownInfo
+---@field delayMs integer|nil milliseconds txAdmin announced before it kills the process (nil when it gave none)
+---@field budgetMs integer|nil time the callback should finish in (nil without delayMs nor opts.budgetMs)
 
 ---@class OrvexInteractiveOpts
 ---@field isolation? "READ UNCOMMITTED"|"READ COMMITTED"|"REPEATABLE READ"|"SERIALIZABLE" level of this transaction (default: orvex_transaction_isolation_level)
