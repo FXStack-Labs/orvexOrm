@@ -182,7 +182,7 @@ end
 function Methods:exists()
     local probe = self:clone()
     probe._limit = 1
-    if not probe._lock then probe._orderBy = nil end
+    if not probe._lock then probe._orderBy, probe._orderParams = nil, nil end
     local sql, params = probe:_buildSQL("1")
     local rows = self:_cachedExecute(sql, params)
     return #rows > 0

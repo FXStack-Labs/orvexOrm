@@ -319,6 +319,22 @@ User.query():oldest():get()               -- ORDER BY created_at ASC
 User.query():latest("updated_at"):get()   -- ORDER BY updated_at DESC
 ```
 
+### Sorting by an expression with `:orderByRaw()`
+
+When a column is not enough, `:orderByRaw(sql, params?)` takes the content of the `ORDER BY` as is, with `?` bound to `params`:
+
+```lua
+-- Open tickets first, then pending ones, then closed ones
+Ticket.query()
+    :orderByRaw("FIELD(status, ?, ?, ?)", { "open", "pending", "closed" })
+    :get()
+-- SQL: ORDER BY FIELD(status, ?, ?, ?)
+```
+
+`FIELD()` is MySQL and MariaDB only; on PostgreSQL, write `CASE status WHEN ? THEN 1 WHEN ? THEN 2 ELSE 3 END`. As with `:whereRaw()`, never put player data in the text: pass it through `params`. A sort the player picks goes through a fixed list of columns on the server and `:orderBy()`.
+
+`:select()` and `:groupBy()` already keep expressions as they are (`COUNT(*) AS nb`, `DATE(created_at)`), with no parameters: there is no `selectRaw` or `groupByRaw`.
+
 ---
 
 ## Paginating with `:limit()` and `:offset()`

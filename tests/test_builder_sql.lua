@@ -464,4 +464,111 @@ do
         "SELECT `id` FROM `users` WHERE (a = ?) AND EXISTS (SELECT 1)", "valid strings are inserted as they are")
 end
 
+-- ─── orderByRaw ────────────────────────────────────────────────────
+
+T.section("orderByRaw: an ORDER BY expression with bound params")
+
+do
+    local function users(adapter) return BuilderLib.new("users", adapter, nil, nil, "id") end
+    local function recorder(queued)
+        local adapter = { log = {}, queue = queued or {} }
+        function adapter:execute(statement, bound)
+            self.log[#self.log + 1] = { sql = statement, params = bound }
+            return table.remove(self.queue, 1) or {}
+        end
+        return adapter
+    end
+
+    local s, p = users():orderByRaw("FIELD(status, ?, ?)", { "open", "closed" }):toSQL()
+    T.eq(s, "SELECT * FROM `users` ORDER BY FIELD(status, ?, ?)", "orderByRaw inserts the expression as it is")
+    T.eq(#p, 2, "orderByRaw binds its params")
+    T.eq(p[1], "open", "orderByRaw param 1")
+
+    s = users():orderByRaw("money DESC, name"):toSQL()
+    T.eq(s, "SELECT * FROM `users` ORDER BY money DESC, name", "orderByRaw without params")
+
+    -- The ORDER BY params come after every WHERE / HAVING param: a shift would
+    -- bind a value to the wrong placeholder.
+    s, p = users()
+        :select("job, COUNT(*) AS n")
+        :where("money", ">", 10)
+        :groupBy("job")
+        :having("n > ?", 2)
+        :orderByRaw("FIELD(job, ?, ?)", { "police", "medic" })
+        :limit(5)
+        :toSQL()
+    T.match(s, "HAVING n > %? ORDER BY FIELD%(job, %?, %?%) LIMIT 5$", "ORDER BY sits after HAVING, before LIMIT")
+    T.eq(table.concat(p, ","), "10,2,police,medic", "params follow the placeholders: WHERE, HAVING, ORDER BY")
+
+    -- The last order wins, its params with it.
+    s, p = users():orderByRaw("FIELD(job, ?)", { "police" }):orderBy("name"):toSQL()
+    T.eq(s, "SELECT * FROM `users` ORDER BY `name` ASC", "orderBy replaces a raw order")
+    T.eq(#p, 0, "orderBy drops the raw order's params")
+    s, p = users():orderBy("name"):orderByRaw("FIELD(job, ?)", { "police" }):toSQL()
+    T.eq(s, "SELECT * FROM `users` ORDER BY FIELD(job, ?)", "orderByRaw replaces a column order")
+    T.eq(#p, 1, "orderByRaw params once")
+
+    -- The caller's table is copied: changing it later does not change the query.
+    local own = { "police" }
+    local q = users():orderByRaw("FIELD(job, ?)", own)
+    own[2] = "medic"
+    T.eq(#select(2, q:toSQL()), 1, "orderByRaw keeps its own copy of the params")
+
+    -- A clone does not share later changes.
+    local base = users():orderByRaw("FIELD(job, ?)", { "police" })
+    base:clone():orderBy("id")
+    T.eq(#select(2, base:toSQL()), 1, "a clone's order leaves the original alone")
+
+    T.raises(function() users():orderByRaw(nil) end, "orderByRaw(nil) is refused", "[OrvexORM] orderByRaw()")
+    T.raises(function() users():orderByRaw("") end, "orderByRaw('') is refused", "[OrvexORM] orderByRaw()")
+    T.raises(function() users():orderByRaw("FIELD(job, ?)", "police") end,
+        "orderByRaw params must be a table", "[OrvexORM] orderByRaw()")
+    T.raises(function() users():orderByRaw("FIELD(job, ?)", { { 1 } }) end,
+        "orderByRaw refuses a table param", "[OrvexORM] orderByRaw()")
+    T.raises(function() users():orderByRaw("FIELD(job, ?, ?)", { "a", nil, "c" }) end,
+        "orderByRaw refuses a params array with a hole", "[OrvexORM] orderByRaw()")
+    T.raises(function() users():orderByRaw("FIELD(job, @job)", { ["@job"] = "a" }) end,
+        "orderByRaw refuses named params", "[OrvexORM] orderByRaw()")
+
+    -- Counts and aggregates drop the ORDER BY: its params must go with it.
+    local adapter = recorder({ { { cnt = 3 } } })
+    users(adapter):where("job", "police"):orderByRaw("FIELD(grade, ?)", { 4 }):count()
+    T.eq(adapter.log[1].sql, "SELECT COUNT(*) AS cnt FROM `users` WHERE `job` = ?", "count drops the raw order")
+    T.eq(#adapter.log[1].params, 1, "count drops the raw order's params")
+
+    adapter = recorder({ {} })
+    users(adapter):where("job", "police"):orderByRaw("FIELD(grade, ?)", { 4 }):exists()
+    T.eq(adapter.log[1].sql:find("ORDER BY", 1, true), nil, "exists drops the raw order")
+    T.eq(#adapter.log[1].params, 1, "exists drops the raw order's params")
+
+    adapter = recorder({ { { v = 1 } } })
+    users(adapter):orderByRaw("FIELD(grade, ?)", { 4 }):pluck("name")
+    T.eq(adapter.log[1].params[1], 4, "pluck keeps the raw order's params")
+
+    -- Paging keeps the raw order and breaks its ties with the primary key.
+    adapter = recorder({ { { cnt = 4 } }, {} })
+    users(adapter):where("job", "police"):orderByRaw("FIELD(grade, ?, ?)", { 4, 3 }):paginate(2, 3)
+    T.eq(adapter.log[1].sql, "SELECT COUNT(*) AS cnt FROM `users` WHERE `job` = ?", "paginate counts without the raw order")
+    T.eq(adapter.log[2].sql,
+        "SELECT * FROM `users` WHERE `job` = ? ORDER BY FIELD(grade, ?, ?), `users`.`id` ASC LIMIT 3 OFFSET 3",
+        "paginate appends the primary key to a raw order")
+    T.eq(table.concat(adapter.log[2].params, ","), "police,4,3", "paginate binds the raw order's params")
+
+    adapter = recorder({ { { id = 1 } } })
+    users(adapter):orderByRaw("FIELD(grade, ?)", { 4 }):chunk(5, function() end)
+    T.eq(adapter.log[1].sql, "SELECT * FROM `users` ORDER BY FIELD(grade, ?), `users`.`id` ASC LIMIT 5 OFFSET 0",
+        "chunk appends the primary key to a raw order")
+
+    -- Keyset scans order by their key: the raw order and its params are replaced.
+    adapter = recorder({ { { id = 1 } } })
+    users(adapter):where("job", "police"):orderByRaw("FIELD(grade, ?)", { 4 }):chunkById(5, function() end)
+    T.eq(adapter.log[1].sql, "SELECT * FROM `users` WHERE `job` = ? ORDER BY `id` ASC LIMIT 5",
+        "chunkById replaces the raw order by its key")
+    T.eq(#adapter.log[1].params, 1, "chunkById drops the raw order's params")
+
+    s, p = users():orderByRaw("FIELD(grade, ?)", { 4 }):after("id", 10):toSQL()
+    T.eq(s, "SELECT * FROM `users` WHERE `id` > ? ORDER BY `id` ASC", "a cursor replaces the raw order")
+    T.eq(#p, 1, "a cursor drops the raw order's params")
+end
+
 T.finish()

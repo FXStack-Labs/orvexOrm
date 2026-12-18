@@ -28,7 +28,8 @@ end
 
 --- Without a total order, MySQL may return rows in a different order for
 --- each OFFSET page, repeating or skipping rows. Pages are ordered by the
---- primary key, or by it after the caller's column to break ties. Grouped,
+--- primary key, or by it after the caller's order (column or orderByRaw) to
+--- break ties. Grouped,
 --- DISTINCT and HAVING queries keep their own order: MySQL rejects an ORDER BY
 --- on a column outside the GROUP BY or the select list (errors 1055 and 3065).
 ---@param self OrvexBuilder a clone the paging owns
@@ -38,9 +39,10 @@ local function withStableOrder(self)
     if not pk or self:_reshapesRows() then return self end
     local qualifiedKey = self._table .. "." .. pk
     local column = self._orderColumn
-    if not column then return setOrder(self, qualifiedKey, "ASC", true) end
+    if not self._orderBy then return setOrder(self, qualifiedKey, "ASC", true) end
     if column ~= pk and column ~= qualifiedKey then
-        self._orderBy = self._orderBy .. ", " .. self._dialect:quoteId(qualifiedKey) .. " " .. self._orderDirection
+        local direction = self._orderDirection or "ASC"
+        self._orderBy = self._orderBy .. ", " .. self._dialect:quoteId(qualifiedKey) .. " " .. direction
     end
     return self
 end

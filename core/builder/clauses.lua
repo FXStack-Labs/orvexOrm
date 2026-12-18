@@ -10,6 +10,7 @@ local Where      = OrvexBuilderWhere or require("core.builder.where")
 local assertId = Helpers.assertSafeIdentifier
 local ensure   = Helpers.ensure
 local ensureBindable = BoundValues.ensureBindable
+local ensureBindableParams = BoundValues.ensureBindableParams
 local toNonNegativeInteger = Conditions.toNonNegativeInteger
 local normalizeDirection = Conditions.normalizeDirection
 
@@ -32,6 +33,7 @@ function Clauses.setOrder(self, column, direction, keyset)
     assertId(column)
     local d = self._dialect
     self._orderBy = d:quoteId(column) .. " " .. direction .. (keyset and "" or d:orderNulls(direction))
+    self._orderParams = nil
     self._orderColumn = column
     self._orderDirection = direction
     return self
@@ -144,6 +146,24 @@ end
 ---@return OrvexBuilder
 function Methods:orderBy(column, direction)
     return setOrder(self, column, normalizeDirection(direction, "orderBy"))
+end
+
+--- ORDER BY expression the column methods cannot write (`FIELD(status, ?, ?)`,
+--- `CASE ... END`), with `?` placeholders bound to `params`. Like whereRaw, the
+--- text is inserted as it is: NEVER build it from client input. It replaces any
+--- previous order, and a later orderBy, cursor or chunkById replaces it.
+--- paginate() and chunk() add the primary key after it to break ties.
+---@param sql string
+---@param params? any[]
+---@return OrvexBuilder
+function Methods:orderByRaw(sql, params)
+    Conditions.ensureSqlText(sql, "orderByRaw()")
+    params = Helpers.shallowCopy(ensureBindableParams(params or {}, "orderByRaw()"))
+    self._orderBy = sql
+    self._orderParams = #params > 0 and params or nil
+    self._orderColumn = nil
+    self._orderDirection = nil
+    return self
 end
 
 ---@param column string

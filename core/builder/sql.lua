@@ -89,12 +89,17 @@ function Methods:_buildBody()
 end
 
 --- ORDER BY, then LIMIT / OFFSET in the dialect's form (MySQL has no OFFSET
---- without LIMIT: the dialect writes its unbounded LIMIT).
+--- without LIMIT: the dialect writes its unbounded LIMIT). The params of an
+--- orderByRaw are appended to `params`: they follow every WHERE / HAVING one.
 ---@private
+---@param params any[] appended in place
 ---@return string
-function Methods:_buildPaging()
-    local order = self._orderBy and (" ORDER BY " .. self._orderBy) or ""
-    return order .. self._dialect:limitOffset(self._limit, self._offset)
+function Methods:_buildPaging(params)
+    if not self._orderBy then return self._dialect:limitOffset(self._limit, self._offset) end
+    for _, p in ipairs(self._orderParams or {}) do
+        params[#params + 1] = p
+    end
+    return " ORDER BY " .. self._orderBy .. self._dialect:limitOffset(self._limit, self._offset)
 end
 
 ---@private
@@ -111,7 +116,7 @@ end
 ---@return any[] params
 function Methods:_buildSQL(selectExpr)
     local body, params = self:_buildBody()
-    local sql = self:_selectClause(selectExpr or self:_defaultSelect()) .. body .. self:_buildPaging()
+    local sql = self:_selectClause(selectExpr or self:_defaultSelect()) .. body .. self:_buildPaging(params)
     if not self._lock then return sql, params end
     -- PostgreSQL refuses FOR UPDATE over DISTINCT, GROUP BY and HAVING: no lock on reshaped rows.
     Helpers.ensure(not self:_reshapesRows(), "[OrvexORM] lockForUpdate(): FOR UPDATE cannot lock rows "

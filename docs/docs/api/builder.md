@@ -17,7 +17,7 @@ local builder = User.query()
 - **Values** always go through `?` parameters: never concatenated into the SQL. A condition value (including `IN` / `BETWEEN` elements and `after` / `before` cursors) must be a string, a boolean or a finite number: a table, `NaN` or infinity raise an error. See [Values coming from the client](/docs/guides/query-builder#values-coming-from-the-client).
 - Column and table **names** are validated (letters, digits, `_` and `.` only, with no empty segment: `a..b`, `.a` or `a.` are refused; otherwise `Invalid SQL identifier`) then wrapped in backticks: `` `group` ``, `` `users`.`money` ``. MySQL reserved words (`group`, `key`, `order`, `rank`...) can therefore be used as column names.
 - Operators are limited to `=`, `!=`, `<>`, `>`, `<`, `>=`, `<=`, `LIKE`, `NOT LIKE`, `IN`, `NOT IN`, `BETWEEN`, `IS`, `IS NOT`.
-- `:whereRaw()`, `:having()`, `:whereExists()`, `:whereInSub()` and `:whereNotInSub()` are inserted **as is**: never put player data in them, pass it as parameters. Their params are checked: each value must be a string, a boolean or a finite number (a table, a function or `nil` raise `[OrvexORM] <method> param <n>: the value must be a string, number or boolean, got <type>`; `OrvexORM.NULL` raises `... ORM.NULL is only a write value; use whereNull() in a where, or write NULL in raw SQL`), and an array with a hole (`{ 1, nil, 3 }`) is refused. `:groupBy()` and `:select()` also keep as is the entries that are not plain column names (expressions, functions): never pass them a value that comes from the client. `:whereIn()` / `:whereNotIn()` only accept an array, always bound as parameters: a string (for example a malformed client event payload) raises an error instead of being inserted as a subquery.
+- `:whereRaw()`, `:having()`, `:orderByRaw()`, `:whereExists()`, `:whereInSub()` and `:whereNotInSub()` are inserted **as is**: never put player data in them, pass it as parameters. Their params are checked: each value must be a string, a boolean or a finite number (a table, a function or `nil` raise `[OrvexORM] <method> param <n>: the value must be a string, number or boolean, got <type>`; `OrvexORM.NULL` raises `... ORM.NULL is only a write value; use whereNull() in a where, or write NULL in raw SQL`), and an array with a hole (`{ 1, nil, 3 }`) is refused. `:groupBy()` and `:select()` also keep as is the entries that are not plain column names (expressions, functions): never pass them a value that comes from the client. `:whereIn()` / `:whereNotIn()` only accept an array, always bound as parameters: a string (for example a malformed client event payload) raises an error instead of being inserted as a subquery.
 
 A model with `softDelete` adds the `<table>.deleted_at IS NULL` filter (qualified by its table, so that a joined table with its own `deleted_at` does not make it ambiguous) as a **constraint**: it is always combined with `AND` in front of your conditions, and an `orWhere` cannot bypass it.
 :::
@@ -133,6 +133,26 @@ Shortcut for ORDER BY ... ASC.
 ```lua
 :orderByAsc("name")
 ```
+
+---
+
+### `:orderByRaw(sql, params?)`
+
+Sorts by an expression the other sorting methods cannot write: `FIELD()`, `CASE ... END`, several columns in one go. The `?` in `sql` are bound to `params`, after the parameters of the `WHERE` and the `HAVING`.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `sql` | `string` | — | Content of the `ORDER BY`, sent as written |
+| `params` | `any[]` | `{}` | Values of the `?`, checked like those of `:whereRaw()` |
+
+```lua
+:orderByRaw("FIELD(status, ?, ?, ?)", { "open", "pending", "closed" })
+:orderByRaw("money DESC, name ASC")
+```
+
+Like the other sorting methods, it replaces the previous order, and a later `:orderBy()` replaces it. `:paginate()` and `:chunk()` keep it and add the primary key after it to break ties. `:chunkById()`, `:after()` and `:before()` sort by their own column and replace it. `:count()`, the aggregates and `:exists()` drop it, its parameters with it.
+
+The text is inserted as is, with no translation between MySQL and PostgreSQL (`FIELD()` only exists on MySQL and MariaDB): never build it from player input. To let a player choose the sort, keep a fixed list of columns on the server and call `:orderBy()`.
 
 ---
 

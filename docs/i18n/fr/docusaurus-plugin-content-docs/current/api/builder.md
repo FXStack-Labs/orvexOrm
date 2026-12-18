@@ -17,7 +17,7 @@ local builder = User.query()
 - Les **valeurs** passent toujours par des paramètres `?` : jamais concaténées au SQL. Une valeur de condition (y compris les éléments de `IN` / `BETWEEN` et les curseurs `after` / `before`) doit être une chaîne, un booléen ou un nombre fini : une table, `NaN` ou l'infini lèvent une erreur. Voir [Valeurs venues du client](/docs/guides/query-builder#valeurs-venues-du-client).
 - Les **noms** de colonnes et de tables sont validés (lettres, chiffres, `_` et `.` uniquement, sans segment vide : `a..b`, `.a` ou `a.` sont refusés ; sinon `Invalid SQL identifier`) puis entourés de backticks : `` `group` ``, `` `users`.`money` ``. Les mots réservés de MySQL (`group`, `key`, `order`, `rank`...) sont donc utilisables comme noms de colonnes.
 - Les opérateurs sont limités à `=`, `!=`, `<>`, `>`, `<`, `>=`, `<=`, `LIKE`, `NOT LIKE`, `IN`, `NOT IN`, `BETWEEN`, `IS`, `IS NOT`.
-- `:whereRaw()`, `:having()`, `:whereExists()`, `:whereInSub()` et `:whereNotInSub()` sont insérés **tels quels** : n'y mets jamais de données du joueur, passe-les en paramètres. Leurs paramètres sont contrôlés : chaque valeur doit être une chaîne, un booléen ou un nombre fini (une table, une fonction ou `nil` lèvent `[OrvexORM] <méthode> param <n>: the value must be a string, number or boolean, got <type>` ; `OrvexORM.NULL` lève `... ORM.NULL is only a write value; use whereNull() in a where, or write NULL in raw SQL`), et un tableau avec un trou (`{ 1, nil, 3 }`) est refusé. `:groupBy()` et `:select()` gardent aussi telles quelles les entrées qui ne sont pas de simples noms de colonnes (expressions, fonctions) : ne leur passe jamais une valeur venue du client. `:whereIn()` / `:whereNotIn()` n'acceptent qu'un tableau, toujours lié en paramètres : une chaîne (par exemple un payload d'event client mal formé) lève une erreur au lieu d'être insérée comme sous-requête.
+- `:whereRaw()`, `:having()`, `:orderByRaw()`, `:whereExists()`, `:whereInSub()` et `:whereNotInSub()` sont insérés **tels quels** : n'y mets jamais de données du joueur, passe-les en paramètres. Leurs paramètres sont contrôlés : chaque valeur doit être une chaîne, un booléen ou un nombre fini (une table, une fonction ou `nil` lèvent `[OrvexORM] <méthode> param <n>: the value must be a string, number or boolean, got <type>` ; `OrvexORM.NULL` lève `... ORM.NULL is only a write value; use whereNull() in a where, or write NULL in raw SQL`), et un tableau avec un trou (`{ 1, nil, 3 }`) est refusé. `:groupBy()` et `:select()` gardent aussi telles quelles les entrées qui ne sont pas de simples noms de colonnes (expressions, fonctions) : ne leur passe jamais une valeur venue du client. `:whereIn()` / `:whereNotIn()` n'acceptent qu'un tableau, toujours lié en paramètres : une chaîne (par exemple un payload d'event client mal formé) lève une erreur au lieu d'être insérée comme sous-requête.
 
 Un modèle avec `softDelete` ajoute le filtre `<table>.deleted_at IS NULL` (qualifié par sa table, pour qu'une table jointe qui a son propre `deleted_at` ne le rende pas ambigu) comme une **contrainte** : elle est toujours combinée en `AND` devant tes conditions, qu'un `orWhere` ne peut pas contourner.
 :::
@@ -133,6 +133,26 @@ Raccourci pour ORDER BY ... ASC.
 ```lua
 :orderByAsc("name")
 ```
+
+---
+
+### `:orderByRaw(sql, params?)`
+
+Trie selon une expression que les autres méthodes de tri ne savent pas écrire : `FIELD()`, `CASE ... END`, plusieurs colonnes d'un coup. Les `?` de `sql` sont liés à `params`, après les paramètres du `WHERE` et du `HAVING`.
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `sql` | `string` | — | Contenu du `ORDER BY`, envoyé tel quel |
+| `params` | `any[]` | `{}` | Valeurs des `?`, contrôlées comme celles de `:whereRaw()` |
+
+```lua
+:orderByRaw("FIELD(status, ?, ?, ?)", { "open", "pending", "closed" })
+:orderByRaw("money DESC, name ASC")
+```
+
+Comme les autres méthodes de tri, elle remplace le tri précédent, et un `:orderBy()` posé après la remplace. `:paginate()` et `:chunk()` la gardent et ajoutent la clé primaire derrière pour départager les égalités. `:chunkById()`, `:after()` et `:before()` trient sur leur propre colonne et la remplacent. `:count()`, les agrégats et `:exists()` l'ignorent, paramètres compris.
+
+Le texte est inséré tel quel, sans traduction entre MySQL et PostgreSQL (`FIELD()` n'existe que sur MySQL et MariaDB) : ne le construis jamais à partir d'une saisie du joueur. Pour laisser un joueur choisir le tri, garde côté serveur une liste fixe de colonnes et appelle `:orderBy()`.
 
 ---
 

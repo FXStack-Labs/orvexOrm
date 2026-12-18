@@ -41,7 +41,8 @@ local assertId = Helpers.assertSafeIdentifier
 ---@field private _having? string
 ---@field private _havingParams any[]
 ---@field private _orderBy? string
----@field private _orderColumn? string column of the last orderBy, for the paging tie-breaker
+---@field private _orderParams? any[] params of an orderByRaw, bound after the WHERE / HAVING ones
+---@field private _orderColumn? string column of the last orderBy, for the paging tie-breaker (nil after orderByRaw)
 ---@field private _orderDirection? "ASC"|"DESC"
 ---@field private _primaryKey? string unique key that makes OFFSET paging deterministic
 ---@field private _limit? integer
