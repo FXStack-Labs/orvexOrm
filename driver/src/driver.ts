@@ -108,6 +108,49 @@ function errorCodeOf(error: unknown): ErrorCode {
 /** What the Studio query log keeps of a result: its row counts. */
 type LoggedResult = { readonly rows: readonly unknown[]; readonly affectedRows: number };
 
+/** One query log line of a call that answered. */
+type LoggedStatement = { readonly sql: unknown; readonly durationMs: number; readonly result: LoggedResult };
+
+/**
+ * What a call leaves in the Studio query log: its lines when it answers (given its whole
+ * duration), and the SQL of its line when it fails (a non-string SQL leaves no line).
+ */
+type LogPlan<T> = {
+  readonly answered: (answer: T, durationMs: number) => readonly LoggedStatement[];
+  readonly failed: (error: unknown) => unknown;
+};
+
+/** One statement: one line, its SQL as received. */
+function statementPlan<T extends LoggedResult>(rawSql: unknown): LogPlan<T> {
+  return {
+    answered: (result, durationMs) => [{ sql: rawSql, durationMs, result }],
+    failed: () => rawSql,
+  };
+}
+
+/**
+ * A batch: one line per query, each with its query's own time, the first one also with the
+ * pool wait, so a batch held up by a full pool reads as slow as a query would. A failure is
+ * one line covering the whole batch up to it (pool wait included). A list that is not one
+ * leaves no line, as a non-string SQL does for a query.
+ */
+function batchPlan(rawQueries: unknown): LogPlan<{ results: QueryResult[] }> {
+  const queries: readonly unknown[] = Array.isArray(rawQueries) ? rawQueries : [];
+  return {
+    answered: (answer) =>
+      answer.results.map((result, position) => ({
+        sql: sqlOf(queries[position]),
+        durationMs: position === 0 ? result.durationMs + result.waitMs : result.durationMs,
+        result,
+      })),
+    failed: (error) => (Array.isArray(rawQueries) ? failedBatchSql(queries, error) : undefined),
+  };
+}
+
+function sqlOf(query: unknown): unknown {
+  return typeof query === "object" && query !== null ? (query as { sql?: unknown }).sql : undefined;
+}
+
 /**
  * What the query log shows for a failed batch: the SQL of its failing query when the error
  * names one (details.index, 1-based), otherwise one line for the whole batch (pool, breaker,
@@ -116,8 +159,7 @@ type LoggedResult = { readonly rows: readonly unknown[]; readonly affectedRows: 
 function failedBatchSql(queries: readonly unknown[], error: unknown): string {
   const index = error instanceof DriverError ? error.details.index : undefined;
   if (index !== undefined && Number.isInteger(index) && index >= 1 && index <= queries.length) {
-    const query = queries[index - 1];
-    const sql = typeof query === "object" && query !== null ? (query as { sql?: unknown }).sql : undefined;
+    const sql = sqlOf(queries[index - 1]);
     if (typeof sql === "string") return sql;
   }
   return `batch of ${queries.length} statement${queries.length === 1 ? "" : "s"}`;
@@ -251,7 +293,7 @@ export class Driver {
     rawOptions: unknown,
   ): Promise<QueryResult> {
     return this.observer.track("queries", owner, () =>
-      this.logged(owner, rawSql, () => this.runQuery(owner, rawSql, rawParams, rawCount, rawOptions)),
+      this.logged(owner, statementPlan(rawSql), () => this.runQuery(owner, rawSql, rawParams, rawCount, rawOptions)),
     );
   }
 
@@ -285,26 +327,12 @@ export class Driver {
   }
 
   batch(owner: string, rawQueries: unknown, rawOptions: unknown): Promise<{ results: QueryResult[] }> {
-    return this.observer.track("batches", owner, async () => {
-      const pool = this.requirePool();
-      const queries = readBatch(rawQueries);
-      if (!this.queryLogStore.active) return this.runBatchOn(pool, owner, queries, rawOptions);
-      const startedAt = this.now();
-      try {
-        const answer = await this.runBatchOn(pool, owner, queries, rawOptions);
-        // Each entry shows its query's own time; the first also carries the pool wait, so a
-        // batch held up by a full pool reads as slow as a query would. A failure shows the
-        // whole batch up to it (pool wait included): its query's own time is not kept.
-        for (const [position, result] of answer.results.entries()) {
-          const durationMs = position === 0 ? result.durationMs + result.waitMs : result.durationMs;
-          this.logResult(owner, queries[position]?.sql, durationMs, result);
-        }
-        return answer;
-      } catch (error) {
-        this.logFailure(owner, failedBatchSql(queries, error), this.now() - startedAt, error);
-        throw error;
-      }
-    });
+    return this.observer.track("batches", owner, () =>
+      this.logged(owner, batchPlan(rawQueries), async () => {
+        const pool = this.requirePool();
+        return this.runBatchOn(pool, owner, readBatch(rawQueries), rawOptions);
+      }),
+    );
   }
 
   private async runBatchOn(
@@ -350,7 +378,7 @@ export class Driver {
     rawOptions: unknown,
   ): Promise<QueryResult> {
     return this.observer.track("queries", owner, () =>
-      this.logged(owner, rawSql, async () => {
+      this.logged(owner, statementPlan(rawSql), async () => {
         const sessions = this.requireSessions();
         const id = readSessionId(rawId);
         const startedAt = performance.now();
@@ -458,16 +486,21 @@ export class Driver {
 
   // ─── Helpers ───
 
-  /** Runs one statement and, while the Studio query log runs, keeps it there. */
-  private async logged<T extends LoggedResult>(owner: string, rawSql: unknown, run: () => Promise<T>): Promise<T> {
+  /**
+   * Runs one call and, while the Studio query log runs, keeps its lines there. The validation
+   * runs inside `run`, so a call refused before reaching the database is logged like any other.
+   */
+  private async logged<T>(owner: string, plan: LogPlan<T>, run: () => Promise<T>): Promise<T> {
     if (!this.queryLogStore.active) return run();
     const startedAt = this.now();
     try {
-      const result = await run();
-      this.logResult(owner, rawSql, this.now() - startedAt, result);
-      return result;
+      const answer = await run();
+      for (const line of plan.answered(answer, this.now() - startedAt)) {
+        this.logResult(owner, line.sql, line.durationMs, line.result);
+      }
+      return answer;
     } catch (error) {
-      this.logFailure(owner, rawSql, this.now() - startedAt, error);
+      this.logFailure(owner, plan.failed(error), this.now() - startedAt, error);
       throw error;
     }
   }

@@ -8695,11 +8695,30 @@ var DEFAULT_RESOURCE = "orvexorm";
 function errorCodeOf(error) {
   return error instanceof DriverError ? error.code : "INTERNAL_ERROR";
 }
+function statementPlan(rawSql) {
+  return {
+    answered: (result, durationMs) => [{ sql: rawSql, durationMs, result }],
+    failed: () => rawSql
+  };
+}
+function batchPlan(rawQueries) {
+  const queries = Array.isArray(rawQueries) ? rawQueries : [];
+  return {
+    answered: (answer) => answer.results.map((result, position) => ({
+      sql: sqlOf(queries[position]),
+      durationMs: position === 0 ? result.durationMs + result.waitMs : result.durationMs,
+      result
+    })),
+    failed: (error) => Array.isArray(rawQueries) ? failedBatchSql(queries, error) : undefined
+  };
+}
+function sqlOf(query) {
+  return typeof query === "object" && query !== null ? query.sql : undefined;
+}
 function failedBatchSql(queries, error) {
   const index = error instanceof DriverError ? error.details.index : undefined;
   if (index !== undefined && Number.isInteger(index) && index >= 1 && index <= queries.length) {
-    const query = queries[index - 1];
-    const sql = typeof query === "object" && query !== null ? query.sql : undefined;
+    const sql = sqlOf(queries[index - 1]);
     if (typeof sql === "string")
       return sql;
   }
@@ -8789,7 +8808,7 @@ class Driver {
     this.pool?.start();
   }
   query(owner, rawSql, rawParams, rawCount, rawOptions) {
-    return this.observer.track("queries", owner, () => this.logged(owner, rawSql, () => this.runQuery(owner, rawSql, rawParams, rawCount, rawOptions)));
+    return this.observer.track("queries", owner, () => this.logged(owner, statementPlan(rawSql), () => this.runQuery(owner, rawSql, rawParams, rawCount, rawOptions)));
   }
   async runQuery(owner, rawSql, rawParams, rawCount, rawOptions) {
     const pool = this.requirePool();
@@ -8810,24 +8829,10 @@ class Driver {
     }, altersSession(sql));
   }
   batch(owner, rawQueries, rawOptions) {
-    return this.observer.track("batches", owner, async () => {
+    return this.observer.track("batches", owner, () => this.logged(owner, batchPlan(rawQueries), async () => {
       const pool = this.requirePool();
-      const queries = readBatch(rawQueries);
-      if (!this.queryLogStore.active)
-        return this.runBatchOn(pool, owner, queries, rawOptions);
-      const startedAt = this.now();
-      try {
-        const answer = await this.runBatchOn(pool, owner, queries, rawOptions);
-        for (const [position, result] of answer.results.entries()) {
-          const durationMs = position === 0 ? result.durationMs + result.waitMs : result.durationMs;
-          this.logResult(owner, queries[position]?.sql, durationMs, result);
-        }
-        return answer;
-      } catch (error) {
-        this.logFailure(owner, failedBatchSql(queries, error), this.now() - startedAt, error);
-        throw error;
-      }
-    });
+      return this.runBatchOn(pool, owner, readBatch(rawQueries), rawOptions);
+    }));
   }
   async runBatchOn(pool, owner, queries, rawOptions) {
     const options = readQueryOptions(rawOptions, this.queryTimeoutMs());
@@ -8844,7 +8849,7 @@ class Driver {
     return this.observer.track("sessions", owner, async () => this.requireSessions().begin(owner, rawOptions));
   }
   sessionQuery(owner, rawId, rawSql, rawParams, rawCount, rawOptions) {
-    return this.observer.track("queries", owner, () => this.logged(owner, rawSql, async () => {
+    return this.observer.track("queries", owner, () => this.logged(owner, statementPlan(rawSql), async () => {
       const sessions = this.requireSessions();
       const id = readSessionId(rawId);
       const startedAt = performance.now();
@@ -8929,16 +8934,18 @@ class Driver {
     this.pool?.close();
     this.canceller?.close();
   }
-  async logged(owner, rawSql, run) {
+  async logged(owner, plan, run) {
     if (!this.queryLogStore.active)
       return run();
     const startedAt = this.now();
     try {
-      const result = await run();
-      this.logResult(owner, rawSql, this.now() - startedAt, result);
-      return result;
+      const answer = await run();
+      for (const line of plan.answered(answer, this.now() - startedAt)) {
+        this.logResult(owner, line.sql, line.durationMs, line.result);
+      }
+      return answer;
     } catch (error) {
-      this.logFailure(owner, rawSql, this.now() - startedAt, error);
+      this.logFailure(owner, plan.failed(error), this.now() - startedAt, error);
       throw error;
     }
   }

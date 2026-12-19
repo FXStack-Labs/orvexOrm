@@ -488,6 +488,35 @@ describe("Driver.queryLog (Studio)", () => {
     expect(JSON.stringify(entries)).not.toContain("INSERT INTO a");
   });
 
+  test("a batch query refused by validation is logged with its own SQL, like a query is", async () => {
+    const subject = makeDriver(fakeDriverConnector());
+    subject.queryLog("orvexorm", "start", LIFETIME_MS);
+    await failureOf(
+      subject.batch(
+        "res",
+        [
+          { sql: "INSERT INTO a VALUES (?)", params: [1], n: 1 },
+          { sql: "LOCK TABLES a WRITE", params: [], n: 0 },
+        ],
+        undefined,
+      ),
+    );
+    const { entries } = subject.queryLog("orvexorm", "read", undefined);
+    expect(entries).toMatchObject([{ sql: "LOCK TABLES a WRITE", error: "STATEMENT_UNSUPPORTED" }]);
+  });
+
+  test("a configuration error is logged for a batch as for a query", async () => {
+    driver = new Driver(config(""), { connector: fakeDriverConnector().open, logger: silentLogger });
+    driver.queryLog("orvexorm", "start", LIFETIME_MS);
+    await failureOf(driver.query("res", "SELECT 1", [], 0, undefined));
+    await failureOf(driver.batch("res", [{ sql: "SELECT 2", params: [], n: 0 }], undefined));
+    const { entries } = driver.queryLog("orvexorm", "read", undefined);
+    expect(entries).toMatchObject([
+      { sql: "batch of 1 statement", error: "CONFIG_MISSING" },
+      { sql: "SELECT 1", error: "CONFIG_MISSING" },
+    ]);
+  });
+
   test("a statement of an interactive transaction is kept with its resource and rows", async () => {
     const connector = fakeDriverConnector();
     connector.handler = (sql) => (sql.startsWith("SELECT") ? { ...OK_RESULT, rows: [{ id: 1 }] } : OK_RESULT);
