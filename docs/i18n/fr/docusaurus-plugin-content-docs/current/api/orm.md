@@ -208,9 +208,9 @@ Fait un aller-retour avec la base sur une connexion du pool (`COM_PING` sur MySQ
 CreateThread(function()
     local ok, result = pcall(OrvexORM.ping)
     if ok then
-        print(("database answered in %.1f ms"):format(result.latencyMs))
+        print(("base joignable en %.1f ms"):format(result.latencyMs))
     else
-        print("database unreachable: " .. tostring(result.code))
+        print("base injoignable : " .. tostring(result.code))
     end
 end)
 ```
