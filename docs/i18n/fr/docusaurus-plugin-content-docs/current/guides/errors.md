@@ -91,7 +91,7 @@ Les transactions ne lèvent pas toujours :
 | `UNDEFINED_TABLE` | Table inconnue |
 | `UNDEFINED_COLUMN` | Colonne inconnue |
 | `DUPLICATE_OBJECT` | Table, index ou contrainte qui existe déjà |
-| `PERMISSION_DENIED` | Droits insuffisants de l'utilisateur SQL |
+| `PERMISSION_DENIED` | Droits insuffisants de l'utilisateur SQL ; ou une ressource autre qu'`orvexorm` a appelé l'export `queryLog`, réservé au Studio ([Journal des requêtes](/docs/guides/studio#journal-des-requêtes)) |
 | `DB_ERROR` | Autre erreur de la base, sans code plus précis |
 | `INTERNAL_ERROR` | Erreur inattendue dans le pilote lui-même (un bug : signale-le) |
 

@@ -91,7 +91,7 @@ Transactions do not always raise:
 | `UNDEFINED_TABLE` | Unknown table |
 | `UNDEFINED_COLUMN` | Unknown column |
 | `DUPLICATE_OBJECT` | Table, index or constraint that already exists |
-| `PERMISSION_DENIED` | The SQL user lacks the rights |
+| `PERMISSION_DENIED` | The SQL user lacks the rights; or a resource other than `orvexorm` called the `queryLog` export, which only the Studio uses ([Query log](/docs/guides/studio#query-log)) |
 | `DB_ERROR` | Other database error, with no more precise code |
 | `INTERNAL_ERROR` | Unexpected error inside the driver itself (a bug: report it) |
 
