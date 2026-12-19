@@ -78,8 +78,28 @@ T.eq(ORM.rawSingle("SELECT * FROM orm_after WHERE id = ?", { 1 }).name, "row",
     "ORM.rawSingle runs on an adapter without :run()")
 T.raises(function() ORM.rawScalar("SELECT COUNT(*) FROM orm_after") end,
     "ORM.rawScalar refuses an adapter without :run()",
-    "[OrvexORM] ORM.rawScalar() needs an adapter with :run()")
+    "[OrvexORM] ORM.rawScalar() needs :run() on the default adapter")
 T.eq(#second.log, 1, "the refused ORM.rawScalar sends no statement")
+
+-- An Adapter.new always has :run(): what counts is its driver's.
+local Adapter = require("database.adapter")
+local noRunLog = {}
+local noRunDriver = {
+    execute = function(_, sql) noRunLog[#noRunLog + 1] = sql; return {} end,
+    scalar = function(_, sql) noRunLog[#noRunLog + 1] = sql; return 0 end,
+    dialectName = function() return "mysql" end,
+}
+ORM.setAdapter(Adapter.new(noRunDriver))
+local TransactionModule = require("core.transaction")
+local realInvalidate, invalidated = TransactionModule.invalidateWritten, 0
+TransactionModule.invalidateWritten = function(...) invalidated = invalidated + 1; return realInvalidate(...) end
+T.raises(function() ORM.rawScalar("UPDATE orm_norun SET id = 2") end,
+    "ORM.rawScalar refuses an Adapter.new whose driver has no :run()",
+    "[OrvexORM] ORM.rawScalar() needs :run() on the default adapter's driver")
+TransactionModule.invalidateWritten = realInvalidate
+T.eq(#noRunLog, 0, "the refused ORM.rawScalar sends nothing to that driver")
+T.eq(invalidated, 0, "and invalidates nothing: the check runs before the statement")
+ORM.setAdapter(second)
 
 local explicit = fakeAdapter("explicit")
 ORM.model("orm_explicit", { id = "number" }, { adapter = explicit }).find({ id = 1 })

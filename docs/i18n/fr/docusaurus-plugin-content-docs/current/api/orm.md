@@ -554,7 +554,7 @@ local count = OrvexORM.rawScalar("SELECT COUNT(*) FROM users WHERE job = ?", { "
 local money = OrvexORM.rawScalar("SELECT money FROM users WHERE identifier = ?", { identifier })
 ```
 
-La première colonne se lit dans les noms de colonnes que renvoie le pilote. Le pilote fourni les renvoie toujours. Un adaptateur posé par `ORM.setAdapter` doit avoir un `:run()` qui les renvoie, sinon l'appel lève `[OrvexORM] ORM.rawScalar() needs an adapter with :run()...` ou `[OrvexORM] ORM.rawScalar(): the driver did not return the column names...`. Dans ce cas, passe par `ORM.rawSingle` et lis la colonne par son nom. Les paramètres et le cache suivent les règles de `ORM.raw`.
+La première colonne se lit dans les noms de colonnes que renvoie le pilote. Le pilote fourni les renvoie toujours. Un adaptateur posé par `ORM.setAdapter` (ou le pilote d'un `Adapter.new`) doit avoir un `:run()` qui les renvoie, sinon l'appel lève `[OrvexORM] ORM.rawScalar() needs :run() on the default adapter...` avant d'envoyer quoi que ce soit ou `[OrvexORM] ORM.rawScalar(): the driver did not return the column names...`. Dans ce cas, passe par `ORM.rawSingle` et lis la colonne par son nom. Les paramètres et le cache suivent les règles de `ORM.raw`.
 
 La ligne est indexée par nom de colonne : la première colonne doit donc porter un nom à elle. Dans `SELECT a.id, b.id FROM a JOIN b ...`, les deux colonnes s'appellent `id` et la ligne ne garde qu'une des deux valeurs. L'appel lève alors `[OrvexORM] ORM.rawScalar(): the first column "id" is not the only one with that name...`. Donne-lui un alias : `SELECT a.id AS aid, b.id ...`.
 

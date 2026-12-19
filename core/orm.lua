@@ -181,8 +181,8 @@ function ORM.getAdapter()
     return defaultAdapter
 end
 
-local RAW_SCALAR_NEEDS_RUN = "[OrvexORM] ORM.rawScalar() needs an adapter with :run() (the column names "
-    .. "tell the first column): the default adapter has none"
+local RAW_SCALAR_NEEDS_RUN = "[OrvexORM] ORM.rawScalar() needs :run() on the default adapter%s (the column "
+    .. "names tell the first column): it has none"
 local RAW_SCALAR_NO_COLUMNS = "[OrvexORM] ORM.rawScalar(): the driver did not return the column names, so "
     .. "the first column cannot be told; use ORM.rawSingle() and read the column by name"
 local RAW_SCALAR_DUPLICATE = "[OrvexORM] ORM.rawScalar(): the first column \"%s\" is not the only one with that "
@@ -193,13 +193,14 @@ local RAW_SCALAR_DUPLICATE = "[OrvexORM] ORM.rawScalar(): the first column \"%s\
 --- Params must be strings, booleans or finite numbers, without nil holes.
 ---@param caller string name quoted by the param errors ("ORM.raw()")
 ---@param sql string
----@param params any[]
----@param call fun(adapter: OrvexAdapter): any runs the statement on the default adapter
+---@param params? any[] nil for none
+---@param call fun(adapter: OrvexAdapter, params: any[]): any runs the statement on the default adapter
 ---@return any
 local function runRaw(caller, sql, params, call)
+    params = params or {}
     BoundValues.ensureBindableParams(params, caller)
     local adapter = defaultAdapter
-    local ok, result = pcall(call, adapter)
+    local ok, result = pcall(call, adapter, params)
     -- SQL that is not a string never ran: the driver's PARAMS_INVALID is raised as is.
     if type(sql) == "string" then Transaction.invalidateWritten(globalCache, sql, adapter.dialect) end
     if not ok then error(result, 0) end
@@ -212,8 +213,8 @@ end
 ---@param params? any[]
 ---@return table[] rows
 function ORM.raw(sql, params)
-    return runRaw("ORM.raw()", sql, params or {}, function(adapter)
-        return adapter:execute(sql, params or {})
+    return runRaw("ORM.raw()", sql, params, function(adapter, p)
+        return adapter:execute(sql, p)
     end) or {}
 end
 
@@ -222,8 +223,8 @@ end
 ---@param params? any[]
 ---@return any
 function ORM.rawExec(sql, params)
-    return runRaw("ORM.rawExec()", sql, params or {}, function(adapter)
-        return adapter:scalar(sql, params or {})
+    return runRaw("ORM.rawExec()", sql, params, function(adapter, p)
+        return adapter:scalar(sql, p)
     end)
 end
 
@@ -233,10 +234,24 @@ end
 ---@param params? any[]
 ---@return table|nil row
 function ORM.rawSingle(sql, params)
-    local rows = runRaw("ORM.rawSingle()", sql, params or {}, function(adapter)
-        return adapter:execute(sql, params or {})
+    local rows = runRaw("ORM.rawSingle()", sql, params, function(adapter, p)
+        return adapter:execute(sql, p)
     end)
     return type(rows) == "table" and rows[1] or nil
+end
+
+--- Refuses, before anything runs, an adapter that cannot give the column names: a plain
+--- adapter table without :run(), or an Adapter whose driver has none (Adapter:run always
+--- exists and would only raise once called).
+---@param adapter OrvexAdapter
+local function ensureRawScalarRuns(adapter)
+    if getmetatable(adapter) == Adapter then
+        local driver = adapter.driver
+        Helpers.ensure(type(driver) == "table" and type(driver.run) == "function",
+            RAW_SCALAR_NEEDS_RUN:format("'s driver"))
+        return
+    end
+    Helpers.ensure(type(adapter.run) == "function", RAW_SCALAR_NEEDS_RUN:format(""))
 end
 
 --- The first column of the first row of a raw statement, in the order of its SELECT, or nil
@@ -247,11 +262,9 @@ end
 ---@param params? any[]
 ---@return any
 function ORM.rawScalar(sql, params)
-    params = params or {}
-    BoundValues.ensureBindableParams(params, "ORM.rawScalar()")
-    Helpers.ensure(type(defaultAdapter.run) == "function", RAW_SCALAR_NEEDS_RUN)
-    local result = runRaw("ORM.rawScalar()", sql, params, function(adapter)
-        return adapter:run(sql, params, { columns = true })
+    ensureRawScalarRuns(defaultAdapter)
+    local result = runRaw("ORM.rawScalar()", sql, params, function(adapter, p)
+        return adapter:run(sql, p, { columns = true })
     end)
     local first = type(result) == "table" and type(result.rows) == "table" and result.rows[1] or nil
     if first == nil then return nil end

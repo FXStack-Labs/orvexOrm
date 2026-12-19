@@ -554,7 +554,7 @@ local count = OrvexORM.rawScalar("SELECT COUNT(*) FROM users WHERE job = ?", { "
 local money = OrvexORM.rawScalar("SELECT money FROM users WHERE identifier = ?", { identifier })
 ```
 
-The first column is read from the column names the driver returns. The bundled driver always returns them; an adapter installed by `ORM.setAdapter` needs a `:run()` that returns them, otherwise the call raises `[OrvexORM] ORM.rawScalar() needs an adapter with :run()...` or `[OrvexORM] ORM.rawScalar(): the driver did not return the column names...`. In that case, use `ORM.rawSingle` and read the column by name. The params and the cache follow the rules of `ORM.raw`.
+The first column is read from the column names the driver returns. The bundled driver always returns them; an adapter installed by `ORM.setAdapter` (or the driver of an `Adapter.new`) needs a `:run()` that returns them, otherwise the call raises `[OrvexORM] ORM.rawScalar() needs :run() on the default adapter...` before sending anything or `[OrvexORM] ORM.rawScalar(): the driver did not return the column names...`. In that case, use `ORM.rawSingle` and read the column by name. The params and the cache follow the rules of `ORM.raw`.
 
 The row is keyed by column name, so the first column needs a name of its own. In `SELECT a.id, b.id FROM a JOIN b ...` both columns are named `id` and the row keeps only one of the two values: the call then raises `[OrvexORM] ORM.rawScalar(): the first column "id" is not the only one with that name...`. Give it an alias: `SELECT a.id AS aid, b.id ...`.
 
