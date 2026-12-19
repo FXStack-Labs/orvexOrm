@@ -108,6 +108,7 @@ These methods insert their text into the SQL **as it is**. Their values go throu
 | `select(columns)` | the column list |
 | `groupBy(columns)` | the column list |
 | `whereInSub(column, sql, params)` / `whereNotInSub` | the subquery |
+| `whereExists(sql, params)` | the subquery |
 | `OrvexORM.raw`, `rawExec`, `rawSingle`, `rawScalar` | the whole query |
 
 A client value always goes into `params`, never into the text by concatenation.
