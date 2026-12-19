@@ -150,7 +150,7 @@ Sorts by an expression the other sorting methods cannot write: `FIELD()`, `CASE 
 :orderByRaw("money DESC, name ASC")
 ```
 
-Like the other sorting methods, it replaces the previous order, and a later `:orderBy()` replaces it. `:paginate()` and `:chunk()` keep it and add the primary key after it to break ties. `:chunkById()`, `:after()` and `:before()` sort by their own column and replace it. `:count()`, the aggregates and `:exists()` drop it, its parameters with it.
+Like the other sorting methods, it replaces the previous order, and a later `:orderBy()` replaces it. `:paginate()` and `:chunk()` keep it and add the primary key after it to break ties, except on a grouped, `DISTINCT` or `HAVING` query, where they keep it alone. `:chunkById()`, `:after()` and `:before()` sort by their own column and replace it. `:count()` and the aggregates drop it, its parameters with it. `:exists()` drops it too, unless the rows are locked with `:lockForUpdate()`: then it keeps the order.
 
 The text is inserted as is, with no translation between MySQL and PostgreSQL (`FIELD()` only exists on MySQL and MariaDB): never build it from player input. To let a player choose the sort, keep a fixed list of columns on the server and call `:orderBy()`.
 

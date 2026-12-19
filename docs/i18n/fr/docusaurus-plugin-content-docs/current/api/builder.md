@@ -150,7 +150,7 @@ Trie selon une expression que les autres méthodes de tri ne savent pas écrire 
 :orderByRaw("money DESC, name ASC")
 ```
 
-Comme les autres méthodes de tri, elle remplace le tri précédent, et un `:orderBy()` posé après la remplace. `:paginate()` et `:chunk()` la gardent et ajoutent la clé primaire derrière pour départager les égalités. `:chunkById()`, `:after()` et `:before()` trient sur leur propre colonne et la remplacent. `:count()`, les agrégats et `:exists()` l'ignorent, paramètres compris.
+Comme les autres méthodes de tri, elle remplace le tri précédent, et un `:orderBy()` posé après la remplace. `:paginate()` et `:chunk()` la gardent et ajoutent la clé primaire derrière pour départager les égalités, sauf sur une requête groupée, `DISTINCT` ou avec `HAVING`, où elle reste seule. `:chunkById()`, `:after()` et `:before()` trient sur leur propre colonne et la remplacent. `:count()` et les agrégats l'ignorent, paramètres compris. `:exists()` l'ignore aussi, sauf si les lignes sont verrouillées par `:lockForUpdate()` : il garde alors le tri.
 
 Le texte est inséré tel quel, sans traduction entre MySQL et PostgreSQL (`FIELD()` n'existe que sur MySQL et MariaDB) : ne le construis jamais à partir d'une saisie du joueur. Pour laisser un joueur choisir le tri, garde côté serveur une liste fixe de colonnes et appelle `:orderBy()`.
 
