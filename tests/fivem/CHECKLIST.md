@@ -21,6 +21,7 @@ Résultats de la dernière recette : [RESULTS-2.0.0-rc.1.md](RESULTS-2.0.0-rc.1.
 | `j10-spoof/` | `orvex-j10-spoof` | Déclenche un faux `onResourceStop` par `TriggerEvent`, qui ne doit rien changer, commande console `orvexj10spoof` (section 13) |
 | `j11-studio/` | `orvex-j11-studio` | API du Studio sur les trois bases, commande console `orvexj11` (42 contrôles, section 13) |
 | `j12-consumer/` | `orvex-j12-consumer` | Durcissement : requêtes lentes, `stats()`, journaux sans texte du serveur, commande console `orvexj12` (section 12) |
+| `j13-consumer/` | `orvex-j13-consumer` | Ajouts 2.1 : `rawSingle` / `rawScalar`, `orderByRaw`, `keyBy` / `pluckKeyed`, `stats()` / `ping()`, événement `orvexorm:error`, découpage des requêtes lentes, `retries` après un deadlock, commande console `orvexj13` (12 contrôles), `orvexj13 debug on\|off` et `orvexj13 shutdown spoofed` (section 13) |
 | `audit-consumer/` | `orvex-audit-consumer` | Corrections de l'audit de consolidation de décembre 2026 vues d'un consommateur, commande console `orvexaudit` (8 contrôles, section 13) |
 | `big-bench/` | `orvex-big-bench` | Gros résultats et `maxRows`, commande console `orvexbig 1000 5000 10000 10001` (section 13) |
 | `rollback-1.3.0/` | `orvex-rollback-trial` | Essai du retour 2.0 → 1.3.0 (guide de migration, section 12), commandes console `rbt_setup`, `rbt_migrate`, `rbt_check`, `rbt_write13`, `rbt_rollback` ([RESULTS-2.0.0-rc.1.md](RESULTS-2.0.0-rc.1.md), 4.6) |
@@ -334,7 +335,7 @@ Le nombre d'allers-retours par opération est identique. Avant les deux correcti
 
 ```bash
 mkdir -p "$RESOURCES/[orvex-test]"
-for r in j7-consumer j8-consumer j9-consumer j10-consumer j10-observer j10-spoof j11-studio j12-consumer audit-consumer big-bench; do
+for r in j7-consumer j8-consumer j9-consumer j10-consumer j10-observer j10-spoof j11-studio j12-consumer j13-consumer audit-consumer big-bench; do
   cp -r "tests/fivem/$r" "$RESOURCES/[orvex-test]/orvex-$r"
 done
 ```
@@ -366,6 +367,7 @@ ensure orvex-j10-observer
 ensure orvex-j10-spoof
 ensure orvex-j11-studio
 ensure orvex-j12-consumer
+ensure orvex-j13-consumer
 ensure orvex-audit-consumer
 ensure orvex-big-bench
 ```
@@ -383,6 +385,13 @@ Les utilisateurs de test et leurs mots de passe sont créés par `driver/tests/d
 | `orvexj10` | 10/10 ; `orvexj10 hold` puis `orvexj10spoof` : la session survit ; `orvexj10watch` pendant `stop orvex-j10-consumer` : verrou libéré en moins d'une seconde |
 | `orvexj11`, puis `orvexstudio`, puis depuis l'hôte `STUDIO_URL=http://127.0.0.1:<port>/orvexorm STUDIO_TOKEN=<jeton> bun tests/fivem/j11-studio/studio-check.js` | `fixtures ready`, puis 42 lignes `OK` et `ALL OK` ; `GET /orvexorm/api/connection` : 200 avec le jeton, 403 sans |
 | `orvexj12` | 6/6 (4/6 sans `set orvex_slow_query_ms 200`) |
+| `orvexj13` | 12/12 (la requête lente demande `set orvex_slow_query_ms 200`) ; la ligne « slow query » porte `resource`, `dbMs`, `poolWaitMs` et `bridgeMs`, jamais la valeur du paramètre |
+| `orvexorm debug add orvex-j13-consumer`, puis `orvexj13 debug on` ; `orvexorm debug clear`, puis `orvexj13 debug off` | 1/1 chaque fois |
+| `orvexorm status` | première ligne `..., game gta5` ou `game rdr3`, puis le temps base par ressource |
+| `orvexstudio`, puis `GET /orvexorm/api/queries` | entrées de `orvex-j13-consumer` avec le jeton, SQL coupé à 300 caractères, aucune valeur de paramètre ; 403 sans jeton |
+| `profiler record 200`, `orvexj13`, `profiler saveJSON <fichier>` | le fichier contient les scopes `orvexorm:sql`, `orvexorm:hydrate` et `orvexorm:cache` |
+| une ressource de test (hors `monitor`) qui fait `TriggerEvent("txAdmin:events:serverShuttingDown", { delay = 5000 })`, puis `orvexj13 shutdown spoofed` | 1/1 : le rappel `ORM.onShutdown` ne tourne pas. Le cas réel demande txAdmin : FXServer réserve le nom `monitor` à txAdmin, on ne peut pas le simuler |
+| `set orvex_large_result_rows 2000`, puis `orvexbig 2001` | avertissement « received 2001 rows … (orvex_large_result_rows: 2000) » |
 | `orvexaudit` | 8 lignes `OK`, aucune `ECHEC` |
 | `orvexbig 1000 5000 10000 10001` | trois lectures, puis `RESULT_TOO_LARGE` pour 10 001 lignes |
 | 20 × `restart orvexorm`, puis `orvexj9 conns` | autant de connexions qu'au départ, aucune fuite |
