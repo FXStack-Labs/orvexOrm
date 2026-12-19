@@ -41,7 +41,6 @@ local MAX_RETRIES = 10
 --- Pause before retry n: half of min(BASE * 2^(n-1), CAP) plus a random part up to the other half.
 local RETRY_BASE_MS = 25
 local RETRY_CAP_MS = 1000
-local OPTION_KEYS = { isolation = true, readOnly = true, timeoutMs = true, retries = true }
 
 --- Threads running an interactive transaction.
 local active = setmetatable({}, { __mode = "k" })
@@ -196,20 +195,21 @@ local function finish(tx, driver, sessionId, value)
     return false, err, closed, RETRIED[code] == true
 end
 
---- Splits opts into the session options (for the driver) and the number of retries.
+--- Splits opts into the session options and the number of retries, then checks the session
+--- options the way driver:begin does (Driver.beginOptions).
 ---@param opts? table
 ---@return table|nil sessionOpts
 ---@return integer retries
 local function readOptions(opts)
-    if type(opts) ~= "table" then return opts, 0 end
+    if type(opts) ~= "table" then
+        Driver.beginOptions(opts)
+        return opts, 0
+    end
     local sessionOpts = {}
     for key, value in pairs(opts) do
-        if not OPTION_KEYS[key] then
-            error(Driver.newError("PARAMS_INVALID",
-                "unknown option (expected isolation, readOnly, timeoutMs, retries)"), 0)
-        end
         if key ~= "retries" then sessionOpts[key] = value end
     end
+    Driver.beginOptions(sessionOpts, "retries")
     local retries = opts.retries
     if retries == nil then return sessionOpts, 0 end
     if math.type(retries) ~= "integer" or retries < 0 or retries > MAX_RETRIES then
@@ -290,7 +290,6 @@ function Interactive.run(adapter, cache, fn, opts)
     local driver = adapter.driver
     Helpers.ensure(type(driver) == "table" and driver.begin and driver.session, NEEDS_SESSIONS)
     local sessionOpts, retries = readOptions(opts)
-    Driver.beginOptions(sessionOpts)
     local thread = coroutine.running()
     Helpers.ensure(not active[thread], NESTED)
 

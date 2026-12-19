@@ -37,14 +37,18 @@ function Driver:_statementTimeout()
     return queryMs > 0 and queryMs or STATEMENT_TIMEOUT_MS
 end
 
+--- Checks the session options and returns what goes on the wire. `alsoAccepted` names the
+--- options the caller took out before (ORM.interactive: "retries"), for the error message.
 ---@param opts? { isolation?: string, readOnly?: boolean, timeoutMs?: integer }
+---@param alsoAccepted? string
 ---@return table|nil
-local function beginOptions(opts)
+local function beginOptions(opts, alsoAccepted)
     if opts == nil then return nil end
     if type(opts) ~= "table" then raise("PARAMS_INVALID", "interactive options must be a table") end
     for key in pairs(opts) do
         if not BEGIN_KEYS[key] then
-            raise("PARAMS_INVALID", "unknown option (expected isolation, readOnly, timeoutMs)")
+            raise("PARAMS_INVALID", ("unknown option (expected isolation, readOnly, timeoutMs%s)")
+                :format(alsoAccepted and ", " .. alsoAccepted or ""))
         end
     end
     if opts.isolation ~= nil and type(opts.isolation) ~= "string" then
