@@ -8695,6 +8695,16 @@ var DEFAULT_RESOURCE = "orvexorm";
 function errorCodeOf(error) {
   return error instanceof DriverError ? error.code : "INTERNAL_ERROR";
 }
+function failedBatchSql(queries, error) {
+  const index = error instanceof DriverError ? error.details.index : undefined;
+  if (index !== undefined && Number.isInteger(index) && index >= 1 && index <= queries.length) {
+    const query = queries[index - 1];
+    const sql = typeof query === "object" && query !== null ? query.sql : undefined;
+    if (typeof sql === "string")
+      return sql;
+  }
+  return `batch of ${queries.length} statement${queries.length === 1 ? "" : "s"}`;
+}
 var DEFAULT_GAME = "gta5";
 var LARGE_RESULT_WARN_INTERVAL_MS = 60000;
 function openersFor(config, resourceDir, counters, cancelFailures) {
@@ -8814,8 +8824,7 @@ class Driver {
         }
         return answer;
       } catch (error) {
-        const index = error instanceof DriverError ? error.details.index : undefined;
-        this.logFailure(owner, queries[(index ?? 1) - 1]?.sql, this.now() - startedAt, error);
+        this.logFailure(owner, failedBatchSql(queries, error), this.now() - startedAt, error);
         throw error;
       }
     });

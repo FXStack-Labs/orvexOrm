@@ -466,6 +466,28 @@ describe("Driver.queryLog (Studio)", () => {
     expect(entries).toMatchObject([{ sql: "INSERT INTO b VALUES (?)", error: "NOT_NULL_VIOLATION", rows: null }]);
   });
 
+  test("a batch refused before any query runs adds one line for the batch, not for its first query", async () => {
+    const connector = fakeDriverConnector();
+    const subject = makeDriver(connector);
+    subject.queryLog("orvexorm", "start", LIFETIME_MS);
+    const failure = await failureOf(
+      subject.batch(
+        "res",
+        [
+          { sql: "INSERT INTO a VALUES (?)", params: [1], n: 1 },
+          { sql: "INSERT INTO b VALUES (?)", params: [2], n: 1 },
+        ],
+        { bogus: true },
+      ),
+    );
+    expect(failure.code).toBe("PARAMS_INVALID");
+    const { entries } = subject.queryLog("orvexorm", "read", undefined);
+    expect(entries).toMatchObject([
+      { resource: "res", sql: "batch of 2 statements", error: "PARAMS_INVALID", rows: null },
+    ]);
+    expect(JSON.stringify(entries)).not.toContain("INSERT INTO a");
+  });
+
   test("stop forgets everything and records nothing more", async () => {
     const subject = makeDriver(fakeDriverConnector());
     subject.queryLog("orvexorm", "start", LIFETIME_MS);

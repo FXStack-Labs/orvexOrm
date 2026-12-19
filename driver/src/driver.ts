@@ -108,6 +108,21 @@ function errorCodeOf(error: unknown): ErrorCode {
 /** What the Studio query log keeps of a result: its row counts. */
 type LoggedResult = { readonly rows: readonly unknown[]; readonly affectedRows: number };
 
+/**
+ * What the query log shows for a failed batch: the SQL of its failing query when the error
+ * names one (details.index, 1-based), otherwise one line for the whole batch (pool, breaker,
+ * connection, options or COMMIT): blaming its first query would point at the wrong statement.
+ */
+function failedBatchSql(queries: readonly unknown[], error: unknown): string {
+  const index = error instanceof DriverError ? error.details.index : undefined;
+  if (index !== undefined && Number.isInteger(index) && index >= 1 && index <= queries.length) {
+    const query = queries[index - 1];
+    const sql = typeof query === "object" && query !== null ? (query as { sql?: unknown }).sql : undefined;
+    if (typeof sql === "string") return sql;
+  }
+  return `batch of ${queries.length} statement${queries.length === 1 ? "" : "s"}`;
+}
+
 /** What FXServer assumes when the convar gamename is not set. */
 const DEFAULT_GAME = "gta5";
 
@@ -286,8 +301,7 @@ export class Driver {
         }
         return answer;
       } catch (error) {
-        const index = error instanceof DriverError ? error.details.index : undefined;
-        this.logFailure(owner, queries[(index ?? 1) - 1]?.sql, this.now() - startedAt, error);
+        this.logFailure(owner, failedBatchSql(queries, error), this.now() - startedAt, error);
         throw error;
       }
     });
