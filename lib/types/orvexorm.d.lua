@@ -69,7 +69,7 @@
 ---@field interactive fun(fn: fun(tx: OrvexInteractiveTx): any, opts?: OrvexInteractiveOpts): boolean, any
 ---@field dialect fun(): "mysql"|"postgres" dialect named by the connection string convar, without touching the database
 ---@field serverInfo fun(): OrvexDriverInfo|nil info cached by the last successful ORM.ready()
----@field stats fun(): table pool statistics of the default adapter's driver (pool, sessions, counters, errors, latency, resourceLatency...); answers at once, no thread needed; raises when a custom adapter's driver has no :stats()
+---@field stats fun(): OrvexDriverStats pool statistics of the default adapter's driver (see OrvexDriverStats); answers at once, no thread needed; raises when a custom adapter's driver has no :stats()
 ---@field ping fun(): { latencyMs: number } round trip to the database on a pool connection (in a thread); raises an OrvexDbError when the database does not answer, or when a custom adapter's driver has no :ping()
 --- `onShutdown`: runs fn once, in its own thread, when txAdmin (its resource `monitor`) announces the server
 --- shutdown; never without txAdmin. info.budgetMs is opts.budgetMs capped to 80 % of info.delayMs, 80 % by default.
@@ -94,6 +94,45 @@
 ---@field tls boolean|nil
 ---@field limits { acquireTimeoutMs: integer, queryTimeoutMs: integer, transactionTimeoutMs: integer }|nil effective timeouts of the driver (nil without a valid configuration)
 ---@field game string game of the server, from the convar gamename: "gta5" (FiveM) or "rdr3" (RedM)
+
+--- What driver:stats() answers (driver/src/driver.ts DriverStats).
+---@class OrvexDriverStats
+---@field pool OrvexPoolStats|nil nil before the pool exists (no valid configuration)
+---@field sessions { open: integer, pinned: integer, waiting: integer, byResource: table<string, integer> } interactive sessions
+--- `counters`: calls since the start; cancelFailures counts the timed-out queries whose server-side cancellation could not run.
+---@field counters { queries: integer, batches: integer, pings: integer, sessions: integer, failures: integer, largeResults: integer, cancelFailures: integer }
+---@field errors table<string, integer> failures by error code
+---@field resources table<string, integer> calls by resource
+---@field resourceLatency table<string, OrvexResourceLatency> database time per resource since the start, its last stop or the last reset
+---@field latency { queries: OrvexLatency, batches: OrvexLatency, pings: OrvexLatency, sessions: OrvexLatency } per call kind; commit and rollback are not timed
+---@field statements { hits: integer, misses: integer }|nil prepared statement cache (MySQL / MariaDB); nil on PostgreSQL
+---@field largeResults table<string, integer> results (or batches) above orvex_large_result_rows, by resource
+
+---@class OrvexPoolStats
+---@field size integer
+---@field open integer
+---@field idle integer
+---@field busy integer
+---@field opening integer
+---@field waiting integer
+---@field booted boolean
+---@field closed boolean
+---@field breaker "closed"|"open"
+---@field consecutiveFailures integer
+
+--- Calls of one kind, failed or not, from their start to their answer (pool wait included).
+---@class OrvexLatency
+---@field count integer
+---@field totalMs number
+---@field maxMs number slowest call since the driver started (never reset)
+---@field peakMs number slowest call since the start or the last `orvexorm reset`
+---@field recent { windowMs: integer, count: integer, p50Ms: number, p95Ms: number, p99Ms: number, maxMs: number } calls of the last windowMs
+
+---@class OrvexResourceLatency
+---@field count integer
+---@field totalMs number
+---@field maxMs number
+---@field recentP95Ms number p95 of its calls of the last minute
 
 ---@class OrvexShutdownInfo
 ---@field delayMs integer|nil milliseconds txAdmin announced before it kills the process (nil when it gave none); what is left of them for a callback registered after the announcement
