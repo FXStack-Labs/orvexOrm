@@ -231,4 +231,25 @@ ORM.interactive(function() Account.update({ balance = 2 }, { id = 1 }) end)
 T.eq(#poolWarnings(), 0, "no warning outside debug mode")
 Logger.setSink(nil)
 
+-- ─── Retries of a bound model's nested write ──────────────────────
+
+T.section("a session DEADLOCK raised by a bound createWith is retried")
+
+do
+    local DriverMock = require("tests.support.driver_mock")
+    local Driver = require("database.driver")
+    function Wait() end
+    Mock.reset()
+    Mock.results[1] = 41
+    Mock.results[2] = DriverMock.failure("DEADLOCK", "deadlock")
+    local attempts = 0
+    local committed, cause = ORM.interactive(function(tx)
+        attempts = attempts + 1
+        tx:model(Account).createWith({ owner = "dora", balance = 1, entries = { { amount = 5 } } })
+    end, { retries = 1 })
+    T.eq(attempts, 2, "createWith's retyped DEADLOCK comes from the session: the transaction runs again")
+    T.eq(committed, true, "and the retry commits")
+    T.eq(Driver.errorCode(cause), nil, "no cause after the commit")
+end
+
 T.finish()

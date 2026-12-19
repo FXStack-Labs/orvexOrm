@@ -265,6 +265,30 @@ T.eq(Driver.errorCode(value), "DEADLOCK", "that DEADLOCK comes back")
 T.eq(#waits, 0, "no pause before a retry that does not happen")
 
 resetRetries()
+Mock.results[1] = DriverMock.failure("DEADLOCK", "deadlock")
+Mock.results[2] = DriverMock.failure("DEADLOCK", "deadlock")
+attempts = 0
+ok, value = ORM.interactive(function(tx)
+    attempts = attempts + 1
+    pcall(tx.query, tx, "UPDATE users SET money = 1 WHERE id = ?", { 1 })
+    ORM.raw("UPDATE logs SET seen = 1 WHERE id = ?", { 1 })
+end, { retries = 3 })
+T.eq(attempts, 1, "a pool DEADLOCK raised after a session DEADLOCK fn caught is not retried")
+T.eq(Driver.errorCode(value), "DEADLOCK", "the pool DEADLOCK comes back")
+T.eq(#waits, 0, "no pause: the propagated error is not one the session raised")
+
+resetRetries()
+Mock.results[1] = DriverMock.failure("DEADLOCK", "deadlock")
+attempts = 0
+ok, value = ORM.interactive(function(tx)
+    attempts = attempts + 1
+    local caughtOk, sessionErr = pcall(tx.query, tx, "UPDATE users SET money = 1 WHERE id = ?", { 1 })
+    if not caughtOk then error(sessionErr, 0) end
+end, { retries = 1 })
+T.eq(attempts, 2, "a session DEADLOCK fn caught and raised again is retried")
+T.eq(ok, true, "and the retry commits")
+
+resetRetries()
 Mock.results[2] = DriverMock.failure("DEADLOCK", "deadlock")
 attempts = 0
 ok, value = ORM.interactive(function(tx)

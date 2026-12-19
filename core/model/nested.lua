@@ -114,7 +114,10 @@ end
 ---@param message string
 ---@return OrvexDbError
 local function retypedError(err, message)
-    return Driver.newError(err.code, message, err)
+    local retyped = Driver.newError(err.code, message, err)
+    -- The error it was made from: ORM.interactive retries a DEADLOCK its session raised.
+    rawset(retyped, "_origin", rawget(err, "_origin") or err)
+    return retyped
 end
 
 --- Wraps an error raised by tx:commit itself. A failing statement that the batch reported

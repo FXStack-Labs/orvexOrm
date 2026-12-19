@@ -229,6 +229,18 @@ local function retryDelay(n)
     return half + math.random(0, ceiling - half)
 end
 
+--- True when `cause` is an error this session raised (or one retyped from it, such as the
+--- error of a nested write): a pool query's error with the same code is not.
+---@param state { raised: table<table, true> }
+---@param cause any
+---@return boolean
+local function raisedBy(state, cause)
+    if type(cause) ~= "table" then return false end
+    if state.raised[cause] then return true end
+    local origin = rawget(cause, "_origin")
+    return origin ~= nil and state.raised[origin] == true
+end
+
 --- One attempt: a session, fn, then COMMIT. Returns (ok, valueOrCause, closed, retryable):
 --- closed is true when a failed attempt's session is known to be rolled back, retryable when
 --- the cause is a DEADLOCK or SERIALIZATION_FAILURE this session answered.
@@ -239,7 +251,7 @@ local function attempt(adapter, cache, fn, sessionOpts, thread)
         if RAISED_AT_BEGIN[Driver.errorCode(sessionId)] then error(sessionId, 0) end
         return false, sessionId, true
     end
-    local state = { open = true, failures = {} }
+    local state = { open = true, raised = setmetatable({}, { __mode = "k" }) }
     local bound = Adapter.new(driver:session(sessionId, state), { dialect = adapter.dialect })
     bound.interactive = true
     local tx = setmetatable({
@@ -261,8 +273,8 @@ local function attempt(adapter, cache, fn, sessionOpts, thread)
     if not outcome[1] then
         local closed = rollBack(driver, sessionId)
         Logger.warn("[OrvexORM] interactive transaction rolled back", { cause = tostring(outcome[2]) })
-        local code = Driver.errorCode(outcome[2])
-        return false, outcome[2], closed, RETRIED[code] == true and state.failures[code] == true
+        local cause = outcome[2]
+        return false, cause, closed, RETRIED[Driver.errorCode(cause)] == true and raisedBy(state, cause)
     end
     return finish(tx, driver, sessionId, outcome[2])
 end
