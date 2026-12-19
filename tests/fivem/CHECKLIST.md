@@ -22,6 +22,7 @@ Résultats de la dernière recette : [RESULTS-2.0.0-rc.1.md](RESULTS-2.0.0-rc.1.
 | `j11-studio/` | `orvex-j11-studio` | API du Studio sur les trois bases, commande console `orvexj11` (42 contrôles, section 13) |
 | `j12-consumer/` | `orvex-j12-consumer` | Durcissement : requêtes lentes, `stats()`, journaux sans texte du serveur, commande console `orvexj12` (section 12) |
 | `j13-consumer/` | `orvex-j13-consumer` | Ajouts 2.1 : `rawSingle` / `rawScalar`, `orderByRaw`, `keyBy` / `pluckKeyed`, `stats()` / `ping()`, événement `orvexorm:error`, découpage des requêtes lentes, `retries` après un deadlock, commande console `orvexj13` (12 contrôles), `orvexj13 debug on\|off` et `orvexj13 shutdown spoofed` (section 13) |
+| `j13-spoof/` | `orvex-j13-spoof` | Déclenche un faux `txAdmin:events:serverShuttingDown` par `TriggerEvent`, qui ne doit pas lancer les rappels `ORM.onShutdown`, commande console `orvexj13spoof` (section 13) |
 | `audit-consumer/` | `orvex-audit-consumer` | Corrections de l'audit de consolidation de décembre 2026 vues d'un consommateur, commande console `orvexaudit` (8 contrôles, section 13) |
 | `big-bench/` | `orvex-big-bench` | Gros résultats et `maxRows`, commande console `orvexbig 1000 5000 10000 10001` (section 13) |
 | `rollback-1.3.0/` | `orvex-rollback-trial` | Essai du retour 2.0 → 1.3.0 (guide de migration, section 12), commandes console `rbt_setup`, `rbt_migrate`, `rbt_check`, `rbt_write13`, `rbt_rollback` ([RESULTS-2.0.0-rc.1.md](RESULTS-2.0.0-rc.1.md), 4.6) |
@@ -335,7 +336,7 @@ Le nombre d'allers-retours par opération est identique. Avant les deux correcti
 
 ```bash
 mkdir -p "$RESOURCES/[orvex-test]"
-for r in j7-consumer j8-consumer j9-consumer j10-consumer j10-observer j10-spoof j11-studio j12-consumer j13-consumer audit-consumer big-bench; do
+for r in j7-consumer j8-consumer j9-consumer j10-consumer j10-observer j10-spoof j11-studio j12-consumer j13-consumer j13-spoof audit-consumer big-bench; do
   cp -r "tests/fivem/$r" "$RESOURCES/[orvex-test]/orvex-$r"
 done
 ```
@@ -368,6 +369,7 @@ ensure orvex-j10-spoof
 ensure orvex-j11-studio
 ensure orvex-j12-consumer
 ensure orvex-j13-consumer
+ensure orvex-j13-spoof
 ensure orvex-audit-consumer
 ensure orvex-big-bench
 ```
@@ -390,7 +392,7 @@ Les utilisateurs de test et leurs mots de passe sont créés par `driver/tests/d
 | `orvexorm status` | première ligne `..., game gta5` ou `game rdr3`, puis le temps base par ressource |
 | `orvexstudio`, puis `GET /orvexorm/api/queries` | entrées de `orvex-j13-consumer` avec le jeton, SQL coupé à 300 caractères, aucune valeur de paramètre ; 403 sans jeton |
 | `profiler record 200`, `orvexj13`, `profiler saveJSON <fichier>` | le fichier contient les scopes `orvexorm:sql`, `orvexorm:hydrate` et `orvexorm:cache` |
-| une ressource de test (hors `monitor`) qui fait `TriggerEvent("txAdmin:events:serverShuttingDown", { delay = 5000 })`, puis `orvexj13 shutdown spoofed` | 1/1 : le rappel `ORM.onShutdown` ne tourne pas. Le cas réel demande txAdmin : FXServer réserve le nom `monitor` à txAdmin, on ne peut pas le simuler |
+| `orvexj13spoof`, puis `orvexj13 shutdown spoofed` | 1/1 : le rappel `ORM.onShutdown` ne tourne pas. `orvexj13 shutdown`, sans `spoofed`, demande un vrai txAdmin : FXServer réserve le nom `monitor` à txAdmin, on ne peut pas le simuler |
 | `set orvex_large_result_rows 2000`, puis `orvexbig 2001` | avertissement « received 2001 rows … (orvex_large_result_rows: 2000) » |
 | `orvexaudit` | 8 lignes `OK`, aucune `ECHEC` |
 | `orvexbig 1000 5000 10000 10001` | trois lectures, puis `RESULT_TOO_LARGE` pour 10 001 lignes |

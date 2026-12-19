@@ -13,7 +13,7 @@ Le montage est le même que pour [la recette RedM de la rc.2](RESULTS-redm-2.0.0
 Quatre éléments ont été ajoutés pour cette recette :
 
 - la ressource `orvex-j13-consumer` ;
-- une ressource jetable `fakemon`, gardée hors du dépôt, qui déclenche un faux `txAdmin:events:serverShuttingDown` ;
+- une ressource jetable, `fakemon`, qui déclenche un faux `txAdmin:events:serverShuttingDown`. Elle est depuis dans le dépôt : `tests/fivem/j13-spoof` envoie le même événement avec la commande `orvexj13spoof` ;
 - la ligne `set orvex_large_result_rows 2000` dans `server.cfg` ;
 - toujours `set orvex_slow_query_ms 200`.
 
