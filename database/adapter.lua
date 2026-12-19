@@ -316,7 +316,7 @@ end
 ---@return boolean success
 ---@return boolean partiallyCommitted false on success or when nothing was committed
 ---@return string? cause the failing query index and driver error (OrvexDriver, non-atomic fallback)
----@return OrvexDbError? err the typed error of the failing query (OrvexDriver)
+---@return OrvexDbError? err the typed error of the failing query (OrvexDriver, or a custom driver that raises one)
 function Adapter:transaction(queries)
     -- Refused here, before timed(): the error points at the caller whatever the convar.
     if not self.driver.transaction and not self.allowNonAtomicTransactions then
@@ -332,7 +332,7 @@ end
 ---@return boolean success
 ---@return boolean partiallyCommitted
 ---@return string? cause
----@return OrvexDbError? err the typed error of the failing statement (OrvexDriver)
+---@return OrvexDbError? err the typed error of the failing statement (driver:transaction, or the fallback's query)
 function Adapter:_transaction(queries)
     if self.driver.transaction then
         local success, partiallyCommitted, cause, err = self.driver:transaction(queries)
@@ -341,7 +341,8 @@ function Adapter:_transaction(queries)
     for index, q in ipairs(queries) do
         local ok, err = pcall(self.driver.scalar, self.driver, q.query, q.values)
         if not ok then
-            return false, index > 1, string.format("query %d failed: %s", index, tostring(err))
+            local typed = Driver.errorCode(err) ~= nil and err or nil
+            return false, index > 1, string.format("query %d failed: %s", index, tostring(err)), typed
         end
     end
     return true, false

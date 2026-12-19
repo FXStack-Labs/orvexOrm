@@ -145,6 +145,26 @@ triggered = {}
 Adapter.new(batchDriver):transaction({ { query = "UPDATE a SET v = 1" } })
 T.eq(#triggered, 0, "a committed batch raises no event")
 
+-- A custom driver without :transaction, run query by query (allowNonAtomicTransactions).
+local nonAtomicFailure = typedError("DEADLOCK", true)
+local nonAtomic = failingDriver(0)
+local nonAtomicCalls = 0
+function nonAtomic:scalar()
+    nonAtomicCalls = nonAtomicCalls + 1
+    clock = clock + 3
+    if nonAtomicCalls == 2 then error(nonAtomicFailure, 0) end
+    return 1
+end
+triggered = {}
+local nonAtomicResults = table.pack(Adapter.new(nonAtomic, { allowNonAtomicTransactions = true }):transaction({
+    { query = "UPDATE a SET v = 1", values = {} }, { query = "UPDATE b SET v = 2", values = {} },
+}))
+T.eq(nonAtomicResults[1], false, "the non-atomic fallback returns false on a failing query")
+T.eq(nonAtomicResults[2], true, "partially committed")
+T.eq(nonAtomicResults[4], nonAtomicFailure, "and the typed error 4th, as driver:transaction does")
+T.eq(#triggered, 1, "the non-atomic fallback reports the typed error")
+T.eq(triggered[1] and triggered[1].payload.code, "DEADLOCK", "with its code")
+
 T.section("orvexorm:error: the convar")
 
 convarReads = 0
