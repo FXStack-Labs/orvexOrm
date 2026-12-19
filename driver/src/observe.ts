@@ -130,8 +130,13 @@ export class Observer {
   private readonly resources = new Map<string, number>();
   private readonly large = new Map<string, number>();
   private timedResources = new Map<string, ResourceTiming>();
-  /** Stopped resources: their calls still in flight are not timed; their next call removes them. */
-  private readonly stopped = new Set<string>();
+  /**
+   * Stops of each resource so far: a call is timed only if its resource did not stop while it
+   * ran, so the calls of a stopped instance never count for the one restarted after it. Never
+   * cleared, not even by resetPeaks: a call in flight across a stop would count again. One
+   * number per resource name that ever stopped.
+   */
+  private readonly generations = new Map<string, number>();
   private timing: Readonly<Record<CallKind, Totals>> = {
     queries: NO_CALL,
     batches: NO_CALL,
@@ -150,10 +155,8 @@ export class Observer {
   /** Counts one call (kind null: commit, rollback) and, when it fails, its error code. */
   async track<T>(kind: CallKind | null, owner: string | null, run: () => Promise<T>): Promise<T> {
     if (kind !== null) this.counts = { ...this.counts, [kind]: this.counts[kind] + 1 };
-    if (owner !== null) {
-      this.resources.set(owner, (this.resources.get(owner) ?? 0) + 1);
-      this.stopped.delete(owner);
-    }
+    if (owner !== null) this.resources.set(owner, (this.resources.get(owner) ?? 0) + 1);
+    const generation = owner === null ? 0 : this.generation(owner);
     const startedAt = this.now();
     try {
       return await run();
@@ -167,13 +170,16 @@ export class Observer {
       if (kind !== null) {
         const elapsedMs = this.now() - startedAt;
         this.recordTiming(kind, elapsedMs);
-        if (owner !== null) this.recordResourceTiming(owner, elapsedMs);
+        if (owner !== null && generation === this.generation(owner)) this.recordResourceTiming(owner, elapsedMs);
       }
     }
   }
 
+  private generation(owner: string): number {
+    return this.generations.get(owner) ?? 0;
+  }
+
   private recordResourceTiming(owner: string, elapsedMs: number): void {
-    if (this.stopped.has(owner)) return;
     let timing = this.timedResources.get(owner);
     if (timing === undefined) {
       if (this.timedResources.size >= MAX_TIMED_RESOURCES) return;
@@ -243,7 +249,7 @@ export class Observer {
   /** Real stop of a resource: its time goes, its call count stays; its calls in flight are not timed. */
   forgetResource(owner: string): void {
     this.timedResources.delete(owner);
-    this.stopped.add(owner);
+    this.generations.set(owner, this.generation(owner) + 1);
   }
 
   /**

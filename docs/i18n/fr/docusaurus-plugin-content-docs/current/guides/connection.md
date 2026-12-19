@@ -277,7 +277,7 @@ Depuis une ressource qui importe l'ORM, [`OrvexORM.stats()`](/docs/api/orm#ormst
   - `recent` : sur la dernière minute (`windowMs`, au plus les 4 096 derniers appels), `count`, `p50Ms`, `p95Ms`, `p99Ms` et `maxMs`.
 
   `commit` et `rollback` ne sont pas mesurés ;
-- `resourceLatency` : le temps passé sur la base par chaque ressource depuis le démarrage, son dernier arrêt ou le dernier `orvexorm reset`. Il compte ses requêtes, ses lots et l'ouverture de ses transactions interactives, attente du pool comprise : `count`, `totalMs`, `maxMs` et `recentP95Ms` (p95 de ses appels de la dernière minute, au plus ses 256 derniers). Une ressource qui s'arrête perd cette entrée, pas son compte dans `resources`. 256 ressources au plus sont mesurées à la fois ; les appels des autres restent comptés dans `resources` ;
+- `resourceLatency` : le temps passé sur la base par chaque ressource depuis le démarrage, son dernier arrêt ou le dernier `orvexorm reset`. Il compte ses requêtes, ses lots et l'ouverture de ses transactions interactives, attente du pool comprise : `count`, `totalMs`, `maxMs` et `recentP95Ms` (p95 de ses appels de la dernière minute, au plus ses 256 derniers). Une ressource qui s'arrête perd cette entrée, pas son compte dans `resources` ; ses appels encore en cours à l'arrêt ne sont pas mesurés, même après son redémarrage. 256 ressources au plus sont mesurées à la fois ; les appels des autres restent comptés dans `resources` ;
 - `statements` : succès (`hits`) et échecs (`misses`) du cache des requêtes préparées, sur MySQL et MariaDB ; `nil` sur PostgreSQL ;
 - `bridge.droppedAnswers` : réponses non envoyées à une ressource arrêtée entre-temps.
 

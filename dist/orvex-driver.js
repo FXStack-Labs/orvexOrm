@@ -4303,7 +4303,7 @@ class Observer {
   resources = new Map;
   large = new Map;
   timedResources = new Map;
-  stopped = new Set;
+  generations = new Map;
   timing = {
     queries: NO_CALL,
     batches: NO_CALL,
@@ -4320,10 +4320,9 @@ class Observer {
   async track(kind, owner, run) {
     if (kind !== null)
       this.counts = { ...this.counts, [kind]: this.counts[kind] + 1 };
-    if (owner !== null) {
+    if (owner !== null)
       this.resources.set(owner, (this.resources.get(owner) ?? 0) + 1);
-      this.stopped.delete(owner);
-    }
+    const generation = owner === null ? 0 : this.generation(owner);
     const startedAt = this.now();
     try {
       return await run();
@@ -4337,14 +4336,15 @@ class Observer {
       if (kind !== null) {
         const elapsedMs = this.now() - startedAt;
         this.recordTiming(kind, elapsedMs);
-        if (owner !== null)
+        if (owner !== null && generation === this.generation(owner))
           this.recordResourceTiming(owner, elapsedMs);
       }
     }
   }
+  generation(owner) {
+    return this.generations.get(owner) ?? 0;
+  }
   recordResourceTiming(owner, elapsedMs) {
-    if (this.stopped.has(owner))
-      return;
     let timing = this.timedResources.get(owner);
     if (timing === undefined) {
       if (this.timedResources.size >= MAX_TIMED_RESOURCES)
@@ -4408,7 +4408,7 @@ class Observer {
   }
   forgetResource(owner) {
     this.timedResources.delete(owner);
-    this.stopped.add(owner);
+    this.generations.set(owner, this.generation(owner) + 1);
   }
   resetPeaks() {
     const reset = (kind) => ({ ...this.timing[kind], peakMs: 0 });

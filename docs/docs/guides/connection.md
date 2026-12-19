@@ -277,7 +277,7 @@ From a resource that imports the ORM, [`OrvexORM.stats()`](/docs/api/orm#ormstat
   - `recent`: over the last minute (`windowMs`, at most the latest 4,096 calls), `count`, `p50Ms`, `p95Ms`, `p99Ms` and `maxMs`.
 
   `commit` and `rollback` are not measured;
-- `resourceLatency`: the database time of each resource since startup, its last stop or the last `orvexorm reset`, counting its queries, batches and the opening of its interactive transactions, pool wait included: `count`, `totalMs`, `maxMs` and `recentP95Ms` (p95 of its calls of the last minute, at most its latest 256). A resource that stops loses this entry, not its count in `resources`. At most 256 resources are timed at once; the calls of the others still show in `resources`;
+- `resourceLatency`: the database time of each resource since startup, its last stop or the last `orvexorm reset`, counting its queries, batches and the opening of its interactive transactions, pool wait included: `count`, `totalMs`, `maxMs` and `recentP95Ms` (p95 of its calls of the last minute, at most its latest 256). A resource that stops loses this entry, not its count in `resources`; its calls still running at the stop are not timed, even once it has restarted. At most 256 resources are timed at once; the calls of the others still show in `resources`;
 - `statements`: hits and misses of the prepared statement cache, on MySQL and MariaDB; `nil` on PostgreSQL;
 - `bridge.droppedAnswers`: answers not sent to a resource that stopped in the meantime.
 

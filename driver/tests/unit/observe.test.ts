@@ -211,6 +211,29 @@ describe("Observer latency by resource", () => {
     expect(observer.latencyByResource()).toEqual({ shop: { count: 1, totalMs: 4, maxMs: 4, recentP95Ms: 4 } });
   });
 
+  test("a call of the stopped instance that ends after the restarted one called is not timed", async () => {
+    const { observer, call } = clocked();
+    let finish: () => void = () => undefined;
+    const pending = observer.track("queries", "shop", () => new Promise<void>((resolve) => (finish = resolve)));
+    observer.forgetResource("shop");
+    await observer.track("queries", "shop", call(4));
+    finish();
+    await pending;
+    expect(observer.latencyByResource()).toEqual({ shop: { count: 1, totalMs: 4, maxMs: 4, recentP95Ms: 4 } });
+  });
+
+  test("a reset does not let a call of a stopped instance be timed", async () => {
+    const { observer, call } = clocked();
+    let finish: () => void = () => undefined;
+    const pending = observer.track("queries", "shop", () => new Promise<void>((resolve) => (finish = resolve)));
+    observer.forgetResource("shop");
+    observer.resetPeaks();
+    await observer.track("queries", "shop", call(4));
+    finish();
+    await pending;
+    expect(observer.latencyByResource()).toEqual({ shop: { count: 1, totalMs: 4, maxMs: 4, recentP95Ms: 4 } });
+  });
+
   test("memory stays bounded: at most MAX_TIMED_RESOURCES resources are timed", async () => {
     const { observer, call } = clocked();
     for (let index = 0; index <= MAX_TIMED_RESOURCES; index += 1) {
