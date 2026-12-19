@@ -488,6 +488,45 @@ describe("Driver.queryLog (Studio)", () => {
     expect(JSON.stringify(entries)).not.toContain("INSERT INTO a");
   });
 
+  test("a statement of an interactive transaction is kept with its resource and rows", async () => {
+    const connector = fakeDriverConnector();
+    connector.handler = (sql) => (sql.startsWith("SELECT") ? { ...OK_RESULT, rows: [{ id: 1 }] } : OK_RESULT);
+    const subject = makeDriver(connector);
+    subject.queryLog("orvexorm", "start", LIFETIME_MS);
+    const { sessionId } = await subject.begin("shop", undefined);
+    await subject.sessionQuery("shop", sessionId, "SELECT id FROM items WHERE owner = ?", ["S3cret"], 1, undefined);
+    await subject.commit("shop", sessionId);
+    const { entries } = subject.queryLog("orvexorm", "read", undefined);
+    expect(entries).toMatchObject([
+      { resource: "shop", sql: "SELECT id FROM items WHERE owner = ?", rows: 1, error: null },
+    ]);
+    expect(JSON.stringify(entries)).not.toContain("S3cret");
+  });
+
+  test("a log that expires while a call runs neither throws nor records it", async () => {
+    let clock = 0;
+    const connector = fakeDriverConnector();
+    connector.handler = (sql) => {
+      if (sql.startsWith("INSERT")) throw new DriverError("UNIQUE_VIOLATION", "duplicate");
+      clock += 2 * LIFETIME_MS;
+      return OK_RESULT;
+    };
+    driver = new Driver(config(), { connector: connector.open, logger: silentLogger, now: () => clock });
+    driver.start();
+    driver.queryLog("orvexorm", "start", LIFETIME_MS);
+    expect((await driver.query("res", "SELECT 1", [], 0, undefined)).rows).toEqual([]);
+    expect(driver.queryLog("orvexorm", "read", undefined)).toEqual({ active: false, capacity: 500, entries: [] });
+    driver.queryLog("orvexorm", "start", LIFETIME_MS);
+    connector.handler = (sql) => {
+      clock += 2 * LIFETIME_MS;
+      throw new DriverError("UNIQUE_VIOLATION", sql);
+    };
+    expect((await failureOf(driver.query("res", "INSERT INTO t VALUES (1)", [], 0, undefined))).code).toBe(
+      "UNIQUE_VIOLATION",
+    );
+    expect(driver.queryLog("orvexorm", "read", undefined).entries).toEqual([]);
+  });
+
   test("stop forgets everything and records nothing more", async () => {
     const subject = makeDriver(fakeDriverConnector());
     subject.queryLog("orvexorm", "start", LIFETIME_MS);
