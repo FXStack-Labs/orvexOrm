@@ -9344,7 +9344,7 @@ function statusLines(driver) {
     stats.statements === null ? "  statements: n/a" : `  statements: ${pairs(scalars(stats.statements))}`
   ];
 }
-function resetOrigin(invoker) {
+function commandOrigin(invoker) {
   return invoker === null || invoker === "" ? "from the console" : `by resource ${invoker}`;
 }
 function statusCommand(driver, print, invokingResource = () => null, debugConvar = fivemDebugConvar) {
@@ -9359,11 +9359,11 @@ function statusCommand(driver, print, invokingResource = () => null, debugConvar
     }
     if (sub === "reset") {
       driver.resetPeaks();
-      print(`latency peaks, recent window and database time by resource reset (${resetOrigin(invokingResource())})`);
+      print(`latency peaks, recent window and database time by resource reset (${commandOrigin(invokingResource())})`);
       return;
     }
     if (sub === "debug") {
-      runDebugCommand(debugConvar, args.slice(1), print, () => resetOrigin(invokingResource()));
+      runDebugCommand(debugConvar, args.slice(1), print, () => commandOrigin(invokingResource()));
       return;
     }
     print(USAGE);

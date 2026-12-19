@@ -87,7 +87,7 @@ function statusLines(driver: Driver): string[] {
 }
 
 /** "by resource x" or "from the console": who ran reset or a debug change. */
-function resetOrigin(invoker: string | null): string {
+function commandOrigin(invoker: string | null): string {
   return invoker === null || invoker === "" ? "from the console" : `by resource ${invoker}`;
 }
 
@@ -106,11 +106,11 @@ export function statusCommand(
     }
     if (sub === "reset") {
       driver.resetPeaks();
-      print(`latency peaks, recent window and database time by resource reset (${resetOrigin(invokingResource())})`);
+      print(`latency peaks, recent window and database time by resource reset (${commandOrigin(invokingResource())})`);
       return;
     }
     if (sub === "debug") {
-      runDebugCommand(debugConvar, args.slice(1), print, () => resetOrigin(invokingResource()));
+      runDebugCommand(debugConvar, args.slice(1), print, () => commandOrigin(invokingResource()));
       return;
     }
     print(USAGE);
