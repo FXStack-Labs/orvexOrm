@@ -233,9 +233,9 @@ end, { budgetMs = 3000 })
 
 | Option | Type | Description |
 |---|---|---|
-| `budgetMs` | `integer` | Time the callback should finish in, capped to the announced delay. 80 % of the delay by default |
+| `budgetMs` | `integer` | Time the callback should finish in, capped to 80 % of the announced delay so the warning shows before the kill. 80 % of the delay by default |
 
-The ORM cannot stop a callback that runs late: when it still runs after its budget, a warning names the budget, the delay and the resource. A delay of 0 gives a budget of 0 and no warning. A callback that raises is logged with its cause and does not stop the others. Nothing is refused or held back during the delay, and nothing is guaranteed after it: save on the restart warnings rather than at the last second, see [Server shutdown with txAdmin](/docs/guides/connection#server-shutdown-with-txadmin).
+The ORM cannot stop a callback that runs late: when it still runs after its budget, a warning names the budget, the delay and the resource. A delay of 0 gives a budget of 0 and no warning. A callback registered after the announcement runs at once, in its own thread, with `info.delayMs` set to the time left before the kill and a budget taken from it; when no time is left, it still runs and a warning says it was registered too late. A callback that raises is logged with its cause and does not stop the others. Nothing is refused or held back during the delay, and nothing is guaranteed after it: save on the restart warnings rather than at the last second, see [Server shutdown with txAdmin](/docs/guides/connection#server-shutdown-with-txadmin).
 
 ---
 

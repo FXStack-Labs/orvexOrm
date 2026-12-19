@@ -87,7 +87,7 @@ T.eq(#calls, 3, "every callback runs")
 T.eq(calls[1].info.delayMs, 5000, "the callback receives the delay txAdmin announced")
 T.eq(calls[1].info.budgetMs, 4000, "the default budget is 80 % of the delay")
 T.eq(calls[2].info.budgetMs, 2000, "opts.budgetMs below the delay is kept")
-T.eq(calls[3].info.budgetMs, 5000, "opts.budgetMs above the delay is capped to the delay")
+T.eq(calls[3].info.budgetMs, 4000, "opts.budgetMs above the delay is capped to 80 % of it, so the warning shows")
 
 fire({ delay = 5000 })
 T.eq(#calls, 3, "a second announcement runs nothing again")
@@ -175,6 +175,60 @@ fire({ delay = 0 })
 T.eq(#timers, 0, "a delay of 0: no budget timer")
 runTimers()
 T.eq(#logged, 0, "and no warning for callbacks that are still saving")
+
+reset()
+registry = Shutdown.new()
+registry:add(function() coroutine.yield() end, { budgetMs = 5000 })
+fire({ delay = 5000 })
+T.eq(timers[1] and timers[1].ms, 4000, "a budget equal to the delay is capped below it: the warning comes before the kill")
+
+-- ─── Registered after the announcement ────────────────────────────
+
+T.section("Registered after the announcement")
+
+local clock = 0
+_G.GetGameTimer = function() return clock end
+
+reset()
+registry = Shutdown.new()
+registry:add(function() end)
+clock = 1000
+fire({ delay = 5000 })
+clock = 2000
+local late
+registry:add(function(info) late = info end)
+T.check(late ~= nil, "a callback registered after the announcement runs at once")
+T.eq(late and late.delayMs, 4000, "with the delay left before the kill")
+T.eq(late and late.budgetMs, 3200, "and a budget taken from that time left")
+T.eq(#logged, 0, "with time left, nothing is logged")
+registry:add(function() end)
+T.eq(#(handlers[EVENT] or {}), 1, "a late callback adds no handler")
+
+reset()
+registry = Shutdown.new()
+registry:add(function() end)
+clock = 0
+fire({ delay = 3000 })
+clock = 4000
+timers, logged = {}, {}
+local tooLate
+registry:add(function(info) tooLate = info end, { budgetMs = 1000 })
+T.check(tooLate ~= nil, "a callback registered once the delay is over still runs")
+T.eq(tooLate and tooLate.delayMs, 0, "with no time left")
+T.eq(#timers, 0, "and no budget timer")
+T.eq(#logged, 1, "and a warning")
+T.eq(logged[1] and logged[1].level, "warn", "at the warn level")
+T.match(logged[1] and logged[1].message, "^%[OrvexORM%] ORM.onShutdown callback registered after", "that says it came late")
+T.eq(logged[1] and logged[1].resource, "my_shop", "naming the resource")
+
+reset()
+registry = Shutdown.new()
+registry:add(function() end)
+fire(nil)
+local noDelay
+registry:add(function(info) noDelay = info end, { budgetMs = 700 })
+T.eq(noDelay and noDelay.budgetMs, 700, "after an announcement without a delay, a late callback keeps opts.budgetMs")
+_G.GetGameTimer = nil
 
 -- ─── Wired to the ORM ─────────────────────────────────────────────
 

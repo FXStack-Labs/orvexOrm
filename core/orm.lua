@@ -347,9 +347,10 @@ local shutdownCallbacks = Shutdown.new()
 --- Runs `fn` in its own thread when txAdmin announces the server shutdown
 --- (txAdmin:events:serverShuttingDown from its resource `monitor`), once. `info.delayMs` is
 --- the delay txAdmin gave before the kill, `info.budgetMs` the time to finish in:
---- opts.budgetMs capped to the delay, 80 % of the delay by default. A callback still running
---- after its budget is logged, so is a failing one. Without txAdmin, it never runs. It runs
---- no query itself.
+--- opts.budgetMs capped to 80 % of the delay, which is also the default. A callback still
+--- running after its budget is logged, so is a failing one. Registered after the announcement,
+--- `fn` runs at once with the delay left (a warning says so when none is left). Without
+--- txAdmin, it never runs. It runs no query itself.
 ---@param fn fun(info: OrvexShutdownInfo)
 ---@param opts? { budgetMs?: integer }
 function ORM.onShutdown(fn, opts)

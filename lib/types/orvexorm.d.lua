@@ -72,7 +72,8 @@
 ---@field stats fun(): table pool statistics of the default adapter's driver (pool, sessions, counters, errors, latency, resourceLatency...); answers at once, no thread needed; raises when a custom adapter's driver has no :stats()
 ---@field ping fun(): { latencyMs: number } round trip to the database on a pool connection (in a thread); raises an OrvexDbError when the database does not answer, or when a custom adapter's driver has no :ping()
 --- `onShutdown`: runs fn once, in its own thread, when txAdmin (its resource `monitor`) announces the server
---- shutdown; never without txAdmin. info.budgetMs is opts.budgetMs capped to info.delayMs, 80 % of it by default.
+--- shutdown; never without txAdmin. info.budgetMs is opts.budgetMs capped to 80 % of info.delayMs, 80 % by default.
+--- Registered after the announcement, fn runs at once with the delay left (a warning when none is left).
 --- A failing callback, or one still running after its budget, is logged. Runs no query itself.
 ---@field onShutdown fun(fn: fun(info: OrvexShutdownInfo), opts?: { budgetMs?: integer })
 ---@field rawSingle fun(sql: string, params?: any[]): table|nil first row of a raw statement (in a thread), nil without a row; bound `?` params only; a write invalidates the cache like ORM.raw
@@ -95,7 +96,7 @@
 ---@field game string game of the server, from the convar gamename: "gta5" (FiveM) or "rdr3" (RedM)
 
 ---@class OrvexShutdownInfo
----@field delayMs integer|nil milliseconds txAdmin announced before it kills the process (nil when it gave none)
+---@field delayMs integer|nil milliseconds txAdmin announced before it kills the process (nil when it gave none); what is left of them for a callback registered after the announcement
 ---@field budgetMs integer|nil time the callback should finish in (nil without delayMs nor opts.budgetMs)
 
 ---@class OrvexInteractiveOpts

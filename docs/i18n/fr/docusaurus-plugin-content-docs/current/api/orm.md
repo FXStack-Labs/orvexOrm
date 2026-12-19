@@ -233,9 +233,9 @@ end, { budgetMs = 3000 })
 
 | Option | Type | Description |
 |---|---|---|
-| `budgetMs` | `integer` | Temps dans lequel le callback doit finir, plafonné au délai annoncé. 80 % du délai par défaut |
+| `budgetMs` | `integer` | Temps dans lequel le callback doit finir, plafonné à 80 % du délai annoncé pour que l'avertissement tombe avant l'arrêt. 80 % du délai par défaut |
 
-L'ORM ne peut pas interrompre un callback en retard : s'il tourne encore à la fin de son budget, un avertissement donne le budget, le délai et la ressource. Un délai de 0 donne un budget de 0, sans avertissement. Un callback qui lève une erreur est logué avec sa cause et n'empêche pas les autres de tourner. Rien n'est refusé ni retenu pendant le délai, et rien n'est garanti après : sauvegarde plutôt sur les annonces de redémarrage qu'à la dernière seconde, voir [Arrêt du serveur avec txAdmin](/docs/guides/connection#arrêt-du-serveur-avec-txadmin).
+L'ORM ne peut pas interrompre un callback en retard : s'il tourne encore à la fin de son budget, un avertissement donne le budget, le délai et la ressource. Un délai de 0 donne un budget de 0, sans avertissement. Un callback enregistré après l'annonce tourne tout de suite, dans son propre thread, avec dans `info.delayMs` le temps qui reste avant l'arrêt et un budget calculé sur ce temps ; s'il ne reste plus rien, il tourne quand même et un avertissement signale qu'il arrive trop tard. Un callback qui lève une erreur est logué avec sa cause et n'empêche pas les autres de tourner. Rien n'est refusé ni retenu pendant le délai, et rien n'est garanti après : sauvegarde plutôt sur les annonces de redémarrage qu'à la dernière seconde, voir [Arrêt du serveur avec txAdmin](/docs/guides/connection#arrêt-du-serveur-avec-txadmin).
 
 ---
 

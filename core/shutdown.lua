@@ -5,6 +5,8 @@
 -- it may query the database. Nothing is refused or held back: other resources save on the
 -- same event, and the order of handlers across resources is not guaranteed. Without txAdmin
 -- the event never comes and nothing runs; nothing is guaranteed past `delay` either.
+-- A callback registered after the announcement runs at once, with the time left before the
+-- kill (a warning says so when none is left): a resource that registers late still saves.
 
 local Helpers = OrvexHelpers or require("utils.helpers")
 local Logger  = OrvexLogger or require("utils.logger")
@@ -14,14 +16,16 @@ local Shutdown = {}
 local SHUTTING_DOWN_EVENT = "txAdmin:events:serverShuttingDown"
 --- The txAdmin resource: any resource can raise the event with TriggerEvent.
 local TXADMIN_RESOURCE = "monitor"
---- Default budget: this share of the announced delay, so the warning about a callback still
---- running shows before the process is killed.
-local DEFAULT_BUDGET_SHARE = 0.8
+--- Default budget, and the ceiling of opts.budgetMs: this share of the announced delay, so the
+--- warning about a callback still running shows before the process is killed.
+local BUDGET_SHARE = 0.8
 
 ---@class OrvexShutdownRegistry
 ---@field _entries { fn: fun(info: OrvexShutdownInfo), budgetMs: integer|nil }[]
 ---@field _listening boolean
 ---@field _fired boolean
+---@field _delayMs integer|nil delay of the announcement, once fired
+---@field _firedAt number|nil GetGameTimer() at the announcement, once fired
 local Registry = {}
 Registry.__index = Registry
 
@@ -48,12 +52,22 @@ local function announcedDelay(payload)
     return delay
 end
 
+--- opts.budgetMs, or 80 % of the delay, capped to 80 % of the delay: a budget at the
+--- delay itself would arm the warning at the moment the process is killed.
 ---@param budgetMs integer|nil
 ---@param delayMs integer|nil
 ---@return integer|nil
 local function effectiveBudget(budgetMs, delayMs)
     if not delayMs then return budgetMs end
-    return math.min(budgetMs or math.floor(delayMs * DEFAULT_BUDGET_SHARE), delayMs)
+    local ceiling = math.floor(delayMs * BUDGET_SHARE)
+    return math.min(budgetMs or ceiling, ceiling)
+end
+
+---@return number|nil
+local function nowMs()
+    if type(GetGameTimer) ~= "function" then return nil end
+    local ok, now = pcall(GetGameTimer)
+    return ok and type(now) == "number" and now or nil
 end
 
 ---@param entry { fn: fun(info: OrvexShutdownInfo), budgetMs: integer|nil }
@@ -83,7 +97,24 @@ function Registry:_onShuttingDown(payload)
     if self._fired or not raisedByTxAdmin() then return end
     self._fired = true
     local delayMs = announcedDelay(payload)
+    self._delayMs, self._firedAt = delayMs, nowMs()
     for _, entry in ipairs(self._entries) do runEntry(entry, delayMs) end
+end
+
+--- A callback registered after the announcement: run at once with the delay left (the
+--- announced one minus the time since, never below 0). With none left it still runs, since
+--- the process may outlive the delay, and a warning says it came late.
+---@param entry { fn: fun(info: OrvexShutdownInfo), budgetMs: integer|nil }
+function Registry:_runLate(entry)
+    local delayMs, now = self._delayMs, nowMs()
+    if delayMs and self._firedAt and now then
+        delayMs = math.max(0, delayMs - math.floor(now - self._firedAt))
+    end
+    if delayMs == 0 then
+        Logger.warn("[OrvexORM] ORM.onShutdown callback registered after the shutdown announcement, "
+            .. "with no time left before the kill: run anyway", { resource = currentResource() })
+    end
+    runEntry(entry, delayMs)
 end
 
 function Registry:_listen()
@@ -92,7 +123,8 @@ function Registry:_listen()
     AddEventHandler(SHUTTING_DOWN_EVENT, function(payload) self:_onShuttingDown(payload) end)
 end
 
---- Registers `fn`, run in its own thread when txAdmin announces the shutdown.
+--- Registers `fn`, run in its own thread when txAdmin announces the shutdown (at once when
+--- the announcement already came).
 ---@param fn fun(info: OrvexShutdownInfo)
 ---@param opts? { budgetMs?: integer }
 function Registry:add(fn, opts)
@@ -101,7 +133,9 @@ function Registry:add(fn, opts)
     local budgetMs = opts and opts.budgetMs
     Helpers.ensure(budgetMs == nil or (math.type(budgetMs) == "integer" and budgetMs > 0),
         "[OrvexORM] ORM.onShutdown: opts.budgetMs must be a positive integer (milliseconds)")
-    self._entries[#self._entries + 1] = { fn = fn, budgetMs = budgetMs }
+    local entry = { fn = fn, budgetMs = budgetMs }
+    if self._fired then return self:_runLate(entry) end
+    self._entries[#self._entries + 1] = entry
     self:_listen()
 end
 
