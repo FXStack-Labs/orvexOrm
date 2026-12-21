@@ -439,6 +439,17 @@ local manyQueries = {}
 for index = 1, 50 do manyQueries[index] = { query = "INSERT INTO t (v) VALUES (?)", values = { index } } end
 local restoreAwait = inBackground(function() pcall(driver.batch, driver, manyQueries) end)
 local infoStartedAt = clock
+-- Lua 5.4: string.format("%d", 2000.5) raises "number has no integer representation".
+reset()
+Mock.pingResult = DriverMock.failure("CONNECT_FAILED", "refused")
+local fractional = caught(function() ORM.ready(2000.5) end)
+T.eq(Driver.errorCode(fractional), "CONNECT_TIMEOUT", "a fractional timeoutMs still ends in CONNECT_TIMEOUT")
+
+reset()
+Mock.hang.ping = true
+local fractionalHang = caught(function() ORM.ready(2000.5) end)
+T.eq(Driver.errorCode(fractionalHang), "CONNECT_TIMEOUT", "as does a ping that never answers (its watchdog message formats the deadline)")
+
 local stuckInfo = caught(function() Driver.new():info() end)
 restoreAwait()
 T.eq(Driver.errorCode(stuckInfo), "DRIVER_UNRESPONSIVE", "a stuck info() is released while a long batch is pending")
@@ -461,6 +472,10 @@ convars.orvex_query_timeout = "1000"
 convars.orvex_connection_string = "mysql://u:p@db/game?acquireTimeout=40000"
 local parsed = Driver.new()
 parsed:run("SELECT 1")
+for _, endless in ipairs({ math.huge, 0 / 0 }) do
+    T.match(tostring(caught(function() ORM.ready(endless) end)), "timeoutMs must be a finite number of milliseconds",
+        ("ready(%s) says the timeout is not finite"):format(tostring(endless)))
+end
 Mock.hang.query = true
 local parsedStartedAt = clock
 caught(function() parsed:run("SELECT 1") end)

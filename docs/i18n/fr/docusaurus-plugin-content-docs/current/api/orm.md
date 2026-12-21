@@ -169,7 +169,7 @@ end)
 
 | Paramètre | Type | Défaut | Description |
 |---|---|---|---|
-| `timeoutMs` | `integer` | `orvex_boot_wait_ms` + 5 s | Attente maximale |
+| `timeoutMs` | `number` | `orvex_boot_wait_ms` + 5 s | Attente maximale, en millisecondes (arrondie à la milliseconde supérieure ; doit être finie) |
 
 Retour : `{ version, dialect, flavor, serverVersion, ready, tls, limits, game }`. `flavor` vaut `"mysql"`, `"mariadb"` ou `"postgres"`. `game` reprend la convar `gamename` du serveur : `"gta5"` sur FiveM, `"rdr3"` sur RedM. L'adaptateur par défaut apprend alors le moteur réel, dont le DDL a besoin (MariaDB avant 10.5.2, par exemple).
 

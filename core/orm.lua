@@ -283,7 +283,7 @@ end
 --- AUTH_FAILED, CONFIG_INVALID...) when the database is not usable.
 --- The default adapter then knows the server variant (MariaDB 10.4...) when it runs on the
 --- bundled driver; a custom adapter (ORM.setAdapter) calls adapter:useServer itself.
----@param timeoutMs? integer orvex_boot_wait_ms + 5 s by default
+---@param timeoutMs? number orvex_boot_wait_ms + 5 s by default
 ---@return table info { version, dialect, flavor, serverVersion, ready, tls }
 function ORM.ready(timeoutMs)
     local info = bridgeDriver:ready(timeoutMs)

@@ -35,6 +35,7 @@ version mineure avec des changements cassants, fait exception.
 
 ### Corrections
 
+- `ORM.ready(timeoutMs)` accepte un délai non entier (`ORM.ready(1500.5)`) : il est arrondi à la milliseconde supérieure. Avant, Lua 5.4 refusait ce nombre dans le message d'erreur, et l'appelant recevait une erreur Lua à la place de `CONNECT_TIMEOUT`. Un délai infini ou `NaN` est maintenant refusé avec un message qui le dit ; `ORM.ready(math.huge)` attendait jusqu'ici sans fin.
 - Pilote MySQL : une date ou un `TIME` binaire dont la longueur n'est pas l'une de celles que prévoit le protocole (0, 4, 7 ou 11 octets pour une date, 0, 8 ou 12 pour un `TIME`) lève `PROTOCOL_ERROR`. Avant, la lecture des colonnes suivantes se décalait sans erreur.
 - Pilote PostgreSQL : un `BackendKeyData` dont la clé dépasse les 4 octets du protocole 3.0 lève `PROTOCOL_ERROR` au lieu d'être tronqué. Sur un serveur ou un proxy qui n'envoie pas de clé, une requête trop longue n'est plus suivie d'une annulation vouée à l'échec : le log dit que l'annulation est impossible.
 - Studio : le bandeau de `orvexstudio` affiche le port HTTP du serveur (`netPort`) dans l'URL et dans la commande du tunnel SSH, au lieu de 30120 en dur. La page est lue par `LoadResourceFile`.

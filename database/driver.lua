@@ -460,13 +460,17 @@ end
 
 --- Pings until the database answers (or timeoutMs), checks the dialect, caches the info.
 --- timeoutMs may be a numeric string (a GetConvar value), as Lua arithmetic always allowed.
----@param timeoutMs? integer|string boot wait + 5 s by default
+---@param timeoutMs? number|string boot wait + 5 s by default
 ---@return table info { version, dialect, flavor, serverVersion, ready, tls, limits }
 function Driver:ready(timeoutMs)
     local requested = timeoutMs
     timeoutMs = tonumber(timeoutMs or (convarInt("orvex_boot_wait_ms", DEFAULT_BOOT_WAIT_MS) + WATCHDOG_MARGIN_MS))
     Helpers.ensure(timeoutMs ~= nil,
         ("ready: timeoutMs must be a number of milliseconds, got %s"):format(type(requested)))
+    -- Whole milliseconds: Lua 5.4 refuses a float with no integer representation in "%d".
+    local whole = math.tointeger(math.ceil(timeoutMs))
+    Helpers.ensure(whole ~= nil, ("ready: timeoutMs must be a finite number of milliseconds, got %s"):format(timeoutMs))
+    timeoutMs = whole
     local deadline = nowMs() + timeoutMs
     while true do
         local ok, err = pcall(self._call, self, "ping", table.pack(), math.max(1, deadline - nowMs()))
