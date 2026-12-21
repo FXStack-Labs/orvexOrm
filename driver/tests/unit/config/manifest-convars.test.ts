@@ -16,8 +16,11 @@ function readCategory(manifest: string): { title: string; entries: Entry[] } {
   const block = manifest.match(/^convar_category '([^']+)' \{\n([\s\S]*?)\n\}$/m);
   if (!block) throw new Error("fxmanifest.lua has no convar_category block");
   const entries: Entry[] = [];
-  for (const line of (block[2] ?? "").matchAll(/^\s*\{ ('[^']*'(?:, '[^']*')*) \},?$/gm)) {
-    const values = [...(line[1] ?? "").matchAll(/'([^']*)'/g)].map((m) => m[1] ?? "");
+  // Strings are quoted; CV_INT defaults and bounds are numbers, a CV_BOOL default a boolean (FxDK docs).
+  const value = String.raw`'[^']*'|-?\d+|true|false`;
+  const entryLine = new RegExp(String.raw`^\s*\{ ((?:${value})(?:, (?:${value}))*) \},?$`, "gm");
+  for (const line of (block[2] ?? "").matchAll(entryLine)) {
+    const values = [...(line[1] ?? "").matchAll(new RegExp(value, "g"))].map((m) => m[0].replace(/^'|'$/g, ""));
     const [label = "", name = "", kind = "", ...fields] = values;
     entries.push({ label, name, kind, fields });
   }

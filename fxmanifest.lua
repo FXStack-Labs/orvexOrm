@@ -84,6 +84,8 @@ server_scripts {
     'lib/studio.lua',
 }
 
+-- Deprecated since FXServer runs every Lua script as 5.4 (June 2025), but still needed on the
+-- older artifacts the minimum build below admits.
 lua54 'yes'
 node_version '22'
 
@@ -92,17 +94,17 @@ dependencies {
 }
 
 -- FxDK project settings. Plain `set` convars: no `$` (replicated) nor `#` (server list).
+-- Defaults and bounds typed as the convar kind (numbers for CV_INT, a boolean for CV_BOOL).
 convar_category 'OrvexORM' {
     'Configuration',
     {
         { 'Connection string', 'orvex_connection_string', 'CV_PASSWORD', '' },
-        { 'Query timeout (ms, 0 = off)', 'orvex_query_timeout', 'CV_INT', '60000', '0', '86400000' },
-        { 'Transaction timeout (ms)', 'orvex_transaction_timeout', 'CV_INT', '30000', '1000', '300000' },
-        { 'Startup wait for the database (ms)', 'orvex_boot_wait_ms', 'CV_INT', '60000', '0', '600000' },
-        { 'Slow query threshold (ms, 0 = off)', 'orvex_slow_query_ms', 'CV_INT', '0', '0', '86400000' },
-        { 'Large result warning (rows, 0 = off)', 'orvex_large_result_rows', 'CV_INT', '10000', '0', '10000000' },
-        { 'Error events', 'orvex_error_events', 'CV_BOOL', 'true' },
+        { 'Query timeout (ms, 0 = off)', 'orvex_query_timeout', 'CV_INT', 60000, 0, 86400000 },
+        { 'Transaction timeout (ms)', 'orvex_transaction_timeout', 'CV_INT', 30000, 1000, 300000 },
+        { 'Startup wait for the database (ms)', 'orvex_boot_wait_ms', 'CV_INT', 60000, 0, 600000 },
+        { 'Slow query threshold (ms, 0 = off)', 'orvex_slow_query_ms', 'CV_INT', 0, 0, 86400000 },
+        { 'Large result warning (rows, 0 = off)', 'orvex_large_result_rows', 'CV_INT', 10000, 0, 10000000 },
+        { 'Error events', 'orvex_error_events', 'CV_BOOL', true },
     }
 }
 
-provide 'orvexorm'
