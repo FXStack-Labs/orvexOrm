@@ -1,7 +1,7 @@
 // driver/tests/unit/bundle.test.ts
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -168,6 +168,19 @@ describe("buildBundle", () => {
   afterAll(async () => {
     await rm(workDir, { recursive: true, force: true });
   });
+
+  test(
+    "a failed build names the cause, not just that it failed",
+    async () => {
+      const brokenDir = join(workDir, "broken");
+      await mkdir(join(brokenDir, "src"), { recursive: true });
+      await writeFile(join(brokenDir, "src", "index.ts"), 'import { gone } from "./missing-module";\ngone();\n');
+      const outFile = join(workDir, "broken.js");
+      const build = buildBundle({ driverDir: brokenDir, outFile, manifestFile: MANIFEST_FILE, exportNames: [] });
+      await expect(build).rejects.toThrow("missing-module");
+    },
+    BUILD_TIMEOUT_MS,
+  );
 
   test(
     "builds the same bytes twice",

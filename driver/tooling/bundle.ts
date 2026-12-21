@@ -78,6 +78,8 @@ async function bundleBody(driverDir: string, version: string): Promise<string> {
     minify: false,
     sourcemap: "none",
     define: { __ORVEX_VERSION__: JSON.stringify(version) },
+    // Bun throws an AggregateError named only "Bundle failed" by default: keep the logs below.
+    throw: false,
   });
   const output = result.outputs[0];
   if (!result.success || output === undefined || result.outputs.length !== 1) {
