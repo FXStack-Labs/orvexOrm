@@ -12,7 +12,7 @@ import { registerExports } from "./exports";
 import { readConvar, readGameName } from "./fivem/convars";
 import { consoleLogger } from "./fivem/log";
 import type { FiveMExports } from "./fivem/natives";
-import { onResourceStop } from "./fivem/resource-stop";
+import { resourceStopHandlers } from "./fivem/resource-stop";
 import { onServerShuttingDown, SERVER_SHUTTING_DOWN_EVENT } from "./fivem/server-shutdown";
 import { STATUS_COMMAND, statusCommand } from "./fivem/status-command";
 
@@ -46,11 +46,17 @@ RegisterCommand(
 );
 
 // The stop of orvexorm tears everything down; the stop of a consumer rolls back its sessions.
-// Only the event FXServer raises itself counts: any resource can raise it with TriggerEvent.
-on(
-  "onResourceStop",
-  onResourceStop(driver, resourceName, () => GetInvokingResource()),
-);
+// Any resource can raise the event with TriggerEvent: a stop raised by a script counts once the
+// resource is no longer started, or once it starts again (resource-stop.ts).
+const stopHandlers = resourceStopHandlers(driver, resourceName, {
+  readInvoking: () => GetInvokingResource(),
+  readState: (resource) => GetResourceState(resource),
+  later: (ms, fn) => {
+    setTimeout(fn, ms);
+  },
+});
+on("onResourceStop", stopHandlers.onStop);
+on("onResourceStart", stopHandlers.onStart);
 
 // txAdmin announces the shutdown before it kills the process: one line with the work still in
 // flight. Nothing is refused nor closed (resources save on this event); only `monitor` counts.

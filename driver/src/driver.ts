@@ -27,7 +27,13 @@ import { DriverError, type ErrorCode } from "./protocol/envelope";
 import { QUERY_LOG_CAPACITY, QueryLog, type QueryLogEntry } from "./query-log";
 import { type BatchQuery, readBatch, readQueryOptions, readSql } from "./request";
 import { readSessionId } from "./session/begin-options";
-import { type SessionConnection, SessionRegistry, type SessionStats } from "./session/sessions";
+import {
+  NOTHING_HELD,
+  type OwnerStopMark,
+  type SessionConnection,
+  SessionRegistry,
+  type SessionStats,
+} from "./session/sessions";
 import { altersSession, assertPoolSafe } from "./statement-guard";
 import type { TxDialect } from "./transaction-steps";
 import { DRIVER_VERSION } from "./version";
@@ -401,6 +407,17 @@ export class Driver {
   releaseOwner(owner: string): void {
     this.sessions?.releaseOwner(owner);
     this.observer.forgetResource(owner);
+  }
+
+  /** A consumer stop raised by a script, not confirmed yet (driver/src/fivem/resource-stop.ts). */
+  markOwnerStop(owner: string): OwnerStopMark {
+    return this.sessions?.markOwnerStop(owner) ?? { owner, generation: NOTHING_HELD };
+  }
+
+  /** That stop is confirmed: the sessions the stopped instance held are rolled back. */
+  releaseMarked(mark: OwnerStopMark): void {
+    this.sessions?.releaseMarked(mark);
+    this.observer.forgetResource(mark.owner);
   }
 
   ping(): Promise<PingResult> {

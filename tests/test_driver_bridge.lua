@@ -189,6 +189,57 @@ GetInvokingResource = savedInvoking
 T.eq(Driver.errorCode(spoofed), "DRIVER_UNRESPONSIVE", "a spoofed stop: the call still ends at its deadline")
 T.check(clock - spoofStartedAt >= 1000, "but a stop raised by another resource does not release it early")
 
+-- A script that really stops orvexorm (StopResource, ExecuteCommand("stop ...")) raises the
+-- event under its own name too (FXServer 38435): the stop is told from a TriggerEvent by the
+-- resource state on the next tick ("stopped"), or by the start that follows a restart.
+local function raiseScriptStop(name, stateAfter, restart)
+    local savedState = GetResourceState
+    GetInvokingResource = function() return "admin_menu" end
+    GetResourceState = function() return "started" end -- still "started" during the event
+    for _, handler in ipairs(eventHandlers.onResourceStop or {}) do handler(name) end
+    if restart then
+        for _, handler in ipairs(eventHandlers.onResourceStart or {}) do handler(name) end
+    end
+    GetInvokingResource = savedInvoking
+    GetResourceState = function() return stateAfter end
+    return function() GetResourceState = savedState end
+end
+
+reset()
+convars.orvex_query_timeout = "0"
+Mock.hang.query = true
+local restoreState
+SetTimeout(50, function() restoreState = raiseScriptStop("orvexorm", "stopped", false) end)
+local scriptStopAt = clock
+local scriptStopped = caught(function() driver:run("SELECT 1") end)
+restoreState()
+T.eq(Driver.errorCode(scriptStopped), "DRIVER_UNRESPONSIVE", "orvexorm stopped by a script releases pending calls")
+T.check(clock - scriptStopAt < 1000, "as soon as the resource state says stopped (" .. (clock - scriptStopAt) .. " ms)")
+
+reset()
+convars.orvex_query_timeout = "0"
+Mock.hang.query = true
+SetTimeout(50, function() restoreState = raiseScriptStop("orvexorm", "started", true) end)
+local restartAt = clock
+local restarted = caught(function() driver:run("SELECT 1") end)
+restoreState()
+T.eq(Driver.errorCode(restarted), "DRIVER_UNRESPONSIVE", "orvexorm restarted by a script releases pending calls")
+T.check(clock - restartAt < 1000, "at the start that follows the stop (" .. (clock - restartAt) .. " ms)")
+
+-- Only the calls waiting at the stop are settled: the restarted driver answers the next ones.
+Mock.hang.query = false
+T.eq(#driver:run("SELECT 1").rows, 0, "after a restart by a script, the next call reaches the restarted driver")
+
+reset()
+convars.orvex_query_timeout = "1000"
+Mock.hang.query = true
+SetTimeout(50, function() restoreState = raiseScriptStop("orvexorm", "started", false) end)
+local spoofAt = clock
+local stillSpoofed = caught(function() driver:run("SELECT 1") end)
+restoreState()
+T.eq(Driver.errorCode(stillSpoofed), "DRIVER_UNRESPONSIVE", "a TriggerEvent stop with the resource still started")
+T.check(clock - spoofAt >= 1000, "does not release the call before its deadline")
+
 reset()
 for _, handler in ipairs(eventHandlers.onResourceStop or {}) do handler("another_resource") end
 T.eq(#driver:run("SELECT 1").rows, 0, "the stop of another resource changes nothing")
@@ -388,6 +439,17 @@ T.eq(Driver.errorCode(late), "CONNECT_TIMEOUT", "past timeoutMs, ready raises CO
 T.match(tostring(late), "CONNECT_FAILED", "naming the last error code")
 T.check(clock - before >= 1750 and clock - before < 4000, "after about timeoutMs (" .. (clock - before) .. " ms)")
 
+-- Lua 5.4: string.format("%d", 2000.5) raises "number has no integer representation".
+reset()
+Mock.pingResult = DriverMock.failure("CONNECT_FAILED", "refused")
+local fractional = caught(function() ORM.ready(2000.5) end)
+T.eq(Driver.errorCode(fractional), "CONNECT_TIMEOUT", "a fractional timeoutMs still ends in CONNECT_TIMEOUT")
+
+reset()
+Mock.hang.ping = true
+local fractionalHang = caught(function() ORM.ready(2000.5) end)
+T.eq(Driver.errorCode(fractionalHang), "CONNECT_TIMEOUT", "as does a ping that never answers (its watchdog message formats the deadline)")
+
 reset()
 convars.orvex_connection_string = "postgres://u:p@db/game"
 local mismatch = caught(function() ORM.ready(1000) end)
@@ -409,6 +471,10 @@ for _, bad in ipairs({ "soon", true, {} }) do
     local badErr = caught(function() ORM.ready(bad) end)
     T.match(tostring(badErr), "%[OrvexORM%] ready: timeoutMs must be a number of milliseconds, got " .. type(bad),
         ("a %s timeoutMs raises an [OrvexORM] error, not a Lua arithmetic error"):format(type(bad)))
+end
+for _, endless in ipairs({ math.huge, 0 / 0 }) do
+    T.match(tostring(caught(function() ORM.ready(endless) end)), "timeoutMs must be a finite number of milliseconds",
+        ("ready(%s) says the timeout is not finite"):format(tostring(endless)))
 end
 T.eq(readyPings, 2, "an invalid timeoutMs sends nothing")
 
@@ -439,17 +505,6 @@ local manyQueries = {}
 for index = 1, 50 do manyQueries[index] = { query = "INSERT INTO t (v) VALUES (?)", values = { index } } end
 local restoreAwait = inBackground(function() pcall(driver.batch, driver, manyQueries) end)
 local infoStartedAt = clock
--- Lua 5.4: string.format("%d", 2000.5) raises "number has no integer representation".
-reset()
-Mock.pingResult = DriverMock.failure("CONNECT_FAILED", "refused")
-local fractional = caught(function() ORM.ready(2000.5) end)
-T.eq(Driver.errorCode(fractional), "CONNECT_TIMEOUT", "a fractional timeoutMs still ends in CONNECT_TIMEOUT")
-
-reset()
-Mock.hang.ping = true
-local fractionalHang = caught(function() ORM.ready(2000.5) end)
-T.eq(Driver.errorCode(fractionalHang), "CONNECT_TIMEOUT", "as does a ping that never answers (its watchdog message formats the deadline)")
-
 local stuckInfo = caught(function() Driver.new():info() end)
 restoreAwait()
 T.eq(Driver.errorCode(stuckInfo), "DRIVER_UNRESPONSIVE", "a stuck info() is released while a long batch is pending")
@@ -472,10 +527,6 @@ convars.orvex_query_timeout = "1000"
 convars.orvex_connection_string = "mysql://u:p@db/game?acquireTimeout=40000"
 local parsed = Driver.new()
 parsed:run("SELECT 1")
-for _, endless in ipairs({ math.huge, 0 / 0 }) do
-    T.match(tostring(caught(function() ORM.ready(endless) end)), "timeoutMs must be a finite number of milliseconds",
-        ("ready(%s) says the timeout is not finite"):format(tostring(endless)))
-end
 Mock.hang.query = true
 local parsedStartedAt = clock
 caught(function() parsed:run("SELECT 1") end)

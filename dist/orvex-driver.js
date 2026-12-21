@@ -2080,11 +2080,15 @@ function decodeTextRow(payload, columns, settings) {
 var ROW_HEADER = 0;
 var NULL_BITMAP_OFFSET = 2;
 var ZERO_TIME = { negative: false, days: 0, hours: 0, minutes: 0, seconds: 0, microsecond: 0 };
+var DATE_LENGTHS = new Set([0, 4, 7, 11]);
+var TIME_LENGTHS = new Set([0, 8, 12]);
 function unsigned(column) {
   return (column.flags & COLUMN_FLAG.UNSIGNED) !== 0;
 }
 function readDate(reader, settings) {
   const length = reader.u8();
+  if (!DATE_LENGTHS.has(length))
+    throw protocolError(`binary date of ${length} bytes`);
   if (length === 0)
     return null;
   const year = reader.u16();
@@ -2099,6 +2103,8 @@ function readDate(reader, settings) {
 }
 function readTime(reader, column) {
   const length = reader.u8();
+  if (!TIME_LENGTHS.has(length))
+    throw protocolError(`binary TIME of ${length} bytes`);
   if (length === 0)
     return formatTime(ZERO_TIME, column.decimals);
   const negative = reader.u8() === 1;
@@ -7455,13 +7461,20 @@ async function openTransport(params, track) {
     return { socket, peer };
   return { socket: await negotiateTls(socket, endpoint, params.tls, params.ca, track), peer };
 }
+function readBackendKey(reader) {
+  const processId = reader.i32();
+  const secretKey = Buffer.from(reader.bytes(SECRET_KEY_BYTES));
+  if (!reader.atEnd())
+    throw protocolError("BackendKeyData with a secret key longer than protocol 3.0 allows");
+  return { processId, secretKey };
+}
 async function readUntilReady(channel) {
   let key = null;
   for (;; ) {
     const message = await channel.read();
     const reader = new MessageReader(message.payload);
     if (message.type === "K")
-      key = { processId: reader.i32(), secretKey: Buffer.from(reader.bytes(SECRET_KEY_BYTES)) };
+      key = readBackendKey(reader);
     else if (message.type === "E")
       throw connectError2(parseNotice(message.payload));
     else if (message.type !== "Z")
@@ -7529,6 +7542,10 @@ async function send(params, target, sockets) {
   await done;
 }
 async function sendCancel(params, target) {
+  if (target.secretKey.length === 0) {
+    params.onCancelFailure?.("the server sent no BackendKeyData, so the statement cannot be cancelled");
+    return;
+  }
   const sockets = [];
   const timer = setTimeout(() => {
     for (const socket of sockets)
@@ -8280,7 +8297,7 @@ class SlotQueue {
   get waiting() {
     return this.queue.length;
   }
-  reserve(owner) {
+  reserve(owner, generation = 0) {
     if (this.closedWith !== null)
       return Promise.reject(this.closedWith);
     if (this.limits.total <= 0) {
@@ -8301,6 +8318,7 @@ class SlotQueue {
       timer.unref?.();
       const waiter = {
         owner,
+        generation,
         grant: () => {
           clearTimeout(timer);
           resolve();
@@ -8324,9 +8342,10 @@ class SlotQueue {
     this.count -= 1;
     this.serve();
   }
-  dropOwner(owner) {
-    const dropped = this.queue.filter((entry) => entry.owner === owner);
-    this.queue = this.queue.filter((entry) => entry.owner !== owner);
+  dropOwner(owner, upToGeneration = Number.POSITIVE_INFINITY) {
+    const stopped = (entry) => entry.owner === owner && entry.generation <= upToGeneration;
+    const dropped = this.queue.filter(stopped);
+    this.queue = this.queue.filter((entry) => !stopped(entry));
     for (const waiter of dropped) {
       waiter.fail(new DriverError("SESSION_EXPIRED", "the resource that asked for the session stopped"));
     }
@@ -8399,6 +8418,7 @@ class Tombstones {
 }
 
 // src/session/sessions.ts
+var NOTHING_HELD = -1;
 var STATEMENT_TIMEOUT_MS = 30000;
 var END_GRACE_MS = 5000;
 var IN_SESSION = "transaction control and table locks (COMMIT, ROLLBACK, SAVEPOINT, LOCK TABLES...) are not allowed inside " + "an interactive session: end it with commit or rollback";
@@ -8426,7 +8446,9 @@ class SessionRegistry {
   tombstones;
   slots;
   now;
-  stops = new Map;
+  generations = new Map;
+  stoppedUpTo = new Map;
+  opening = new Map;
   pinned = new Set;
   closed = false;
   constructor(host) {
@@ -8438,8 +8460,20 @@ class SessionRegistry {
   async begin(owner, rawOptions) {
     this.assertOpen();
     const options = readBeginOptions(rawOptions, this.host.limits.transactionTimeoutMs);
-    const stopEpoch = this.stops.get(owner) ?? 0;
-    await this.slots.reserve(owner);
+    const generation = this.generations.get(owner) ?? 0;
+    this.opening.set(owner, (this.opening.get(owner) ?? 0) + 1);
+    try {
+      return await this.open(owner, generation, options);
+    } finally {
+      const left = (this.opening.get(owner) ?? 1) - 1;
+      if (left > 0)
+        this.opening.set(owner, left);
+      else
+        this.opening.delete(owner);
+    }
+  }
+  async open(owner, generation, options) {
+    await this.slots.reserve(owner, generation);
     let lease;
     try {
       lease = await this.host.acquire();
@@ -8455,12 +8489,12 @@ class SessionRegistry {
       this.giveBack(connection, owner, false);
       throw unexpected(error);
     }
-    if (this.closed || (this.stops.get(owner) ?? 0) !== stopEpoch) {
+    if (this.closed || this.isDead(owner, generation)) {
       await abort(connection, this.statementOptions());
       this.giveBack(connection, owner, false);
       throw this.closed ? closedError() : sessionError("SESSION_EXPIRED", "ownerStopped");
     }
-    return { sessionId: this.register(owner, connection, options.timeoutMs).id };
+    return { sessionId: this.register(owner, connection, options.timeoutMs, generation).id };
   }
   async query(owner, id, rawSql, rawParams, rawCount, rawOptions) {
     const session = this.lookup(owner, id);
@@ -8528,12 +8562,19 @@ class SessionRegistry {
     return { alreadyClosed: false };
   }
   releaseOwner(owner) {
-    this.stops.set(owner, (this.stops.get(owner) ?? 0) + 1);
+    this.releaseUpTo(owner, this.nextGeneration(owner));
     this.slots.dropOwner(owner);
-    for (const session of [...this.active.values()]) {
-      if (session.owner === owner)
-        this.terminate(session, "ownerStopped");
-    }
+  }
+  markOwnerStop(owner) {
+    if (!this.holdsAnything(owner))
+      return { owner, generation: NOTHING_HELD };
+    return { owner, generation: this.nextGeneration(owner) };
+  }
+  releaseMarked(mark) {
+    if (mark.generation === NOTHING_HELD)
+      return;
+    this.releaseUpTo(mark.owner, mark.generation);
+    this.slots.dropOwner(mark.owner, mark.generation);
   }
   closeAll() {
     this.closed = true;
@@ -8563,7 +8604,30 @@ class SessionRegistry {
     const left = session === undefined ? base : Math.max(0, Math.floor(session.deadline - performance.now()));
     return { timeoutMs: Math.min(base, left + END_GRACE_MS), canceller: this.host.canceller };
   }
-  register(owner, connection, timeoutMs) {
+  nextGeneration(owner) {
+    const current = this.generations.get(owner) ?? 0;
+    this.generations.set(owner, current + 1);
+    return current;
+  }
+  holdsAnything(owner) {
+    if (this.opening.has(owner))
+      return true;
+    for (const session of this.active.values())
+      if (session.owner === owner)
+        return true;
+    return false;
+  }
+  isDead(owner, generation) {
+    return generation <= (this.stoppedUpTo.get(owner) ?? -1);
+  }
+  releaseUpTo(owner, generation) {
+    this.stoppedUpTo.set(owner, Math.max(generation, this.stoppedUpTo.get(owner) ?? -1));
+    for (const session of [...this.active.values()]) {
+      if (session.owner === owner && session.generation <= generation)
+        this.terminate(session, "ownerStopped");
+    }
+  }
+  register(owner, connection, timeoutMs, generation) {
     const startedAt = this.now();
     const session = {
       id: import_node_crypto6.randomUUID(),
@@ -8571,6 +8635,7 @@ class SessionRegistry {
       connection,
       startedAt,
       deadline: performance.now() + timeoutMs,
+      generation,
       status: "open",
       discard: false,
       endedBy: null,
@@ -8867,6 +8932,13 @@ class Driver {
   releaseOwner(owner) {
     this.sessions?.releaseOwner(owner);
     this.observer.forgetResource(owner);
+  }
+  markOwnerStop(owner) {
+    return this.sessions?.markOwnerStop(owner) ?? { owner, generation: NOTHING_HELD };
+  }
+  releaseMarked(mark) {
+    this.sessions?.releaseMarked(mark);
+    this.observer.forgetResource(mark.owner);
   }
   ping() {
     return this.observer.track("pings", null, async () => {
@@ -9174,27 +9246,64 @@ function readGameName() {
 }
 
 // src/fivem/resource-stop.ts
-function invokerOf(readInvoking) {
+var STOP_CHECKS_MS = [0, 50, 250];
+function readOrUndefined(read) {
   try {
-    return readInvoking();
+    return read();
   } catch {
     return;
   }
 }
-function onResourceStop(driver, self, readInvoking) {
-  return (resource) => {
+function stoppedState(state) {
+  return state !== undefined && state !== "started" && state !== "starting";
+}
+function resourceStopHandlers(driver, self, natives) {
+  const suspects = new Map;
+  const confirm = (resource, mark) => {
+    if (suspects.get(resource) !== mark)
+      return;
+    suspects.delete(resource);
+    driver.releaseMarked(mark);
+  };
+  const suspect = (resource) => {
+    const mark = driver.markOwnerStop(resource);
+    suspects.set(resource, mark);
+    for (const delay of STOP_CHECKS_MS) {
+      natives.later(delay, () => {
+        if (suspects.get(resource) !== mark)
+          return;
+        if (stoppedState(readOrUndefined(() => natives.readState(resource))))
+          confirm(resource, mark);
+        else if (delay === STOP_CHECKS_MS[STOP_CHECKS_MS.length - 1])
+          suspects.delete(resource);
+      });
+    }
+  };
+  const onStop = (resource) => {
     if (typeof resource !== "string")
       return;
-    const invoker = invokerOf(readInvoking);
+    const invoker = readOrUndefined(natives.readInvoking);
     const raisedByFxServer = invoker === null || invoker === "";
     if (resource === self) {
       if (raisedByFxServer || invoker === undefined)
         driver.shutdown();
       return;
     }
-    if (raisedByFxServer)
+    if (raisedByFxServer) {
+      suspects.delete(resource);
       driver.releaseOwner(resource);
+    } else if (invoker !== undefined) {
+      suspect(resource);
+    }
   };
+  const onStart = (resource) => {
+    if (typeof resource !== "string")
+      return;
+    const mark = suspects.get(resource);
+    if (mark !== undefined)
+      confirm(resource, mark);
+  };
+  return { onStop, onStart };
 }
 
 // src/fivem/server-shutdown.ts
@@ -9384,6 +9493,14 @@ registerExports(fivemExports, driver);
 reportConfig(config, consoleLogger);
 driver.start();
 RegisterCommand(STATUS_COMMAND, statusCommand(driver, (line) => consoleLogger.warn(line), () => GetInvokingResource()), true);
-on("onResourceStop", onResourceStop(driver, resourceName, () => GetInvokingResource()));
+var stopHandlers = resourceStopHandlers(driver, resourceName, {
+  readInvoking: () => GetInvokingResource(),
+  readState: (resource) => GetResourceState(resource),
+  later: (ms, fn) => {
+    setTimeout(fn, ms);
+  }
+});
+on("onResourceStop", stopHandlers.onStop);
+on("onResourceStart", stopHandlers.onStart);
 on(SERVER_SHUTTING_DOWN_EVENT, onServerShuttingDown(driver, (line) => consoleLogger.warn(line), () => GetInvokingResource()));
 })();

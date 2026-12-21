@@ -339,6 +339,60 @@ describe("resource stop", () => {
     expect(host.busy()).toBe(0);
   });
 
+  // A stop raised by a script is confirmed later (driver/src/fivem/resource-stop.ts): the mark
+  // taken at the stop says which sessions belonged to the instance that stopped.
+  test("a confirmed marked stop rolls back the sessions held at the mark, not the ones opened after", async () => {
+    const { host, sessions } = setup();
+    const before = await open(sessions, "shop");
+    const mark = sessions.markOwnerStop("shop");
+    const after = await open(sessions, "shop"); // the restarted instance
+    sessions.releaseMarked(mark);
+    await sleep(1);
+    expect(host.created[0]?.sql()).toEqual(["START TRANSACTION", "ROLLBACK"]);
+    expect((await failure(sessions.commit("shop", before))).code).toBe("SESSION_EXPIRED");
+    await sessions.commit("shop", after);
+  });
+
+  test("a begin still opening at the mark is undone once the stop is confirmed", async () => {
+    const { sessions } = setup();
+    const opening = sessions.begin("shop", undefined);
+    sessions.releaseMarked(sessions.markOwnerStop("shop"));
+    expect((await failure(opening)).code).toBe("SESSION_EXPIRED");
+  });
+
+  test("a confirmed marked stop drops the old instance's waiting begins, not the new instance's", async () => {
+    const { host, sessions } = setup({
+      limits: {
+        total: 8,
+        perResource: 1,
+        acquireTimeoutMs: 1000,
+        maxWaiting: 1000,
+        transactionTimeoutMs: 30_000,
+        queryTimeoutMs: 60_000,
+      },
+    });
+    await open(sessions, "shop"); // holds the only slot of shop
+    const oldWaiter = failure(sessions.begin("shop", undefined));
+    const mark = sessions.markOwnerStop("shop");
+    const newWaiter = sessions.begin("shop", undefined); // the restarted instance
+    sessions.releaseMarked(mark);
+    expect((await oldWaiter).code).toBe("SESSION_EXPIRED");
+    const { sessionId } = await newWaiter; // got the slot the rolled-back session freed
+    await sessions.commit("shop", sessionId);
+    expect(host.created).toHaveLength(2); // the old waiter never took a connection
+  });
+
+  test("a mark never confirmed (a TriggerEvent) leaves every session and begin alone", async () => {
+    const { sessions } = setup();
+    const held = await open(sessions, "shop");
+    const opening = sessions.begin("shop", undefined);
+    sessions.markOwnerStop("shop");
+    const { sessionId } = await opening;
+    await sessions.commit("shop", held);
+    await sessions.commit("shop", sessionId);
+    expect(sessions.stats()).toMatchObject({ open: 0 });
+  });
+
   test("closeAll destroys every pinned connection synchronously", async () => {
     const { host, sessions } = setup();
     await open(sessions, "shop");

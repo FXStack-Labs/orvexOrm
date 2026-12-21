@@ -4,7 +4,7 @@
 -- settles the calls the driver never answers, and the stop of the driver resource settles
 -- its pending calls at once and is counted (a restart voids what the old driver answered).
 
--- luacheck: read globals SetTimeout GetGameTimer AddEventHandler
+-- luacheck: read globals SetTimeout GetGameTimer AddEventHandler GetResourceState
 
 ---@class OrvexDriverAwait
 local Await = {}
@@ -64,8 +64,9 @@ local function watchAwait(entry)
     armWatchdog(entry.deadline, nowMs())
 end
 
---- onResourceStop is a local event any resource can raise with TriggerEvent: FXServer raises
---- the real one with no invoking resource. A failing native counts as the real event.
+--- onResourceStop is a local event any resource can raise with TriggerEvent. FXServer raises
+--- it with no invoking resource for a stop from the console, but under the name of the script
+--- that called StopResource or ExecuteCommand("stop ..."). A failing native counts as FXServer.
 ---@return boolean
 local function raisedByFxServer()
     if type(GetInvokingResource) ~= "function" then return true end
@@ -73,16 +74,77 @@ local function raisedByFxServer()
     return not ok or invoker == nil or invoker == ""
 end
 
+--- Delays, from the stop event, at which a stop raised by a script is checked again.
+local STOP_CHECKS_MS = { 0, 50, 250 }
+---@type table<string, table> stops raised by a script, not confirmed yet, by resource
+local suspectStops = {}
+
+--- The resource state, nil when the native is missing or fails (the stop is then not confirmed).
+---@param name string
+---@return string|nil
+local function resourceState(name)
+    if type(GetResourceState) ~= "function" then return nil end
+    local ok, state = pcall(GetResourceState, name)
+    return ok and state or nil
+end
+
+--- A real stop: counted, and the calls waiting on that resource when it stopped are settled.
+---@param name string
+---@param entries table<table, true>
+local function settleStopped(name, entries)
+    stopCounts[name] = (stopCounts[name] or 0) + 1
+    for entry in pairs(entries) do entry.settle(RESOURCE_STOPPED) end
+end
+
+---@param name string
+---@return table<table, true>
+local function awaitsOn(name)
+    local entries = {}
+    for entry in pairs(pendingAwaits) do
+        if entry.resource == name then entries[entry] = true end
+    end
+    return entries
+end
+
+--- A stop raised by a script is real if the resource is no longer started a tick later, or if
+--- it starts again (a restart); a TriggerEvent leaves it started and changes nothing. Only the
+--- calls waiting at the stop are settled: the ones made to a restarted driver are not.
+---@param name string
+local function checkSuspectStop(name)
+    if type(SetTimeout) ~= "function" then return end
+    local suspect = { entries = awaitsOn(name) }
+    suspectStops[name] = suspect
+    for _, delayMs in ipairs(STOP_CHECKS_MS) do
+        SetTimeout(delayMs, function()
+            if suspectStops[name] ~= suspect then return end
+            local state = resourceState(name)
+            if state ~= nil and state ~= "started" and state ~= "starting" then
+                suspectStops[name] = nil
+                settleStopped(name, suspect.entries)
+            elseif delayMs == STOP_CHECKS_MS[#STOP_CHECKS_MS] then
+                suspectStops[name] = nil
+            end
+        end)
+    end
+end
+
 --- A stopping driver resource never answers: release its waiting threads at once.
 local function listenForStop()
     if stopHandlerAdded or type(AddEventHandler) ~= "function" then return end
     stopHandlerAdded = true
     AddEventHandler("onResourceStop", function(name)
-        if not raisedByFxServer() then return end
-        stopCounts[name] = (stopCounts[name] or 0) + 1
-        for entry in pairs(pendingAwaits) do
-            if entry.resource == name then entry.settle(RESOURCE_STOPPED) end
+        if raisedByFxServer() then
+            suspectStops[name] = nil
+            settleStopped(name, awaitsOn(name))
+        else
+            checkSuspectStop(name)
         end
+    end)
+    AddEventHandler("onResourceStart", function(name)
+        local suspect = suspectStops[name]
+        if not suspect then return end
+        suspectStops[name] = nil
+        settleStopped(name, suspect.entries)
     end)
 end
 
@@ -128,7 +190,7 @@ function Await.canWait()
     return coroutine.isyieldable()
 end
 
---- Real stops of `resource` seen so far (a stop raised by another resource is not counted):
+--- Real stops of `resource` seen so far (a TriggerEvent from another resource is not counted):
 --- a change tells that the driver restarted since a value was read from it.
 ---@param resource string
 ---@return integer

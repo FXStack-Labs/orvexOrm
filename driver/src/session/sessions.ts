@@ -66,12 +66,20 @@ export type SessionStats = {
 
 type Status = "open" | "busy" | "failed" | "closing";
 
+/** What a consumer held when a script stopped it: the only sessions a confirmed stop ends. */
+export type OwnerStopMark = { readonly owner: string; readonly generation: number };
+
+/** The generation of a mark taken while the owner held nothing: its release ends nothing. */
+export const NOTHING_HELD = -1;
+
 type Session<C> = {
   readonly id: string;
   readonly owner: string;
   readonly connection: C;
   readonly startedAt: number;
   readonly deadline: number;
+  /** The owner's generation when the begin started (see SessionRegistry.generations). */
+  readonly generation: number;
   status: Status;
   /** A statement changed the connection's session: destroy it at the end. */
   discard: boolean;
@@ -133,8 +141,15 @@ export class SessionRegistry<C extends SessionConnection> {
   private readonly tombstones: Tombstones;
   private readonly slots: SlotQueue;
   private readonly now: () => number;
-  /** Bumped when a resource stops: a begin still opening for it is undone. */
-  private readonly stops = new Map<string, number>();
+  /**
+   * Per owner, bumped at each stop (confirmed or only marked): a session and a begin carry the
+   * generation they started in. Generations up to `stoppedUpTo` belong to stopped instances: a
+   * begin still opening in one of them is undone.
+   */
+  private readonly generations = new Map<string, number>();
+  private readonly stoppedUpTo = new Map<string, number>();
+  /** Begins still opening, by owner (a mark must cover them). */
+  private readonly opening = new Map<string, number>();
   /** Connections taken from the pool and not given back yet (sessions, begins, rollbacks). */
   private readonly pinned = new Set<C>();
   private closed = false;
@@ -150,8 +165,23 @@ export class SessionRegistry<C extends SessionConnection> {
   async begin(owner: string, rawOptions: unknown): Promise<{ sessionId: string }> {
     this.assertOpen();
     const options = readBeginOptions(rawOptions, this.host.limits.transactionTimeoutMs);
-    const stopEpoch = this.stops.get(owner) ?? 0;
-    await this.slots.reserve(owner);
+    const generation = this.generations.get(owner) ?? 0;
+    this.opening.set(owner, (this.opening.get(owner) ?? 0) + 1);
+    try {
+      return await this.open(owner, generation, options);
+    } finally {
+      const left = (this.opening.get(owner) ?? 1) - 1;
+      if (left > 0) this.opening.set(owner, left);
+      else this.opening.delete(owner);
+    }
+  }
+
+  private async open(
+    owner: string,
+    generation: number,
+    options: ReturnType<typeof readBeginOptions>,
+  ): Promise<{ sessionId: string }> {
+    await this.slots.reserve(owner, generation);
     let lease: Lease<C>;
     try {
       lease = await this.host.acquire();
@@ -167,12 +197,12 @@ export class SessionRegistry<C extends SessionConnection> {
       this.giveBack(connection, owner, false);
       throw unexpected(error);
     }
-    if (this.closed || (this.stops.get(owner) ?? 0) !== stopEpoch) {
+    if (this.closed || this.isDead(owner, generation)) {
       await abort(connection, this.statementOptions());
       this.giveBack(connection, owner, false);
       throw this.closed ? closedError() : sessionError("SESSION_EXPIRED", "ownerStopped");
     }
-    return { sessionId: this.register(owner, connection, options.timeoutMs).id };
+    return { sessionId: this.register(owner, connection, options.timeoutMs, generation).id };
   }
 
   async query(
@@ -246,11 +276,26 @@ export class SessionRegistry<C extends SessionConnection> {
 
   /** A consumer resource stopped: its sessions are rolled back now (started synchronously). */
   releaseOwner(owner: string): void {
-    this.stops.set(owner, (this.stops.get(owner) ?? 0) + 1);
+    this.releaseUpTo(owner, this.nextGeneration(owner));
     this.slots.dropOwner(owner);
-    for (const session of [...this.active.values()]) {
-      if (session.owner === owner) this.terminate(session, "ownerStopped");
-    }
+  }
+
+  /**
+   * A stop raised by a script, not confirmed yet (it may be a TriggerEvent): nothing ends now.
+   * Sessions and begins started from now on are outside the mark, so a confirmed stop followed
+   * by a restart never rolls back what the new instance opened.
+   */
+  markOwnerStop(owner: string): OwnerStopMark {
+    // A TriggerEvent can name any resource: one that holds nothing leaves no state behind.
+    if (!this.holdsAnything(owner)) return { owner, generation: NOTHING_HELD };
+    return { owner, generation: this.nextGeneration(owner) };
+  }
+
+  /** The marked stop is confirmed: what the owner had at the mark is rolled back. */
+  releaseMarked(mark: OwnerStopMark): void {
+    if (mark.generation === NOTHING_HELD) return;
+    this.releaseUpTo(mark.owner, mark.generation);
+    this.slots.dropOwner(mark.owner, mark.generation);
   }
 
   /** orvexorm stops: synchronous, every pinned socket destroyed (the server rolls back). */
@@ -287,7 +332,31 @@ export class SessionRegistry<C extends SessionConnection> {
     return { timeoutMs: Math.min(base, left + END_GRACE_MS), canceller: this.host.canceller };
   }
 
-  private register(owner: string, connection: C, timeoutMs: number): Session<C> {
+  /** Bumps the owner's generation; returns the one that just ended. */
+  private nextGeneration(owner: string): number {
+    const current = this.generations.get(owner) ?? 0;
+    this.generations.set(owner, current + 1);
+    return current;
+  }
+
+  private holdsAnything(owner: string): boolean {
+    if (this.opening.has(owner)) return true;
+    for (const session of this.active.values()) if (session.owner === owner) return true;
+    return false;
+  }
+
+  private isDead(owner: string, generation: number): boolean {
+    return generation <= (this.stoppedUpTo.get(owner) ?? -1);
+  }
+
+  private releaseUpTo(owner: string, generation: number): void {
+    this.stoppedUpTo.set(owner, Math.max(generation, this.stoppedUpTo.get(owner) ?? -1));
+    for (const session of [...this.active.values()]) {
+      if (session.owner === owner && session.generation <= generation) this.terminate(session, "ownerStopped");
+    }
+  }
+
+  private register(owner: string, connection: C, timeoutMs: number, generation: number): Session<C> {
     const startedAt = this.now();
     const session: Session<C> = {
       id: randomUUID(),
@@ -295,6 +364,7 @@ export class SessionRegistry<C extends SessionConnection> {
       connection,
       startedAt,
       deadline: performance.now() + timeoutMs,
+      generation,
       status: "open",
       discard: false,
       endedBy: null,

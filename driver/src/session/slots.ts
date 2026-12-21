@@ -18,6 +18,8 @@ export type SlotLimits = {
 
 type Waiter = {
   readonly owner: string;
+  /** The owner's generation when the begin started (SessionRegistry). */
+  readonly generation: number;
   readonly grant: () => void;
   readonly fail: (error: DriverError) => void;
 };
@@ -38,7 +40,7 @@ export class SlotQueue {
   }
 
   /** Resolves once `owner` holds a slot; free() gives it back. */
-  reserve(owner: string): Promise<void> {
+  reserve(owner: string, generation = 0): Promise<void> {
     if (this.closedWith !== null) return Promise.reject(this.closedWith);
     if (this.limits.total <= 0) {
       return Promise.reject(
@@ -72,6 +74,7 @@ export class SlotQueue {
       (timer as { unref?: () => void }).unref?.();
       const waiter: Waiter = {
         owner,
+        generation,
         grant: () => {
           clearTimeout(timer);
           resolve();
@@ -94,10 +97,11 @@ export class SlotQueue {
     this.serve();
   }
 
-  /** The owner stopped: its waiting begins fail at once. */
-  dropOwner(owner: string): void {
-    const dropped = this.queue.filter((entry) => entry.owner === owner);
-    this.queue = this.queue.filter((entry) => entry.owner !== owner);
+  /** The owner stopped: its waiting begins (up to a generation, all by default) fail at once. */
+  dropOwner(owner: string, upToGeneration = Number.POSITIVE_INFINITY): void {
+    const stopped = (entry: Waiter) => entry.owner === owner && entry.generation <= upToGeneration;
+    const dropped = this.queue.filter(stopped);
+    this.queue = this.queue.filter((entry) => !stopped(entry));
     for (const waiter of dropped) {
       waiter.fail(new DriverError("SESSION_EXPIRED", "the resource that asked for the session stopped"));
     }
