@@ -12,6 +12,9 @@ import { type DecodeSettings, float32Value, integerValue, isBooleanColumn, type 
 const ROW_HEADER = 0x00;
 const NULL_BITMAP_OFFSET = 2;
 const ZERO_TIME: TimeParts = { negative: false, days: 0, hours: 0, minutes: 0, seconds: 0, microsecond: 0 };
+// The only lengths the protocol allows (Binary Protocol Value): any other would shift the next column.
+const DATE_LENGTHS: ReadonlySet<number> = new Set([0, 4, 7, 11]);
+const TIME_LENGTHS: ReadonlySet<number> = new Set([0, 8, 12]);
 
 function unsigned(column: Column): boolean {
   return (column.flags & COLUMN_FLAG.UNSIGNED) !== 0;
@@ -19,6 +22,7 @@ function unsigned(column: Column): boolean {
 
 function readDate(reader: PacketReader, settings: DecodeSettings): number | null {
   const length = reader.u8();
+  if (!DATE_LENGTHS.has(length)) throw protocolError(`binary date of ${length} bytes`);
   if (length === 0) return null;
   const year = reader.u16();
   const month = reader.u8();
@@ -33,6 +37,7 @@ function readDate(reader: PacketReader, settings: DecodeSettings): number | null
 
 function readTime(reader: PacketReader, column: Column): string {
   const length = reader.u8();
+  if (!TIME_LENGTHS.has(length)) throw protocolError(`binary TIME of ${length} bytes`);
   if (length === 0) return formatTime(ZERO_TIME, column.decimals);
   const negative = reader.u8() === 1;
   const days = reader.u32();

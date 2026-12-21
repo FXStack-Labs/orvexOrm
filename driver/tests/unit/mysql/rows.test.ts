@@ -251,6 +251,19 @@ describe("decodeBinaryRow", () => {
     );
   });
 
+  test("a date length outside 0, 4, 7 and 11 is a protocol error", () => {
+    // 0xe8 0x07 = 2024; read as a 4-byte date, the fifth byte would become the next column.
+    const cols = columns({ name: "d", type: T.DATETIME }, { name: "t", type: T.TINY });
+    const row = binaryRow([Buffer.from([5, 0xe8, 0x07, 7, 1, 12])]);
+    expect(() => decodeBinaryRow(row, cols, UTC)).toThrow(expect.objectContaining({ code: "PROTOCOL_ERROR" }));
+  });
+
+  test("a TIME length outside 0, 8 and 12 is a protocol error", () => {
+    const cols = columns({ name: "t", type: T.TIME }, { name: "n", type: T.TINY });
+    const row = binaryRow([Buffer.from([3, 0, 1, 0]), Buffer.from([0, 0, 0, 0, 0, 7])]);
+    expect(() => decodeBinaryRow(row, cols, UTC)).toThrow(expect.objectContaining({ code: "PROTOCOL_ERROR" }));
+  });
+
   test("a BIT value wider than 8 bytes is a protocol error", () => {
     const cols = columns({ name: "b", type: T.BIT, length: 64 });
     expect(() => decodeBinaryRow(binaryRow([lenenc(Buffer.alloc(9))]), cols, UTC)).toThrow(
