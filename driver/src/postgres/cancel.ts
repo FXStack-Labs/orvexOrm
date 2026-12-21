@@ -5,7 +5,7 @@
 // remote host).
 // The server answers nothing and closes the socket once it has handled the request.
 // Never rejects: the caller's grace period decides what happens to the connection. A
-// request that could not be sent is reported through onCancelFailure.
+// request that could not be sent, or a connection without a key, is reported through onCancelFailure.
 
 import type { Socket } from "node:net";
 import type { Endpoint } from "../config/fields";
@@ -58,6 +58,11 @@ async function send(params: PgConnectParams, target: CancelTarget, sockets: Sock
 }
 
 export async function sendCancel(params: PgConnectParams, target: CancelTarget): Promise<void> {
+  // Some servers and proxies never send BackendKeyData (protocol-flow): nothing to cancel with.
+  if (target.secretKey.length === 0) {
+    params.onCancelFailure?.("the server sent no BackendKeyData, so the statement cannot be cancelled");
+    return;
+  }
   const sockets: Socket[] = [];
   const timer = setTimeout(() => {
     for (const socket of sockets) socket.destroy();

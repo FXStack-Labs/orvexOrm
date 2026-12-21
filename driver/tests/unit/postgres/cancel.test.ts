@@ -35,3 +35,21 @@ describe("sendCancel", () => {
     expect(reasons).toEqual([]);
   });
 });
+
+describe("sendCancel without a key", () => {
+  test("a server that sent no BackendKeyData gets no CancelRequest, and the reason is reported", async () => {
+    const reasons: string[] = [];
+    let connections = 0;
+    const server = createServer((socket) => {
+      connections += 1;
+      socket.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as { port: number };
+    const noKey = { processId: 0, secretKey: Buffer.alloc(0) };
+    await sendCancel(pgParams(port, { onCancelFailure: (reason) => reasons.push(reason) }), noKey);
+    server.close();
+    expect(connections).toBe(0);
+    expect(reasons).toEqual([expect.stringContaining("BackendKeyData")]);
+  });
+});

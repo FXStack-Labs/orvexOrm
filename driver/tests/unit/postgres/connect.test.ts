@@ -271,3 +271,17 @@ describe("TLS negotiation", () => {
     expect(first.readInt32BE(0)).toBe(80877103);
   });
 });
+
+describe("BackendKeyData", () => {
+  // Protocol 3.0 (the version the driver asks for): the secret key is exactly 4 bytes.
+  test("a secret key longer than 4 bytes is a protocol error, not a silently cut key", async () => {
+    const port = await serve(async (client) => {
+      await client.readUntyped();
+      client.sendRaw(
+        Buffer.concat([pg.auth(0), serverParameters(), pg.keyData(PROCESS_ID, Buffer.alloc(32)), pg.ready()]),
+      );
+    });
+    const error = await failure(connectPostgres(pgParams(port)));
+    expect(error.code).toBe("PROTOCOL_ERROR");
+  });
+});

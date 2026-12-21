@@ -252,12 +252,20 @@ async function openTransport(params: PgConnectParams, track: SocketTracker): Pro
 
 type Ready = { processId: number; secretKey: Buffer; txStatus: TxStatus };
 
+/** Protocol 3.0 (the version asked for): a 4-byte key; a longer one would be cut without notice. */
+function readBackendKey(reader: MessageReader): { processId: number; secretKey: Buffer } {
+  const processId = reader.i32();
+  const secretKey = Buffer.from(reader.bytes(SECRET_KEY_BYTES));
+  if (!reader.atEnd()) throw protocolError("BackendKeyData with a secret key longer than protocol 3.0 allows");
+  return { processId, secretKey };
+}
+
 async function readUntilReady(channel: PgChannel): Promise<Ready> {
   let key: { processId: number; secretKey: Buffer } | null = null;
   for (;;) {
     const message = await channel.read();
     const reader = new MessageReader(message.payload);
-    if (message.type === "K") key = { processId: reader.i32(), secretKey: Buffer.from(reader.bytes(SECRET_KEY_BYTES)) };
+    if (message.type === "K") key = readBackendKey(reader);
     else if (message.type === "E") throw connectError(parseNotice(message.payload));
     else if (message.type !== "Z") throw protocolError("unexpected message after authentication");
     else return { ...(key ?? { processId: 0, secretKey: Buffer.alloc(0) }), txStatus: readTxStatus(message.payload) };
