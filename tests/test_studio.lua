@@ -25,6 +25,16 @@ function GetConvar(name, default)
 end
 function GetCurrentResourceName() return "orvexorm" end
 function GetResourcePath() return "." end
+-- LoadResourceFile(resource, file): the native that reads a file of a resource (from the repo root here).
+local loadedFiles = {}
+function LoadResourceFile(resource, file)
+    loadedFiles[#loadedFiles + 1] = resource .. "/" .. file
+    local handle = io.open(file, "r")
+    if not handle then return nil end
+    local content = handle:read("a")
+    handle:close()
+    return content
+end
 -- Studio activation primes the nonce pool in a thread; run it inline so its output is captured.
 Citizen = { CreateThread = function(fn) fn() end }
 
@@ -238,6 +248,10 @@ check(queryOnApi.status == 403, "query-string token is refused on API routes")
 
 local page = request("/?token=" .. configuredToken, "GET")
 check(page.status == 200, "initial token URL loads Studio")
+local pageFromResource = false
+for _, loaded in ipairs(loadedFiles) do pageFromResource = pageFromResource or loaded == "orvexorm/studio.html" end
+check(pageFromResource and page.body:find("{{NONCE}}", 1, true) == nil and page.body:find("<script nonce=", 1, true) ~= nil,
+    "the page is read with LoadResourceFile(orvexorm, studio.html), the native for a resource's files")
 check(page.headers["Referrer-Policy"] == "no-referrer", "Studio disables referrer leakage")
 
 local headerPage = request("/", "GET", AUTH)
@@ -738,6 +752,13 @@ check(banner:find("reverse proxy", 1, true) ~= nil and banner:find("127.0.0.1", 
 check(banner:find("?token=" .. configuredToken, 1, true) ~= nil, "the banner still prints the URL with its token")
 check(banner:find("txAdmin", 1, true) ~= nil and banner:find("log files", 1, true) ~= nil,
     "the banner warns that the console output may be mirrored to txAdmin and log files")
+check(banner:find("http://localhost:30120/orvexorm/", 1, true) ~= nil, "without netPort, the URL names FXServer's default port")
+
+studioCommand(0, { "stop" })
+convars = { orvex_studio_token = configuredToken, netPort = "30130" }
+local otherPort = capturePrints(function() studioCommand(0, {}) end)
+check(otherPort:find("http://localhost:30130/orvexorm/", 1, true) ~= nil, "the URL names the server's port (netPort)")
+check(otherPort:find("ssh -L 30130:127.0.0.1:30130", 1, true) ~= nil, "and so does the SSH tunnel hint")
 
 -- ─── CSP nonce without a secure random source ───────────────────────
 

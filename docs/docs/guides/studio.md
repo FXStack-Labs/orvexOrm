@@ -72,7 +72,7 @@ Keep that terminal open, then open the URL printed in the console, as is, in you
 http://localhost:30120/orvexorm/?token=a1b2c3d4...
 ```
 
-Port `30120` is FiveM's HTTP port (the same as your server). If your server uses another port, adjust both sides of the tunnel (`-L 30120:127.0.0.1:<port>`).
+Port `30120` is FiveM's default HTTP port (the same as your server). On a server that listens on another port (`netPort`, set by the first `endpoint_add_tcp`), the banner prints that port in the URL and in the tunnel command: use it on both sides (`-L <port>:127.0.0.1:<port>`).
 
 ### Allowing other addresses: `orvex_studio_allow`
 

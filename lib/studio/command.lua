@@ -43,18 +43,27 @@ local function stop()
     print("^2[OrvexORM Studio]^0 Studio stopped.")
 end
 
+--- FXServer's HTTP port: netPort, set by the first endpoint_add_tcp (30120 in the default server.cfg).
+---@return integer
+local function httpPort()
+    local port = math.tointeger(tonumber(GetConvar("netPort", "")))
+    if port and port >= 1 and port <= 65535 then return port end
+    return 30120
+end
+
 ---@param token string
 ---@param allowListLabel string
 local function printBanner(token, allowListLabel)
     -- Get the resource HTTP endpoint
     local endpoint = GetCurrentResourceName()
+    local port = httpPort()
 
     print("")
     print("^5══════════════════════════════════════════════════^0")
     print("^5  OrvexORM Studio^0")
     print("^5══════════════════════════════════════════════════^0")
     print("")
-    print("^2  URL : ^6http://localhost:30120/" .. endpoint .. "/?token=" .. token .. "^0")
+    print("^2  URL : ^6http://localhost:" .. port .. "/" .. endpoint .. "/?token=" .. token .. "^0")
     print("^1  This URL holds the token: console output may be mirrored to txAdmin and log files, stop the Studio when done.^0")
     print("")
     print("^2  Allowed addresses : ^6" .. (allowListLabel ~= "" and allowListLabel or "none") .. "^0 (convar orvex_studio_allow)")
@@ -66,7 +75,7 @@ local function printBanner(token, allowListLabel)
     print("")
     print("^3  Share this URL only with trusted people.^0")
     print("^3  Traffic is plain HTTP: from a remote machine, use an SSH tunnel^0")
-    print("^3  (ssh -L 30120:127.0.0.1:30120 user@server) instead of widening the allowlist.^0")
+    print(("^3  (ssh -L %d:127.0.0.1:%d user@server) instead of widening the allowlist.^0"):format(port, port))
     print("^3  Stop the Studio as soon as you are done.^0")
     print("^3  Type 'orvexstudio stop' to stop.^0")
     print("^3  This Studio session expires after 30 minutes.^0")

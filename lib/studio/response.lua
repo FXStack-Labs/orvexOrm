@@ -117,13 +117,8 @@ end
 -- ─── Page ──────────────────────────────────────────────────────────
 
 local function getStudioHTML()
-    local resourcePath = GetResourcePath(GetCurrentResourceName())
-    local f = io.open(resourcePath .. "/studio.html", "r")
-    if f then
-        local content = f:read("*a")
-        f:close()
-        return content
-    end
+    local content = LoadResourceFile(GetCurrentResourceName(), "studio.html")
+    if content then return content end
     return "<html><body><h1>OrvexORM Studio</h1><p>studio.html not found</p></body></html>"
 end
 
