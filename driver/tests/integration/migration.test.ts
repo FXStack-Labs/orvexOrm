@@ -10,7 +10,7 @@
 // ignoring or keeping the letter case, tracking rows); after rollback, the tables and
 // the tracking rows are gone.
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -18,8 +18,11 @@ import type { BindValue } from "../../src/fivem/params";
 import { DriverError } from "../../src/protocol/envelope";
 import { openPgDriver } from "../conformance/pg-support";
 import { openDriver, SERVERS } from "../conformance/support";
+import { TEST_TIMEOUT_MS } from "../support/wait";
 import { assertPgServersUp, PG_SERVERS, type PgServer, runPgAsSuperuser } from "./pg-servers";
 import { assertServersUp } from "./servers";
+
+setDefaultTimeout(TEST_TIMEOUT_MS);
 
 type Statement = { sql: string; params: BindValue[] };
 type Entry = Statement | { batch: Statement[] };

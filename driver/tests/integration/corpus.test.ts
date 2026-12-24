@@ -15,16 +15,19 @@
 //      lua tests/tools/sql_corpus.lua          (repository root, Lua 5.4)
 //      ORVEX_SQL_CORPUS=../tests/.sql_corpus.jsonl bun test tests/integration/corpus.test.ts
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { BindValue } from "../../src/fivem/params";
 import { DriverError } from "../../src/protocol/envelope";
 import { openPgDriver } from "../conformance/pg-support";
 import { openDriver, SERVERS } from "../conformance/support";
+import { TEST_TIMEOUT_MS } from "../support/wait";
 import { type Dialect, fixtureStatements, type JsonParam, namesAreDeclared, readCorpus } from "./corpus-fixture";
 import { assertPgServersUp, PG_SERVERS } from "./pg-servers";
 import { assertServersUp } from "./servers";
+
+setDefaultTimeout(TEST_TIMEOUT_MS);
 
 type GoldenCase = { mysql: string; postgres: string; params?: JsonParam[] | Record<Dialect, JsonParam[]> };
 type Runner = { query(sql: string, params?: readonly BindValue[]): Promise<unknown>; close(): void };
@@ -48,6 +51,8 @@ const DATA_ERRORS = new Set([
 /** Names the fixture lacks: accepted only when the statement names a table or column that
  * no model of its suite declares. */
 const NAME_ERRORS = new Set(["UNDEFINED_TABLE", "UNDEFINED_COLUMN"]);
+/** The corpus opens a connection per suite and sends hundreds of statements: slower than a usual test. */
+const CORPUS_TIMEOUT_MS = 120_000;
 /** At most this share of a dialect's corpus may stay unchecked (undeclared names). */
 const MAX_UNCHECKED_SHARE = 0.1;
 
@@ -132,31 +137,35 @@ function replaySuite(dialect: Dialect, label: string, open: () => Promise<Runner
       expect(failures).toEqual([]);
     });
 
-    test.skipIf(CORPUS === undefined)("the suites' statements run on their declared tables", async () => {
-      const suites = readCorpus(CORPUS ?? "", dialect);
-      const total = suites.reduce((sum, suite) => sum + suite.statements.length, 0);
-      expect(total).toBeGreaterThan(0);
-      const failures: string[] = [];
-      const unchecked: string[] = [];
-      for (const suite of suites) {
-        // A connection per suite: its temporary tables are that suite's models.
-        const own = await open();
-        try {
-          for (const sql of fixtureStatements(dialect, suite)) await own.query(sql);
-          for (const line of suite.statements) {
-            const code = await inRolledBackTransaction(own, line.sql, line.params.map(toBind));
-            if (code === "ok" || DATA_ERRORS.has(code)) continue;
-            const entry = `${suite.suite}: ${code}: ${line.sql}`;
-            if (NAME_ERRORS.has(code) && !namesAreDeclared(dialect, suite, line.sql)) unchecked.push(entry);
-            else failures.push(entry);
+    test.skipIf(CORPUS === undefined)(
+      "the suites' statements run on their declared tables",
+      async () => {
+        const suites = readCorpus(CORPUS ?? "", dialect);
+        const total = suites.reduce((sum, suite) => sum + suite.statements.length, 0);
+        expect(total).toBeGreaterThan(0);
+        const failures: string[] = [];
+        const unchecked: string[] = [];
+        for (const suite of suites) {
+          // A connection per suite: its temporary tables are that suite's models.
+          const own = await open();
+          try {
+            for (const sql of fixtureStatements(dialect, suite)) await own.query(sql);
+            for (const line of suite.statements) {
+              const code = await inRolledBackTransaction(own, line.sql, line.params.map(toBind));
+              if (code === "ok" || DATA_ERRORS.has(code)) continue;
+              const entry = `${suite.suite}: ${code}: ${line.sql}`;
+              if (NAME_ERRORS.has(code) && !namesAreDeclared(dialect, suite, line.sql)) unchecked.push(entry);
+              else failures.push(entry);
+            }
+          } finally {
+            own.close();
           }
-        } finally {
-          own.close();
         }
-      }
-      expect(failures).toEqual([]);
-      expect(unchecked.length).toBeLessThanOrEqual(Math.floor(total * MAX_UNCHECKED_SHARE));
-    });
+        expect(failures).toEqual([]);
+        expect(unchecked.length).toBeLessThanOrEqual(Math.floor(total * MAX_UNCHECKED_SHARE));
+      },
+      CORPUS_TIMEOUT_MS,
+    );
   });
 }
 
