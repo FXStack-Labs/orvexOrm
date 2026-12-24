@@ -2,14 +2,18 @@
 // Replays SQL of the Lua dialects (tests/golden/dialect.json) on the real servers, where
 // a golden compared with itself proves nothing (J6 review): the default upsert on a
 // string primary key (ADR 0008), generated index names past the PostgreSQL 63-byte
-// limit, and the MariaDB < 10.5.2 CHANGE COLUMN that keeps the whole definition.
+// limit, the MariaDB < 10.5.2 CHANGE COLUMN that keeps the whole definition, and the plain
+// unique columns PostgreSQL introspection reads.
 
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PG_SERVERS } from "../integration/pg-servers";
+import { TEST_TIMEOUT_MS } from "../support/wait";
 import { assertPgServersUp, openPgDriver, codeOf as pgCodeOf } from "./pg-support";
 import { assertServersUp, openDriver, SERVERS } from "./support";
+
+setDefaultTimeout(TEST_TIMEOUT_MS);
 
 type Golden = Record<string, { mysql: string | string[]; postgres: string | string[] }>;
 type Dialect = "mysql" | "postgres";
@@ -90,6 +94,26 @@ describe.each(PG_SERVERS)("$service", (server) => {
     } finally {
       await driver.query(`DROP TABLE IF EXISTS "${LONG_TABLE}"`);
       await driver.query('DROP TABLE IF EXISTS "things"');
+      driver.close();
+    }
+  });
+
+  test("introspect.plainUniqueColumns: only the columns of a plain unique index, never the primary key", async () => {
+    const table = "plain_uniques";
+    const driver = await openPgDriver(server);
+    try {
+      await driver.query(`DROP TABLE IF EXISTS "${table}"`);
+      await driver.query(
+        `CREATE TABLE "${table}" ("id" INTEGER PRIMARY KEY, "token" VARCHAR(64) UNIQUE, "name" VARCHAR(64), "job" VARCHAR(64))`,
+      );
+      await driver.query(`CREATE UNIQUE INDEX "plain_uniques_name" ON "${table}" (LOWER("name"))`);
+      await driver.query(`CREATE INDEX "plain_uniques_job" ON "${table}" ("job")`);
+      const [query] = golden("introspect.plainUniqueColumns", "postgres");
+      if (query === undefined) throw new Error("empty golden introspect.plainUniqueColumns");
+      const { rows } = await driver.query(query, [table]);
+      expect(rows.map((row) => row.column_name)).toEqual(["token"]);
+    } finally {
+      await driver.query(`DROP TABLE IF EXISTS "${table}"`);
       driver.close();
     }
   });

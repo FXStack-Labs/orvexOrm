@@ -73,6 +73,18 @@ Golden.check(T, "builder", {
     whereInSub = function(d)
         return users(d):whereInSub("id", "SELECT user_id FROM profiles WHERE bio = ?", { "x" }):toSQL()
     end,
+    whereNotNull = function(d) return users(d):whereNotNull("deleted_at"):toSQL() end,
+    whereNotBetween = function(d) return users(d):whereNotBetween("money", 1, 10):toSQL() end,
+    whereNotInSub = function(d)
+        return users(d):whereNotInSub("id", "SELECT user_id FROM profiles WHERE bio = ?", { "x" }):toSQL()
+    end,
+    whereExists = function(d)
+        return users(d):whereExists("SELECT 1 FROM profiles WHERE bio = ?", { "x" }):toSQL()
+    end,
+    -- Without its parentheses the OR would escape the first condition.
+    ["whereRaw.orGrouped"] = function(d)
+        return users(d):where("id", 3):whereRaw("money > ? OR money < ?", { 10, 1 }):toSQL()
+    end,
     orWhere = function(d) return users(d):where("money", ">", 5):orWhere("name", "Bob"):toSQL() end,
     ["constraint.orWhere"] = function(d)
         return users(d):constrain(function(q) q:whereNull("deleted_at") end)
@@ -80,9 +92,17 @@ Golden.check(T, "builder", {
     end,
     ["orderBy.ascPaging"] = function(d) return users(d):orderBy("name"):limit(10):offset(20):toSQL() end,
     ["orderBy.desc"] = function(d) return users(d):orderByDesc("money"):toSQL() end,
+    latest = function(d) return users(d):latest():toSQL() end,
+    oldest = function(d) return users(d):oldest():toSQL() end,
     offsetOnly = function(d) return users(d):offset(5):toSQL() end,
     ["select.joins"] = function(d)
         return users(d):select("users.name, profiles.bio"):leftJoin("profiles", "profiles.user_id", "users.id"):toSQL()
+    end,
+    ["select.innerJoin"] = function(d)
+        return users(d):select("users.name, profiles.bio"):innerJoin("profiles", "profiles.user_id", "users.id"):toSQL()
+    end,
+    ["select.rightJoin"] = function(d)
+        return users(d):select("users.name, profiles.bio"):rightJoin("profiles", "profiles.user_id", "users.id"):toSQL()
     end,
     -- The soft delete filter of a model names its table: a joined table's deleted_at
     -- would make the bare column ambiguous.
@@ -100,6 +120,14 @@ Golden.check(T, "builder", {
     ["count.distinct"] = function(d) return sent(d, function(b) b:distinct():count() end) end,
     ["sum.booleanWhere"] = function(d) return sent(d, function(b) b:where("vip", 1):sum("money") end) end,
     ["aggregate.groupBy"] = function(d) return sent(d, function(b) b:select("money"):groupBy("money"):max("money") end) end,
+    avg = function(d) return sent(d, function(b) b:avg("money") end) end,
+    min = function(d) return sent(d, function(b) b:min("money") end) end,
+    -- lockForUpdate() is refused outside a session: the double stands for the adapter of a tx.
+    lockForUpdate = function(d)
+        local adapter = recorder(d)
+        adapter.interactive = true
+        return users(d, adapter):where("id", 3):lockForUpdate():toSQL()
+    end,
     pluck = function(d) return sent(d, function(b) b:pluck("name") end) end,
     pluckKeyed = function(d) return sent(d, function(b) b:pluckKeyed("name", "users.id") end) end,
     exists = function(d) return sent(d, function(b) b:where("id", 3):exists() end) end,
@@ -115,6 +143,7 @@ Golden.check(T, "builder", {
         return sent(d, function(b) b:chunkById(2, function() end) end, 2, function(n) return pages[n] or {} end)
     end,
     ["after.cursor"] = function(d) return users(d):after("money", 5):limit(10):toSQL() end,
+    ["before.cursor"] = function(d) return users(d):before("money", 5):limit(10):toSQL() end,
 })
 
 T.section("dialect of the builder")

@@ -175,6 +175,10 @@ local CASES = {
     ["introspect.listTables"] = function(d) return (d:listTablesQuery()) end,
     ["introspect.columns"] = function(d) return (d:columnsQuery("users")) end,
     ["introspect.columnExists"] = function(d) return (d:columnExistsQuery("users", "email")) end,
+    -- PostgreSQL only: MySQL has no LOWER() index to tell a plain unique one from.
+    ["introspect.plainUniqueColumns"] = function(d)
+        return d.plainUniqueColumnsQuery and (d:plainUniqueColumnsQuery("users")) or ""
+    end,
 }
 for name, spec in pairs(COLUMNS) do
     CASES["column." .. name] = function(d) return d:columnDefinition(spec) end
