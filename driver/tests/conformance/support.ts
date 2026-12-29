@@ -31,6 +31,8 @@ export function openOracle(server: Server): Promise<Oracle> {
     user: who.user,
     password: who.password,
     database: "orvex_test",
+    // Throwaway container on 127.0.0.1: mysql2 3.27 no longer asks for the RSA key without TLS by default.
+    allowPublicKeyRetrieval: true,
     supportBigNumbers: true,
     bigNumberStrings: false,
     dateStrings: false,

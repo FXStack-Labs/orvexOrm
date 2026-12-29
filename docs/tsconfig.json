@@ -1,6 +1,11 @@
 {
   "extends": "@docusaurus/tsconfig",
   "compilerOptions": {
+    // @docusaurus/tsconfig sets baseUrl, which TypeScript 7 removed: null drops the inherited value.
+    "baseUrl": null,
+    "paths": {
+      "@site/*": ["./*"]
+    },
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,

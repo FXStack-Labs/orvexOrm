@@ -61,6 +61,8 @@ function mysqlFamily(server: (typeof TLS_SERVERS)[number]): Family {
         user: who.user,
         password: who.password,
         database: DATABASE,
+        // Throwaway container on 127.0.0.1: mysql2 3.27 no longer asks for the RSA key without TLS by default.
+        allowPublicKeyRetrieval: true,
       });
       return {
         rows: async (sql, params = []) => (await connection.query(sql, params))[0] as Array<Record<string, unknown>>,

@@ -51,6 +51,8 @@ function oracle(server: Server): Promise<mysql.Connection> {
     user: who.user,
     password: who.password,
     database: DATABASE,
+    // Throwaway container on 127.0.0.1: mysql2 3.27 no longer asks for the RSA key without TLS by default.
+    allowPublicKeyRetrieval: true,
   });
 }
 
