@@ -42,26 +42,35 @@ local PASSWORD_KEYS = {
 
 -- Credential literals written into raw SQL or DDL, which are not params: MySQL and
 -- MariaDB IDENTIFIED [WITH <plugin>] BY '...', PASSWORD('...'), PASSWORD '...' (MariaDB
--- BY PASSWORD, PostgreSQL CREATE/ALTER ROLE|USER). Each pattern ends on the opening quote.
+-- BY PASSWORD, PostgreSQL CREATE/ALTER ROLE|USER, E'...' included), REPLACE '...' (the
+-- current password). Each pattern ends on the opening quote. SET PASSWORD FOR: see below.
 local QUOTE = "['\"]"
 local CREDENTIAL_LITERALS = {
     "%f[%w]" .. caseless("identified") .. "%s+" .. caseless("by") .. "%s*" .. QUOTE,
     "%f[%w]" .. caseless("identified") .. "%s+" .. caseless("with") .. "%s+[`'\"]?[%w_]+[`'\"]?%s+"
         .. caseless("by") .. "%s*" .. QUOTE,
     "%f[%w]" .. caseless("password") .. "%s*%(%s*" .. QUOTE,
-    "%f[%w]" .. caseless("password") .. "%s+" .. QUOTE,
+    "%f[%w]" .. caseless("password") .. "%s+[eE]?" .. QUOTE,
+    "%f[%w]" .. caseless("replace") .. "%s+" .. QUOTE,
 }
+local SET_PASSWORD_FOR = "%f[%w]" .. caseless("set") .. "%s+" .. caseless("password") .. "%s+" .. caseless("for") .. "%s"
 
 --- Index of the last character of the value starting at `start`: through the closing
---- quote of a quoted value, else up to the next ';', '&' or line break.
+--- quote of a quoted value (past doubled quotes and backslash escapes), else up to the
+--- next ';', '&' or line break.
 ---@param text string
 ---@param start integer
 ---@return integer
 local function valueEnd(text, start)
     local quote = text:sub(start, start)
     if quote == '"' or quote == "'" then
-        local close = text:find(quote, start + 1, true)
-        return close or #text
+        local special, from = "[\\" .. quote .. "]", start + 1
+        while true do
+            local at = text:find(special, from)
+            if not at then return #text end
+            if text:sub(at, at) == quote and text:sub(at + 1, at + 1) ~= quote then return at end
+            from = at + 2
+        end
     end
     local stop = text:find("[;&\r\n]", start)
     return stop and stop - 1 or #text
@@ -81,6 +90,29 @@ local function maskValues(text, keyPattern, quoted)
         local valueStart = quoted and keyEnd or keyEnd + 1
         parts[#parts + 1] = text:sub(from, valueStart - 1) .. REDACTED
         from = valueEnd(text, valueStart) + 1
+    end
+    parts[#parts + 1] = text:sub(from)
+    return table.concat(parts)
+end
+
+--- Masks the literal of SET PASSWORD FOR <account> = '...'. The account may hold spaces, so
+--- the first '=' after FOR ends it: each '=' is looked for once, linear.
+---@param text string
+---@return string
+local function maskSetPasswordFor(text)
+    local parts, from, cursor = {}, 1, 1
+    while true do
+        local _, accountStart = text:find(SET_PASSWORD_FOR, cursor)
+        if not accountStart then break end
+        local equal = text:find("=", accountStart, true)
+        if not equal then break end
+        local quote = text:match("^%s*()['\"]", equal + 1)
+        cursor = equal + 1
+        if quote then
+            parts[#parts + 1] = text:sub(from, quote - 1) .. REDACTED
+            from = valueEnd(text, quote) + 1
+            cursor = from
+        end
     end
     parts[#parts + 1] = text:sub(from)
     return table.concat(parts)
@@ -158,6 +190,7 @@ local function sanitizeString(value)
     clean = maskUrlPasswords(clean)
     for _, keyPattern in ipairs(PASSWORD_KEYS) do clean = maskValues(clean, keyPattern) end
     for _, literalPattern in ipairs(CREDENTIAL_LITERALS) do clean = maskValues(clean, literalPattern, true) end
+    clean = maskSetPasswordFor(clean)
     return clean
 end
 

@@ -276,6 +276,11 @@ local function attempt(adapter, cache, fn, sessionOpts, thread)
         local cause = outcome[2]
         return false, cause, closed, RETRIED[Driver.errorCode(cause)] == true and raisedBy(state, cause)
     end
+    if state.partialBatch ~= nil then
+        local closed = rollBack(driver, sessionId)
+        Logger.warn("[OrvexORM] interactive transaction not committed", { cause = tostring(state.partialBatch) })
+        return false, state.partialBatch, closed, false
+    end
     return finish(tx, driver, sessionId, outcome[2])
 end
 

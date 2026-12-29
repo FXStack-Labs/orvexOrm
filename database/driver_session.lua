@@ -110,7 +110,7 @@ end
 ---@class OrvexSessionDriver: OrvexDriver
 ---@field _parent OrvexDriver
 ---@field _sessionId string
----@field _state { open: boolean, outcomeUnknown?: any, raised?: table<table, true> } shared with the interactive transaction
+---@field _state { open: boolean, outcomeUnknown?: any, partialBatch?: any, raised?: table<table, true> } shared with the interactive transaction
 local SessionDriver = setmetatable({}, { __index = Driver })
 SessionDriver.__index = SessionDriver
 
@@ -125,6 +125,7 @@ local FINISHED = "this interactive transaction is finished: use the tx only insi
 function SessionDriver:run(sql, params, opts)
     local state = self._state
     if not state.open then raise("SESSION_NOT_FOUND", FINISHED) end
+    if state.partialBatch then error(state.partialBatch, 0) end
     local ok, result = pcall(self._parent.sessionQuery, self._parent, self._sessionId, sql, params, opts)
     if ok then return result end
     local code = Driver.errorCode(result)
@@ -134,7 +135,9 @@ function SessionDriver:run(sql, params, opts)
 end
 
 --- A batch inside a transaction (createMany, nested writes): its queries run one after the
---- other in the session; the first failure aborts the whole transaction anyway.
+--- other in the session. A failure after the first one makes the whole transaction refuse
+--- anything but a rollback (state.partialBatch), even when the driver never saw the query
+--- (SESSION_BUSY, refused params): fn may catch the error, and half a batch would commit.
 --- Returns the same values as Driver:transaction, the typed error (OrvexDbError) 4th.
 function SessionDriver:transaction(queries)
     for index, q in ipairs(queries) do
@@ -143,6 +146,10 @@ function SessionDriver:transaction(queries)
             local typed = Driver.errorCode(err) ~= nil
             local code = typed and err.code or "INTERNAL_ERROR"
             local message = typed and err.message or tostring(err)
+            if index > 1 then
+                self._state.partialBatch = Driver.newError("TX_ABORTED",
+                    ("a batch stopped at its query %d: the transaction can only be rolled back"):format(index))
+            end
             return false, false, ("query %d failed: %s: %s"):format(index, code, message), typed and err or nil
         end
     end

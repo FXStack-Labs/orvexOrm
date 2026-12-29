@@ -27,6 +27,42 @@ end
 --- Operators the dialects compare without case (Dialect:stringEquals).
 local FOLDED_OPERATORS = { ["="] = true, ["!="] = true, ["<>"] = true, IN = true, ["NOT IN"] = true }
 
+--- Declared columns by lower-case name, per fields table (weak keys: dropped with the model).
+---@type table<table<string, OrvexFieldType>, table<string, string>>
+local foldedNames = setmetatable({}, { __mode = "k" })
+
+---@param fields table<string, OrvexFieldType>
+---@param column string
+---@return string|nil declared the name the schema gives this column
+local function declaredName(fields, column)
+    if fields[column] ~= nil then return column end
+    local names = foldedNames[fields]
+    if not names then
+        names = {}
+        for name in pairs(fields) do names[name:lower()] = name end
+        foldedNames[fields] = names
+    end
+    return names[column:lower()]
+end
+
+--- The declared column behind a where key: `c`, `t.c` or `db.t.c` when t is `tableName` or
+--- its alias. Read without case, as MySQL reads column names: `Code` must not escape the
+--- type check of `code`. A key qualified by another table is not declared here.
+---@param fields? table<string, OrvexFieldType>
+---@param key string
+---@param tableName string
+---@param alias? string
+---@return string|nil column
+function Typed.declaredColumn(fields, key, tableName, alias)
+    if not fields then return nil end
+    if fields[key] ~= nil then return key end
+    local qualifier, column = key:match("([^.]+)%.([^.]+)$")
+    if not qualifier then return declaredName(fields, key) end
+    qualifier = qualifier:lower()
+    if qualifier ~= tableName:lower() and not (alias and qualifier == alias:lower()) then return nil end
+    return declaredName(fields, column)
+end
+
 ---@param column string unqualified column
 ---@param primaryKey? string|string[]
 ---@return boolean

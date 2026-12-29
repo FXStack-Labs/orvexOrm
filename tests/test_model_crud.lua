@@ -515,4 +515,41 @@ do
     T.check(pcall(Opt.findOrCreate, { id = 1 }, false), "findOrCreate(where, false) is still accepted")
 end
 
+-- ─── updateOrCreate on a row deleted since it was read ─────────────
+
+T.section("updateOrCreate when the row it read no longer exists")
+
+Mock.reset()
+ORM.flushCache()
+Mock.results[1] = { { money = 1, identifier = "license:gone" } }
+Mock.results[2] = 0
+Mock.results[3] = {}
+Mock.results[4] = 1
+local upserted, wasCreated = User.updateOrCreate({ identifier = "license:gone" }, { job = "New" })
+T.match(Mock.log[2].sql, "^UPDATE", "the row read is updated first")
+T.match((Mock.log[3] or {}).sql, "^SELECT", "no row updated: the lookup runs again, outside the cache")
+T.match((Mock.log[4] or {}).sql, "^INSERT", "the row is gone: it is created")
+T.eq(wasCreated, true, "updateOrCreate reports the creation")
+T.eq(upserted.job, "New", "the created instance is returned")
+
+Mock.reset()
+ORM.flushCache()
+Mock.results[1] = { { money = 1, identifier = "license:moved" } }
+Mock.results[2] = 0
+Mock.results[3] = { { money = 2, identifier = "license:moved" } }
+Mock.results[4] = 1
+upserted, wasCreated = User.updateOrCreate({ identifier = "license:moved" }, { job = "New" })
+T.eq(#Mock.log, 4, "a row found by the second lookup is updated, not created")
+T.eq(wasCreated, false, "it is not a creation")
+T.eq(upserted.money, 2, "the row found by the second lookup is returned")
+
+T.section("findOrFail message holds no console code")
+
+Mock.reset()
+ORM.flushCache()
+local hostileOk, hostile = pcall(User.findOrFail, { identifier = "a^1\nfake line" .. ("x"):rep(500) })
+T.eq(hostileOk, false, "findOrFail raises")
+T.check(not hostile:find("[%c^]"), "line breaks and colour codes of a value are not copied")
+T.check(#hostile < 250, "a long value is cut")
+
 T.finish()

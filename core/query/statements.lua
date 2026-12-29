@@ -162,24 +162,12 @@ function Statements.build(d, columns)
         return parts
     end
 
-    --- The declared column behind a where key: `c`, or `t.c` when t is the statement's
-    --- own table (as the builder reads it). A key qualified by another table is untyped.
-    ---@param tableName string
-    ---@param key string
-    ---@return string|nil column
-    local function ownColumn(tableName, key)
-        local qualifier, column = key:match("^([^.]+)%.([^.]+)$")
-        if not qualifier then return key end
-        if qualifier == tableName then return column end
-        return nil
-    end
-
     --- `col = ?` per key, case-insensitive on a declared string column (ADR 0007).
     local function equalities(tableName, keys, values, params)
         local parts = {}
         for i, k in ipairs(keys) do
             local value = values[k]
-            local column = ownColumn(tableName, k)
+            local column = Typed.declaredColumn(types, k, tableName)
             local declared = column and types[column]
             parts[i] = Typed.comparison(d, q(k), "=", Typed.foldsCase(declared, column or k, primaryKey, "=", value))
             params[#params + 1] = Typed.param(d, value, declared)
@@ -236,6 +224,9 @@ function Statements.build(d, columns)
         Helpers.ensure(#rows > 0, "insertMany requires at least one row")
         local keys = sharedKeys(rows)
         validateKeys(keys)
+        if #keys == 0 then
+            return { sql = "INSERT INTO " .. q(tableName) .. " " .. d:emptyInsertValues(#rows), params = {} }
+        end
         local label = ("insertMany('%s')"):format(tableName)
         local tuples, params = {}, {}
         for i, row in ipairs(rows) do tuples[i] = valuesTuple(label, keys, row, params) end

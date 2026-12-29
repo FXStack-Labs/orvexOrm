@@ -157,12 +157,25 @@ local function merged(base, extra)
     return out
 end
 
+--- Bytes of a where value shown in an error message.
+local MAX_SHOWN_VALUE = 80
+
+--- A value often comes from a player: control characters and the caret of a FiveM colour
+--- code are not copied into a message printed on the console.
+---@param value any
+---@return string
+local function printable(value)
+    local text = tostring(value)
+    if #text > MAX_SHOWN_VALUE then text = text:sub(1, MAX_SHOWN_VALUE) .. "..." end
+    return (text:gsub("[%c^]", "?"))
+end
+
 ---@param where table<string, any>
 ---@return string `k=v, ...` in key order
 local function describeWhere(where)
     local parts = {}
     for _, k in ipairs(Helpers.sortedKeys(where)) do
-        parts[#parts + 1] = k .. "=" .. tostring(where[k])
+        parts[#parts + 1] = k .. "=" .. printable(where[k])
     end
     return table.concat(parts, ", ")
 end
@@ -202,9 +215,12 @@ local function installCreate(M, ctx, execWrite)
         return encodedRows
     end
 
+    --- create(), telling `onInserted` the key of the row as soon as it is written: createWith
+    --- removes it even when an afterCreate hook fails.
     ---@param data table<string, any>
+    ---@param onInserted? fun(key: any)
     ---@return OrvexInstance
-    function M.create(data)
+    function M._create(data, onInserted)
         Write.refuseManagedColumns(data, schema, "create")
         data = Helpers.shallowCopy(data)
         Hooks.fire(hooks, "beforeCreate", data)
@@ -217,10 +233,17 @@ local function installCreate(M, ctx, execWrite)
         if row[ctx.primaryKey] == nil then
             row[ctx.primaryKey] = insertId
         end
+        if onInserted then onInserted(row[ctx.primaryKey]) end
 
         local instance = M._wrapRow(Write.withoutNulls(row))
         Hooks.fire(hooks, "afterCreate", instance)
         return instance
+    end
+
+    ---@param data table<string, any>
+    ---@return OrvexInstance
+    function M.create(data)
+        return M._create(data)
     end
 
     --- Copies of `rows` passed through the beforeCreate hooks, which may
@@ -593,11 +616,15 @@ local function installFind(M, ctx)
     function M.updateOrCreate(where, data)
         requireEqualities(where, "updateOrCreate")
         ensureOptionalTable(data, "updateOrCreate", "data")
-        local existing = findFirst(checkedWhere(where, "updateOrCreate"), {})
-        if existing then
-            existing:update(data)
-            return existing, false
+        where = checkedWhere(where, "updateOrCreate")
+        local existing = findFirst(where, {})
+        if existing and existing:update(data) == 0 then
+            -- The row read (often from the cache) is gone: look again in the database.
+            cache:invalidateTable(tableName)
+            existing = findFirst(where, {})
+            if existing then existing:update(data) end
         end
+        if existing then return existing, false end
         return M.create(merged(where, data)), true
     end
 end

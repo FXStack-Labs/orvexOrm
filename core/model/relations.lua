@@ -362,7 +362,7 @@ function ModelRelations.installQueries(M, ctx)
                 :whereIn(lookupColumn, batch)
                 :groupBy(lookupColumn)
                 :_buildSQL(rel.model._query.dialect:quoteId(lookupColumn) .. " AS fk, COUNT(*) AS cnt")
-            for _, row in ipairs(ctx.adapter:execute(sql, params) or {}) do
+            for _, row in ipairs(rel.model._adapter:execute(sql, params) or {}) do
                 if row.fk ~= nil then
                     byKey[matchKey(row.fk)] = tonumber(row.cnt) or 0
                 end

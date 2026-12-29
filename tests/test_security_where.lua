@@ -340,4 +340,15 @@ accepts(function() Code.query():whereLike("id", "%5%"):get() end, "LIKE patterns
 accepts(function() Code.query():where({ used_at = ORM.op("IS NOT", "NULL") }):get() end, "IS NULL is not type-checked")
 accepts(function() Code.query():where("other.code", 0):get() end, "a column of another table is not checked")
 
+T.section("The where type guard reads the column however it is written")
+
+local otherSpellings = { "Code", "CODE", "codes.Code", "Codes.code", "mydb.codes.code", "mydb.codes.CODE" }
+for _, key in ipairs(otherSpellings) do
+    rejects(function() Code.find({ [key] = 0 }) end, "find where " .. key, "expected string, got number")
+    rejects(function() Code.query():where(key, 0):get() end, "query where " .. key, "expected string, got number")
+    rejects(function() Code.delete({ [key] = 0 }) end, "delete where " .. key, "expected string, got number")
+end
+accepts(function() Code.query():where("mydb.other.code", 0):get() end,
+    "a three-part column of another table is not checked")
+
 T.finish()

@@ -124,18 +124,15 @@ function Conditions.checkWhereType(field, operator, value, fieldType, label)
 end
 
 --- Declared type of `field` when it is a column of `tableName` (unqualified,
---- or qualified by the table or its alias).
+--- or qualified by the table or its alias, whatever the case).
 ---@param fields? table<string, OrvexFieldType>
 ---@param field string
 ---@param tableName string
 ---@param alias? string
 ---@return OrvexFieldType|nil
 function Conditions.declaredType(fields, field, tableName, alias)
-    if not fields then return nil end
-    local qualifier, column = field:match("^([^.]+)%.([^.]+)$")
-    if not qualifier then return fields[field] end
-    if qualifier ~= tableName and qualifier ~= alias then return nil end
-    return fields[column]
+    local column = Typed.declaredColumn(fields, field, tableName, alias)
+    return column and fields[column]
 end
 
 -- ─── SQL of a single condition ────────────────────────────────────

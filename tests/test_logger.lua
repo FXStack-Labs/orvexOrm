@@ -342,4 +342,26 @@ T.check(sanitized("9a+b://u:" .. SECRET .. "@h") == "9a+b://u:[REDACTED]@h", "th
 T.check(sanitized("x://u:" .. SECRET .. "\nmysql://r@h") == "x://u:" .. SECRET .. "\nmysql://r@h",
     "the mask stops at the line break")
 
+T.section("logger: other spellings of a credential literal")
+
+for _, text in ipairs({
+    "SET PASSWORD FOR 'app'@'%' = '" .. DDL_SECRET .. "'",
+    "set password for app = \"" .. DDL_SECRET .. "\"",
+    "SET PASSWORD FOR 'my app'@'%' = '" .. DDL_SECRET .. "' REPLACE 'x'",
+    "ALTER USER app IDENTIFIED BY 'x' REPLACE '" .. DDL_SECRET .. "'",
+    "ALTER ROLE app PASSWORD E'" .. DDL_SECRET .. "'",
+    "ALTER ROLE app PASSWORD e'a\\'" .. DDL_SECRET .. "'",
+    "ALTER USER app IDENTIFIED BY 'a''" .. DDL_SECRET .. "'",
+}) do
+    local clean = sanitized(text)
+    T.check(not contains(clean, DDL_SECRET), "masks the literal of " .. clean)
+    T.check(contains(clean, "[REDACTED]"), "leaves a redaction marker in " .. clean)
+end
+T.check(contains(sanitized("ALTER USER app IDENTIFIED BY 'a''b' REQUIRE SSL"), " REQUIRE SSL"),
+    "the SQL after a literal with a doubled quote is kept")
+local repeated = ("set password for "):rep(20000)
+local startedAt = os.clock()
+sanitized(repeated)
+T.check(os.clock() - startedAt < 1, "repeated SET PASSWORD FOR without a value stays linear")
+
 T.finish()

@@ -135,4 +135,38 @@ reset()
 Mock.results[1] = 0
 T.check(pcall(Users.createWith, { name = "k", posts = {} }), "an empty nested list needs no parent key")
 
+-- ─── createWith: failing afterCreate hooks ─────────────────────────
+
+T.section("createWith removes the rows whose afterCreate hook failed")
+
+local HookedRows = ORM.model("we_hooked", { id = "number", name = "string" }, {
+    hooks = { afterCreate = function() error("hook failed", 0) end },
+})
+Users.belongsToMany("hooked", HookedRows, { pivot = "we_user_hooked", foreignKey = "user_id", otherKey = "hooked_id" })
+
+reset()
+Mock.results[1] = 7
+Mock.results[2] = 9
+err = errorOf(function() Users.createWith({ name = "k", hooked = { { name = "h" } } }) end)
+T.match(tostring(err), "hook failed", "the error of the hook is kept")
+T.eq(deleteCount(), 2, "the related row and the parent are both removed")
+T.match((Mock.log[3] or {}).sql, "we_hooked", "the related row is removed first")
+
+local Hooked = ORM.model("we_hooked_parent", { id = "number", name = "string" }, {
+    hooks = { afterCreate = function() error("parent hook failed", 0) end },
+})
+Hooked.hasMany("posts", Posts, { foreignKey = "user_id" })
+reset()
+Mock.results[1] = 7
+err = errorOf(function() Hooked.createWith({ name = "k", posts = { { title = "p" } } }) end)
+T.match(tostring(err), "parent hook failed", "the error of the parent hook is kept")
+T.eq(deleteCount(), 1, "the parent is removed")
+
+reset()
+Mock.results[1] = 7
+Mock.results[2] = function() error(Driver.newError("QUERY_TIMEOUT", "no answer"), 0) end
+err = errorOf(function() Users.createWith({ name = "k", hooked = { { name = "h" } } }) end)
+T.eq(Driver.errorCode(err), "QUERY_TIMEOUT", "a related row without an answer keeps the code")
+T.match(tostring(err), "we_hooked.*may", "the error says that the related row may have been written")
+
 T.finish()

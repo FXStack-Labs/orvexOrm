@@ -239,4 +239,14 @@ for _, sql in ipairs(everySql) do
 end
 T.eq(backtick, nil, ("no backtick nor ON DUPLICATE KEY in the %d statements sent"):format(#everySql))
 
+T.section("createMany of empty rows")
+
+reset()
+local Defaults = ORM.model("pg_defaults", { id = "number", name = "string" }, { adapter = pg })
+Defaults.createMany({ {}, {}, {} })
+T.eq(Mock.log[1].sql, 'INSERT INTO "pg_defaults" SELECT FROM generate_series(1, 3)', "one row of defaults per empty row")
+reset()
+Defaults.createMany({ {} })
+T.eq(Mock.log[1].sql, 'INSERT INTO "pg_defaults" DEFAULT VALUES', "a single empty row")
+
 T.finish()

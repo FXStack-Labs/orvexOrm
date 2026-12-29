@@ -478,4 +478,20 @@ T.eq(driver:rollback(id), true, "rollback after commit: alreadyClosed")
 T.eq(Driver.errorCode(caught(function() driver:sessionQuery(id, "SELECT 1") end)), "SESSION_NOT_FOUND",
     "a query after the end: SESSION_NOT_FOUND")
 
+-- ─── Batch refused part-way ────────────────────────────────────────
+
+T.section("a batch refused part-way cannot be committed")
+
+Mock.reset()
+-- Refused before it is sent: the driver keeps the session usable.
+Mock.results[2] = function() error(Driver.newError("SESSION_BUSY", "a query of this session is still running"), 0) end
+ok, value = ORM.interactive(function(tx)
+    pcall(tx:model(User).createMany, { { name = "a" }, { name = "b", money = 2 } })
+    local after = caught(function() tx:query("SELECT 1", {}) end)
+    T.eq(Driver.errorCode(after), "TX_ABORTED", "the next query is refused")
+end)
+T.eq(ok, false, "half of a createMany is never committed, even when fn caught the error")
+T.eq(Driver.errorCode(value), "TX_ABORTED", "the transaction reports TX_ABORTED")
+T.eq(events(), "begin,rollback", "the session is rolled back")
+
 T.finish()
