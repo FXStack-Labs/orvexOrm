@@ -92,6 +92,14 @@ On PostgreSQL, DDL is transactional: all the statements of a migration succeed o
 
 On PostgreSQL, `t:foreignKey` also indexes the foreign key column (`<table>_<column>_fk_idx`), as InnoDB does on its own on MySQL and MariaDB. See [Indexes and foreign keys](/docs/guides/migrations#indexes-and-foreign-keys).
 
+### Ids you choose yourself
+
+On MySQL and MariaDB, inserting a row with an explicit `id` moves the `AUTO_INCREMENT` counter past it. PostgreSQL does not: its sequence keeps counting from where it was, and a later `create` without an `id` fails with `UNIQUE_VIOLATION` once it reaches a value already used. After inserting rows with their `id` (an import, a seed), set the sequence yourself:
+
+```lua
+OrvexORM.raw([[SELECT setval(pg_get_serial_sequence('users', 'id'), (SELECT MAX(id) FROM users))]])
+```
+
 ## Moving from MySQL to PostgreSQL
 
 What the ORM covers with no change to your code:

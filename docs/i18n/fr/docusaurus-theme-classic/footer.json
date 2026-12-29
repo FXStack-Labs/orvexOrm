@@ -28,7 +28,7 @@
     "description": "The label of footer link with label=Examples linking to /docs/examples"
   },
   "link.item.label.Models": {
-    "message": "Les Models",
+    "message": "Modèles",
     "description": "The label of footer link with label=Models linking to /docs/guides/models"
   },
   "link.item.label.Query Builder": {

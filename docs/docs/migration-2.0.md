@@ -182,11 +182,12 @@ Your resources' code written for 2.0 does not run as is on 1.3.0:
 
 ### Data and `orvex_migrations`
 
-Data written by 2.0 reads back in 1.3.0: same tables, same columns. The `orvex_migrations` table has exactly the same structure in both versions (`id`, `name`, `resource`, `batch`, `executed_at`, unique `name`): 1.3.0 takes over the history without conversion.
+Data written by 2.0 reads back in 1.3.0: same tables, same columns. The `orvex_migrations` table only has one more column in 2.0, `finished`, which has a default value: 1.3.0 ignores it and takes over the history without conversion.
 
-Two cases to check before going back:
+Three cases to check before going back:
 
 - A row with a negative or zero `batch` comes from an interrupted 2.0 rollback. 1.3.0 would count it as applied without being able to undo it. Find them with `SELECT name, resource, batch FROM orvex_migrations WHERE batch <= 0;` and settle them under 2.0 (run `OrvexORM.rollback()` or `OrvexORM.migrate()` again) before switching versions.
+- A row whose `finished` is `0` comes from a migration that did not reach its end. 1.3.0 would count it as applied. Find them with `SELECT name, resource FROM orvex_migrations WHERE finished = 0;` and settle them first (see [Migrations run at the same time](/docs/guides/migrations#migrations-run-at-the-same-time)).
 - A migration written with a 2.0 API (`t:binary`, per-dialect `schema:raw`, `transaction = false`) stays marked as applied: 1.3.0 does not replay it, but its `down` would fail. Roll it back under 2.0 (`OrvexORM.rollback()`) if you must be able to undo it on 1.3.0, or remove it from your resource's migration list and keep its tables.
 
 ### Steps

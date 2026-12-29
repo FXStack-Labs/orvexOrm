@@ -115,7 +115,7 @@ OrvexORM keeps track of already applied migrations in an `orvex_migrations` tabl
 
 ### Several resources on the same database
 
-`orvex_migrations` is shared by every resource using the database. Each row records the **resource** that applied it (`resource` column, added automatically to a table created by an earlier version; older rows have no resource and belong to the resource that lists them).
+`orvex_migrations` is shared by every resource using the database. Each row records the **resource** that applied it (`resource` column, added automatically to a table created by an earlier version; older rows have no resource and belong to the resource that lists them). The `finished` column, added the same way, tells whether the `up` reached its end; older rows count as finished.
 
 :::caution[Prefix your migration names]
 A migration name is **unique across the whole database**. If two resources each have a `001_create_users` migration, the second one to call `migrate()` gets an error before anything runs:
@@ -137,13 +137,19 @@ Two concurrent `migrate()` calls (two servers on the same database, or two threa
 [OrvexORM] migration '<name>' is recorded but its run could not be confirmed (another migrate() may be running it, or the reservation timed out): check it and delete its tracking row to retry
 ```
 
-If another `migrate()` was indeed running, there is nothing to do: it applies the migration. Otherwise (the reservation timed out, see below), check the database before deleting the row. In the same way, `rollback()` claims each row before its `down` by making its batch number negative: two concurrent `rollback()` calls never run the same `down` twice.
+A `migrate()` that starts **while** another one is still running an `up` stops too, before it runs anything: the row's `finished` column stays false until the `up` has ended.
+
+```
+[OrvexORM] migration '<name>' was started but never finished (another migrate() may be running it, or the server stopped during its up): check the schema, then delete its row from orvex_migrations to run it again, or, if it is complete, UPDATE orvex_migrations SET finished = 1 for it
+```
+
+If another `migrate()` was indeed running, there is nothing to do: it applies the migrations, and the next start goes through. Otherwise (server stopped, reservation timed out, see below), check the database before touching the row. In the same way, `rollback()` claims each row before its `down` by making its batch number negative: two concurrent `rollback()` calls never run the same `down` twice.
 
 Limits to know about:
 
-- if the server stops during an `up`, the row stays recorded: the migration counts as applied, maybe partly, and is not run again. Check the database and delete the row by hand if needed;
+- if the server stops during an `up`, the row stays there, not finished: every later `migrate()` and `rollback()` that needs this migration raises the error above. Look at what the `up` had time to do (on MySQL and MariaDB, each DDL statement is applied on its own; on PostgreSQL, it is usually all or nothing), then delete the row to run it again, or set `finished` to `1` (`TRUE` on PostgreSQL);
 - if it stops during a `down`, the row keeps a negative batch number: the migration still counts as applied, but `rollback()` no longer targets it until you give its number back by hand;
-- a query that exceeds `orvex_query_timeout` (see [Connection and TLS](/docs/guides/connection#timeouts-and-cancellation)) fails the migration, while the database may still run it. The same goes for a `COMMIT_UNKNOWN` or a `DRIVER_UNRESPONSIVE`. The tracking row is then **kept** and `migrate()` raises `[OrvexORM] migration '<name>' timed out and may still be running on the database server (N migration(s) applied before it): its tracking row is kept, check the schema and delete the row to retry if the migration did not complete: <cause>`. If the reservation `INSERT` itself times out, the migration is not run and the error starts with `[OrvexORM] the reservation of migration '<name>' timed out and may still be written`: if the row shows up later, delete it before retrying. Raise this convar before a long migration.
+- a query that exceeds `orvex_query_timeout` (see [Connection and TLS](/docs/guides/connection#timeouts-and-cancellation)) fails the migration, while the database may still run it. The same goes for a `COMMIT_UNKNOWN` or a `DRIVER_UNRESPONSIVE`. The tracking row is then **kept** and `migrate()` raises `[OrvexORM] migration '<name>' timed out and may still be running on the database server (N migration(s) applied before it): its tracking row is kept, check the schema, then delete its row from orvex_migrations to run it again, or, if it is complete, UPDATE orvex_migrations SET finished = 1 for it: <cause>`. If the reservation `INSERT` itself times out, the migration is not run and the error starts with `[OrvexORM] the reservation of migration '<name>' timed out and may still be written`: if the row shows up later, delete it before retrying. Raise this convar before a long migration.
 
 ### When a migration fails
 
@@ -361,9 +367,9 @@ Migrations and `sync()` write the DDL of the database of the connection string. 
 | `t:binary(name)` | `BYTEA` |
 
 - **Indexes and letter case**: a `string` field is compared without case on PostgreSQL (`LOWER(col) = LOWER(?)`). An index or a unique constraint on a `string` column (outside the primary key) is therefore built on `LOWER(col)`: `License:A` and `license:a` are a duplicate, as on MySQL. To index an existing column, the migration reads its type from the database; for a column created or added earlier in the same step (`schema:create()` then `schema:table()`, or two `schema:table()` calls), it takes the declared type. `{ caseSensitive = true }` on `t:string()`, `t:index()` or `t:unique()` keeps the index on the column itself. When one call declares both a `LOWER(col)` index and a `caseSensitive` one on the same columns, the second gets `_cs_` in its default name (`<table>_<columns>_cs_idx` or `_cs_key`) so that `IF NOT EXISTS` does not skip it.
-- **Index names**: they are global to a PostgreSQL schema, hence the default names `<table>_<columns>_idx` and `<table>_<columns>_key`. A name that is too long (over 63 bytes) is shortened with a hash; a name you give that is too long is refused.
+- **Index names**: they are global to a PostgreSQL schema, hence the default names `<table>_<columns>_idx` and `<table>_<columns>_key`. A name that is too long (over 63 bytes) is shortened with a hash; a name you give that is too long is refused. Two tables can spell the same name (`a_b` with column `c`, `a` with column `b_c`): the migration runner and `Model.sync()` read who owns the name, and the later index gets a hash suffix (`a_b_c_1f2e3d4c_key`). A name you give that is already used by another index is refused. Before 2.0.0, such an index was skipped without an error: the next `Model.sync()` creates the missing unique index, and raises if the table already holds duplicates.
 - **Foreign key indexes**: `t:foreignKey` adds a plain index `<table>_<column>_fk_idx` on the column, unless an index from the same call already starts with it (see [Indexes and foreign keys](#indexes-and-foreign-keys)).
-- **Tracking table**: `orvex_migrations` is created with each database's DDL; its contract does not change (unique name, resource, batch). On PostgreSQL, `CREATE TABLE IF NOT EXISTS` can fail when two resources create the table at the same moment: the statement is then sent once more, and finds the table. The same goes for the tables and indexes of `Model.sync()`.
+- **Tracking table**: `orvex_migrations` is created with each database's DDL; its contract does not change (unique name, resource, batch, `finished`). On PostgreSQL, `CREATE TABLE IF NOT EXISTS` can fail when two resources create the table at the same moment: the statement is then sent once more, and finds the table. The same goes for the tables and indexes of `Model.sync()`.
 - **Reading back**: `ORM.introspect()` and `ORM.fromTable()` read as `exact_string` a text column covered by a plain unique index (without `LOWER`), such as the one of `{ caseSensitive = true }`: the index respects the letter case, so does the model. On MySQL, the `utf8mb4_bin` collation gives that type.
 - **Atomicity**: see [When a migration fails](#when-a-migration-fails).
 
@@ -461,7 +467,7 @@ end)
 1. OrvexORM creates an `orvex_migrations` table to track applied migrations, with the database's DDL (MySQL, MariaDB or PostgreSQL)
 2. When you call `OrvexORM.migrate()`, it compares your migrations with those already applied
 3. New migrations are executed in order; the statements of each `up` are sent in call order
-4. A migration's tracking row is written right before its `up`, to reserve it; if a statement of the `up` fails, the row is deleted and `migrate()` raises an error. If the row cannot be written, the migration is not run and `migrate()` raises an error
+4. A migration's tracking row is written right before its `up`, to reserve it; if a statement of the `up` fails, the row is deleted and `migrate()` raises an error. If the row cannot be written, the migration is not run and `migrate()` raises an error. Once the `up` has ended, the row is marked `finished`
 5. Each batch of migrations receives a "batch" number and the resource name (useful for rollback)
 6. `OrvexORM.rollback()` only reverts the last batch of the resource that calls it: each row is claimed (batch made negative), then the `down` runs, then the row is deleted
 

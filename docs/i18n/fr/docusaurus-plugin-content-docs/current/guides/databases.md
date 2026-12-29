@@ -92,6 +92,14 @@ Sur PostgreSQL, le DDL est transactionnel : toutes les requêtes d'une migration
 
 Sur PostgreSQL, `t:foreignKey` indexe aussi la colonne de clé étrangère (`<table>_<colonne>_fk_idx`), comme InnoDB le fait de lui-même sur MySQL et MariaDB. Voir [Index et clés étrangères](/docs/guides/migrations#index-et-clés-étrangères).
 
+### Les id que tu choisis toi-même
+
+Sur MySQL et MariaDB, insérer une ligne avec un `id` explicite avance le compteur `AUTO_INCREMENT` au-delà. PostgreSQL ne le fait pas : sa séquence continue de compter d'où elle était, et un `create` sans `id` échoue plus tard avec `UNIQUE_VIOLATION` quand elle atteint une valeur déjà prise. Après avoir inséré des lignes avec leur `id` (un import, des données de départ), règle la séquence toi-même :
+
+```lua
+OrvexORM.raw([[SELECT setval(pg_get_serial_sequence('users', 'id'), (SELECT MAX(id) FROM users))]])
+```
+
 ## Passer de MySQL à PostgreSQL
 
 Ce que l'ORM couvre sans changement de ton code :

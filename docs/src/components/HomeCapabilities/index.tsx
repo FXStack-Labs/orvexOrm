@@ -133,6 +133,9 @@ function getCapabilities(): Capability[] {
 
 const NEXT_KEYS: Record<string, number> = {ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1};
 
+/** Heading shows its id in the address of its "#" link: a useId() value would be unreadable there. */
+const TITLE_ID = 'capabilities';
+
 export default function HomeCapabilities(): ReactNode {
   const capabilities = getCapabilities();
   const [activeIndex, setActiveIndex] = useState(0);
@@ -163,10 +166,10 @@ export default function HomeCapabilities(): ReactNode {
   };
 
   return (
-    <section className={styles.section} aria-labelledby={`${baseId}-title`}>
+    <section className={styles.section} aria-labelledby={TITLE_ID}>
       <div className="container">
         <header className={styles.header}>
-          <Heading as="h2" id={`${baseId}-title`} className={styles.title}>
+          <Heading as="h2" id={TITLE_ID} className={styles.title}>
             <Translate id="homepage.capabilities.title">Between your Lua code and your database</Translate>
           </Heading>
           <p className={styles.subtitle}>
@@ -179,7 +182,7 @@ export default function HomeCapabilities(): ReactNode {
         <div className={styles.layout}>
           <div
             role="tablist"
-            aria-labelledby={`${baseId}-title`}
+            aria-labelledby={TITLE_ID}
             className={styles.tabList}>
             {capabilities.map((capability, index) => {
               const isActive = index === activeIndex;

@@ -1,4 +1,4 @@
-import {themes as prismThemes} from 'prism-react-renderer';
+import {themes as prismThemes, type PrismTheme} from 'prism-react-renderer';
 import type {Config} from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
 import {
@@ -12,6 +12,21 @@ import {
 // Docusaurus loads this file once per locale: llms.txt must describe the docs of that locale.
 // English is the default locale (served at the root), French the translation under /fr/.
 const isFrenchBuild = process.env.DOCUSAURUS_CURRENT_LOCALE === 'fr';
+
+/** `theme` with other colours for some token types: the last matching style wins. */
+function withColors(theme: PrismTheme, colors: Record<string, string>): PrismTheme {
+  const styles = Object.entries(colors).map(([types, color]) => ({types: types.split(' '), style: {color}}));
+  return {...theme, styles: [...theme.styles, ...styles]};
+}
+
+// The stock themes are under the 4.5:1 contrast of WCAG AA on these tokens.
+const LIGHT_CODE_THEME = withColors(prismThemes.github, {
+  comment: '#57606a',
+  'number boolean variable constant property symbol': '#0f6e6c',
+  function: '#b92b3a',
+  string: '#b80f56',
+});
+const DARK_CODE_THEME = withColors(prismThemes.dracula, {comment: '#9aa5ce'});
 
 const ORVEX_VERSION = readManifestVersion();
 const IS_PRE_RELEASE = isPreRelease(ORVEX_VERSION);
@@ -258,8 +273,8 @@ const config: Config = {
       copyright: `Copyright © ${new Date().getFullYear()} OrvexORM · ${isFrenchBuild ? 'Licence MIT' : 'MIT License'}`,
     },
     prism: {
-      theme: prismThemes.github,
-      darkTheme: prismThemes.dracula,
+      theme: LIGHT_CODE_THEME,
+      darkTheme: DARK_CODE_THEME,
       additionalLanguages: ['lua'],
     },
   } satisfies Preset.ThemeConfig,

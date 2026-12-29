@@ -85,7 +85,7 @@ Transactions do not always raise:
 | Code | Cause |
 |---|---|
 | `PARAMS_INVALID` | Wrong parameters: number of `?` different from the number of values, nested table, `NaN`, more than 65,535 parameters, `?` and `$n` mixed |
-| `STATEMENT_UNSUPPORTED` | Transaction control or lock statement (`BEGIN`, `COMMIT`, `SAVEPOINT`, `LOCK TABLES`...), refused for a single query, in a batch and in an interactive transaction; or a statement that cannot be prepared |
+| `STATEMENT_UNSUPPORTED` | Transaction control or lock statement (`BEGIN`, `COMMIT`, `SAVEPOINT`, `LOCK TABLES`...), refused for a single query, in a batch and in an interactive transaction; a statement that cannot be prepared; or a procedure that leaves its transaction open (`START TRANSACTION` without `COMMIT`), whose writes are rolled back |
 | `PROTOCOL_ERROR` | Unreadable answer from the server, or a single message over 64 MiB (a row of a result, for example); the connection is closed |
 | `SYNTAX_ERROR` | SQL syntax error |
 | `UNDEFINED_TABLE` | Unknown table |
@@ -114,8 +114,8 @@ Transactions do not always raise:
 | `DEADLOCK` | Deadlock detected by the database; the transaction is rolled back | Run the whole transaction again (`retries` of `OrvexORM.interactive` does it for you) |
 | `SERIALIZATION_FAILURE` | Conflict under `SERIALIZABLE` or `REPEATABLE READ` isolation | Run the whole transaction again (`retries` of `OrvexORM.interactive` does it for you) |
 | `LOCK_TIMEOUT` | A lock was awaited too long | Shorten the transactions that hold that lock |
-| `TX_ABORTED` | Statement sent after an error in an interactive transaction | Let the transaction roll back |
-| `COMMIT_UNKNOWN` | No answer from the server to the `COMMIT` (connection lost, timeout, driver that no longer answers), or a statement that committed the transaction by itself in a batch or an interactive transaction (DDL on MySQL and MariaDB, even one that fails): nobody knows what is written | Check in the database before trying again |
+| `TX_ABORTED` | Statement sent after an error in an interactive transaction, or `COMMIT` after a `createMany` that stopped part-way | Let the transaction roll back |
+| `COMMIT_UNKNOWN` | No answer from the server to the `COMMIT` (connection lost, timeout, driver that no longer answers), or a statement that committed the transaction by itself in a batch or an interactive transaction (DDL on MySQL and MariaDB, even one that fails or waits too long for a lock): nobody knows what is written | Check in the database before trying again |
 | `SESSION_EXPIRED` | Interactive transaction longer than `orvex_transaction_timeout`; it was rolled back | Shorten the function |
 | `SESSION_BUSY` | Two statements at once on the same interactive transaction | One statement at a time |
 | `SESSION_FOREIGN` | A resource uses another one's transaction | — |

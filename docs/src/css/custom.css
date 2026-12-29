@@ -93,11 +93,26 @@ html {
 /* ─── Navbar ────────────────────────────────────────────────────── */
 
 .navbar {
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  background: color-mix(in srgb, var(--orvex-bg) 78%, transparent);
+  background: transparent;
   border-bottom: 1px solid var(--orvex-hairline);
   box-shadow: none;
+}
+
+/* The blur sits on a pseudo-element: on .navbar itself, it would make the bar the containing
+   block of the fixed mobile menu, which would then be as tall as the bar. The build adds the
+   -webkit- form; written by hand, it makes the minifier drop the standard one. */
+.navbar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  backdrop-filter: blur(16px);
+  background: color-mix(in srgb, var(--orvex-bg) 78%, transparent);
+}
+
+/* Keyboard hint of the search field; .navbar wins over the CSS module of the plugin. */
+.navbar [class*='searchHint'] {
+  color: var(--orvex-text);
 }
 
 .navbar__title {

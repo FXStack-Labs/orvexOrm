@@ -223,7 +223,7 @@ end
 
 ### `Model.updateOrCreate(where, data)` → `OrvexInstance, boolean`
 
-Updates an existing record (through `instance:update`, so `beforeUpdate`/`afterUpdate`), or creates a new one (`beforeCreate`/`afterCreate`). As with `findOrCreate`, the lookup ignores soft-deleted rows: a unique index prevents duplicates.
+Updates an existing record (through `instance:update`, so `beforeUpdate`/`afterUpdate`), or creates a new one (`beforeCreate`/`afterCreate`). As with `findOrCreate`, the lookup ignores soft-deleted rows: a unique index prevents duplicates. If the row it found was deleted in the meantime (a cached read, another server), it looks again in the database, then creates the row.
 
 ```lua
 local player, created = User.updateOrCreate(
@@ -397,7 +397,9 @@ How it runs:
 4. For `belongsToMany`, each related row is created with `create` (its id is needed, so its hooks fire), then the pivot rows are inserted in the same transaction.
 5. Once the transaction is committed, `afterBulkCreate(rows)` fires once per `hasOne` / `hasMany` relation on the child model. `afterCreate` does **not** fire for those rows: no instance is built (their id is not known).
 
-If the transaction fails, the rows already created (the parent and the `belongsToMany` rows) are **deleted**, then the error is raised: `createWith('users'): nested rows were not written, created rows removed: ...`. If one of those deletes fails in turn, the message says so and lists the rows left in the database (`these created rows could not be removed: users#12: ...`). `belongsTo` entries are ignored.
+If the transaction fails, the rows already created (the parent and the `belongsToMany` rows) are **deleted**, then the error is raised: `createWith('users'): nested rows were not written, created rows removed: ...`. If one of those deletes fails in turn, the message says so and lists the rows left in the database (`these created rows could not be removed: users#12: ...`). An `afterCreate` hook that raises has the same effect. `belongsTo` entries are ignored.
+
+The nested rows go to the database of their model. A `createWith` whose nested rows belong to **two databases** is refused before anything is written, since no transaction covers both: write one of the relations separately.
 
 :::warning[Not fully atomic]
 Only the `hasOne` / `hasMany` rows and the pivot rows are in the transaction. The parent and the `belongsToMany` rows are created **before** it, each by its own query: during that short window other queries can read them, and on failure they are removed by compensating `DELETE`s, not by a rollback. If everything must be atomic, write the rows yourself inside `OrvexORM.transaction(function(tx) ... end)`.

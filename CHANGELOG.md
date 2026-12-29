@@ -573,6 +573,12 @@ il reprend chacun des changements cassants ci-dessous.
 
 ### Sécurité
 
+- **Contrôle du type des valeurs d'un `where`.** Il se contournait en écrivant la colonne
+  autrement (`Code` pour `code`, ou `base.table.code`) : sur MySQL, `Code = 0` correspond à toute
+  valeur non numérique, et un `delete` visait alors d'autres lignes. Les colonnes sont reconnues
+  quelle que soit la casse, avec ou sans nom de base.
+- **Mots de passe dans le journal.** `SET PASSWORD FOR … = '…'`, `REPLACE '…'`, `PASSWORD E'…'` et
+  les littéraux qui contiennent une apostrophe échappée sont masqués en entier.
 - **Cible de `KILL QUERY` lue après authentification.** L'identifiant de connexion du message
   d'accueil MySQL circule en clair avant TLS : un intermédiaire pouvait le remplacer par celui
   d'une autre session, et une requête expirée faisait alors arrêter la requête de cette autre
@@ -660,6 +666,42 @@ il reprend chacun des changements cassants ci-dessous.
 
 ### Corrections
 
+- **Écritures perdues avec `autocommit = 0`.** Sur un serveur MySQL ou MariaDB réglé ainsi, une
+  écriture annonçait un succès puis était annulée avec sa connexion. Chaque connexion du pool
+  active maintenant `autocommit`. Une procédure qui laisse sa transaction ouverte lève
+  `STATEMENT_UNSUPPORTED` au lieu d'annoncer un succès.
+- **`updateOrCreate` sur une ligne supprimée entre-temps.** Une ligne lue en cache mais absente de
+  la base donnait un succès sans rien écrire. La recherche est refaite dans la base, puis la ligne
+  est créée.
+- **Index sauté sur PostgreSQL.** Les noms d'index y sont communs à tout le schéma : quand deux
+  tables donnaient le même nom, `CREATE INDEX IF NOT EXISTS` sautait le second index, et la
+  contrainte d'unicité manquait sans erreur. Les migrations et `Model.sync()` lisent à qui
+  appartient le nom et ajoutent un suffixe en cas de conflit. Les autres noms ne changent pas.
+- **`migrate()` lancé pendant un autre.** Il prenait une migration en cours pour appliquée et
+  lançait la suivante. La table `orvex_migrations` gagne une colonne `finished`, ajoutée toute
+  seule ; `migrate()` et `rollback()` refusent une migration commencée et jamais terminée, y compris
+  après un arrêt du serveur. Les lignes existantes comptent comme terminées. `getApplied` ne liste
+  que les migrations terminées.
+- **Relations entre deux bases.** `countByRelation` et `createWith` envoyaient leurs requêtes à la
+  base du parent. Elles vont à la base du modèle lié ; un `createWith` dont les lignes imbriquées
+  visent deux bases est refusé avant toute écriture.
+- **`createWith` et hook `afterCreate` en échec.** La ligne liée restait dans la base. Elle est
+  supprimée avec le parent. Si le serveur n'a pas répondu à un `INSERT`, le message dit que la
+  ligne a pu être écrite.
+- **`createMany` interrompu dans une transaction interactive.** Si le code attrapait l'erreur, la
+  moitié du lot pouvait être validée. La transaction ne peut plus qu'être annulée (`TX_ABORTED`).
+- **`changedRows` faux au-delà de quelques dizaines de milliers de lignes.** Le pilote lisait la
+  longueur du texte de MySQL comme un chiffre et rendait le nombre de lignes trouvées.
+- **Délai d'acquisition dépassé.** `acquireTimeout` ne couvrait pas la vérification des
+  connexions au repos : sur un serveur figé, l'attente durait bien plus longtemps.
+- **DDL bloqué par un verrou dans un lot.** Sur MySQL et MariaDB, les écritures précédentes sont
+  déjà validées : l'erreur est `COMMIT_UNKNOWN`, plus `LOCK_TIMEOUT` ni `QUERY_TIMEOUT`, qui
+  invitaient à recommencer.
+- **`createMany` de lignes vides sur PostgreSQL** produisait un SQL invalide.
+- **Message de `findOrFail`.** Les valeurs y sont coupées à 80 caractères, sans retour à la ligne
+  ni code couleur de la console.
+- **Site de documentation.** Menu mobile sur toute la hauteur, contraste du code, contour de
+  sélection des onglets, champ de recherche annoncé en français.
 - **Doc 1.3.0 marquée « non maintenue ».** La copie figée de la 1.3.0 (`/docs/1.3.0/`) garde le
   bandeau « non maintenue » : elle ne reçoit plus de correctifs de sécurité. Elle
   porte aussi `noindex` et sort du sitemap, pour que les moteurs de recherche n'indexent que la doc

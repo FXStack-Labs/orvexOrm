@@ -85,7 +85,7 @@ Les transactions ne lèvent pas toujours :
 | Code | Cause |
 |---|---|
 | `PARAMS_INVALID` | Paramètres incorrects : nombre de `?` différent du nombre de valeurs, table imbriquée, `NaN`, plus de 65 535 paramètres, `?` et `$n` mêlés |
-| `STATEMENT_UNSUPPORTED` | Instruction de contrôle de transaction ou de verrou (`BEGIN`, `COMMIT`, `SAVEPOINT`, `LOCK TABLES`...), refusée pour une requête seule, dans un lot et dans une transaction interactive ; ou requête qui ne peut pas être préparée |
+| `STATEMENT_UNSUPPORTED` | Instruction de contrôle de transaction ou de verrou (`BEGIN`, `COMMIT`, `SAVEPOINT`, `LOCK TABLES`...), refusée pour une requête seule, dans un lot et dans une transaction interactive ; requête qui ne peut pas être préparée ; ou procédure qui laisse sa transaction ouverte (`START TRANSACTION` sans `COMMIT`), dont les écritures sont annulées |
 | `PROTOCOL_ERROR` | Réponse illisible du serveur, ou message de plus de 64 Mio (une ligne de résultat, par exemple) ; la connexion est fermée |
 | `SYNTAX_ERROR` | Erreur de syntaxe SQL |
 | `UNDEFINED_TABLE` | Table inconnue |
@@ -114,8 +114,8 @@ Les transactions ne lèvent pas toujours :
 | `DEADLOCK` | Interblocage détecté par la base ; la transaction est annulée | Recommence toute la transaction (l'option `retries` de `OrvexORM.interactive` le fait pour toi) |
 | `SERIALIZATION_FAILURE` | Conflit en isolation `SERIALIZABLE` ou `REPEATABLE READ` | Recommence toute la transaction (l'option `retries` de `OrvexORM.interactive` le fait pour toi) |
 | `LOCK_TIMEOUT` | Verrou attendu trop longtemps | Raccourcis les transactions qui tiennent ce verrou |
-| `TX_ABORTED` | Requête envoyée après une erreur dans une transaction interactive | Laisse la transaction s'annuler |
-| `COMMIT_UNKNOWN` | Pas de réponse du serveur au `COMMIT` (connexion perdue, délai dépassé, pilote qui ne répond plus), ou instruction qui a validé d'elle-même la transaction d'un lot ou d'une transaction interactive (DDL sur MySQL et MariaDB, même en échec) : on ne sait pas ce qui est écrit | Vérifie en base avant de recommencer |
+| `TX_ABORTED` | Requête envoyée après une erreur dans une transaction interactive, ou `COMMIT` après un `createMany` arrêté en route | Laisse la transaction s'annuler |
+| `COMMIT_UNKNOWN` | Pas de réponse du serveur au `COMMIT` (connexion perdue, délai dépassé, pilote qui ne répond plus), ou instruction qui a validé d'elle-même la transaction d'un lot ou d'une transaction interactive (DDL sur MySQL et MariaDB, même en échec ou bloqué trop longtemps par un verrou) : on ne sait pas ce qui est écrit | Vérifie en base avant de recommencer |
 | `SESSION_EXPIRED` | Transaction interactive plus longue qu'`orvex_transaction_timeout` ; elle a été annulée | Raccourcis la fonction |
 | `SESSION_BUSY` | Deux requêtes en même temps sur la même transaction interactive | Une requête à la fois |
 | `SESSION_FOREIGN` | Une ressource utilise la transaction d'une autre | — |

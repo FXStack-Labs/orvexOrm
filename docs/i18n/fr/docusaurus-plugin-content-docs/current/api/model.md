@@ -223,7 +223,7 @@ end
 
 ### `Model.updateOrCreate(where, data)` → `OrvexInstance, boolean`
 
-Met à jour un enregistrement existant (via `instance:update`, donc `beforeUpdate`/`afterUpdate`), ou en crée un nouveau (`beforeCreate`/`afterCreate`). Comme `findOrCreate`, la recherche ignore les lignes supprimées en douceur : un index unique évite les doublons.
+Met à jour un enregistrement existant (via `instance:update`, donc `beforeUpdate`/`afterUpdate`), ou en crée un nouveau (`beforeCreate`/`afterCreate`). Comme `findOrCreate`, la recherche ignore les lignes supprimées en douceur : un index unique évite les doublons. Si la ligne trouvée a été supprimée entre-temps (lecture en cache, autre serveur), il cherche à nouveau dans la base, puis crée la ligne.
 
 ```lua
 local player, created = User.updateOrCreate(
@@ -397,7 +397,9 @@ Déroulement :
 4. Pour `belongsToMany`, chaque ligne liée est créée avec `create` (il faut son id, ses hooks sont donc déclenchés), puis les lignes pivot sont insérées dans la même transaction.
 5. Une fois la transaction validée, `afterBulkCreate(rows)` est déclenché une fois par relation `hasOne` / `hasMany` sur le modèle enfant. `afterCreate` n'est **pas** déclenché pour ces lignes : aucune instance n'est construite (leur id n'est pas connu).
 
-Si la transaction échoue, les lignes déjà créées (le parent et les lignes `belongsToMany`) sont **supprimées**, puis l'erreur est levée : `createWith('users'): nested rows were not written, created rows removed: ...`. Si une de ces suppressions échoue à son tour, le message le dit et liste les lignes restées en base (`these created rows could not be removed: users#12: ...`). Les entrées `belongsTo` sont ignorées.
+Si la transaction échoue, les lignes déjà créées (le parent et les lignes `belongsToMany`) sont **supprimées**, puis l'erreur est levée : `createWith('users'): nested rows were not written, created rows removed: ...`. Si une de ces suppressions échoue à son tour, le message le dit et liste les lignes restées en base (`these created rows could not be removed: users#12: ...`). Un hook `afterCreate` qui lève une erreur a le même effet. Les entrées `belongsTo` sont ignorées.
+
+Les lignes imbriquées vont dans la base de leur modèle. Un `createWith` dont les lignes imbriquées appartiennent à **deux bases** est refusé avant toute écriture, car aucune transaction ne couvre les deux : écris une des relations à part.
 
 :::warning[Pas entièrement atomique]
 Seules les lignes `hasOne` / `hasMany` et les lignes pivot sont dans la transaction. Le parent et les lignes `belongsToMany` sont créés **avant**, chacun par sa propre requête : pendant ce court intervalle, d'autres requêtes peuvent les lire, et en cas d'échec ils sont retirés par des `DELETE` de compensation, pas par un rollback. Si tout doit être atomique, écris les lignes toi-même dans `OrvexORM.transaction(function(tx) ... end)`.
