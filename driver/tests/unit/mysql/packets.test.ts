@@ -73,6 +73,11 @@ describe("parseOkPacket", () => {
     );
   });
 
+  test("keeps an info text sent without its length", () => {
+    const text = "Rows matched: 3  Changed: 1  Warnings: 0";
+    expect(parseOkPacket(Buffer.concat([ok(), Buffer.from(text)])).info).toBe(text);
+  });
+
   test("the end of a result set (0xfe header) only through parseEofPacket", () => {
     expect(parseEofPacket(eof({ warnings: 2 })).warnings).toBe(2);
     expect(() => parseOkPacket(eof())).toThrow(expect.objectContaining({ code: "PROTOCOL_ERROR" }));
@@ -90,6 +95,8 @@ describe("changedRows", () => {
     ["UPDATE users SET a = 1", "Lignes trouvées : 3  Changées : 2  Avertissements : 0", 3, 2],
     ["DELETE FROM users", "", 4, 4],
     ["INSERT INTO t VALUES (1),(2)", "Records: 2  Duplicates: 0  Warnings: 0", 2, 2],
+    // 48 bytes long: the length byte sent before the text is the digit "0".
+    ["UPDATE users SET a = 1", "Rows matched: 50000  Changed: 12345  Warnings: 0", 50000, 12345],
     ["UPDATE users SET a = 1", "", 5, 5],
     ["WITH c AS (SELECT 1 AS id) UPDATE users JOIN c USING (id) SET a = 1", info, 3, 1],
     ["# note\n with c AS (SELECT 1) DELETE FROM users", "", 2, 2],

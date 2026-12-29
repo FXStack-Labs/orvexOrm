@@ -59,6 +59,19 @@ describe("Driver.query", () => {
     expect(result.waitMs).toBeGreaterThanOrEqual(0);
   });
 
+  test("a statement that leaves a transaction open fails: its writes are rolled back with the connection", async () => {
+    const connector = fakeDriverConnector();
+    const subject = makeDriver(connector);
+    connector.handler = () => {
+      const connection = connector.created[0];
+      if (connection !== undefined) connection.holdsTransaction = true;
+      return OK_RESULT;
+    };
+    const error = await failureOf(subject.query("res", "CALL opens_a_transaction()", [], 0, undefined));
+    expect(error).toMatchObject({ code: "STATEMENT_UNSUPPORTED", message: expect.stringContaining("rolled back") });
+    expect(connector.created[0]?.destroyed).toBe(true);
+  });
+
   test("returns the column names on request", async () => {
     const connector = fakeDriverConnector();
     connector.handler = () => ({ ...OK_RESULT, columns: ["id"] });

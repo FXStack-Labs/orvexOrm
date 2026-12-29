@@ -419,7 +419,7 @@ export class SessionRegistry<C extends SessionConnection> {
         canceller: this.host.canceller,
       });
     } catch (error) {
-      throw await this.failureOf(session, error);
+      throw await this.failureOf(session, sql, error);
     }
   }
 
@@ -428,9 +428,15 @@ export class SessionRegistry<C extends SessionConnection> {
    * (MySQL / MariaDB DDL). Probed inside the query's work, so a rollback or the time limit
    * waits for the probe. A session no longer "busy" is being rolled back: never probed.
    */
-  private async failureOf(session: Session<C>, error: unknown): Promise<unknown> {
+  private async failureOf(session: Session<C>, sql: string, error: unknown): Promise<unknown> {
     if (!(error instanceof DriverError) || session.status !== "busy") return error;
-    const ended = await endedByFailure(session.connection, error, this.host.dialect, this.statementOptions(session));
+    const ended = await endedByFailure(
+      session.connection,
+      sql,
+      error,
+      this.host.dialect,
+      this.statementOptions(session),
+    );
     return ended ? implicitCommit() : error;
   }
 

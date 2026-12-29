@@ -5,13 +5,15 @@
 // COMMIT_UNKNOWN: nobody can tell what was written. Abandoning sends ROLLBACK on an idle
 // connection and destroys any other one, which makes the server roll back.
 // MySQL and MariaDB commit before running a DDL statement, even one that then fails: after a
-// server error, endedByFailure reads the transaction state again (an ERR packet has none).
+// server error, endedByFailure reads the transaction state again (an ERR packet has none). A
+// DDL statement without an answer (time limit, lost connection) counts as committed.
 
 import type { IsolationLevel } from "./config/settings";
 import type { BindValue } from "./fivem/params";
 import type { ConnectionState, QueryOptions } from "./mysql/connection";
 import { DriverError, type ErrorCode } from "./protocol/envelope";
 import type { DbQueryResult } from "./protocol/query-result";
+import { leadingKeyword } from "./statement-guard";
 
 export type TxConnection = {
   readonly state: ConnectionState;
@@ -38,6 +40,10 @@ const UNEXPECTED_MESSAGE = "unexpected driver error while running the transactio
 const STATE_PROBE = "DO 0";
 /** Errors that roll the transaction back by themselves: their own code says what happened. */
 const ROLLED_BACK_BY_SERVER: ReadonlySet<ErrorCode> = new Set(["DEADLOCK", "LOCK_TIMEOUT", "SERIALIZATION_FAILURE"]);
+/** DDL statements MySQL and MariaDB commit before running: a lock wait or a time limit comes after. */
+const DDL_KEYWORDS: ReadonlySet<string> = new Set(["alter", "create", "drop", "rename", "truncate"]);
+/** No answer from the server: nobody can tell how far the statement went. */
+const UNANSWERED: ReadonlySet<ErrorCode> = new Set(["QUERY_TIMEOUT", "CONNECTION_LOST"]);
 const COMMIT_UNKNOWN_MESSAGE =
   "the connection was lost during COMMIT: the transaction may or may not have been written; check before retrying";
 
@@ -71,17 +77,21 @@ export function startStatements(dialect: TxDialect, options: StartOptions = DEFA
 /**
  * MySQL / MariaDB: true when a statement answered by a server error had already ended the
  * transaction (implicit commit of a DDL statement that then failed). Only a server answer on
- * an idle connection is probed, with one DO 0; a probe that fails proves nothing (false).
+ * an idle connection is probed, with one DO 0; a probe that fails proves nothing (false). A DDL
+ * statement sent without getting an answer is taken as committed: retrying would write twice.
  * PostgreSQL never commits implicitly: it is never probed.
  */
 export async function endedByFailure(
   connection: TxConnection,
+  sql: string,
   error: DriverError,
   dialect: TxDialect,
   options: QueryOptions,
 ): Promise<boolean> {
-  if (dialect !== "mysql" || connection.state !== "idle") return false;
-  if (!isServerAnswer(error) || ROLLED_BACK_BY_SERVER.has(error.code)) return false;
+  if (dialect !== "mysql") return false;
+  const ddl = DDL_KEYWORDS.has(leadingKeyword(sql));
+  if (connection.state !== "idle") return ddl && UNANSWERED.has(error.code);
+  if (!isServerAnswer(error) || (!ddl && ROLLED_BACK_BY_SERVER.has(error.code))) return false;
   try {
     await connection.query(STATE_PROBE, [], options);
   } catch {

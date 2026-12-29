@@ -7,6 +7,7 @@ import { loadDriverConfig, requireConfig } from "../../../src/config/load";
 import { mysqlOpeners } from "../../../src/mysql/pool-connector";
 import { type FakeServer, startFakeServer } from "../../support/fake-mysql-server";
 import { greeting, moreData, okPacket } from "../../support/mysql-packets";
+import { ok } from "../../support/mysql-results";
 import { TEST_TIMEOUT_MS, waitUntil } from "../../support/wait";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
@@ -27,7 +28,31 @@ function config(url: string) {
   return requireConfig(loadDriverConfig((name) => (name === "orvex_connection_string" ? url : "")));
 }
 
+/** Answers the login, then OK to each statement; the statements are kept in `sent`. */
+async function answeringServer(sent: string[]): Promise<FakeServer> {
+  return startFakeServer(async (client) => {
+    await client.send(greeting(), 0);
+    await client.read();
+    await client.reply(moreData(Buffer.from([0x03])));
+    await client.reply(okPacket());
+    for (;;) {
+      const { payload } = await client.read();
+      if (payload[0] !== 0x03) return;
+      sent.push(payload.subarray(1).toString());
+      await client.reply(ok());
+    }
+  });
+}
+
 describe("mysqlOpeners.pooled", () => {
+  test("sets the isolation level, then autocommit whatever the default of the server", async () => {
+    const sent: string[] = [];
+    server = await answeringServer(sent);
+    const connection = await mysqlOpeners(config(`mysql://app:p@127.0.0.1:${server.port}/game`), ".").pooled();
+    expect(sent).toEqual(["SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED", "SET autocommit = 1"]);
+    connection.close();
+  });
+
   test("a server mute after authentication is CONNECT_TIMEOUT, and the connection is closed", async () => {
     let isolationSql = "";
     let closed = false;

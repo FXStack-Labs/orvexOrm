@@ -223,6 +223,37 @@ describe("Pool: health check and eviction", () => {
     expect(next.connection).not.toBe(held.connection);
   });
 
+  test("pings that never answer count in acquireTimeoutMs: POOL_TIMEOUT, the connection dropped", async () => {
+    const connector = fakeConnector();
+    const subject = makePool(connector, { idleCheckMs: 0, acquireTimeoutMs: 60 });
+    const leases = await Promise.all([subject.acquire(), subject.acquire()]);
+    for (const { connection } of leases) {
+      subject.release(connection);
+      connection.hangPing = true;
+    }
+    const outcome = await Promise.race([codeOf(subject.acquire()), sleep(5_000).then(() => "still waiting")]);
+    expect(outcome).toBe("POOL_TIMEOUT");
+    expect(leases.filter(({ connection }) => connection.destroyed)).toHaveLength(1);
+    expect(subject.stats()).toMatchObject({ busy: 0, idle: 1 });
+  });
+
+  test("after a dead connection, the request only waits what is left of acquireTimeoutMs", async () => {
+    const connector = fakeConnector();
+    const subject = makePool(connector, { size: 2, idleCheckMs: 0, acquireTimeoutMs: 200 });
+    const [first, second] = await Promise.all([subject.acquire(), subject.acquire()]);
+    subject.release(first.connection);
+    first.connection.ping = async () => {
+      await sleep(150);
+      first.connection.destroy();
+      throw new DriverError("CONNECTION_LOST", "gone", { retryable: true });
+    };
+    connector.hold = true;
+    const startedAt = performance.now();
+    expect(await codeOf(subject.acquire())).toBe("POOL_TIMEOUT");
+    expect(performance.now() - startedAt).toBeLessThan(330);
+    expect(second.connection.isOpen).toBe(true);
+  });
+
   test("does not ping a connection used recently", async () => {
     const subject = makePool(fakeConnector(), { idleCheckMs: 10_000 });
     const held = await subject.acquire();

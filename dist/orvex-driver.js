@@ -1012,11 +1012,524 @@ function reportConfig(result, logger) {
     logger.error(`${result.error.code}: ${result.error.message}`);
 }
 
+// src/protocol/lru.ts
+class LruCache {
+  capacity;
+  onEvict;
+  entries = new Map;
+  constructor(capacity, onEvict) {
+    this.capacity = capacity;
+    this.onEvict = onEvict;
+    if (!Number.isInteger(capacity) || capacity < 1)
+      throw new RangeError("LRU capacity must be a positive integer");
+  }
+  get size() {
+    return this.entries.size;
+  }
+  get(key) {
+    const value = this.entries.get(key);
+    if (value === undefined)
+      return;
+    this.entries.delete(key);
+    this.entries.set(key, value);
+    return value;
+  }
+  set(key, value) {
+    const previous = this.entries.get(key);
+    this.entries.delete(key);
+    if (previous !== undefined)
+      this.onEvict(previous, key);
+    this.entries.set(key, value);
+    while (this.entries.size > this.capacity)
+      this.evictOldest();
+  }
+  delete(key) {
+    return this.entries.delete(key);
+  }
+  clear() {
+    this.entries.clear();
+  }
+  evictOldest() {
+    const oldest = this.entries.keys().next();
+    if (oldest.done)
+      return;
+    const value = this.entries.get(oldest.value);
+    this.entries.delete(oldest.value);
+    this.onEvict(value, oldest.value);
+  }
+}
+
+// src/protocol/placeholders.ts
+var DEFAULT_CAPACITY = 256;
+var MAX_CACHED_SQL_CHARS = 8192;
+var LINE_END = /[\r\n]/g;
+var IDENTIFIER_CHAR = /[A-Za-z0-9_$\u0080-\uffff]/;
+var TAG_START = /[A-Za-z_\u0080-\uffff]/;
+var TAG_CHAR = /[A-Za-z0-9_\u0080-\uffff]/;
+var DIGIT = /[0-9]/;
+function invalid2(message) {
+  return new DriverError("PARAMS_INVALID", message);
+}
+function isIdentifierChar(char) {
+  return char !== undefined && IDENTIFIER_CHAR.test(char);
+}
+function quotedEnd(sql, start, quote, backslashEscapes) {
+  let index = start + 1;
+  while (index < sql.length) {
+    const char = sql[index];
+    if (backslashEscapes && char === "\\")
+      index += 2;
+    else if (char !== quote)
+      index += 1;
+    else if (sql[index + 1] === quote)
+      index += 2;
+    else
+      return index + 1;
+  }
+  return sql.length;
+}
+function dollarTag(sql, start) {
+  let index = start + 1;
+  if (sql[index] === "$")
+    return "$$";
+  if (!TAG_START.test(sql[index] ?? ""))
+    return null;
+  while (index < sql.length && TAG_CHAR.test(sql[index]))
+    index += 1;
+  return sql[index] === "$" ? sql.slice(start, index + 1) : null;
+}
+function blockCommentEnd(sql, start) {
+  let depth = 0;
+  let index = start;
+  while (index < sql.length) {
+    if (sql.startsWith("/*", index)) {
+      depth += 1;
+      index += 2;
+    } else if (sql.startsWith("*/", index)) {
+      depth -= 1;
+      index += 2;
+      if (depth === 0)
+        return index;
+    } else
+      index += 1;
+  }
+  return sql.length;
+}
+function lineCommentEnd(sql, start) {
+  LINE_END.lastIndex = start;
+  const found = LINE_END.exec(sql);
+  return found === null ? sql.length : found.index + 1;
+}
+function isEscapeString(sql, index) {
+  const char = sql[index];
+  return (char === "E" || char === "e") && sql[index + 1] === "'" && !isIdentifierChar(sql[index - 1]);
+}
+function skippedEnd(sql, index) {
+  const char = sql[index];
+  if (isEscapeString(sql, index))
+    return quotedEnd(sql, index + 1, "'", true);
+  if (char === "'" || char === '"')
+    return quotedEnd(sql, index, char, false);
+  if (sql.startsWith("--", index))
+    return lineCommentEnd(sql, index);
+  if (sql.startsWith("/*", index))
+    return blockCommentEnd(sql, index);
+  if (char !== "$" || isIdentifierChar(sql[index - 1]))
+    return -1;
+  const tag = dollarTag(sql, index);
+  if (tag === null)
+    return -1;
+  const close = sql.indexOf(tag, index + tag.length);
+  return close === -1 ? sql.length : close + tag.length;
+}
+function numbered(sql, index) {
+  if (sql[index] !== "$" || isIdentifierChar(sql[index - 1]) || !DIGIT.test(sql[index + 1] ?? ""))
+    return null;
+  let end = index + 1;
+  while (end < sql.length && DIGIT.test(sql[end]))
+    end += 1;
+  return { value: Number(sql.slice(index + 1, end)), end };
+}
+function scan(sql) {
+  const parts = [];
+  let questionMarks = 0;
+  let highestNumbered = 0;
+  let copied = 0;
+  let index = 0;
+  while (index < sql.length) {
+    const skipped = skippedEnd(sql, index);
+    if (skipped !== -1) {
+      index = skipped;
+      continue;
+    }
+    const dollar = numbered(sql, index);
+    if (dollar !== null) {
+      highestNumbered = Math.max(highestNumbered, dollar.value);
+      index = dollar.end;
+      continue;
+    }
+    if (sql[index] !== "?") {
+      index += 1;
+      continue;
+    }
+    parts.push(sql.slice(copied, index));
+    if (sql[index + 1] === "?") {
+      parts.push("?");
+      index += 2;
+    } else {
+      questionMarks += 1;
+      parts.push(`$${questionMarks}`);
+      index += 1;
+    }
+    copied = index;
+  }
+  parts.push(sql.slice(copied));
+  return { text: parts.join(""), questionMarks, highestNumbered };
+}
+function checked(result, count) {
+  if (result.questionMarks > 0 && result.highestNumbered > 0) {
+    throw invalid2("the SQL mixes ? and $n placeholders; use ? only");
+  }
+  const found = result.questionMarks > 0 ? result.questionMarks : result.highestNumbered;
+  if (found !== count)
+    throw invalid2(`the SQL has ${found} placeholders but n is ${count}`);
+  return result.text;
+}
+class PlaceholderRewriter {
+  cache;
+  constructor(capacity = DEFAULT_CAPACITY) {
+    this.cache = new LruCache(capacity, () => {
+      return;
+    });
+  }
+  get size() {
+    return this.cache.size;
+  }
+  rewrite(sql, count) {
+    let result = this.cache.get(sql);
+    if (result === undefined) {
+      result = scan(sql);
+      if (sql.length <= MAX_CACHED_SQL_CHARS)
+        this.cache.set(sql, result);
+    }
+    return checked(result, count);
+  }
+}
+
+// src/statement-code.ts
+var EXECUTABLE_COMMENT = /^\/\*M?!\d*/;
+var LEXINGS = [
+  { mysql: true, backslash: "escape", doubleQuoteString: true },
+  { mysql: true, backslash: "literal", doubleQuoteString: true },
+  { mysql: true, backslash: "escape", doubleQuoteString: false },
+  { mysql: true, backslash: "literal", doubleQuoteString: false },
+  { mysql: false, backslash: "prefixed", doubleQuoteString: false },
+  { mysql: false, backslash: "escape", doubleQuoteString: false }
+];
+var WORD_CHAR = /[A-Za-z0-9_$]/;
+var DOLLAR_TAG = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/;
+var UESCAPE = /^\s*uescape\s*'([^'])'/i;
+var MYSQL_DASH_COMMENT = /^--(?:[\s\x00-\x1f]|$)/;
+var HEX4 = /^[0-9A-Fa-f]{4}/;
+var HEX6 = /^[0-9A-Fa-f]{6}/;
+var BLANK = " ";
+function isWordChar(char) {
+  return char !== undefined && WORD_CHAR.test(char);
+}
+function startsWord(sql, index) {
+  return !isWordChar(sql[index - 1]);
+}
+function lineEnd(sql, from, terminators) {
+  for (let index = from;index < sql.length; index += 1) {
+    if (terminators.test(sql[index]))
+      return index + 1;
+  }
+  return sql.length;
+}
+function literalEnd(sql, start, quote, escapes) {
+  let index = start + 1;
+  while (index < sql.length) {
+    const char = sql[index];
+    if (escapes && char === "\\")
+      index += 2;
+    else if (char !== quote)
+      index += 1;
+    else if (sql[index + 1] === quote)
+      index += 2;
+    else
+      return index + 1;
+  }
+  return sql.length;
+}
+function quotedIdentifier(sql, start, quote) {
+  let text = "";
+  let index = start + 1;
+  while (index < sql.length) {
+    const char = sql[index];
+    if (char !== quote) {
+      text += char;
+      index += 1;
+    } else if (sql[index + 1] === quote) {
+      text += quote;
+      index += 2;
+    } else
+      return { text, end: index + 1 };
+  }
+  return { text, end: sql.length };
+}
+function decodeUnicodeEscapes(text, escapeChar) {
+  let decoded = "";
+  let index = 0;
+  while (index < text.length) {
+    const char = text[index];
+    const rest = text.slice(index + 1);
+    if (char !== escapeChar) {
+      decoded += char;
+      index += 1;
+    } else if (rest.startsWith(escapeChar)) {
+      decoded += escapeChar;
+      index += 2;
+    } else if (rest.startsWith("+") && HEX6.test(rest.slice(1))) {
+      decoded += String.fromCodePoint(Number.parseInt(rest.slice(1, 7), 16));
+      index += 8;
+    } else if (HEX4.test(rest)) {
+      decoded += String.fromCodePoint(Number.parseInt(rest.slice(0, 4), 16));
+      index += 5;
+    } else {
+      decoded += char;
+      index += 1;
+    }
+  }
+  return decoded;
+}
+function postgresIdentifier(sql, start) {
+  const identifier = quotedIdentifier(sql, start, '"');
+  const unicode = sql.slice(start - 2, start).toLowerCase() === "u&" && startsWord(sql, start - 2);
+  if (!unicode)
+    return identifier;
+  const clause = UESCAPE.exec(sql.slice(identifier.end));
+  const escapeChar = clause === null ? "\\" : clause[1];
+  const end = clause === null ? identifier.end : identifier.end + clause[0].length;
+  return { text: decodeUnicodeEscapes(identifier.text, escapeChar), end };
+}
+function comment(sql, index, lexing) {
+  if (lexing.mysql) {
+    if (sql[index] === "#" || MYSQL_DASH_COMMENT.test(sql.slice(index, index + 3))) {
+      return { end: lineEnd(sql, index, /\n/), executable: false };
+    }
+    if (!sql.startsWith("/*", index))
+      return null;
+    const opener = EXECUTABLE_COMMENT.exec(sql.slice(index, index + 16));
+    if (opener !== null)
+      return { end: index + opener[0].length, executable: true };
+    const close = sql.indexOf("*/", index + 2);
+    return { end: close === -1 ? sql.length : close + 2, executable: false };
+  }
+  if (sql.startsWith("--", index))
+    return { end: lineEnd(sql, index, /[\r\n]/), executable: false };
+  if (sql.startsWith("/*", index))
+    return { end: blockCommentEnd(sql, index), executable: false };
+  return null;
+}
+function quoted(sql, index, lexing) {
+  const char = sql[index];
+  if (char === "'") {
+    const prefixed = /[Ee]/.test(sql[index - 1] ?? "") && startsWord(sql, index - 1);
+    const escapes = lexing.backslash === "escape" || lexing.backslash === "prefixed" && prefixed;
+    return { text: BLANK, end: literalEnd(sql, index, "'", escapes) };
+  }
+  if (char === '"') {
+    if (lexing.doubleQuoteString) {
+      return { text: BLANK, end: literalEnd(sql, index, '"', lexing.backslash === "escape") };
+    }
+    return lexing.mysql ? quotedIdentifier(sql, index, '"') : postgresIdentifier(sql, index);
+  }
+  if (char === "`" && lexing.mysql)
+    return quotedIdentifier(sql, index, "`");
+  if (char === "$" && !lexing.mysql && startsWord(sql, index)) {
+    const tag = DOLLAR_TAG.exec(sql.slice(index));
+    if (tag === null)
+      return null;
+    const close = sql.indexOf(tag[0], index + tag[0].length);
+    return { text: BLANK, end: close === -1 ? sql.length : close + tag[0].length };
+  }
+  return null;
+}
+function codeText(sql, lexing) {
+  let code = "";
+  let index = 0;
+  let openExecutable = 0;
+  while (index < sql.length) {
+    if (openExecutable > 0 && sql.startsWith("*/", index)) {
+      openExecutable -= 1;
+      code += BLANK;
+      index += 2;
+      continue;
+    }
+    const found = comment(sql, index, lexing);
+    if (found !== null) {
+      if (found.executable)
+        openExecutable += 1;
+      code += BLANK;
+      index = found.end;
+      continue;
+    }
+    const token = quoted(sql, index, lexing);
+    if (token !== null) {
+      code += token.text;
+      index = token.end;
+      continue;
+    }
+    code += sql[index];
+    index += 1;
+  }
+  return code;
+}
+function codeReadings(sql) {
+  return [...new Set(LEXINGS.map((lexing) => codeText(sql, lexing)))];
+}
+
+// src/statement-guard.ts
+var WORD_CHAR2 = /[A-Za-z0-9_$]/;
+var TRANSACTION_CONTROL = new Set([
+  "start",
+  "begin",
+  "commit",
+  "rollback",
+  "savepoint",
+  "release",
+  "xa",
+  "lock",
+  "unlock",
+  "end",
+  "abort"
+]);
+var SESSION_STATEMENTS = new Set([
+  "set",
+  "use",
+  "prepare",
+  "handler",
+  "reset",
+  "discard",
+  "listen",
+  "declare",
+  "do",
+  "call"
+]);
+var TEMPORARY_TABLE = /^create\s+(?:or\s+replace\s+)?(?:(?:global|local)\s+)?temp(?:orary)?\b/i;
+var NAMED_LOCK = /\b(?:get_lock|pg_(?:try_)?advisory_lock(?:_shared)?|set_config)\s*\(/i;
+var SELECT_INTO_TEMPORARY = /\binto\s+(?:(?:local|global)\s+)?temp(?:orary)?\b/i;
+var PREPARE_TRANSACTION = /^prepare\s+transaction\b/i;
+var FLUSH_LOCK = /\bwith\s+read\s+lock\b|\bfor\s+export\b/i;
+var BACKUP = "backup";
+var USER_VARIABLE_ASSIGNMENT = /@(?:[A-Za-z0-9_$.]+|`[^`]*`|'[^']*'|"[^"]*")\s*:=|\binto\s+@/i;
+var POOL_UNSAFE = "transaction control and table locks (START TRANSACTION, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, LOCK TABLES, " + "FLUSH TABLES WITH READ LOCK, BACKUP) " + "are not supported on the shared pool: send the statements together through batch, which runs them in one transaction";
+var READINGS = ["mysql", "postgres"];
+function lineCommentEnd2(sql, from, reading) {
+  const terminator = reading === "postgres" ? /[\r\n]/g : /\n/g;
+  terminator.lastIndex = from;
+  const found = terminator.exec(sql);
+  return found === null ? sql.length : found.index + 1;
+}
+function flatCommentEnd(sql, from) {
+  const end = sql.indexOf("*/", from + 2);
+  return end === -1 ? sql.length : end + 2;
+}
+function commentEnd(sql, index, reading) {
+  if (sql.startsWith("--", index) || reading === "mysql" && sql[index] === "#") {
+    return lineCommentEnd2(sql, index, reading);
+  }
+  if (!sql.startsWith("/*", index))
+    return -1;
+  if (reading === "postgres")
+    return blockCommentEnd(sql, index);
+  const executable = EXECUTABLE_COMMENT.exec(sql.slice(index, index + 16));
+  return executable === null ? flatCommentEnd(sql, index) : index + executable[0].length;
+}
+function firstTokenIndex(sql, reading) {
+  let index = 0;
+  while (index < sql.length) {
+    if (sql[index].trim() === "") {
+      index += 1;
+      continue;
+    }
+    const end = commentEnd(sql, index, reading);
+    if (end === -1)
+      return index;
+    index = end;
+  }
+  return index;
+}
+function keywordAt(sql, start) {
+  let end = start;
+  while (end < sql.length && WORD_CHAR2.test(sql[end]))
+    end += 1;
+  return sql.slice(start, end).toLowerCase();
+}
+function leadingKeyword(sql) {
+  return keywordAt(sql, firstTokenIndex(sql, "mysql"));
+}
+function statementStarts(sql) {
+  return READINGS.map((reading) => sql.slice(firstTokenIndex(sql, reading)));
+}
+function holdsLock(statement) {
+  const keyword = keywordAt(statement, 0);
+  if (TRANSACTION_CONTROL.has(keyword) || keyword === BACKUP)
+    return true;
+  return PREPARE_TRANSACTION.test(statement) || keyword === "flush" && FLUSH_LOCK.test(statement);
+}
+function assertPoolSafe(sql) {
+  const unsafe = statementStarts(sql).some(holdsLock);
+  if (unsafe)
+    throw new DriverError("STATEMENT_UNSUPPORTED", POOL_UNSAFE);
+}
+function startsSessionStatement(statement) {
+  const keyword = keywordAt(statement, 0);
+  return SESSION_STATEMENTS.has(keyword) || keyword === "create" && TEMPORARY_TABLE.test(statement);
+}
+function withoutBlockComments(sql) {
+  const pieces = [];
+  let from = 0;
+  for (;; ) {
+    const open = sql.indexOf("/*", from);
+    if (open === -1)
+      break;
+    const close = sql.indexOf("*/", open + 2);
+    if (close === -1)
+      break;
+    pieces.push(sql.slice(from, open), " ");
+    from = close + 2;
+  }
+  pieces.push(sql.slice(from));
+  return pieces.join("");
+}
+var LINE_COMMENT = /(?:--|#)[^\r\n]*/g;
+var IDENTIFIER_QUOTE = /["`]/g;
+var SESSION_CALL_HINT = /lock|set_config|temp|u&/;
+function mayCallSessionFunction(sql) {
+  return SESSION_CALL_HINT.test(sql.toLowerCase().replace(IDENTIFIER_QUOTE, ""));
+}
+function lockReadings(sql) {
+  const withoutBlocks = withoutBlockComments(sql);
+  const unquoted = withoutBlocks.replace(IDENTIFIER_QUOTE, "");
+  const quick = [sql, withoutBlocks, unquoted, unquoted.replace(LINE_COMMENT, " ")];
+  return mayCallSessionFunction(sql) ? [...quick, ...codeReadings(sql)] : quick;
+}
+function altersSession(sql) {
+  if (statementStarts(sql).some(startsSessionStatement))
+    return true;
+  if (USER_VARIABLE_ASSIGNMENT.test(sql))
+    return true;
+  return lockReadings(sql).some((text) => NAMED_LOCK.test(text) || SELECT_INTO_TEMPORARY.test(text));
+}
+
 // src/transaction-steps.ts
 var DEFAULT_START = { isolation: null, readOnly: false };
 var UNEXPECTED_MESSAGE2 = "unexpected driver error while running the transaction";
 var STATE_PROBE = "DO 0";
 var ROLLED_BACK_BY_SERVER = new Set(["DEADLOCK", "LOCK_TIMEOUT", "SERIALIZATION_FAILURE"]);
+var DDL_KEYWORDS = new Set(["alter", "create", "drop", "rename", "truncate"]);
+var UNANSWERED = new Set(["QUERY_TIMEOUT", "CONNECTION_LOST"]);
 var COMMIT_UNKNOWN_MESSAGE = "the connection was lost during COMMIT: the transaction may or may not have been written; check before retrying";
 function typed(error) {
   return error instanceof DriverError ? error : new DriverError("INTERNAL_ERROR", UNEXPECTED_MESSAGE2, {}, error);
@@ -1037,10 +1550,13 @@ function startStatements(dialect, options = DEFAULT_START) {
   const level = options.isolation === null ? [] : [`SET TRANSACTION ISOLATION LEVEL ${options.isolation}`];
   return [...level, options.readOnly ? "START TRANSACTION READ ONLY" : "START TRANSACTION"];
 }
-async function endedByFailure(connection, error, dialect, options) {
-  if (dialect !== "mysql" || connection.state !== "idle")
+async function endedByFailure(connection, sql, error, dialect, options) {
+  if (dialect !== "mysql")
     return false;
-  if (!isServerAnswer(error) || ROLLED_BACK_BY_SERVER.has(error.code))
+  const ddl = DDL_KEYWORDS.has(leadingKeyword(sql));
+  if (connection.state !== "idle")
+    return ddl && UNANSWERED.has(error.code);
+  if (!isServerAnswer(error) || !ddl && ROLLED_BACK_BY_SERVER.has(error.code))
     return false;
   try {
     await connection.query(STATE_PROBE, [], options);
@@ -1128,7 +1644,7 @@ async function runQueries(connection, queries, options, dialect) {
       results.push({ ...result, durationMs: performance.now() - startedAt });
       used = { rows: used.rows + result.rows.length, bytes: used.bytes + connection.lastResultBytes };
     } catch (error) {
-      if (await endedByFailure(connection, typed(error), dialect, options))
+      if (await endedByFailure(connection, query.sql, typed(error), dialect, options))
         throw implicitCommit(index);
       await abort(connection, options);
       throw failureOf(error, options, index);
@@ -1198,9 +1714,9 @@ var CANONICAL_POSITIVE_INTEGER = /^[1-9][0-9]*$/;
 var BINARY_MARKER = "__orvex_b64";
 var BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 function nested(position) {
-  throw invalid2(`params[${position}] is a nested table`, position);
+  throw invalid3(`params[${position}] is a nested table`, position);
 }
-function invalid2(message, position) {
+function invalid3(message, position) {
   return new DriverError("PARAMS_INVALID", message, position === undefined ? {} : { index: position });
 }
 function isPlainMap(raw) {
@@ -1208,10 +1724,10 @@ function isPlainMap(raw) {
 }
 function assertCount(count) {
   if (!Number.isInteger(count) || count < 0) {
-    throw invalid2("param count n must be a non-negative integer");
+    throw invalid3("param count n must be a non-negative integer");
   }
   if (count > MAX_PARAMS) {
-    throw invalid2(`param count n must not exceed ${MAX_PARAMS}`);
+    throw invalid3(`param count n must not exceed ${MAX_PARAMS}`);
   }
 }
 function binaryFrom(value, position) {
@@ -1220,7 +1736,7 @@ function binaryFrom(value, position) {
     return null;
   const encoded = value[BINARY_MARKER];
   if (keys.length !== 1 || typeof encoded !== "string" || !BASE64.test(encoded)) {
-    throw invalid2(`params[${position}] is not a valid binary value`, position);
+    throw invalid3(`params[${position}] is not a valid binary value`, position);
   }
   return Buffer.from(encoded, "base64");
 }
@@ -1238,7 +1754,7 @@ function toBindValue(value, position) {
         return value;
       if (typeof value === "object")
         return binaryFrom(value, position) ?? nested(position);
-      throw invalid2(`params[${position}] has an unsupported type (${typeof value})`, position);
+      throw invalid3(`params[${position}] has an unsupported type (${typeof value})`, position);
   }
 }
 function rawAt(raw, index) {
@@ -1248,18 +1764,18 @@ function rawAt(raw, index) {
     return raw[index];
   if (isPlainMap(raw))
     return raw[String(index + 1)];
-  throw invalid2(`params must be a table, got ${typeof raw}`);
+  throw invalid3(`params must be a table, got ${typeof raw}`);
 }
 function assertArrayFits(raw, count) {
   if (raw.length > count) {
-    throw invalid2(`params has ${raw.length} values but n is ${count}`);
+    throw invalid3(`params has ${raw.length} values but n is ${count}`);
   }
 }
 function assertMapKeysFit(raw, count) {
   for (const key of Object.keys(raw)) {
     const position = CANONICAL_POSITIVE_INTEGER.test(key) ? Number(key) : Number.NaN;
     if (!(position >= 1 && position <= count)) {
-      throw invalid2(`params key is outside 1..${count}`);
+      throw invalid3(`params key is outside 1..${count}`);
     }
   }
 }
@@ -2228,7 +2744,7 @@ var UNSIGNED_FLAG = 128;
 var INT64_MIN = -(2n ** 63n);
 var INT64_MAX = 2n ** 63n - 1n;
 var UINT64_MAX = 2n ** 64n - 1n;
-function invalid3(position, reason) {
+function invalid4(position, reason) {
   return new DriverError("PARAMS_INVALID", `params[${position}] ${reason}`, { index: position });
 }
 function int64(value) {
@@ -2244,11 +2760,11 @@ function bigintBind(value, position) {
     bytes.writeBigUInt64LE(value);
     return { type: COLUMN_TYPE.LONGLONG, flag: UNSIGNED_FLAG, value: bytes };
   }
-  throw invalid3(position, "is an integer outside the 64-bit range");
+  throw invalid4(position, "is an integer outside the 64-bit range");
 }
 function numberBind(value, position) {
   if (!Number.isFinite(value))
-    throw invalid3(position, "is NaN or infinite, which SQL cannot store");
+    throw invalid4(position, "is NaN or infinite, which SQL cannot store");
   if (Number.isSafeInteger(value))
     return { type: COLUMN_TYPE.LONGLONG, flag: 0, value: int64(BigInt(value)) };
   const bytes = Buffer.alloc(8);
@@ -2441,517 +2957,6 @@ function parseColumn(payload) {
   return { name, type, flags, charset, length, decimals };
 }
 
-// src/protocol/lru.ts
-class LruCache {
-  capacity;
-  onEvict;
-  entries = new Map;
-  constructor(capacity, onEvict) {
-    this.capacity = capacity;
-    this.onEvict = onEvict;
-    if (!Number.isInteger(capacity) || capacity < 1)
-      throw new RangeError("LRU capacity must be a positive integer");
-  }
-  get size() {
-    return this.entries.size;
-  }
-  get(key) {
-    const value = this.entries.get(key);
-    if (value === undefined)
-      return;
-    this.entries.delete(key);
-    this.entries.set(key, value);
-    return value;
-  }
-  set(key, value) {
-    const previous = this.entries.get(key);
-    this.entries.delete(key);
-    if (previous !== undefined)
-      this.onEvict(previous, key);
-    this.entries.set(key, value);
-    while (this.entries.size > this.capacity)
-      this.evictOldest();
-  }
-  delete(key) {
-    return this.entries.delete(key);
-  }
-  clear() {
-    this.entries.clear();
-  }
-  evictOldest() {
-    const oldest = this.entries.keys().next();
-    if (oldest.done)
-      return;
-    const value = this.entries.get(oldest.value);
-    this.entries.delete(oldest.value);
-    this.onEvict(value, oldest.value);
-  }
-}
-
-// src/protocol/placeholders.ts
-var DEFAULT_CAPACITY = 256;
-var MAX_CACHED_SQL_CHARS = 8192;
-var LINE_END = /[\r\n]/g;
-var IDENTIFIER_CHAR = /[A-Za-z0-9_$\u0080-\uffff]/;
-var TAG_START = /[A-Za-z_\u0080-\uffff]/;
-var TAG_CHAR = /[A-Za-z0-9_\u0080-\uffff]/;
-var DIGIT = /[0-9]/;
-function invalid4(message) {
-  return new DriverError("PARAMS_INVALID", message);
-}
-function isIdentifierChar(char) {
-  return char !== undefined && IDENTIFIER_CHAR.test(char);
-}
-function quotedEnd(sql, start, quote, backslashEscapes) {
-  let index = start + 1;
-  while (index < sql.length) {
-    const char = sql[index];
-    if (backslashEscapes && char === "\\")
-      index += 2;
-    else if (char !== quote)
-      index += 1;
-    else if (sql[index + 1] === quote)
-      index += 2;
-    else
-      return index + 1;
-  }
-  return sql.length;
-}
-function dollarTag(sql, start) {
-  let index = start + 1;
-  if (sql[index] === "$")
-    return "$$";
-  if (!TAG_START.test(sql[index] ?? ""))
-    return null;
-  while (index < sql.length && TAG_CHAR.test(sql[index]))
-    index += 1;
-  return sql[index] === "$" ? sql.slice(start, index + 1) : null;
-}
-function blockCommentEnd(sql, start) {
-  let depth = 0;
-  let index = start;
-  while (index < sql.length) {
-    if (sql.startsWith("/*", index)) {
-      depth += 1;
-      index += 2;
-    } else if (sql.startsWith("*/", index)) {
-      depth -= 1;
-      index += 2;
-      if (depth === 0)
-        return index;
-    } else
-      index += 1;
-  }
-  return sql.length;
-}
-function lineCommentEnd(sql, start) {
-  LINE_END.lastIndex = start;
-  const found = LINE_END.exec(sql);
-  return found === null ? sql.length : found.index + 1;
-}
-function isEscapeString(sql, index) {
-  const char = sql[index];
-  return (char === "E" || char === "e") && sql[index + 1] === "'" && !isIdentifierChar(sql[index - 1]);
-}
-function skippedEnd(sql, index) {
-  const char = sql[index];
-  if (isEscapeString(sql, index))
-    return quotedEnd(sql, index + 1, "'", true);
-  if (char === "'" || char === '"')
-    return quotedEnd(sql, index, char, false);
-  if (sql.startsWith("--", index))
-    return lineCommentEnd(sql, index);
-  if (sql.startsWith("/*", index))
-    return blockCommentEnd(sql, index);
-  if (char !== "$" || isIdentifierChar(sql[index - 1]))
-    return -1;
-  const tag = dollarTag(sql, index);
-  if (tag === null)
-    return -1;
-  const close = sql.indexOf(tag, index + tag.length);
-  return close === -1 ? sql.length : close + tag.length;
-}
-function numbered(sql, index) {
-  if (sql[index] !== "$" || isIdentifierChar(sql[index - 1]) || !DIGIT.test(sql[index + 1] ?? ""))
-    return null;
-  let end = index + 1;
-  while (end < sql.length && DIGIT.test(sql[end]))
-    end += 1;
-  return { value: Number(sql.slice(index + 1, end)), end };
-}
-function scan(sql) {
-  const parts = [];
-  let questionMarks = 0;
-  let highestNumbered = 0;
-  let copied = 0;
-  let index = 0;
-  while (index < sql.length) {
-    const skipped = skippedEnd(sql, index);
-    if (skipped !== -1) {
-      index = skipped;
-      continue;
-    }
-    const dollar = numbered(sql, index);
-    if (dollar !== null) {
-      highestNumbered = Math.max(highestNumbered, dollar.value);
-      index = dollar.end;
-      continue;
-    }
-    if (sql[index] !== "?") {
-      index += 1;
-      continue;
-    }
-    parts.push(sql.slice(copied, index));
-    if (sql[index + 1] === "?") {
-      parts.push("?");
-      index += 2;
-    } else {
-      questionMarks += 1;
-      parts.push(`$${questionMarks}`);
-      index += 1;
-    }
-    copied = index;
-  }
-  parts.push(sql.slice(copied));
-  return { text: parts.join(""), questionMarks, highestNumbered };
-}
-function checked(result, count) {
-  if (result.questionMarks > 0 && result.highestNumbered > 0) {
-    throw invalid4("the SQL mixes ? and $n placeholders; use ? only");
-  }
-  const found = result.questionMarks > 0 ? result.questionMarks : result.highestNumbered;
-  if (found !== count)
-    throw invalid4(`the SQL has ${found} placeholders but n is ${count}`);
-  return result.text;
-}
-class PlaceholderRewriter {
-  cache;
-  constructor(capacity = DEFAULT_CAPACITY) {
-    this.cache = new LruCache(capacity, () => {
-      return;
-    });
-  }
-  get size() {
-    return this.cache.size;
-  }
-  rewrite(sql, count) {
-    let result = this.cache.get(sql);
-    if (result === undefined) {
-      result = scan(sql);
-      if (sql.length <= MAX_CACHED_SQL_CHARS)
-        this.cache.set(sql, result);
-    }
-    return checked(result, count);
-  }
-}
-
-// src/statement-code.ts
-var EXECUTABLE_COMMENT = /^\/\*M?!\d*/;
-var LEXINGS = [
-  { mysql: true, backslash: "escape", doubleQuoteString: true },
-  { mysql: true, backslash: "literal", doubleQuoteString: true },
-  { mysql: true, backslash: "escape", doubleQuoteString: false },
-  { mysql: true, backslash: "literal", doubleQuoteString: false },
-  { mysql: false, backslash: "prefixed", doubleQuoteString: false },
-  { mysql: false, backslash: "escape", doubleQuoteString: false }
-];
-var WORD_CHAR = /[A-Za-z0-9_$]/;
-var DOLLAR_TAG = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/;
-var UESCAPE = /^\s*uescape\s*'([^'])'/i;
-var MYSQL_DASH_COMMENT = /^--(?:[\s\x00-\x1f]|$)/;
-var HEX4 = /^[0-9A-Fa-f]{4}/;
-var HEX6 = /^[0-9A-Fa-f]{6}/;
-var BLANK = " ";
-function isWordChar(char) {
-  return char !== undefined && WORD_CHAR.test(char);
-}
-function startsWord(sql, index) {
-  return !isWordChar(sql[index - 1]);
-}
-function lineEnd(sql, from, terminators) {
-  for (let index = from;index < sql.length; index += 1) {
-    if (terminators.test(sql[index]))
-      return index + 1;
-  }
-  return sql.length;
-}
-function literalEnd(sql, start, quote, escapes) {
-  let index = start + 1;
-  while (index < sql.length) {
-    const char = sql[index];
-    if (escapes && char === "\\")
-      index += 2;
-    else if (char !== quote)
-      index += 1;
-    else if (sql[index + 1] === quote)
-      index += 2;
-    else
-      return index + 1;
-  }
-  return sql.length;
-}
-function quotedIdentifier(sql, start, quote) {
-  let text = "";
-  let index = start + 1;
-  while (index < sql.length) {
-    const char = sql[index];
-    if (char !== quote) {
-      text += char;
-      index += 1;
-    } else if (sql[index + 1] === quote) {
-      text += quote;
-      index += 2;
-    } else
-      return { text, end: index + 1 };
-  }
-  return { text, end: sql.length };
-}
-function decodeUnicodeEscapes(text, escapeChar) {
-  let decoded = "";
-  let index = 0;
-  while (index < text.length) {
-    const char = text[index];
-    const rest = text.slice(index + 1);
-    if (char !== escapeChar) {
-      decoded += char;
-      index += 1;
-    } else if (rest.startsWith(escapeChar)) {
-      decoded += escapeChar;
-      index += 2;
-    } else if (rest.startsWith("+") && HEX6.test(rest.slice(1))) {
-      decoded += String.fromCodePoint(Number.parseInt(rest.slice(1, 7), 16));
-      index += 8;
-    } else if (HEX4.test(rest)) {
-      decoded += String.fromCodePoint(Number.parseInt(rest.slice(0, 4), 16));
-      index += 5;
-    } else {
-      decoded += char;
-      index += 1;
-    }
-  }
-  return decoded;
-}
-function postgresIdentifier(sql, start) {
-  const identifier = quotedIdentifier(sql, start, '"');
-  const unicode = sql.slice(start - 2, start).toLowerCase() === "u&" && startsWord(sql, start - 2);
-  if (!unicode)
-    return identifier;
-  const clause = UESCAPE.exec(sql.slice(identifier.end));
-  const escapeChar = clause === null ? "\\" : clause[1];
-  const end = clause === null ? identifier.end : identifier.end + clause[0].length;
-  return { text: decodeUnicodeEscapes(identifier.text, escapeChar), end };
-}
-function comment(sql, index, lexing) {
-  if (lexing.mysql) {
-    if (sql[index] === "#" || MYSQL_DASH_COMMENT.test(sql.slice(index, index + 3))) {
-      return { end: lineEnd(sql, index, /\n/), executable: false };
-    }
-    if (!sql.startsWith("/*", index))
-      return null;
-    const opener = EXECUTABLE_COMMENT.exec(sql.slice(index, index + 16));
-    if (opener !== null)
-      return { end: index + opener[0].length, executable: true };
-    const close = sql.indexOf("*/", index + 2);
-    return { end: close === -1 ? sql.length : close + 2, executable: false };
-  }
-  if (sql.startsWith("--", index))
-    return { end: lineEnd(sql, index, /[\r\n]/), executable: false };
-  if (sql.startsWith("/*", index))
-    return { end: blockCommentEnd(sql, index), executable: false };
-  return null;
-}
-function quoted(sql, index, lexing) {
-  const char = sql[index];
-  if (char === "'") {
-    const prefixed = /[Ee]/.test(sql[index - 1] ?? "") && startsWord(sql, index - 1);
-    const escapes = lexing.backslash === "escape" || lexing.backslash === "prefixed" && prefixed;
-    return { text: BLANK, end: literalEnd(sql, index, "'", escapes) };
-  }
-  if (char === '"') {
-    if (lexing.doubleQuoteString) {
-      return { text: BLANK, end: literalEnd(sql, index, '"', lexing.backslash === "escape") };
-    }
-    return lexing.mysql ? quotedIdentifier(sql, index, '"') : postgresIdentifier(sql, index);
-  }
-  if (char === "`" && lexing.mysql)
-    return quotedIdentifier(sql, index, "`");
-  if (char === "$" && !lexing.mysql && startsWord(sql, index)) {
-    const tag = DOLLAR_TAG.exec(sql.slice(index));
-    if (tag === null)
-      return null;
-    const close = sql.indexOf(tag[0], index + tag[0].length);
-    return { text: BLANK, end: close === -1 ? sql.length : close + tag[0].length };
-  }
-  return null;
-}
-function codeText(sql, lexing) {
-  let code = "";
-  let index = 0;
-  let openExecutable = 0;
-  while (index < sql.length) {
-    if (openExecutable > 0 && sql.startsWith("*/", index)) {
-      openExecutable -= 1;
-      code += BLANK;
-      index += 2;
-      continue;
-    }
-    const found = comment(sql, index, lexing);
-    if (found !== null) {
-      if (found.executable)
-        openExecutable += 1;
-      code += BLANK;
-      index = found.end;
-      continue;
-    }
-    const token = quoted(sql, index, lexing);
-    if (token !== null) {
-      code += token.text;
-      index = token.end;
-      continue;
-    }
-    code += sql[index];
-    index += 1;
-  }
-  return code;
-}
-function codeReadings(sql) {
-  return [...new Set(LEXINGS.map((lexing) => codeText(sql, lexing)))];
-}
-
-// src/statement-guard.ts
-var WORD_CHAR2 = /[A-Za-z0-9_$]/;
-var TRANSACTION_CONTROL = new Set([
-  "start",
-  "begin",
-  "commit",
-  "rollback",
-  "savepoint",
-  "release",
-  "xa",
-  "lock",
-  "unlock",
-  "end",
-  "abort"
-]);
-var SESSION_STATEMENTS = new Set([
-  "set",
-  "use",
-  "prepare",
-  "handler",
-  "reset",
-  "discard",
-  "listen",
-  "declare",
-  "do",
-  "call"
-]);
-var TEMPORARY_TABLE = /^create\s+(?:or\s+replace\s+)?(?:(?:global|local)\s+)?temp(?:orary)?\b/i;
-var NAMED_LOCK = /\b(?:get_lock|pg_(?:try_)?advisory_lock(?:_shared)?|set_config)\s*\(/i;
-var SELECT_INTO_TEMPORARY = /\binto\s+(?:(?:local|global)\s+)?temp(?:orary)?\b/i;
-var PREPARE_TRANSACTION = /^prepare\s+transaction\b/i;
-var FLUSH_LOCK = /\bwith\s+read\s+lock\b|\bfor\s+export\b/i;
-var BACKUP = "backup";
-var USER_VARIABLE_ASSIGNMENT = /@(?:[A-Za-z0-9_$.]+|`[^`]*`|'[^']*'|"[^"]*")\s*:=|\binto\s+@/i;
-var POOL_UNSAFE = "transaction control and table locks (START TRANSACTION, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, LOCK TABLES, " + "FLUSH TABLES WITH READ LOCK, BACKUP) " + "are not supported on the shared pool: send the statements together through batch, which runs them in one transaction";
-var READINGS = ["mysql", "postgres"];
-function lineCommentEnd2(sql, from, reading) {
-  const terminator = reading === "postgres" ? /[\r\n]/g : /\n/g;
-  terminator.lastIndex = from;
-  const found = terminator.exec(sql);
-  return found === null ? sql.length : found.index + 1;
-}
-function flatCommentEnd(sql, from) {
-  const end = sql.indexOf("*/", from + 2);
-  return end === -1 ? sql.length : end + 2;
-}
-function commentEnd(sql, index, reading) {
-  if (sql.startsWith("--", index) || reading === "mysql" && sql[index] === "#") {
-    return lineCommentEnd2(sql, index, reading);
-  }
-  if (!sql.startsWith("/*", index))
-    return -1;
-  if (reading === "postgres")
-    return blockCommentEnd(sql, index);
-  const executable = EXECUTABLE_COMMENT.exec(sql.slice(index, index + 16));
-  return executable === null ? flatCommentEnd(sql, index) : index + executable[0].length;
-}
-function firstTokenIndex(sql, reading) {
-  let index = 0;
-  while (index < sql.length) {
-    if (sql[index].trim() === "") {
-      index += 1;
-      continue;
-    }
-    const end = commentEnd(sql, index, reading);
-    if (end === -1)
-      return index;
-    index = end;
-  }
-  return index;
-}
-function keywordAt(sql, start) {
-  let end = start;
-  while (end < sql.length && WORD_CHAR2.test(sql[end]))
-    end += 1;
-  return sql.slice(start, end).toLowerCase();
-}
-function leadingKeyword(sql) {
-  return keywordAt(sql, firstTokenIndex(sql, "mysql"));
-}
-function statementStarts(sql) {
-  return READINGS.map((reading) => sql.slice(firstTokenIndex(sql, reading)));
-}
-function holdsLock(statement) {
-  const keyword = keywordAt(statement, 0);
-  if (TRANSACTION_CONTROL.has(keyword) || keyword === BACKUP)
-    return true;
-  return PREPARE_TRANSACTION.test(statement) || keyword === "flush" && FLUSH_LOCK.test(statement);
-}
-function assertPoolSafe(sql) {
-  const unsafe = statementStarts(sql).some(holdsLock);
-  if (unsafe)
-    throw new DriverError("STATEMENT_UNSUPPORTED", POOL_UNSAFE);
-}
-function startsSessionStatement(statement) {
-  const keyword = keywordAt(statement, 0);
-  return SESSION_STATEMENTS.has(keyword) || keyword === "create" && TEMPORARY_TABLE.test(statement);
-}
-function withoutBlockComments(sql) {
-  const pieces = [];
-  let from = 0;
-  for (;; ) {
-    const open = sql.indexOf("/*", from);
-    if (open === -1)
-      break;
-    const close = sql.indexOf("*/", open + 2);
-    if (close === -1)
-      break;
-    pieces.push(sql.slice(from, open), " ");
-    from = close + 2;
-  }
-  pieces.push(sql.slice(from));
-  return pieces.join("");
-}
-var LINE_COMMENT = /(?:--|#)[^\r\n]*/g;
-var IDENTIFIER_QUOTE = /["`]/g;
-var SESSION_CALL_HINT = /lock|set_config|temp|u&/;
-function mayCallSessionFunction(sql) {
-  return SESSION_CALL_HINT.test(sql.toLowerCase().replace(IDENTIFIER_QUOTE, ""));
-}
-function lockReadings(sql) {
-  const withoutBlocks = withoutBlockComments(sql);
-  const unquoted = withoutBlocks.replace(IDENTIFIER_QUOTE, "");
-  const quick = [sql, withoutBlocks, unquoted, unquoted.replace(LINE_COMMENT, " ")];
-  return mayCallSessionFunction(sql) ? [...quick, ...codeReadings(sql)] : quick;
-}
-function altersSession(sql) {
-  if (statementStarts(sql).some(startsSessionStatement))
-    return true;
-  if (USER_VARIABLE_ASSIGNMENT.test(sql))
-    return true;
-  return lockReadings(sql).some((text) => NAMED_LOCK.test(text) || SELECT_INTO_TEMPORARY.test(text));
-}
-
 // src/mysql/ok-packet.ts
 var EOF_HEADER = 254;
 function isOkPacket(payload) {
@@ -2959,6 +2964,10 @@ function isOkPacket(payload) {
 }
 function isEofPacket(payload) {
   return payload[0] === EOF_HEADER && payload.length < 16777215;
+}
+function readInfo(rest) {
+  const prefixed = rest.length > 0 && rest[0] === rest.length - 1;
+  return rest.toString("utf8", prefixed ? 1 : 0);
 }
 function readOk(payload) {
   const reader = new PacketReader(payload);
@@ -2968,7 +2977,7 @@ function readOk(payload) {
     insertId: integerValue(reader.lenencBigInt()),
     statusFlags: reader.u16(),
     warnings: reader.u16(),
-    info: reader.rest().toString("utf8")
+    info: readInfo(reader.rest())
   };
 }
 function parseOkPacket(payload) {
@@ -4200,8 +4209,8 @@ async function setupSessionOrClose(connection, params) {
     const zone = sessionTimeZone(params.results?.timezone ?? "local");
     if (zone !== null)
       await setSessionTimeZone(connection, zone);
-    if (params.setupSql !== undefined)
-      await connection.query(params.setupSql);
+    for (const sql of params.setupSql ?? [])
+      await connection.query(sql);
   } catch (error) {
     connection.destroy();
     throw error;
@@ -4246,13 +4255,14 @@ var ISOLATION_SQL = {
   "REPEATABLE READ": "SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ",
   SERIALIZABLE: "SET SESSION TRANSACTION ISOLATION LEVEL SERIALIZABLE"
 };
+var AUTOCOMMIT_ON = "SET autocommit = 1";
 function mysqlOpeners(config, resourceDir, counters) {
   const ca = lazyRootCert(resourceDir, config.tls);
   const plain = async (signal) => connectMysql(mysqlConnectParams(config, await ca()), signal);
   const pooled = async (signal) => connectMysql({
     ...mysqlConnectParams(config, await ca()),
     statementCounters: counters,
-    setupSql: ISOLATION_SQL[config.settings.isolationLevel]
+    setupSql: [ISOLATION_SQL[config.settings.isolationLevel], AUTOCOMMIT_ON]
   }, signal);
   return { pooled, plain };
 }
@@ -4651,7 +4661,7 @@ class Pool {
       throw poolClosed();
     let ready = null;
     while (ready === null && this.idleList.length > 0)
-      ready = await this.takeIdle();
+      ready = await this.takeIdle(startedAt);
     if (ready !== null)
       return { connection: ready, waitMs: this.now() - startedAt };
     this.assertUsable(this.now());
@@ -4730,18 +4740,39 @@ class Pool {
     if (failFast && this.breaker.blocked(now))
       throw this.breaker.error(now);
   }
-  async takeIdle() {
+  async takeIdle(startedAt) {
     for (let entry = this.idleList.pop();entry !== undefined; entry = this.idleList.pop()) {
-      this.busy.add(entry.connection);
-      if (await isHealthy(entry, this.now(), this.settings.idleCheckMs))
-        return entry.connection;
-      this.busy.delete(entry.connection);
+      const { connection } = entry;
+      this.busy.add(connection);
+      const health = await this.checkInTime(entry, this.acquireLeft(startedAt));
+      if (health === true)
+        return connection;
+      this.busy.delete(connection);
+      if (health === null) {
+        connection.destroy();
+        this.openNext(false);
+        throw this.closed ? poolClosed() : this.timeoutError(this.settings.acquireTimeoutMs);
+      }
     }
     return null;
   }
+  async checkInTime(entry, leftMs) {
+    let timer;
+    const expiry = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(null), leftMs);
+    });
+    try {
+      return await Promise.race([isHealthy(entry, this.now(), this.settings.idleCheckMs), expiry]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  acquireLeft(startedAt) {
+    return Math.max(0, startedAt + this.settings.acquireTimeoutMs - this.now());
+  }
   waitTimeout(startedAt) {
     const bootLeft = this.bootDeadline - startedAt;
-    return !this.booted && bootLeft > 0 ? bootLeft : this.settings.acquireTimeoutMs;
+    return !this.booted && bootLeft > 0 ? bootLeft : this.acquireLeft(startedAt);
   }
   timeoutError(waitedMs) {
     if (!this.booted) {
@@ -8688,13 +8719,13 @@ class SessionRegistry {
         canceller: this.host.canceller
       });
     } catch (error) {
-      throw await this.failureOf(session, error);
+      throw await this.failureOf(session, sql, error);
     }
   }
-  async failureOf(session, error) {
+  async failureOf(session, sql, error) {
     if (!(error instanceof DriverError) || session.status !== "busy")
       return error;
-    const ended = await endedByFailure(session.connection, error, this.host.dialect, this.statementOptions(session));
+    const ended = await endedByFailure(session.connection, sql, error, this.host.dialect, this.statementOptions(session));
     return ended ? implicitCommit2() : error;
   }
   terminate(session, reason) {
@@ -8802,6 +8833,9 @@ function openersFor(config, resourceDir, counters, cancelFailures) {
     canceller: new KillSwitch(mysql.plain, undefined, report)
   };
 }
+function leftOpen() {
+  return new DriverError("STATEMENT_UNSUPPORTED", "the statement left a transaction open (a procedure that starts one without COMMIT): its writes were rolled back");
+}
 
 class Driver {
   config;
@@ -8889,6 +8923,8 @@ class Driver {
         insertIdColumn: options.insertIdColumn,
         canceller: this.canceller ?? undefined
       });
+      if (connection.holdsTransaction && leadingKeyword(sql) !== "set")
+        throw leftOpen();
       this.warnLargeResult(owner, result.rows.length);
       return queryResult(result, performance.now() - startedAt, waitMs);
     }, altersSession(sql));

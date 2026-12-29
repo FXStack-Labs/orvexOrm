@@ -29,6 +29,16 @@ export function isEofPacket(payload: Buffer): boolean {
   return payload[0] === EOF_HEADER && payload.length < 0xffffff;
 }
 
+/**
+ * The info text. The protocol documents a plain string here without SESSION_TRACK, but mysqld
+ * and mariadbd still send its length first, and that byte reads as a digit for a text of 48
+ * to 57 bytes ("Rows matched: 50000  Changed: 12345  Warnings: 0"). Taken off when it fits.
+ */
+function readInfo(rest: Buffer): string {
+  const prefixed = rest.length > 0 && rest[0] === rest.length - 1;
+  return rest.toString("utf8", prefixed ? 1 : 0);
+}
+
 function readOk(payload: Buffer): OkPacket {
   const reader = new PacketReader(payload);
   reader.u8();
@@ -37,7 +47,7 @@ function readOk(payload: Buffer): OkPacket {
     insertId: integerValue(reader.lenencBigInt()),
     statusFlags: reader.u16(),
     warnings: reader.u16(),
-    info: reader.rest().toString("utf8"),
+    info: readInfo(reader.rest()),
   };
 }
 

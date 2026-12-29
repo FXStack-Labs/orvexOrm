@@ -113,6 +113,8 @@ export function flushPrivileges(service: string): void {
 
 /** Runs one SQL statement as root inside the container (test setup only). */
 export function runAsRoot(service: string, sql: string): void {
+  // The MariaDB 11 images no longer have a client named mysql.
+  const client = service.startsWith("mariadb") ? "mariadb" : "mysql";
   const run = Bun.spawnSync([
     "docker",
     "compose",
@@ -121,7 +123,7 @@ export function runAsRoot(service: string, sql: string): void {
     "exec",
     "-T",
     service,
-    "mysql",
+    client,
     "-uroot",
     "-porvex-root",
     "-e",

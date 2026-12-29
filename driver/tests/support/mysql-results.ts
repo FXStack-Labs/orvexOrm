@@ -98,7 +98,8 @@ function okBody(header: number, spec: OkSpec): Buffer {
   if (insertId <= 0xfan) writer.u8(Number(insertId));
   else writer.bytes(id);
   writer.u16(spec.status ?? 0x0002).u16(spec.warnings ?? 0);
-  if (spec.info !== undefined) writer.bytes(Buffer.from(spec.info, "utf8"));
+  // Without SESSION_TRACK the protocol documents a plain string, but the servers send it length-encoded.
+  if (spec.info !== undefined) writer.lenencBytes(Buffer.from(spec.info, "utf8"));
   return writer.toBuffer();
 }
 

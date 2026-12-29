@@ -232,6 +232,34 @@ describe("runBatch: a failing statement that ended the transaction (MySQL / Mari
     expect(connection.sent).toEqual(["START TRANSACTION", "INSERT a", "INSERT b", "ROLLBACK"]);
   });
 
+  test("a DDL that waits too long for its lock has committed too: COMMIT_UNKNOWN, not LOCK_TIMEOUT", async () => {
+    const waited = new DriverError("LOCK_TIMEOUT", "lock wait", { dbCode: 1205, retryable: true });
+    const connection = endsTransaction(CREATE, waited);
+    const error = await failureOf(runBatch(connection, queries("INSERT a", CREATE), {}));
+    expect(error).toMatchObject({ code: "COMMIT_UNKNOWN", details: { retryable: false } });
+  });
+
+  test.each(["QUERY_TIMEOUT", "CONNECTION_LOST"] as const)("a DDL that ends in %s: COMMIT_UNKNOWN", async (code) => {
+    const connection = new ScriptedConnection((sql) => {
+      if (sql !== CREATE) return OK;
+      connection.state = "cancelling";
+      return new DriverError(code, "no answer", { retryable: true });
+    });
+    const error = await failureOf(runBatch(connection, queries("INSERT a", CREATE), {}));
+    expect(error).toMatchObject({ code: "COMMIT_UNKNOWN", details: { retryable: false } });
+    expect(connection.sent).not.toContain("COMMIT");
+  });
+
+  test("PostgreSQL runs DDL inside the transaction: its timeout keeps its own code", async () => {
+    const connection = new ScriptedConnection((sql) => {
+      if (sql !== CREATE) return OK;
+      connection.state = "cancelling";
+      return new DriverError("QUERY_TIMEOUT", "no answer", { retryable: true });
+    });
+    const error = await failureOf(runBatchOn(connection, queries("INSERT a", CREATE), {}, "postgres"));
+    expect(error.code).toBe("QUERY_TIMEOUT");
+  });
+
   test("an error that is not a server answer is not probed", async () => {
     const lost = new DriverError("CONNECTION_LOST", "gone", { retryable: true });
     const connection = endsTransaction("INSERT a", lost);

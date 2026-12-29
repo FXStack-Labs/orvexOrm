@@ -19,6 +19,7 @@ import {
   localUrl,
   MYSQL84,
   remoteUrl,
+  runAsRoot,
   type Server,
   TLS_SERVERS,
 } from "./servers";
@@ -177,6 +178,93 @@ describe.each(TLS_SERVERS)("$service", (server) => {
       expect(Number(mode[0]?.ac)).toBe(1);
     } finally {
       await check.query("DROP TABLE IF EXISTS pool_session");
+      await check.end();
+    }
+  });
+
+  test("a write is kept on a server that starts its sessions with autocommit off", async () => {
+    const check = await oracle(server);
+    try {
+      await check.query("DROP TABLE IF EXISTS pool_autocommit");
+      await check.query("CREATE TABLE pool_autocommit (id INT PRIMARY KEY)");
+      runAsRoot(server.service, "SET GLOBAL autocommit = 0");
+      const driver = startDriver(url);
+      const written = await driver.query("res", "INSERT INTO pool_autocommit (id) VALUES (?)", [1], 1, undefined);
+      expect(written.affectedRows).toBe(1);
+      driver.shutdown();
+      const [rows] = await check.query("SELECT id FROM pool_autocommit");
+      expect(rows as unknown[]).toEqual([{ id: 1 }]);
+    } finally {
+      runAsRoot(server.service, "SET GLOBAL autocommit = 1");
+      await check.query("DROP TABLE IF EXISTS pool_autocommit");
+      await check.end();
+    }
+  });
+
+  test("a procedure that leaves its transaction open is an error, since its writes are rolled back", async () => {
+    const check = await oracle(server);
+    try {
+      await check.query("DROP TABLE IF EXISTS pool_open_tx");
+      await check.query("DROP PROCEDURE IF EXISTS pool_leaves_open");
+      await check.query("CREATE TABLE pool_open_tx (id INT PRIMARY KEY)");
+      await check.query(
+        "CREATE PROCEDURE pool_leaves_open() BEGIN START TRANSACTION; INSERT INTO pool_open_tx VALUES (1); END",
+      );
+      const driver = startDriver(url);
+      const error = await errorOf(driver.query("res", "CALL pool_leaves_open()", [], 0, undefined));
+      expect(error).toMatchObject({ code: "STATEMENT_UNSUPPORTED", message: expect.stringContaining("rolled back") });
+      const [rows] = await check.query("SELECT id FROM pool_open_tx");
+      expect(rows as unknown[]).toEqual([]);
+    } finally {
+      await check.query("DROP PROCEDURE IF EXISTS pool_leaves_open");
+      await check.query("DROP TABLE IF EXISTS pool_open_tx");
+      await check.end();
+    }
+  });
+
+  test("changedRows of a large UPDATE is the changed count, not the matched one", async () => {
+    const check = await oracle(server);
+    try {
+      await check.query("DROP TABLE IF EXISTS pool_changed");
+      await check.query("CREATE TABLE pool_changed (id INT PRIMARY KEY, v INT NOT NULL)");
+      // With English messages the info text is then 48 bytes long: its length byte reads as "0".
+      const ids = Array.from({ length: 20_000 }, (_, index) => [index, index < 10_000 ? 0 : 1]);
+      await check.query("INSERT INTO pool_changed (id, v) VALUES ?", [ids]);
+      const driver = startDriver(url);
+      const result = await driver.query("res", "UPDATE pool_changed SET v = 1", [], 0, undefined);
+      expect(result).toMatchObject({ affectedRows: 20_000, changedRows: 10_000 });
+    } finally {
+      await check.query("DROP TABLE IF EXISTS pool_changed");
+      await check.end();
+    }
+  });
+
+  test("a batch DDL that times out behind a lock has committed the writes before it", async () => {
+    const check = await oracle(server);
+    const blocker = await oracle(server);
+    try {
+      await check.query("DROP TABLE IF EXISTS pool_ddl_wait, pool_ddl_log");
+      await check.query("CREATE TABLE pool_ddl_wait (id INT PRIMARY KEY)");
+      await check.query("CREATE TABLE pool_ddl_log (id INT PRIMARY KEY)");
+      await blocker.query("START TRANSACTION");
+      await blocker.query("SELECT * FROM pool_ddl_wait");
+      const driver = startDriver(url);
+      const error = await errorOf(
+        driver.batch(
+          "res",
+          [
+            { sql: "INSERT INTO pool_ddl_log (id) VALUES (?)", params: [1], n: 1 },
+            { sql: "ALTER TABLE pool_ddl_wait ADD COLUMN v INT", params: [], n: 0 },
+          ],
+          { timeoutMs: 500 },
+        ),
+      );
+      expect(error.code).toBe("COMMIT_UNKNOWN");
+      const [rows] = await check.query("SELECT id FROM pool_ddl_log");
+      expect(rows as unknown[]).toEqual([{ id: 1 }]);
+    } finally {
+      await blocker.end();
+      await check.query("DROP TABLE IF EXISTS pool_ddl_wait, pool_ddl_log");
       await check.end();
     }
   });

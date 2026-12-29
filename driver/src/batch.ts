@@ -96,7 +96,7 @@ async function runQueries(
       results.push({ ...result, durationMs: performance.now() - startedAt });
       used = { rows: used.rows + result.rows.length, bytes: used.bytes + connection.lastResultBytes };
     } catch (error) {
-      if (await endedByFailure(connection, typed(error), dialect, options)) throw implicitCommit(index);
+      if (await endedByFailure(connection, query.sql, typed(error), dialect, options)) throw implicitCommit(index);
       await abort(connection, options);
       throw failureOf(error, options, index);
     }

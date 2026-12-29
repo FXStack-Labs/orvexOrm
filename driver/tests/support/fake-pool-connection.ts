@@ -10,6 +10,8 @@ export class FakeConnection implements PoolConnection {
   open = true;
   pings = 0;
   failPing = false;
+  /** The ping never answers (frozen server). */
+  hangPing = false;
   closed = false;
   destroyed = false;
   holdsTransaction = false;
@@ -27,6 +29,7 @@ export class FakeConnection implements PoolConnection {
 
   async ping(): Promise<void> {
     this.pings += 1;
+    if (this.hangPing) await new Promise<never>(() => undefined);
     if (this.failPing) {
       this.current = "closed";
       throw new DriverError("CONNECTION_LOST", "gone", { retryable: true });

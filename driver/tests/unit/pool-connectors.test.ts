@@ -37,11 +37,13 @@ async function authenticateFast(client: FakeClient): Promise<void> {
 
 describe("mysqlOpeners", () => {
   test("a pooled connection gets the configured isolation level", async () => {
-    let sql = "";
+    const sent: string[] = [];
     mysqlServer = await startFakeServer(async (client) => {
       await authenticateFast(client);
-      sql = (await client.read()).payload.subarray(1).toString();
-      await client.reply(okPacket());
+      for (let count = 0; count < 2; count++) {
+        sent.push((await client.read()).payload.subarray(1).toString());
+        await client.reply(okPacket());
+      }
     });
     const url = `mysql://app:p@127.0.0.1:${mysqlServer.port}/game`;
     const openers = mysqlOpeners(
@@ -51,7 +53,7 @@ describe("mysqlOpeners", () => {
     );
     const connection = await openers.pooled();
     connection.destroy();
-    expect(sql).toBe("SET SESSION TRANSACTION ISOLATION LEVEL SERIALIZABLE");
+    expect(sent[0]).toBe("SET SESSION TRANSACTION ISOLATION LEVEL SERIALIZABLE");
   });
 
   test("a refused isolation level closes the connection and keeps the typed error", async () => {

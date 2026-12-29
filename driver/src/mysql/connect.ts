@@ -56,7 +56,7 @@ export type MysqlConnectParams = {
    * Internal: a fixed statement run once the session is set up, within connectTimeoutMs (the
    * isolation level of a pooled connection, from a closed list; never free text).
    */
-  readonly setupSql?: string | undefined;
+  readonly setupSql?: readonly string[] | undefined;
 };
 
 export type ResultSettings = DecodeSettings & ResultLimits;

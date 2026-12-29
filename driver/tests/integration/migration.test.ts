@@ -134,10 +134,10 @@ function scenario(label: string, variant: Variant, dialect: Dialect, open: () =>
 
       const columns = await runner.query(dialect.columnsSql, ["j8_players"]);
       expect(columns.rows.map((row) => row.name)).toEqual(EXPECTED_COLUMNS);
-      const tracking = await runner.query("SELECT name, batch, resource FROM orvex_migrations ORDER BY id");
-      expect(tracking.rows.map((row) => [row.name, Number(row.batch), row.resource])).toEqual([
-        ["j8_001_players", 1, "j8_resource"],
-        ["j8_002_alter", 1, "j8_resource"],
+      const tracking = await runner.query("SELECT name, batch, resource, finished FROM orvex_migrations ORDER BY id");
+      expect(tracking.rows.map((row) => [row.name, Number(row.batch), row.resource, Number(row.finished)])).toEqual([
+        ["j8_001_players", 1, "j8_resource", 1],
+        ["j8_002_alter", 1, "j8_resource", 1],
       ]);
 
       const insert = `INSERT INTO ${q("j8_players")} (${q("identifier")}, ${q("token")}, ${q("cash")}) VALUES (?, ?, ?)`;
@@ -163,6 +163,43 @@ function scenario(label: string, variant: Variant, dialect: Dialect, open: () =>
     }
   });
 }
+
+type TrackingSql = Record<"mysql" | "postgres", string>;
+const DIALECT_GOLDEN: Record<string, TrackingSql> = JSON.parse(
+  readFileSync(resolve(__dirname, "../../../tests/golden/dialect.json"), "utf8"),
+);
+
+/** The SQL that adds `finished` to a tracking table of an older version, whose rows count as finished. */
+function upgrade(label: string, name: "mysql" | "postgres", open: () => Promise<Runner>): void {
+  const sql = (key: string) => DIALECT_GOLDEN[`tracking.${key}`]?.[name] ?? "";
+  test(`${label}: a tracking table of an older version gets its finished column`, async () => {
+    const runner = await open();
+    try {
+      await runner.query("DROP TABLE IF EXISTS orvex_migrations");
+      const older = sql("createTableSQL").replace(/\n[^\n]*finished[^\n]*/, "");
+      expect(older).not.toContain("finished");
+      await runner.query(older);
+      await runner.query("INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)", ["old", 1, "r"]);
+      expect((await runner.query(sql("finishedColumnExistsSQL"))).rows).toEqual([]);
+      await runner.query(sql("addFinishedColumnSQL"));
+      expect((await runner.query(sql("finishedColumnExistsSQL"))).rows).toHaveLength(1);
+      await runner.query(sql("recordSQL"), ["new", 2, "r"]);
+      const finished = async () => (await runner.query(sql("readRecordsSQL"))).rows.map((row) => Number(row.finished));
+      expect(await finished()).toEqual([1, 0]);
+      await runner.query(sql("finishSQL"), ["new", "r"]);
+      expect(await finished()).toEqual([1, 1]);
+    } finally {
+      await runner.query("DROP TABLE IF EXISTS orvex_migrations");
+      await runner.close();
+    }
+  });
+}
+
+/** The query that tells who owns an index name, as migrate() sends it. */
+const OWNER_SQL =
+  GOLDEN.migrate.postgres
+    .flatMap((entry) => ("batch" in entry ? [] : [entry.sql]))
+    .find((s) => s.includes("indnkeyatts")) ?? "";
 
 /** Marks the table this run plants, so that only that one is dropped afterwards. */
 const PLANTED_MARK = "orvex-it: planted by migration.test.ts";
@@ -195,6 +232,28 @@ describe("migration replay", () => {
   for (const server of SERVERS) {
     const variant: Variant = server.service === "mariadb104" ? "mariadb-10.4" : "mysql";
     scenario(server.service, variant, MYSQL, () => openDriver(server));
+    upgrade(server.service, "mysql", () => openDriver(server));
   }
-  for (const server of PG_SERVERS) scenario(server.service, "postgres", POSTGRES, () => openPgIsolated(server));
+  for (const server of PG_SERVERS) {
+    scenario(server.service, "postgres", POSTGRES, () => openPgIsolated(server));
+    upgrade(server.service, "postgres", () => openPgIsolated(server));
+    test(`${server.service}: the owner of an index name is read with its columns`, async () => {
+      const runner = await openPgIsolated(server);
+      try {
+        await runner.query('CREATE TABLE a (b_c INTEGER, "Name" VARCHAR(20), n TEXT)');
+        await runner.query("CREATE UNIQUE INDEX a_b_c_key ON a (b_c)");
+        await runner.query('CREATE INDEX a_mixed_idx ON a (LOWER("Name"), LOWER(n), n DESC) INCLUDE (b_c)');
+        const owner = async (name: string) => (await runner.query(OWNER_SQL, [name])).rows;
+        expect(await owner("a_b_c_key")).toEqual([{ table_name: "a", is_unique: true, columns: "b_c" }]);
+        expect(await owner("a_mixed_idx")).toEqual([
+          { table_name: "a", is_unique: false, columns: 'lower("Name"::text)\nlower(n)\nn' },
+        ]);
+        // A table has the name: a row, whose NULL columns the driver leaves out.
+        expect(await owner("a")).toEqual([{}]);
+        expect(await owner("nothing")).toEqual([]);
+      } finally {
+        await runner.close();
+      }
+    });
+  }
 });

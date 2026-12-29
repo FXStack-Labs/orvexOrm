@@ -1,7 +1,7 @@
 // driver/src/pool/pool.ts
 // Connection pool (plan §3.5): connections opened on demand and one at a time, up to `size`;
 // a bounded FIFO queue (maxWaiting, then POOL_BUSY) with a deadline per request
-// (acquireTimeoutMs, then POOL_TIMEOUT); a ping before reusing a connection idle for 30 s;
+// (acquireTimeoutMs, then POOL_TIMEOUT, pings included); a ping before reusing a connection idle for 30 s;
 // eviction of long-idle connections. Until the first connection succeeds, requests wait up
 // to bootWaitMs. The circuit breaker only guards the opening of new connections: requests
 // still get the idle and busy ones, and fail fast only when no connection is alive.
@@ -88,7 +88,7 @@ export class Pool<C extends PoolConnection> {
     // No await unless an idle connection exists: the request must join the queue in the same
     // tick, before a connection released meanwhile could be parked as idle.
     let ready: C | null = null;
-    while (ready === null && this.idleList.length > 0) ready = await this.takeIdle();
+    while (ready === null && this.idleList.length > 0) ready = await this.takeIdle(startedAt);
     if (ready !== null) return { connection: ready, waitMs: this.now() - startedAt };
     this.assertUsable(this.now());
     if (this.waiters.length >= this.settings.maxWaiting) {
@@ -179,19 +179,44 @@ export class Pool<C extends PoolConnection> {
   }
 
   /** Most recently used first: it is the most likely to still be alive. */
-  private async takeIdle(): Promise<C | null> {
+  private async takeIdle(startedAt: number): Promise<C | null> {
     for (let entry = this.idleList.pop(); entry !== undefined; entry = this.idleList.pop()) {
-      this.busy.add(entry.connection);
-      if (await isHealthy(entry, this.now(), this.settings.idleCheckMs)) return entry.connection;
-      this.busy.delete(entry.connection);
+      const { connection } = entry;
+      this.busy.add(connection);
+      const health = await this.checkInTime(entry, this.acquireLeft(startedAt));
+      if (health === true) return connection;
+      this.busy.delete(connection);
+      if (health === null) {
+        connection.destroy();
+        this.openNext(false);
+        throw this.closed ? poolClosed() : this.timeoutError(this.settings.acquireTimeoutMs);
+      }
     }
     return null;
+  }
+
+  /** isHealthy, or null once `leftMs` is over: a frozen server answers no ping. */
+  private async checkInTime(entry: IdleEntry<C>, leftMs: number): Promise<boolean | null> {
+    let timer: Timer | undefined;
+    const expiry = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), leftMs);
+    });
+    try {
+      return await Promise.race([isHealthy(entry, this.now(), this.settings.idleCheckMs), expiry]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** What is left of acquireTimeoutMs for a request made at `startedAt`. */
+  private acquireLeft(startedAt: number): number {
+    return Math.max(0, startedAt + this.settings.acquireTimeoutMs - this.now());
   }
 
   /** Before the first connection, a request waits until the end of the boot wait. */
   private waitTimeout(startedAt: number): number {
     const bootLeft = this.bootDeadline - startedAt;
-    return !this.booted && bootLeft > 0 ? bootLeft : this.settings.acquireTimeoutMs;
+    return !this.booted && bootLeft > 0 ? bootLeft : this.acquireLeft(startedAt);
   }
 
   /**

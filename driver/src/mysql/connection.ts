@@ -304,7 +304,7 @@ async function setupSessionOrClose(connection: MysqlConnection, params: MysqlCon
     if (connection.tls || connection.flavor === "mariadb") await connection.readThreadId();
     const zone = sessionTimeZone(params.results?.timezone ?? "local");
     if (zone !== null) await setSessionTimeZone(connection, zone);
-    if (params.setupSql !== undefined) await connection.query(params.setupSql);
+    for (const sql of params.setupSql ?? []) await connection.query(sql);
   } catch (error) {
     connection.destroy();
     throw error;

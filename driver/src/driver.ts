@@ -34,7 +34,7 @@ import {
   SessionRegistry,
   type SessionStats,
 } from "./session/sessions";
-import { altersSession, assertPoolSafe } from "./statement-guard";
+import { altersSession, assertPoolSafe, leadingKeyword } from "./statement-guard";
 import type { TxDialect } from "./transaction-steps";
 import { DRIVER_VERSION } from "./version";
 
@@ -205,6 +205,13 @@ function openersFor(
   };
 }
 
+function leftOpen(): DriverError {
+  return new DriverError(
+    "STATEMENT_UNSUPPORTED",
+    "the statement left a transaction open (a procedure that starts one without COMMIT): its writes were rolled back",
+  );
+}
+
 export class Driver {
   private readonly pool: Pool<DriverConnection> | null = null;
   private readonly canceller: Canceller | null = null;
@@ -325,6 +332,9 @@ export class Driver {
           insertIdColumn: options.insertIdColumn,
           canceller: this.canceller ?? undefined,
         });
+        // Destroying the connection rolls these writes back: never a success. A SET (autocommit
+        // = 0) wrote nothing and only drops its connection.
+        if (connection.holdsTransaction && leadingKeyword(sql) !== "set") throw leftOpen();
         this.warnLargeResult(owner, result.rows.length);
         return queryResult(result, performance.now() - startedAt, waitMs);
       },
