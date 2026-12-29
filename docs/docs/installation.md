@@ -27,7 +27,7 @@ A [RedM](https://redm.net/) server runs on the same FXServer, with `set gamename
 
 ## Method 1: GitHub Release (recommended)
 
-1. Download the `orvexorm-2.x.y.zip` file of a 2.x release from [GitHub Releases](https://github.com/FXStack-Labs/orvexOrm/releases). During the beta, that is the `2.0.0-rc.N` pre-release ("Pre-release" label): GitHub still marks 1.3.0 as "Latest", and 1.3.0 does not read `orvex_connection_string`.
+1. Download the `orvexorm-2.x.y.zip` file of a 2.x release from [GitHub Releases](https://github.com/FXStack-Labs/orvexOrm/releases).
 2. Extract the `orvexorm` folder into your `resources/` directory
 3. That's it!
 

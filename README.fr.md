@@ -53,7 +53,7 @@ Sur un serveur FiveM comme sur un serveur RedM, il te faut **FXServer 12913 ou p
 (runtime Node 22) et une base **MySQL 8.0+**, **MariaDB 10.4+** ou **PostgreSQL 14+**.
 OrvexORM a son propre pilote : oxmysql et mysql-async ne sont plus nécessaires.
 
-1. Télécharge le fichier `orvexorm-2.x.y.zip` d'une release 2.x sur [GitHub Releases](https://github.com/FXStack-Labs/orvexOrm/releases). Pendant la bêta, c'est la préversion `2.0.0-rc.N` (étiquette « Pre-release ») : GitHub marque encore la 1.3.0 comme « Latest », et la 1.3.0 ne lit pas `orvex_connection_string`.
+1. Télécharge le fichier `orvexorm-2.x.y.zip` d'une release 2.x sur [GitHub Releases](https://github.com/FXStack-Labs/orvexOrm/releases).
 2. Extrais le dossier `orvexorm` dans le dossier `resources/` de ton serveur.
 3. Ajoute dans ton `server.cfg` :
 

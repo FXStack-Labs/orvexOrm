@@ -178,7 +178,7 @@ Le code de tes ressources écrit pour la 2.0 ne tourne pas tel quel sur la 1.3.0
   - la détection des tables du cache, faite sur toute la clé (paramètres compris) avec un motif quadratique : une valeur choisie coûte des secondes de CPU à chaque recherche quand le cache est actif ;
   - le cache global partagé entre adaptateurs : deux modèles du même nom sur deux bases peuvent recevoir les lignes l'un de l'autre.
 
-  Le détail est dans la [section Sécurité de la 2.0.0-rc.1](https://github.com/FXStack-Labs/orvexOrm/blob/v2.0.0-rc.1/CHANGELOG.md#s%C3%A9curit%C3%A9) du CHANGELOG. Garde ce retour aussi court que possible.
+  Le détail est dans la [section Sécurité de la 2.0.0](https://github.com/FXStack-Labs/orvexOrm/blob/v2.0.0/CHANGELOG.md#s%C3%A9curit%C3%A9) du CHANGELOG. Garde ce retour aussi court que possible.
 
 ### Les données et `orvex_migrations`
 

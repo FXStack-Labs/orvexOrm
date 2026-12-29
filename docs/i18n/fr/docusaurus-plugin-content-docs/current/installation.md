@@ -27,7 +27,7 @@ Un serveur [RedM](https://redm.net/) tourne sur le même FXServer, avec `set gam
 
 ## Méthode 1 : GitHub Release (recommandée)
 
-1. Télécharge le fichier `orvexorm-2.x.y.zip` d'une release 2.x sur [GitHub Releases](https://github.com/FXStack-Labs/orvexOrm/releases). Pendant la bêta, c'est la préversion `2.0.0-rc.N` (étiquette « Pre-release ») : GitHub marque encore la 1.3.0 comme « Latest », et la 1.3.0 ne lit pas `orvex_connection_string`.
+1. Télécharge le fichier `orvexorm-2.x.y.zip` d'une release 2.x sur [GitHub Releases](https://github.com/FXStack-Labs/orvexOrm/releases).
 2. Extrais le dossier `orvexorm` dans ton dossier `resources/`
 3. C'est tout !
 
