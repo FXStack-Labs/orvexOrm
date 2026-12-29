@@ -60,3 +60,23 @@ Au premier passage, avec trois serveurs lancés ensemble, le Studio du serveur M
 - Endurance de 24 h, Windows, txAdmin réel, joueur connecté, RedM (rejoué le 19 décembre, avant ces correctifs).
 - TLS par un vrai nom DNS sous FXServer (couvert au niveau du pilote par `bun run test:hostname`).
 - Page Project Settings de FxDK.
+
+## 7. Deuxième passage, après la revue du code
+
+Rejoué le 29 décembre 2026 sur le commit `ca44740` (bundle `sha256 ad8889dc3a18b3230edca86ba4e11dd9d322f582ea08484254fb48a7ac775c5e`), avec le même montage. Les contrôles de la section 2 donnent les mêmes résultats sur les six bases, ceux de la section 4 aussi, et le témoin en 2.0.0-rc.2 échoue toujours. Le Studio de MariaDB 10.4 (section 5) n'a pas coupé de connexion.
+
+Essais des correctifs de la revue, sur les six bases :
+
+| Correctif | Résultat |
+|---|---|
+| Colonne `finished` | posée à la fin de chaque migration |
+| Migration commencée et jamais terminée | `migrate()` et `rollback()` refusés, puis repris après correction de la ligne |
+| Deux tables qui donnent le même nom d'index | les deux index existent, le doublon est refusé (`UNIQUE_VIOLATION`) |
+| `updateOrCreate` sur une ligne en cache, supprimée de la base | ligne recréée |
+| `where` avec la colonne écrite dans une autre casse | type refusé |
+| `createWith` avec un hook `afterCreate` en échec | parent et lignes imbriquées supprimés |
+| `changedRows` sur 128 000 lignes (MySQL et MariaDB) | 127 990, valeur exacte |
+
+`autocommit = 0`, la DDL bloquée par un verrou et le délai d'acquisition sont couverts par les tests du pilote, pas par cette recette : ils demandent de régler ou de figer le serveur de base.
+
+**Un essai raté sur 48.** Sur MariaDB 10.4, un des arrêts par script a trouvé la session déjà fermée. La requête était partie à l'heure, mais FXServer n'a affiché la ligne attendue par le banc que 30 s plus tard, après la limite de durée de la session. La cause de ce retard d'affichage n'est pas connue. Le même arrêt, répété 148 fois sur la même base, passe à chaque fois.
