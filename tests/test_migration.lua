@@ -45,6 +45,7 @@ local function sharedDatabase(opts)
         nextId = 1,
         hasTable = opts.legacyRows ~= nil,
         hasResourceColumn = opts.legacyRows == nil,
+        hasFinishedColumn = opts.legacyRows == nil,
     }
     for _, row in ipairs(opts.legacyRows or {}) do
         db.rows[#db.rows + 1] = { id = db.nextId, name = row.name, batch = row.batch }
@@ -54,7 +55,8 @@ local function sharedDatabase(opts)
     local function copyRows()
         local out = {}
         for i, row in ipairs(db.rows) do
-            out[i] = { id = row.id, name = row.name, batch = row.batch, resource = row.resource }
+            out[i] = { id = row.id, name = row.name, batch = row.batch, resource = row.resource,
+                finished = row.finished }
         end
         return out
     end
@@ -67,9 +69,10 @@ local function sharedDatabase(opts)
 
     local function execute(sql, params)
         if sql:find("information_schema", 1, true) then
+            if contains(sql, "'finished'") then return db.hasFinishedColumn and { { COLUMN_NAME = "finished" } } or {} end
             return db.hasResourceColumn and { { COLUMN_NAME = "resource" } } or {}
         end
-        if sql:match("^SELECT id, name, batch, resource FROM orvex_migrations") then return copyRows() end
+        if sql:match("^SELECT id, name, batch, resource, finished FROM orvex_migrations") then return copyRows() end
         return {}
     end
 
@@ -89,9 +92,22 @@ local function sharedDatabase(opts)
             for _, row in ipairs(db.rows) do row.resource = "" end
             return 0
         end
+        if sql:match("^ALTER TABLE `orvex_migrations` ADD COLUMN `finished`") then
+            if db.hasFinishedColumn then error("Duplicate column name 'finished'") end
+            db.hasFinishedColumn = true
+            for _, row in ipairs(db.rows) do row.finished = 1 end
+            return 0
+        end
+        if sql:match("^UPDATE orvex_migrations SET finished") then
+            local _, row = findRow(params[1])
+            if not row or row.resource ~= params[2] then return 0 end
+            row.finished = 1
+            return 1
+        end
         if sql:match("^INSERT INTO orvex_migrations") then
             if findRow(params[1]) then error("Duplicate entry for key 'name'") end
-            db.rows[#db.rows + 1] = { id = db.nextId, name = params[1], batch = params[2], resource = params[3] }
+            db.rows[#db.rows + 1] = { id = db.nextId, name = params[1], batch = params[2], resource = params[3],
+                finished = 0 }
             db.nextId = db.nextId + 1
             return db.nextId - 1
         end
@@ -523,6 +539,50 @@ do
     check(not db:ran("ADD COLUMN `resource`"), "a fresh tracking table already has the resource column")
 end
 
+print("\n== a migration started and never finished ==")
+
+do
+    local db = sharedDatabase({ legacyRows = { { name = "001_a", batch = 1 } } })
+    local list = { createTableMigration("001_a", "a"), createTableMigration("002_b", "b") }
+    check(Migration.migrate(list, db:adapter(), "res_a") == 1, "rows of an older version count as finished")
+    check(db:count("ADD COLUMN `finished`") == 1, "the missing finished column is added")
+    check(db:row("001_a").finished == 1, "the existing row is marked finished")
+    check(db:row("002_b").finished == 1, "a migration is marked finished once its up ran")
+
+    -- The server stopped during the up of 002_b.
+    db:row("002_b").finished = 0
+    local before = #db.log
+    list[3] = createTableMigration("003_c", "c")
+    local ok, err = pcall(Migration.migrate, list, db:adapter(), "res_a")
+    check(not ok, "migrate raises on a migration that never finished")
+    check(contains(tostring(err), "002_b") and contains(tostring(err), "never finished"),
+        "the error names the migration: " .. tostring(err))
+    check(contains(tostring(err), "SET finished = 1") and contains(tostring(err), "delete its row"),
+        "the error tells how to go on")
+    check(not db:ran("CREATE TABLE IF NOT EXISTS `c`"), "the following migrations are not run")
+    check(#db.log > before, "the check reads the database")
+
+    ok, err = pcall(Migration.rollback, list, db:adapter(), "res_a")
+    check(not ok and contains(tostring(err), "never finished"), "rollback refuses it too: " .. tostring(err))
+    check(not db:ran("DROP TABLE `b`"), "its down does not run")
+    check(Migration.getApplied(db:adapter())["002_b"] == nil, "getApplied leaves it out")
+    check(Migration.getApplied(db:adapter())["001_a"] == true, "getApplied keeps the finished ones")
+
+    db:row("002_b").finished = false
+    check(not pcall(Migration.migrate, list, db:adapter(), "res_a"), "a PostgreSQL boolean is read too")
+    db:row("002_b").finished = true
+    check(Migration.migrate(list, db:adapter(), "res_a") == 1, "marked by hand, the list goes on")
+end
+
+do
+    local db = sharedDatabase({ failOn = "UPDATE orvex_migrations SET finished" })
+    local ok, err = pcall(Migration.migrate, { createTableMigration("001_a", "a") }, db:adapter(), "res_a")
+    check(not ok and contains(tostring(err), "was applied but could not be marked as finished"),
+        "a lost mark is reported as such: " .. tostring(err))
+    check(db:count("UPDATE orvex_migrations SET finished") == 2, "the mark is tried twice")
+    check(db:recorded("001_a"), "the row is kept: up is not run again")
+end
+
 print("\n== resource name defaults to GetCurrentResourceName() ==")
 
 do
@@ -754,16 +814,18 @@ do
         local function copyRows()
             local out = {}
             for i, row in ipairs(db.rows) do
-                out[i] = { id = row.id, name = row.name, batch = row.batch, resource = row.resource }
+                out[i] = { id = row.id, name = row.name, batch = row.batch, resource = row.resource,
+                finished = row.finished }
             end
             return out
         end
 
         local function execute(sql)
             if contains(sql, "information_schema") then
+                if contains(sql, "'finished'") then return { { COLUMN_NAME = "finished" } } end
                 return db.hasResourceColumn and { { COLUMN_NAME = "resource" } } or {}
             end
-            if sql:match("^SELECT id, name, batch, resource FROM orvex_migrations") then return copyRows() end
+            if sql:match("^SELECT id, name, batch, resource, finished FROM orvex_migrations") then return copyRows() end
             return {}
         end
 
@@ -785,11 +847,17 @@ do
             end
             if sql:match("^INSERT INTO orvex_migrations") then
                 if findRow(params[1]) then error("Duplicate entry '" .. params[1] .. "' for key 'name'") end
-                db.rows[#db.rows + 1] = { id = db.nextId, name = params[1], batch = params[2], resource = params[3] }
+                db.rows[#db.rows + 1] = { id = db.nextId, name = params[1], batch = params[2], resource = params[3],
+                finished = 0 }
                 db.nextId = db.nextId + 1
                 return db.nextId - 1
             end
             if sql:match("^UPDATE orvex_migrations SET batch") then return updateBatch(params) end
+            if sql:match("^UPDATE orvex_migrations SET finished") then
+                local _, row = findRow(params[1])
+                if row then row.finished = 1 end
+                return row and 1 or 0
+            end
             if sql:match("^DELETE FROM orvex_migrations") then
                 local index, row = findRow(params[1])
                 if not index or row.resource ~= params[2] then return 0 end
@@ -886,6 +954,24 @@ do
         eq(counter["001_a"].up, 1, "001_a up ran exactly once")
         eq(counter["002_b"].up, 1, "002_b up ran exactly once")
         check(db:row("001_a") and db:row("002_b"), "both migrations are recorded")
+    end
+
+    print("\n== A migrate() that starts while an up runs does not go on ==")
+
+    do
+        local db, counter = concurrentDatabase(), {}
+        local late
+        local first = countingMigration("001_a", "a", counter)
+        local up = first.up
+        local list = { first, countingMigration("002_b", "b", counter) }
+        first.up = function(schema)
+            late = late or table.pack(pcall(Migration.migrate, list, db:adapter(), "res"))
+            up(schema)
+        end
+        eq(Migration.migrate(list, db:adapter(), "res"), 2, "the first caller applies both")
+        check(late[1] == false and contains(late[2], "001_a") and contains(late[2], "never finished"),
+            "the late caller raises: " .. tostring(late[2]))
+        eq(counter["002_b"].up, 1, "002_b did not run before 001_a was finished")
     end
 
     print("\n== The tracking row is written before up ==")

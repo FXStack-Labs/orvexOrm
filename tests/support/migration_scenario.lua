@@ -131,7 +131,8 @@ local function newDatabase(variant)
 
     local function answer(sql, params)
         if sql:find("'resource'", 1, true) then return { { column_name = "resource" } } end
-        if sql:match("^SELECT id, name, batch, resource FROM orvex_migrations") then return db.rows end
+        if sql:find("'finished'", 1, true) then return { { column_name = "finished" } } end
+        if sql:match("^SELECT id, name, batch, resource, finished FROM orvex_migrations") then return db.rows end
         if sql:find("information_schema.COLUMNS", 1, true) and sql:find("TABLE_NAME = ?", 1, true) then return MYSQL_COLUMNS end
         if sql:find("information_schema.columns c", 1, true) then return PG_COLUMNS end
         if sql:match("^INSERT INTO orvex_migrations") then
@@ -139,7 +140,7 @@ local function newDatabase(variant)
             db.nextId = db.nextId + 1
             return { rows = {}, affectedRows = 1 }
         end
-        if sql:match("^UPDATE orvex_migrations") then
+        if sql:match("^UPDATE orvex_migrations SET batch") then
             for _, row in ipairs(db.rows) do
                 if row.name == params[2] and row.batch == params[4] then row.batch = params[1] end
             end

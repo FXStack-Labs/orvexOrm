@@ -127,6 +127,8 @@ T.check(Json.encode(produced.migrate["mariadb-10.4"]):find("CHANGE COLUMN `money
     "MariaDB 10.4 renames through CHANGE COLUMN")
 T.check(Json.encode(produced.migrate.mysql):find("RENAME COLUMN `money` TO `cash`", 1, true) ~= nil,
     "MySQL renames through RENAME COLUMN")
-T.check(produced.migrate.postgres[5].batch ~= nil, "PostgreSQL runs the first migration in one batch")
+local batches = 0
+for _, entry in ipairs(produced.migrate.postgres) do batches = batches + (entry.batch and 1 or 0) end
+T.eq(batches, #Scenario.MIGRATIONS, "PostgreSQL runs the first migration in one batch")
 
 T.finish()

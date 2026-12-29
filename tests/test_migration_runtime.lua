@@ -92,6 +92,7 @@ local function emptyDatabase(extra)
         if sql:find("column_name = 'resource'", 1, true) or sql:find("COLUMN_NAME = 'resource'", 1, true) then
             return { { column_name = "resource" } }
         end
+        if sql:lower():find("column_name = 'finished'", 1, true) then return { { column_name = "finished" } } end
         if sql:find("FROM orvex_migrations", 1, true) and sql:match("^SELECT") then return {} end
         return nil
     end

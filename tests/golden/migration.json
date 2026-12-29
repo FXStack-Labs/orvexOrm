@@ -3,7 +3,7 @@
     "mariadb-10.4": [
       {
         "params": [],
-        "sql": "CREATE TABLE IF NOT EXISTS `orvex_migrations` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NOT NULL,\n  `resource` VARCHAR(255) NOT NULL DEFAULT '',\n  `batch` INT NOT NULL DEFAULT 1,\n  `executed_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `name` (`name`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+        "sql": "CREATE TABLE IF NOT EXISTS `orvex_migrations` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NOT NULL,\n  `resource` VARCHAR(255) NOT NULL DEFAULT '',\n  `batch` INT NOT NULL DEFAULT 1,\n  `finished` TINYINT(1) NOT NULL DEFAULT 1,\n  `executed_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `name` (`name`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
       },
       {
         "params": [],
@@ -11,7 +11,11 @@
       },
       {
         "params": [],
-        "sql": "SELECT id, name, batch, resource FROM orvex_migrations ORDER BY id"
+        "sql": "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orvex_migrations' AND COLUMN_NAME = 'finished'"
+      },
+      {
+        "params": [],
+        "sql": "SELECT id, name, batch, resource, finished FROM orvex_migrations ORDER BY id"
       },
       {
         "params": [
@@ -19,7 +23,7 @@
           1,
           "j8_resource"
         ],
-        "sql": "INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)"
+        "sql": "INSERT INTO orvex_migrations (name, batch, resource, finished) VALUES (?, ?, ?, 0)"
       },
       {
         "params": [],
@@ -31,11 +35,18 @@
       },
       {
         "params": [
+          "j8_001_players",
+          "j8_resource"
+        ],
+        "sql": "UPDATE orvex_migrations SET finished = 1 WHERE name = ? AND resource = ?"
+      },
+      {
+        "params": [
           "j8_002_alter",
           1,
           "j8_resource"
         ],
-        "sql": "INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)"
+        "sql": "INSERT INTO orvex_migrations (name, batch, resource, finished) VALUES (?, ?, ?, 0)"
       },
       {
         "params": [],
@@ -72,12 +83,19 @@
       {
         "params": [],
         "sql": "UPDATE `j8_players` SET `vip` = 0 WHERE `vip` IS NULL"
+      },
+      {
+        "params": [
+          "j8_002_alter",
+          "j8_resource"
+        ],
+        "sql": "UPDATE orvex_migrations SET finished = 1 WHERE name = ? AND resource = ?"
       }
     ],
     "mysql": [
       {
         "params": [],
-        "sql": "CREATE TABLE IF NOT EXISTS `orvex_migrations` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NOT NULL,\n  `resource` VARCHAR(255) NOT NULL DEFAULT '',\n  `batch` INT NOT NULL DEFAULT 1,\n  `executed_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `name` (`name`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+        "sql": "CREATE TABLE IF NOT EXISTS `orvex_migrations` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NOT NULL,\n  `resource` VARCHAR(255) NOT NULL DEFAULT '',\n  `batch` INT NOT NULL DEFAULT 1,\n  `finished` TINYINT(1) NOT NULL DEFAULT 1,\n  `executed_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `name` (`name`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
       },
       {
         "params": [],
@@ -85,7 +103,11 @@
       },
       {
         "params": [],
-        "sql": "SELECT id, name, batch, resource FROM orvex_migrations ORDER BY id"
+        "sql": "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orvex_migrations' AND COLUMN_NAME = 'finished'"
+      },
+      {
+        "params": [],
+        "sql": "SELECT id, name, batch, resource, finished FROM orvex_migrations ORDER BY id"
       },
       {
         "params": [
@@ -93,7 +115,7 @@
           1,
           "j8_resource"
         ],
-        "sql": "INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)"
+        "sql": "INSERT INTO orvex_migrations (name, batch, resource, finished) VALUES (?, ?, ?, 0)"
       },
       {
         "params": [],
@@ -105,11 +127,18 @@
       },
       {
         "params": [
+          "j8_001_players",
+          "j8_resource"
+        ],
+        "sql": "UPDATE orvex_migrations SET finished = 1 WHERE name = ? AND resource = ?"
+      },
+      {
+        "params": [
           "j8_002_alter",
           1,
           "j8_resource"
         ],
-        "sql": "INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)"
+        "sql": "INSERT INTO orvex_migrations (name, batch, resource, finished) VALUES (?, ?, ?, 0)"
       },
       {
         "params": [],
@@ -134,12 +163,19 @@
       {
         "params": [],
         "sql": "UPDATE `j8_players` SET `vip` = 0 WHERE `vip` IS NULL"
+      },
+      {
+        "params": [
+          "j8_002_alter",
+          "j8_resource"
+        ],
+        "sql": "UPDATE orvex_migrations SET finished = 1 WHERE name = ? AND resource = ?"
       }
     ],
     "postgres": [
       {
         "params": [],
-        "sql": "CREATE TABLE IF NOT EXISTS \"orvex_migrations\" (\n  \"id\" INTEGER GENERATED BY DEFAULT AS IDENTITY,\n  \"name\" VARCHAR(255) NOT NULL,\n  \"resource\" VARCHAR(255) NOT NULL DEFAULT '',\n  \"batch\" INTEGER NOT NULL DEFAULT 1,\n  \"executed_at\" TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (\"id\"),\n  CONSTRAINT \"orvex_migrations_name_key\" UNIQUE (\"name\")\n)"
+        "sql": "CREATE TABLE IF NOT EXISTS \"orvex_migrations\" (\n  \"id\" INTEGER GENERATED BY DEFAULT AS IDENTITY,\n  \"name\" VARCHAR(255) NOT NULL,\n  \"resource\" VARCHAR(255) NOT NULL DEFAULT '',\n  \"batch\" INTEGER NOT NULL DEFAULT 1,\n  \"finished\" BOOLEAN NOT NULL DEFAULT TRUE,\n  \"executed_at\" TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (\"id\"),\n  CONSTRAINT \"orvex_migrations_name_key\" UNIQUE (\"name\")\n)"
       },
       {
         "params": [],
@@ -147,7 +183,11 @@
       },
       {
         "params": [],
-        "sql": "SELECT id, name, batch, resource FROM orvex_migrations ORDER BY id"
+        "sql": "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'orvex_migrations' AND column_name = 'finished'"
+      },
+      {
+        "params": [],
+        "sql": "SELECT id, name, batch, resource, finished FROM orvex_migrations ORDER BY id"
       },
       {
         "params": [
@@ -155,7 +195,37 @@
           1,
           "j8_resource"
         ],
-        "sql": "INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)"
+        "sql": "INSERT INTO orvex_migrations (name, batch, resource, finished) VALUES (?, ?, ?, FALSE)"
+      },
+      {
+        "params": [
+          "j8_players_identifier_key"
+        ],
+        "sql": "SELECT t.relname AS table_name, i.indisunique AS is_unique, (SELECT string_agg(pg_get_indexdef(i.indexrelid, k, true), chr(10) ORDER BY k) FROM generate_series(1, i.indnkeyatts) AS k) AS columns FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_index i ON i.indexrelid = c.oid LEFT JOIN pg_class t ON t.oid = i.indrelid WHERE n.nspname = current_schema() AND c.relname = ?"
+      },
+      {
+        "params": [
+          "j8_players_token_key"
+        ],
+        "sql": "SELECT t.relname AS table_name, i.indisunique AS is_unique, (SELECT string_agg(pg_get_indexdef(i.indexrelid, k, true), chr(10) ORDER BY k) FROM generate_series(1, i.indnkeyatts) AS k) AS columns FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_index i ON i.indexrelid = c.oid LEFT JOIN pg_class t ON t.oid = i.indrelid WHERE n.nspname = current_schema() AND c.relname = ?"
+      },
+      {
+        "params": [
+          "j8_players_job_money_idx"
+        ],
+        "sql": "SELECT t.relname AS table_name, i.indisunique AS is_unique, (SELECT string_agg(pg_get_indexdef(i.indexrelid, k, true), chr(10) ORDER BY k) FROM generate_series(1, i.indnkeyatts) AS k) AS columns FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_index i ON i.indexrelid = c.oid LEFT JOIN pg_class t ON t.oid = i.indrelid WHERE n.nspname = current_schema() AND c.relname = ?"
+      },
+      {
+        "params": [
+          "j8_posts_title_idx"
+        ],
+        "sql": "SELECT t.relname AS table_name, i.indisunique AS is_unique, (SELECT string_agg(pg_get_indexdef(i.indexrelid, k, true), chr(10) ORDER BY k) FROM generate_series(1, i.indnkeyatts) AS k) AS columns FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_index i ON i.indexrelid = c.oid LEFT JOIN pg_class t ON t.oid = i.indrelid WHERE n.nspname = current_schema() AND c.relname = ?"
+      },
+      {
+        "params": [
+          "j8_posts_player_id_fk_idx"
+        ],
+        "sql": "SELECT t.relname AS table_name, i.indisunique AS is_unique, (SELECT string_agg(pg_get_indexdef(i.indexrelid, k, true), chr(10) ORDER BY k) FROM generate_series(1, i.indnkeyatts) AS k) AS columns FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_index i ON i.indexrelid = c.oid LEFT JOIN pg_class t ON t.oid = i.indrelid WHERE n.nspname = current_schema() AND c.relname = ?"
       },
       {
         "batch": [
@@ -191,17 +261,30 @@
       },
       {
         "params": [
+          "j8_001_players",
+          "j8_resource"
+        ],
+        "sql": "UPDATE orvex_migrations SET finished = TRUE WHERE name = ? AND resource = ?"
+      },
+      {
+        "params": [
           "j8_002_alter",
           1,
           "j8_resource"
         ],
-        "sql": "INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)"
+        "sql": "INSERT INTO orvex_migrations (name, batch, resource, finished) VALUES (?, ?, ?, FALSE)"
       },
       {
         "params": [
           "j8_players"
         ],
         "sql": "SELECT c.table_schema, c.column_name, c.data_type, c.character_maximum_length, c.is_nullable, c.column_default, c.is_identity, c.is_generated, c.generation_expression, EXISTS (SELECT 1 FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage k ON k.constraint_name = tc.constraint_name AND k.table_schema = tc.table_schema AND k.table_name = tc.table_name WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = c.table_schema AND tc.table_name = c.table_name AND k.column_name = c.column_name) AS is_primary FROM information_schema.columns c WHERE c.table_schema = current_schema() AND c.table_name = ? ORDER BY c.ordinal_position"
+      },
+      {
+        "params": [
+          "j8_players_name_idx"
+        ],
+        "sql": "SELECT t.relname AS table_name, i.indisunique AS is_unique, (SELECT string_agg(pg_get_indexdef(i.indexrelid, k, true), chr(10) ORDER BY k) FROM generate_series(1, i.indnkeyatts) AS k) AS columns FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_index i ON i.indexrelid = c.oid LEFT JOIN pg_class t ON t.oid = i.indrelid WHERE n.nspname = current_schema() AND c.relname = ?"
       },
       {
         "batch": [
@@ -230,6 +313,13 @@
             "sql": "UPDATE \"j8_players\" SET \"vip\" = FALSE WHERE \"vip\" IS NULL"
           }
         ]
+      },
+      {
+        "params": [
+          "j8_002_alter",
+          "j8_resource"
+        ],
+        "sql": "UPDATE orvex_migrations SET finished = TRUE WHERE name = ? AND resource = ?"
       }
     ]
   },
@@ -237,7 +327,7 @@
     "mariadb-10.4": [
       {
         "params": [],
-        "sql": "CREATE TABLE IF NOT EXISTS `orvex_migrations` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NOT NULL,\n  `resource` VARCHAR(255) NOT NULL DEFAULT '',\n  `batch` INT NOT NULL DEFAULT 1,\n  `executed_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `name` (`name`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+        "sql": "CREATE TABLE IF NOT EXISTS `orvex_migrations` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NOT NULL,\n  `resource` VARCHAR(255) NOT NULL DEFAULT '',\n  `batch` INT NOT NULL DEFAULT 1,\n  `finished` TINYINT(1) NOT NULL DEFAULT 1,\n  `executed_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `name` (`name`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
       },
       {
         "params": [],
@@ -245,7 +335,11 @@
       },
       {
         "params": [],
-        "sql": "SELECT id, name, batch, resource FROM orvex_migrations ORDER BY id"
+        "sql": "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orvex_migrations' AND COLUMN_NAME = 'finished'"
+      },
+      {
+        "params": [],
+        "sql": "SELECT id, name, batch, resource, finished FROM orvex_migrations ORDER BY id"
       },
       {
         "params": [
@@ -319,7 +413,7 @@
     "mysql": [
       {
         "params": [],
-        "sql": "CREATE TABLE IF NOT EXISTS `orvex_migrations` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NOT NULL,\n  `resource` VARCHAR(255) NOT NULL DEFAULT '',\n  `batch` INT NOT NULL DEFAULT 1,\n  `executed_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `name` (`name`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+        "sql": "CREATE TABLE IF NOT EXISTS `orvex_migrations` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  `name` VARCHAR(255) NOT NULL,\n  `resource` VARCHAR(255) NOT NULL DEFAULT '',\n  `batch` INT NOT NULL DEFAULT 1,\n  `finished` TINYINT(1) NOT NULL DEFAULT 1,\n  `executed_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `name` (`name`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
       },
       {
         "params": [],
@@ -327,7 +421,11 @@
       },
       {
         "params": [],
-        "sql": "SELECT id, name, batch, resource FROM orvex_migrations ORDER BY id"
+        "sql": "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orvex_migrations' AND COLUMN_NAME = 'finished'"
+      },
+      {
+        "params": [],
+        "sql": "SELECT id, name, batch, resource, finished FROM orvex_migrations ORDER BY id"
       },
       {
         "params": [
@@ -389,7 +487,7 @@
     "postgres": [
       {
         "params": [],
-        "sql": "CREATE TABLE IF NOT EXISTS \"orvex_migrations\" (\n  \"id\" INTEGER GENERATED BY DEFAULT AS IDENTITY,\n  \"name\" VARCHAR(255) NOT NULL,\n  \"resource\" VARCHAR(255) NOT NULL DEFAULT '',\n  \"batch\" INTEGER NOT NULL DEFAULT 1,\n  \"executed_at\" TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (\"id\"),\n  CONSTRAINT \"orvex_migrations_name_key\" UNIQUE (\"name\")\n)"
+        "sql": "CREATE TABLE IF NOT EXISTS \"orvex_migrations\" (\n  \"id\" INTEGER GENERATED BY DEFAULT AS IDENTITY,\n  \"name\" VARCHAR(255) NOT NULL,\n  \"resource\" VARCHAR(255) NOT NULL DEFAULT '',\n  \"batch\" INTEGER NOT NULL DEFAULT 1,\n  \"finished\" BOOLEAN NOT NULL DEFAULT TRUE,\n  \"executed_at\" TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (\"id\"),\n  CONSTRAINT \"orvex_migrations_name_key\" UNIQUE (\"name\")\n)"
       },
       {
         "params": [],
@@ -397,7 +495,11 @@
       },
       {
         "params": [],
-        "sql": "SELECT id, name, batch, resource FROM orvex_migrations ORDER BY id"
+        "sql": "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'orvex_migrations' AND column_name = 'finished'"
+      },
+      {
+        "params": [],
+        "sql": "SELECT id, name, batch, resource, finished FROM orvex_migrations ORDER BY id"
       },
       {
         "params": [

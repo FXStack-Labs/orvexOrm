@@ -19,11 +19,14 @@ local ensure   = Helpers.ensure
 ---@field columnInfo? fun(tableName: string): OrvexColumnInfo[] columns of an existing table (the
 --- migration runner reads them), so that an index on an existing `string` column is built on
 --- LOWER() on PostgreSQL; without it, such an index stays on the plain column
+---@field indexOwner? fun(name: string): OrvexIndexOwner|nil index that has a name in the database, so
+--- that a default index name used by another table is not taken (PostgreSQL)
 
 ---@class OrvexSchemaBuilder
 ---@field private _statements OrvexSchemaStatement[] in call order
 ---@field private _dialect OrvexDialect
 ---@field private _columnInfo? fun(tableName: string): OrvexColumnInfo[]
+---@field private _indexNames? OrvexIndexNames on a dialect whose index names are global to the schema
 ---@field private _declared table<string, OrvexDeclaredTable> tables this step's own calls changed
 local SchemaBuilder = {}
 SchemaBuilder.__index = SchemaBuilder
@@ -34,9 +37,11 @@ SchemaBuilder.__index = SchemaBuilder
 ---@param opts? OrvexSchemaBuilderOpts
 ---@return OrvexSchemaBuilder
 function SchemaBuilder.new(dialect, opts)
+    local d = Dialect.resolve(dialect)
     return setmetatable({
         _statements = {},
-        _dialect = Dialect.resolve(dialect),
+        _dialect = d,
+        _indexNames = d.newIndexNames and d:newIndexNames(opts and opts.indexOwner) or nil,
         _columnInfo = opts and opts.columnInfo,
         _declared = {},
     }, SchemaBuilder)
@@ -117,21 +122,27 @@ function SchemaBuilder:create(tableName, callback)
     assertId(tableName)
     local tb = buildTable("create", tableName, callback)
     ensureSinglePrimary(tableName, tb)
-    self:_pushAll(self._dialect:createTable(tableName, tb._columns, tb._indexes, tb._foreignKeys))
+    self:_pushAll(self._dialect:createTable(tableName, tb._columns, tb._indexes, tb._foreignKeys, self._indexNames))
     self._declared[tableName] = { created = true, calls = { tb } }
+end
+
+---@param tableName string
+function SchemaBuilder:_forget(tableName)
+    self._declared[tableName] = nil
+    if self._indexNames then self._indexNames:dropTable(tableName) end
 end
 
 ---@param tableName string
 function SchemaBuilder:drop(tableName)
     assertId(tableName)
-    self._declared[tableName] = nil
+    self:_forget(tableName)
     self:_push(self._dialect:dropTable(tableName, false))
 end
 
 ---@param tableName string
 function SchemaBuilder:dropIfExists(tableName)
     assertId(tableName)
-    self._declared[tableName] = nil
+    self:_forget(tableName)
     self:_push(self._dialect:dropTable(tableName, true))
 end
 
@@ -196,6 +207,7 @@ function SchemaBuilder:table(tableName, callback)
         foreignKeys = tb._foreignKeys,
         columnTypes = columnTypes,
         primaryKey = primaryKey,
+        indexNames = self._indexNames,
     }))
     local declared = self._declared[tableName] or { created = false, calls = {} }
     declared.calls[#declared.calls + 1] = tb

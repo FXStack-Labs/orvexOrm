@@ -238,7 +238,7 @@ end
 --- FNV-1a hash of `text`, 8 hex digits.
 ---@param text string
 ---@return string
-local function hash(text)
+function Shared.hash(text)
     local h = FNV_OFFSET
     for i = 1, #text do h = ((h ~ text:byte(i)) * FNV_PRIME) & UINT32 end
     return ("%08x"):format(h)
@@ -252,7 +252,7 @@ end
 ---@return string
 function Shared.fitName(name, maxLength)
     if #name <= maxLength then return name end
-    return name:sub(1, maxLength - HASH_SUFFIX_LENGTH) .. "_" .. hash(name)
+    return name:sub(1, maxLength - HASH_SUFFIX_LENGTH) .. "_" .. Shared.hash(name)
 end
 
 --- A name given by the caller is never shortened: over the limit, it is refused

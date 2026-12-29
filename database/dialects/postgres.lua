@@ -144,9 +144,13 @@ function Postgres:readInsertId(result, primaryKey)
     return id
 end
 
+--- What follows the table name to insert rows of defaults. DEFAULT VALUES is a single row:
+--- several rows come from a SELECT without columns.
+---@param count? integer default 1
 ---@return string
-function Postgres:emptyInsertValues()
-    return "DEFAULT VALUES"
+function Postgres:emptyInsertValues(count)
+    if count == nil or count == 1 then return "DEFAULT VALUES" end
+    return ("SELECT FROM generate_series(1, %d)"):format(count)
 end
 
 --- INSERT ... ON CONFLICT (target) DO UPDATE SET c = EXCLUDED.c, or DO NOTHING. A

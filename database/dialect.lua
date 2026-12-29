@@ -30,7 +30,8 @@ Dialect.REQUIRED_CAPABILITIES = {
     "loweredStringIndexes",
 }
 Dialect.REQUIRED_TRACKING = {
-    "createTableSQL", "resourceColumnExistsSQL", "addResourceColumnSQL", "recordSQL",
+    "createTableSQL", "resourceColumnExistsSQL", "addResourceColumnSQL", "finishedColumnExistsSQL",
+    "addFinishedColumnSQL", "recordSQL", "finishSQL", "finishedLiteral",
     "unrecordSQL", "setBatchSQL", "readRecordsSQL",
 }
 Dialect.REQUIRED_LIMITS = { "maxParams", "maxVarchar", "maxIdentifierLength" }

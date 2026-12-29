@@ -183,8 +183,7 @@ local CASES = {
 for name, spec in pairs(COLUMNS) do
     CASES["column." .. name] = function(d) return d:columnDefinition(spec) end
 end
-for _, key in ipairs({ "createTableSQL", "resourceColumnExistsSQL", "addResourceColumnSQL", "recordSQL",
-    "unrecordSQL", "setBatchSQL", "readRecordsSQL" }) do
+for _, key in ipairs(Dialect.REQUIRED_TRACKING) do
     CASES["tracking." .. key] = function(d) return d.tracking[key] end
 end
 

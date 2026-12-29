@@ -119,13 +119,34 @@ local function indexRecordsByName(records)
     return byName
 end
 
+--- Raised for a row whose `up` did not reach its end: the next migrations may need what it
+--- was creating, and running it again could fail half-way.
+local NEVER_FINISHED = "[OrvexORM] migration '%s' was started but never finished (another migrate() may be running "
+    .. "it, or the server stopped during its up): check the schema, then %s"
+
+--- What to do about a row that is not finished, in the SQL of the adapter's dialect.
+---@param adapter OrvexAdapter
+---@return string
+local function repairHint(adapter)
+    return ("delete its row from orvex_migrations to run it again, or, if it is complete, "
+        .. "UPDATE orvex_migrations SET finished = %s for it"):format(Tracking.trackingOf(adapter).finishedLiteral)
+end
+
+---@param adapter OrvexAdapter
+---@param record OrvexMigrationRecord
+local function ensureFinished(adapter, record)
+    if record.finished then return end
+    error(NEVER_FINISHED:format(record.name, repairHint(adapter)), 0)
+end
+
 --- Migrations of the list not recorded yet. Raises, before anything runs,
---- when a name is already recorded by another resource.
+--- when a name is already recorded by another resource, or was never finished.
+---@param adapter OrvexAdapter
 ---@param migrations OrvexMigration[]
 ---@param records OrvexMigrationRecord[]
 ---@param resource string
 ---@return OrvexMigration[]
-local function pendingMigrations(migrations, records, resource)
+local function pendingMigrations(adapter, migrations, records, resource)
     local migByName = indexByName(migrations)
     local recordByName = indexRecordsByName(records)
 
@@ -134,6 +155,7 @@ local function pendingMigrations(migrations, records, resource)
         local record = recordByName[mig.name]
         if record then
             ensureOwnedBy(record, resource, migByName)
+            ensureFinished(adapter, record)
         else
             pending[#pending + 1] = mig
         end
@@ -154,10 +176,9 @@ local RESERVATION_TIMED_OUT = "[OrvexORM] the reservation of migration '%s' time
     .. "so it was not run (%d migration(s) applied before it): if its tracking row appears, delete it before retrying"
 
 --- Raised when `up` timed out: MySQL may still be running its DDL, so the
---- reservation is kept and the next start does not replay it.
+--- reservation is kept, not finished, and the next start does not replay it.
 local UP_TIMED_OUT = "[OrvexORM] migration '%s' timed out and may still be running on the database server "
-    .. "(%d migration(s) applied before it): its tracking row is kept, check the schema and delete the row "
-    .. "to retry if the migration did not complete: %s"
+    .. "(%d migration(s) applied before it): its tracking row is kept, check the schema, then %s: %s"
 
 --- Reserves `mig` by writing its tracking row before `up` runs: the UNIQUE
 --- name makes the INSERT of a concurrent caller fail, so `up` runs once.
@@ -197,17 +218,23 @@ local function releaseReservation(adapter, mig, resource)
     return not ok and tostring(err) or nil
 end
 
---- Runs `up` on a reserved migration. On failure, releases the reservation
---- and raises; when the outcome is unknown (timeout, commit lost), keeps it and raises.
+--- Runs `up` on a reserved migration, then marks its row as finished. On failure, releases
+--- the reservation and raises; when the outcome is unknown (timeout, commit lost), keeps it
+--- and raises.
 ---@param adapter OrvexAdapter
 ---@param mig OrvexMigration
 ---@param resource string
 ---@param applied number
 local function applyReserved(adapter, mig, resource, applied)
     local ok, err = pcall(runSchemaStep, mig, mig.up, adapter)
-    if ok then return end
+    if ok then
+        Tracking.finish(adapter, mig.name, resource,
+            ("migration '%s' was applied but could not be marked as finished, UPDATE orvex_migrations SET finished = %s for it")
+                :format(mig.name, Tracking.trackingOf(adapter).finishedLiteral))
+        return
+    end
     if outcomeUnknown(err) then
-        error(UP_TIMED_OUT:format(mig.name, applied, tostring(err)), 0)
+        error(UP_TIMED_OUT:format(mig.name, applied, repairHint(adapter), tostring(err)), 0)
     end
     local releaseErr = releaseReservation(adapter, mig, resource)
     if releaseErr then err = ("%s; %s"):format(tostring(err), releaseErr) end
@@ -221,7 +248,8 @@ end
 --- removed, the following ones are not run, and an error naming it is
 --- raised; an `up` that times out keeps its row, since MySQL may still be
 --- running it. A migration whose row cannot be written raises without
---- running.
+--- running. A listed migration that was started and never finished (another
+--- migrate() is running it, or the server stopped) raises before anything runs.
 ---@param migrations OrvexMigration[]
 ---@param adapter OrvexAdapter
 ---@param resource? string defaults to GetCurrentResourceName()
@@ -233,7 +261,7 @@ function Migration.migrate(migrations, adapter, resource)
     Migration.ensureTrackingTable(adapter)
     Step.ensureServerVariant(adapter)
     local records = readRecords(adapter)
-    local pending = pendingMigrations(migrations, records, resource)
+    local pending = pendingMigrations(adapter, migrations, records, resource)
     local migByName = indexByName(migrations)
     -- Resources calling migrate() at the same instant may share a batch
     -- number. Harmless, since rollback only touches the caller's rows.
@@ -333,6 +361,7 @@ function Migration.rollback(migrations, adapter, resource)
     for index, record in ipairs(toRollBack) do
         local rolledBack = index - 1
         local mig = migByName[record.name]
+        ensureFinished(adapter, record)
         if not claimRecord(adapter, record) then return rolledBack end
         rollBackClaimed(adapter, mig, record, rolledBack)
         Tracking.unrecord(adapter, record.name, record.resource,
@@ -352,7 +381,8 @@ end
 ---@param adapter OrvexAdapter
 function Migration.sync(tableName, fields, primaryKey, adapter)
     local dialect = adapter.dialect or Dialect.default()
-    for _, sql in ipairs(Migration.generateCreateSQL(tableName, fields, primaryKey, dialect)) do
+    local names = dialect.newIndexNames and dialect:newIndexNames(Step.indexOwnerReader(adapter, dialect)) or nil
+    for _, sql in ipairs(Migration.generateCreateSQL(tableName, fields, primaryKey, dialect, names)) do
         runIdempotentWrite(adapter, sql, ("Model.sync('%s') could not create the table"):format(tableName))
     end
 end

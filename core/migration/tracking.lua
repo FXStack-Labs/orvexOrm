@@ -12,6 +12,8 @@ local Driver = OrvexDriver or require("database.driver")
 -- Names stay globally unique (UNIQUE name): that constraint is the lock of the
 -- runner, a name already recorded by another resource is rejected instead of
 -- being silently skipped, and a concurrent INSERT of the same name fails.
+-- `finished` is false from the reservation to the end of `up`. Its default is true: rows
+-- written before the column existed, or by an older version, count as finished.
 
 local LEGACY_RESOURCE = ""
 
@@ -79,37 +81,49 @@ end
 ---@param adapter OrvexAdapter
 ---@param sql string
 ---@param failureMessage string
+---@param params? any[]
 ---@return any result
-local function runIdempotentWrite(adapter, sql, failureMessage)
-    local ok, result = tryWrite(adapter, sql, {})
-    if not ok and not outcomeUnknown(result) then ok, result = tryWrite(adapter, sql, {}) end
+local function runIdempotentWrite(adapter, sql, failureMessage, params)
+    params = params or {}
+    local ok, result = tryWrite(adapter, sql, params)
+    if not ok and not outcomeUnknown(result) then ok, result = tryWrite(adapter, sql, params) end
     if not ok then raiseWriteFailure(failureMessage, result) end
     return result
 end
 
 ---@param adapter OrvexAdapter
+---@param existsSQL string
 ---@return boolean
-local function hasResourceColumn(adapter)
-    local sql = trackingOf(adapter).resourceColumnExistsSQL
-    local rows = adapter:execute(sql, {})
+local function hasColumn(adapter, existsSQL)
+    local rows = adapter:execute(existsSQL, {})
     return rows ~= nil and rows[1] ~= nil
 end
 
+--- Adds a column missing from a table created by an older version. A concurrent caller may
+--- add it between the check and the ALTER: its failure is ignored when the column exists
+--- afterwards. When that second check fails too, the ALTER's error is raised.
+---@param adapter OrvexAdapter
+---@param column string
+---@param existsSQL string
+---@param addSQL string
+local function ensureColumn(adapter, column, existsSQL, addSQL)
+    if hasColumn(adapter, existsSQL) then return end
+    local ok, err = pcall(runCheckedWrite, adapter, addSQL, {},
+        ("cannot add the %s column to orvex_migrations"):format(column))
+    if ok then return end
+    local checked, found = pcall(hasColumn, adapter, existsSQL)
+    if not (checked and found) then error(err, 0) end
+end
+
 --- Creates orvex_migrations (sent again once when a concurrent caller created it at
---- the same moment), and adds the `resource` column to a table created by an older
---- version. A concurrent caller may add the column between the check and the ALTER:
---- its failure is ignored when the column exists afterwards. When that second check
---- fails too, the ALTER's error is raised.
+--- the same moment), and adds the `resource` and `finished` columns to a table created by
+--- an older version.
 ---@param adapter OrvexAdapter
 local function ensureTrackingTable(adapter)
     local tracking = trackingOf(adapter)
     runIdempotentWrite(adapter, tracking.createTableSQL, "cannot create the orvex_migrations table")
-    if hasResourceColumn(adapter) then return end
-    local ok, err = pcall(runCheckedWrite, adapter, tracking.addResourceColumnSQL, {},
-        "cannot add the resource column to orvex_migrations")
-    if ok then return end
-    local checked, hasColumn = pcall(hasResourceColumn, adapter)
-    if not (checked and hasColumn) then error(err, 0) end
+    ensureColumn(adapter, "resource", tracking.resourceColumnExistsSQL, tracking.addResourceColumnSQL)
+    ensureColumn(adapter, "finished", tracking.finishedColumnExistsSQL, tracking.addFinishedColumnSQL)
 end
 
 ---@class OrvexMigrationRecord
@@ -117,6 +131,14 @@ end
 ---@field name string
 ---@field batch number
 ---@field resource string
+---@field finished boolean false from the reservation to the end of `up`
+
+--- A missing value (a row read from an older table) counts as finished.
+---@param value any 0 / 1 or a boolean
+---@return boolean
+local function isFinished(value)
+    return not (value == false or tonumber(value) == 0)
+end
 
 --- Every tracking row, oldest first.
 ---@param adapter OrvexAdapter
@@ -131,6 +153,7 @@ local function readRecords(adapter)
             name = row.name,
             batch = tonumber(row.batch) or 0,
             resource = row.resource or LEGACY_RESOURCE,
+            finished = isFinished(row.finished),
         }
     end
     return records
@@ -144,6 +167,15 @@ end
 ---@param failureMessage string
 local function record(adapter, name, batch, resource, failureMessage)
     return runCheckedWrite(adapter, trackingOf(adapter).recordSQL, { name, batch, resource }, failureMessage)
+end
+
+--- Marks a reserved migration as finished; sent again once when it fails (same outcome).
+---@param adapter OrvexAdapter
+---@param name string
+---@param resource string
+---@param failureMessage string
+local function finish(adapter, name, resource, failureMessage)
+    return runIdempotentWrite(adapter, trackingOf(adapter).finishSQL, failureMessage, { name, resource })
 end
 
 ---@param adapter OrvexAdapter
@@ -165,11 +197,12 @@ local function setBatch(adapter, name, resource, from, to, failureMessage)
     return runCheckedWrite(adapter, trackingOf(adapter).setBatchSQL, { to, name, resource, from }, failureMessage)
 end
 
+--- Names of the migrations whose `up` ran to its end.
 ---@param adapter OrvexAdapter
 ---@return table<string, boolean>
 local function getApplied(adapter)
     local applied = {}
-    for _, row in ipairs(readRecords(adapter)) do applied[row.name] = true end
+    for _, row in ipairs(readRecords(adapter)) do applied[row.name] = row.finished or nil end
     return applied
 end
 
@@ -211,6 +244,7 @@ local Tracking = {
     ensureTrackingTable = ensureTrackingTable,
     readRecords         = readRecords,
     record              = record,
+    finish              = finish,
     unrecord            = unrecord,
     setBatch            = setBatch,
     getApplied          = getApplied,

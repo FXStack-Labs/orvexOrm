@@ -333,7 +333,8 @@ do
     reset()
     mockResults[1] = {}
     mockResults[2] = { { COLUMN_NAME = "resource" } }
-    mockResults[3] = { { id = 1, name = "001_create_items", batch = 1, resource = "" } }
+    mockResults[3] = { { COLUMN_NAME = "finished" } }
+    mockResults[4] = { { id = 1, name = "001_create_items", batch = 1, resource = "" } }
     T.eq(ORM.migrate(), 0, "a refused list registers none of its migrations")
 end
 

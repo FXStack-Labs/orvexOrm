@@ -222,6 +222,7 @@ Schema.TRACKING = {
   `name` VARCHAR(255) NOT NULL,
   `resource` VARCHAR(255) NOT NULL DEFAULT '',
   `batch` INT NOT NULL DEFAULT 1,
+  `finished` TINYINT(1) NOT NULL DEFAULT 1,
   `executed_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `name` (`name`)
@@ -229,10 +230,15 @@ Schema.TRACKING = {
     resourceColumnExistsSQL = "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
         .. "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orvex_migrations' AND COLUMN_NAME = 'resource'",
     addResourceColumnSQL = "ALTER TABLE `orvex_migrations` ADD COLUMN `resource` VARCHAR(255) NOT NULL DEFAULT '' AFTER `name`",
-    recordSQL = "INSERT INTO orvex_migrations (name, batch, resource) VALUES (?, ?, ?)",
+    finishedColumnExistsSQL = "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+        .. "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orvex_migrations' AND COLUMN_NAME = 'finished'",
+    addFinishedColumnSQL = "ALTER TABLE `orvex_migrations` ADD COLUMN `finished` TINYINT(1) NOT NULL DEFAULT 1 AFTER `batch`",
+    recordSQL = "INSERT INTO orvex_migrations (name, batch, resource, finished) VALUES (?, ?, ?, 0)",
+    finishSQL = "UPDATE orvex_migrations SET finished = 1 WHERE name = ? AND resource = ?",
+    finishedLiteral = "1",
     unrecordSQL = "DELETE FROM orvex_migrations WHERE name = ? AND resource = ?",
     setBatchSQL = "UPDATE orvex_migrations SET batch = ? WHERE name = ? AND resource = ? AND batch = ?",
-    readRecordsSQL = "SELECT id, name, batch, resource FROM orvex_migrations ORDER BY id",
+    readRecordsSQL = "SELECT id, name, batch, resource, finished FROM orvex_migrations ORDER BY id",
 }
 
 for name, method in pairs(Introspect) do

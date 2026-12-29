@@ -3,7 +3,7 @@
 --   * the server variant is asked before the DDL (MariaDB < 10.5.2 has no RENAME COLUMN),
 --     from the info cached by ORM.ready() or by info() once a connection is open;
 --   * the schema builder may read the existing columns of a table (LOWER() indexes on
---     PostgreSQL), before any statement of the step runs;
+--     PostgreSQL) and the owner of an index name, before any statement of the step runs;
 --   * on a dialect with transactional DDL (PostgreSQL) and an atomic driver, every
 --     statement of the step goes in one batch: a failure applies none of them. MySQL
 --     and MariaDB commit each DDL statement implicitly, so they run one by one.
@@ -33,13 +33,29 @@ local function columnReader(adapter, dialect)
     end
 end
 
+--- Reader of the owner of an index name, on a dialect where index names are global to the
+--- schema (PostgreSQL), nil on the others.
+---@param adapter OrvexAdapter
+---@param dialect OrvexDialect
+---@return nil|fun(name: string): OrvexIndexOwner|nil
+function Step.indexOwnerReader(adapter, dialect)
+    if not dialect.indexOwnerQuery then return nil end
+    return function(name)
+        local sql, params, read = dialect:indexOwnerQuery(name)
+        return read(adapter:execute(sql, params) or {})
+    end
+end
+
 --- Statements of `step`, in the adapter's dialect.
 ---@param step fun(schema: OrvexSchemaBuilder)
 ---@param adapter OrvexAdapter
 ---@return OrvexSchemaStatement[]
 function Step.build(step, adapter)
     local dialect = adapter.dialect or Dialect.default()
-    local sb = SchemaBuilder.new(dialect, { columnInfo = columnReader(adapter, dialect) })
+    local sb = SchemaBuilder.new(dialect, {
+        columnInfo = columnReader(adapter, dialect),
+        indexOwner = Step.indexOwnerReader(adapter, dialect),
+    })
     step(sb)
     return sb:toSQL()
 end

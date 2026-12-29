@@ -27,6 +27,7 @@ server_scripts {
     'database/dialects/mysql_introspect.lua',
     'database/dialects/mysql_schema.lua',
     'database/dialects/mysql.lua',
+    'database/dialects/postgres_index_names.lua',
     'database/dialects/postgres_schema.lua',
     'database/dialects/postgres.lua',
     'database/dialect.lua',

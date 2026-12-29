@@ -108,10 +108,11 @@ end
 ---@param fields table<string, OrvexFieldType|OrvexColumnDef>
 ---@param primaryKey string
 ---@param dialect? OrvexDialect
+---@param indexNames? OrvexIndexNames names the database already has (PostgreSQL)
 ---@return string[] statements
-local function generateCreateSQL(tableName, fields, primaryKey, dialect)
+local function generateCreateSQL(tableName, fields, primaryKey, dialect, indexNames)
     assertId(tableName)
-    return Dialect.resolve(dialect):createTable(tableName, modelSpecs(fields, primaryKey))
+    return Dialect.resolve(dialect):createTable(tableName, modelSpecs(fields, primaryKey), nil, nil, indexNames)
 end
 
 ---@class OrvexMigrationColumnsModule

@@ -143,9 +143,11 @@ function MySQL:readInsertId(result, primaryKey)
     return id
 end
 
+--- What follows the table name to insert rows of defaults.
+---@param count? integer default 1
 ---@return string
-function MySQL:emptyInsertValues()
-    return "() VALUES ()"
+function MySQL:emptyInsertValues(count)
+    return "() VALUES ()" .. (", ()"):rep((count or 1) - 1)
 end
 
 --- INSERT ... ON DUPLICATE KEY UPDATE c = VALUES(c): reacts to any unique key, so
