@@ -21,16 +21,14 @@ export type EncryptedMode = "require" | "verify-ca" | "verify-full";
  */
 export type RootCert = { readonly kind: "system" } | { readonly kind: "file"; readonly path: string };
 
-/**
- * Peer check the transport must run before sending any credential (ADR 0003):
- * "loopback" = loopback-only lookup, then socket.remoteAddress must be a loopback address.
- */
-export type PeerCheck = "loopback" | "unix-socket" | "none";
-
 export type ClearPolicy = {
   readonly mode: "none";
   readonly local: true;
   readonly verified: false;
+  /**
+   * Peer check the transport must run before sending any credential (ADR 0003):
+   * "loopback" = loopback-only lookup, then socket.remoteAddress must be a loopback address.
+   */
   readonly peerCheck: "loopback" | "unix-socket";
 };
 
