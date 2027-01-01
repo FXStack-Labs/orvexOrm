@@ -8,7 +8,7 @@ version mineure avec des changements cassants, fait exception.
 
 ## [Non publié]
 
-## [2.0.0] - 2026-12-29
+## [2.0.0] - 2027-01-01
 
 OrvexORM 2.0 se connecte lui-même à MySQL, MariaDB et PostgreSQL, sans oxmysql ni mysql-async.
 Avant de mettre à jour, lis le guide [Migrer vers la 2.0](https://fxstack-labs.github.io/orvexOrm/fr/docs/migration-2.0) :
